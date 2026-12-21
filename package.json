@@ -34,7 +34,8 @@
     "defaults",
     "LICENSE",
     "NOTICE",
-    "!dist/**/*.map"
+    "!dist/**/*.map",
+    "!dist/**/*.d.ts"
   ],
   "engines": {
     "node": ">=24"

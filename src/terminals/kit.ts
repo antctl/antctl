@@ -329,16 +329,35 @@ function exportsOf<T>(loaded: unknown): T {
   return (named.default && typeof named.default === 'object' ? named.default : named) as T;
 }
 
-/** The pseudo-terminal package's version, read from its own package.json. */
+/**
+ * The pseudo-terminal package's version, from the package.json above its main file (the package
+ * doesn't export its package.json); empty when it can't be read.
+ */
 async function ptyVersion(): Promise<string> {
   try {
-    const { createRequire } = await import('node:module');
+    const [{ createRequire }, { readFileSync }, path] = await Promise.all([
+      import('node:module'),
+      import('node:fs'),
+      import('node:path'),
+    ]);
     const require = createRequire(import.meta.url);
-    const pkg = require(`${PTY_PACKAGE}/package.json`) as { version?: string };
-    return pkg.version ?? 'not found';
+    let dir = path.dirname(require.resolve(PTY_PACKAGE));
+    for (let up = 0; up < 5; up++) {
+      try {
+        const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as {
+          name?: string;
+          version?: string;
+        };
+        if (pkg.name === PTY_PACKAGE) return pkg.version ?? '';
+      } catch {
+        // No package.json here: look one folder up.
+      }
+      dir = path.dirname(dir);
+    }
   } catch {
-    return 'not found';
+    // The package doesn't resolve: the load itself says why.
   }
+  return '';
 }
 
 /**
@@ -390,7 +409,7 @@ export const loadTerminalKit: KitLoader = async () => {
         emulator.loadAddon(addon);
         return { emulator, serialize: () => addon.serialize() };
       },
-      describe: `${PTY_PACKAGE} ${await ptyVersion()} (${process.platform}-${process.arch})`,
+      describe: `${[PTY_PACKAGE, await ptyVersion()].filter(Boolean).join(' ')} (${process.platform}-${process.arch})`,
     },
   };
 };
