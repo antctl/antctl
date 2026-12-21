@@ -13,6 +13,7 @@ import { HostCallError, callChecked } from '../host/client.js';
 import { CHECK_EFFORT, type Effort } from '../lanes/effort.js';
 import { clearAdapterPauses, pausedByAdapter } from '../lanes/healing.js';
 import { readLanes, type Lane } from '../lanes/lanes-file.js';
+import { resolveLane } from '../lanes/resolve.js';
 import {
   laneStateOf,
   type LaneStateRow,
@@ -349,6 +350,8 @@ export async function runChecks(
   const { ledger } = deps;
   const clock = deps.clock ?? Date.now;
   const { file } = await readLanes(deps.home);
+  if (options.lane !== undefined)
+    options = { ...options, lane: resolveLane(file.lanes, options.lane) };
   if (options.lane !== undefined && !(options.lane in file.lanes)) {
     throw new AppError(`there's no lane named "${options.lane}" in lanes.toml`, {
       fix: `see the lanes with \`${COMMAND} status\``,

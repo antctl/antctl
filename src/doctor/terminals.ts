@@ -16,7 +16,7 @@ export async function checkTerminals(loader: KitLoader = loadTerminalKit): Promi
       {
         check: 'terminals',
         level: 'ok',
-        message: `terminal host: ${load.kit.describe} loads; the daemon keeps live terminals`,
+        message: `terminal host on: ${load.kit.describe}; the daemon keeps live terminals`,
       },
     ];
   }
@@ -24,7 +24,7 @@ export async function checkTerminals(loader: KitLoader = loadTerminalKit): Promi
     {
       check: 'terminals',
       level: 'warning',
-      message: `the terminal host can't load: ${load.why}. The daemon keeps no live terminals, so the UI shows an agent's log instead of its terminal`,
+      message: `terminal host off: ${load.why}. The daemon keeps no live terminals, so the UI shows an agent's log instead of its terminal`,
       fix: `reinstall ${COMMAND} with its optional dependencies (npm installs the pseudo-terminal's binary for this OS and CPU); on a machine with none, the UI keeps showing logs`,
     },
   ];

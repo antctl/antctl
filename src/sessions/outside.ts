@@ -119,6 +119,19 @@ export function sameFolder(a: string, b: string): boolean {
   return key(a) === key(b);
 }
 
+/** The folders a project covers around `folder`: the roots of the projects holding it, else the folder itself. */
+export async function scopeOf(ledger: Ledger, folder: string): Promise<string[]> {
+  const roots = (await ledger.projects())
+    .map((one) => one.path)
+    .filter((one): one is string => one !== null && folderWithin(folder, one));
+  return roots.length > 0 ? roots : [path.resolve(folder)];
+}
+
+/** Whether `folder` is in the project the roots `scope` describe (the exact folder when it is no project's). */
+export function inScope(scope: readonly string[], folder: string): boolean {
+  return scope.some((root) => folderWithin(folder, root) || sameFolder(folder, root));
+}
+
 /** A session is alive when it isn't ended and its process runs. */
 export function sessionAlive(session: Pick<SessionRow, 'endedAt' | 'pid'>): boolean {
   return session.endedAt === null && pidAlive(session.pid);
@@ -165,10 +178,41 @@ export async function touchActive(
 }
 
 /**
+ * The place of a call from a folder (P50 point 1): the deepest project holding it (its path), else
+ * the folder itself.
+ */
+export async function placeOf(ledger: Ledger, folder: string): Promise<string> {
+  const scope = await scopeOf(ledger, folder);
+  return scope.reduce((deepest, root) => (root.length > deepest.length ? root : deepest));
+}
+
+/**
+ * The row of session `key` that holds the place of a call from `folder` (P50 point 1): a session
+ * has a row per project, and a call from inside a row's scope belongs to it. The last active one
+ * when several hold the place; undefined when the session has no row there. `ok` picks which rows
+ * count (alive, open).
+ */
+export async function sessionAt(
+  ledger: Ledger,
+  sessions: readonly SessionRow[],
+  key: string,
+  folder: string,
+  ok: (session: SessionRow) => boolean = sessionAlive,
+): Promise<SessionRow | undefined> {
+  const here: SessionRow[] = [];
+  for (const one of sessions) {
+    if (one.key !== key || !ok(one)) continue;
+    if (inScope(await scopeOf(ledger, one.folder), folder)) here.push(one);
+  }
+  return here.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)).at(0);
+}
+
+/**
  * Records the session behind a call from outside every run in `folder` (P46 point 1): every one is
- * a session of its own, found again by its key wherever it calls from, and it notes when it last
- * called. Sessions of the folder whose process is gone are ended (`closed`) as they are met. Writes
- * only when something changed.
+ * a session of its own, found again by its key and its place (the project the call is in, P50
+ * point 1), and it notes when it last called. A call from a project the session has no row in
+ * starts one there, with the same key, name and terminal. Sessions of the folder whose process is
+ * gone are ended (`closed`) as they are met. Writes only when something changed.
  */
 export async function noteSession(ledger: Ledger, folder: string, deps: NoteDeps): Promise<Noted> {
   const found = foundSession(deps.env, deps.ppid ?? process.ppid);
@@ -178,16 +222,23 @@ export async function noteSession(ledger: Ledger, folder: string, deps: NoteDeps
       await ledger.endSession(one.id, 'closed');
     }
   }
-  let session = live.find((one) => one.key === found.key && sessionAlive(one));
+  let session = await sessionAt(ledger, live, found.key, folder);
   if (!session) {
-    const pid = found.pid ?? (await deps.findPid?.(found.tool)) ?? deps.ppid ?? process.ppid;
+    // The session's other rows (another project's) lend their pid, name and terminal.
+    const sibling = live.find((one) => one.key === found.key && sessionAlive(one));
+    const pid =
+      found.pid ?? sibling?.pid ?? (await deps.findPid?.(found.tool)) ?? deps.ppid ?? process.ppid;
     session = await ledger.startSession({
       key: found.key,
-      folder: path.resolve(folder),
+      folder: await placeOf(ledger, folder),
       tool: found.tool,
       pid,
-      terminal: terminalOf(deps.env),
+      terminal: terminalOf(deps.env) ?? sibling?.terminal ?? null,
     });
+    if (sibling?.name) {
+      await ledger.setSessionName(session.id, sibling.name);
+      session = (await ledger.session(session.id))!;
+    }
   } else if (session.leftAt !== null) {
     // A left session stays left and isn't counted as active (P48 point 6): nothing is written.
     return { session };

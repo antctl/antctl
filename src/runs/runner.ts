@@ -286,7 +286,7 @@ export interface RunRequest {
   goal: string;
   /** A desk run that is one `antctl ask` turn (P11 point 0.5). */
   ask?: boolean;
-  /** Its folder's key when it isn't its task's: the lane's desk folder for an ask (P11 point 0.5). */
+  /** Its folder's key when it isn't its task's: a run without a task (the limit check) names its own, a UUID. */
   folder?: string;
   /** The turn's time limit, when not the settings' (a test task's is shorter). */
   timeoutMs?: number;

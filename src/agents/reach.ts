@@ -60,6 +60,15 @@ export function toolsInWords(level: ToolLevel | string | null | undefined): stri
   return TOOLS_WORDS[(level ?? 'full') as ToolLevel] ?? TOOLS_WORDS.full;
 }
 
+/**
+ * The level a task's agent runs at in plain words; when the tool can't keep to the level asked, both:
+ * "can do anything you can (asked: read; OpenCode can't limit its tools)" (P50).
+ */
+export function toolsRunInWords(asked: ToolLevel, used: ToolLevel, limit?: string): string {
+  const words = toolsInWords(used);
+  return asked === used || limit === undefined ? words : `${words} (asked: ${asked}; ${limit})`;
+}
+
 /** The ledger key a folder's first-job line is recorded under: one per project folder. */
 function folderKey(folder: string): string {
   const resolved = path.resolve(folder);

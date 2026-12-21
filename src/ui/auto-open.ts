@@ -7,7 +7,7 @@
 // `ui_auto_open = false`.
 import type { Context } from '../cli/context.js';
 import type { Ledger, SessionRow, TaskRow } from '../ledger/ledger.js';
-import { scopeOf } from '../sessions/route.js';
+import { scopeOf, sessionAt } from '../sessions/outside.js';
 import { noteOpenedFor, openedFor, uiOpenFor } from './presence.js';
 
 /** The task states of work that is still going on or waiting to go on. */
@@ -60,16 +60,23 @@ export async function uiToOpen(
     if (!session || ctx.ledger || !ctx.io.openUi) return undefined;
     if (!(await ctx.settings()).uiAutoOpen) return undefined;
     const home = ctx.home.dir;
+    // The UI opens where the job runs: its project's folder, else the folder the call came from
+    // (P50 point 2), for the session's row of that place.
+    const project = task.project === null ? undefined : await ledger.project(task.project);
+    const folder = project?.path ?? ctx.io.cwd;
+    const place =
+      (await sessionAt(ledger, await ledger.sessions({ live: true }), session.key, folder)) ??
+      session;
     // No UI open for the project, whoever opened it (P46 point 5).
-    if (uiOpenFor(home, session.folder)) return undefined;
-    if ((await scopeOf(ledger, session.folder)).some((root) => uiOpenFor(home, root))) {
+    if (uiOpenFor(home, folder)) return undefined;
+    if ((await scopeOf(ledger, folder)).some((root) => uiOpenFor(home, root))) {
       return undefined;
     }
     if (await otherLiveWork(ledger, session.id, task.id)) return undefined;
-    const marked = openedFor(home, session.folder);
-    if (marked?.session === session.id && Date.now() - marked.at < OPENING_MS) return undefined;
-    noteOpenedFor(home, session.folder, session.id);
-    return { folder: session.folder, session: session.id };
+    const marked = openedFor(home, folder);
+    if (marked?.session === place.id && Date.now() - marked.at < OPENING_MS) return undefined;
+    noteOpenedFor(home, folder, place.id);
+    return { folder, session: place.id };
   } catch {
     return undefined;
   }

@@ -6,23 +6,11 @@
 // stays pinned there (a `session.routed` row) until that session closes or another one takes it
 // over: it is never moved because another session became active. A project is the folder with its
 // subfolders and worktrees; outside any project, the exact folder.
-import path from 'node:path';
 import { type Ledger, type RequestRow, type SessionRow, type TaskRow } from '../ledger/ledger.js';
 import { sessionFolder } from '../runtime/herdr/space.js';
-import { folderWithin, sameFolder, sessionOpen } from './outside.js';
+import { inScope, scopeOf, sessionOpen } from './outside.js';
 
-/** The folders a project covers around `folder`: the roots of the projects holding it, else the folder itself. */
-export async function scopeOf(ledger: Ledger, folder: string): Promise<string[]> {
-  const roots = (await ledger.projects())
-    .map((one) => one.path)
-    .filter((one): one is string => one !== null && folderWithin(folder, one));
-  return roots.length > 0 ? roots : [path.resolve(folder)];
-}
-
-/** Whether `folder` is in the project the roots `scope` describe (the exact folder when it is no project's). */
-export function inScope(scope: readonly string[], folder: string): boolean {
-  return scope.some((root) => folderWithin(folder, root) || sameFolder(folder, root));
-}
+export { scopeOf, inScope };
 
 /** The folder a request's work belongs to, as the notice and the delivery find it; undefined if unknown. */
 export async function requestFolder(

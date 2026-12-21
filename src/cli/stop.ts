@@ -107,6 +107,7 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
     (one) => !isFinalTask(one.state) && STOPPABLE.includes(one.state),
   );
   const partLines: string[] = [];
+  const unstopped: string[] = [];
   for (const part of branch) {
     // The task is read again: a stop of a task above may have moved it.
     const now = await ledger.task(part.id);
@@ -119,8 +120,9 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
           : `task ${shortId(part.id)} under it: its run ${done.runs.map(shortId).join(', ')} ends stopped`,
       );
     } catch (error) {
-      // A task that has nothing to stop (e.g. blocked on a time) stays as it is.
+      // A task that has nothing to stop (e.g. blocked on a time) stays as it is, and is listed.
       if (!(error instanceof RefusedError)) throw error;
+      unstopped.push(`couldn't stop ${part.owner ?? 'task'} ${shortId(part.id)}: ${error.message}`);
     }
   }
   const stopped = await ledger.stopTask(id, why);
@@ -131,13 +133,15 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
       stopped.state
         ? `task ${shortId(id)} is ${stopped.state}`
         : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; the task goes to its assigner`,
+      ...unstopped,
     ];
   }
-  return stopped.state
-    ? [`task ${shortId(id)} hadn't started; it is ${stopped.state}`]
-    : [
-        `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; the task goes to its assigner`,
-      ];
+  return [
+    stopped.state
+      ? `task ${shortId(id)} hadn't started; it is ${stopped.state}`
+      : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; the task goes to its assigner`,
+    ...unstopped,
+  ];
 }
 
 async function resume(ctx: Context, options: { why?: string }): Promise<void> {

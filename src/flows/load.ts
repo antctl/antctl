@@ -101,7 +101,13 @@ export async function knownActors(ctx: Context, ledger: Ledger): Promise<Known> 
   return {
     persons: agents.filter((agent) => agent.kind === 'person').map((agent) => agent.name),
     processes: agents.filter((agent) => agent.kind === 'process').map((agent) => agent.name),
-    lanes: Object.keys(file.lanes),
+    // A lane by its full name or a short form that names it alone (P50).
+    lanes: [
+      ...Object.keys(file.lanes),
+      ...Object.entries(file.lanes)
+        .map(([name, lane]) => name.slice(lane.tool.length + 1))
+        .filter((short) => short.includes('/') && !(short in file.lanes)),
+    ],
   };
 }
 
