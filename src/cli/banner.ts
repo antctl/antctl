@@ -10,7 +10,7 @@
 // false`. Costs one ledger open for a session of an agent tool and nothing for any other caller.
 import { RUN_TOKEN_ENV } from '../name.js';
 import { envValue } from '../proc/env.js';
-import { foundSession, sessionAlive, touchActive } from '../sessions/outside.js';
+import { foundSession, sessionAlive, sessionAt, touchActive } from '../sessions/outside.js';
 import type { Context } from './context.js';
 
 /** The commands that list the questions themselves, and the ledger's own upkeep, so they print no banner. */
@@ -30,9 +30,14 @@ export async function printBanner(ctx: Context, command: string): Promise<void> 
       async (ledger) => {
         const caller = ledger.verifiedCaller;
         if (caller.kind !== 'local' || caller.desk !== undefined) return undefined;
-        const known = (await ledger.sessions({ live: true })).find(
-          (one) => one.key === found.key && sessionAlive(one),
-        );
+        const live = await ledger.sessions({ live: true });
+        // The row of the project the call is in, else the session's last active one (P50 point 1).
+        const known =
+          (await sessionAt(ledger, live, found.key, ctx.io.cwd)) ??
+          live
+            .filter((one) => one.key === found.key && sessionAlive(one))
+            .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+            .at(0);
         // A left session is told nothing and isn't counted as active (P48 point 6).
         if (!known || known.leftAt !== null) return undefined;
         // Every call of a recorded session notes when it was last active (P46 point 1).

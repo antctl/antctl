@@ -94,9 +94,18 @@ export async function refreshNames(
   cleared: Set<string> = new Set(),
 ): Promise<number> {
   let written = 0;
-  for (const session of await ledger.sessions({ live: true })) {
+  const all = await ledger.sessions({ live: true });
+  // A terminal can hold a row per project (P50 point 1): the one last active keeps its labels.
+  const labelled = new Map<string, SessionRow>();
+  for (const one of all) {
+    if (one.terminal === null || one.leftAt !== null || !sessionAlive(one)) continue;
+    const held = labelled.get(one.terminal);
+    if (!held || one.lastActiveAt > held.lastActiveAt) labelled.set(one.terminal, one);
+  }
+  for (const session of all) {
     if (session.terminal === null || session.tool === 'shell' || !sessionAlive(session)) continue;
     if (session.leftAt !== null) {
+      if (labelled.has(session.terminal)) continue;
       const once = `${session.id}@${session.leftAt}`;
       if (cleared.has(once)) continue;
       cleared.add(once);
@@ -119,8 +128,9 @@ export async function refreshNames(
       title = cleanTitle(terminal.title);
       // The label the terminal manager's sidebar finds the session's own terminal by (P47).
       if (
-        terminal.labels[SESSION_LABEL] !== session.id ||
-        terminal.labels[SESSION_FOLDER_LABEL] !== session.folder
+        labelled.get(session.terminal)?.id === session.id &&
+        (terminal.labels[SESSION_LABEL] !== session.id ||
+          terminal.labels[SESSION_FOLDER_LABEL] !== session.folder)
       ) {
         await client.label(session.terminal, {
           [SESSION_LABEL]: session.id,

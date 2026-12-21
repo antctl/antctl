@@ -222,6 +222,8 @@ export interface TreeHistory {
 
 export interface TreeData {
   folder: string;
+  /** The name of the project that holds the folder (the deepest one); null when none does (P50 point 10). */
+  project: string | null;
   now: string;
   /** The session the UI was opened from, when it is one of the folder's (P46 point 4). */
   session: TreeSession | null;
@@ -946,8 +948,13 @@ export async function buildTree(
       if (node.flow?.question) node.flow.told = told.get(node.flow.question) ?? null;
     }
   }
+  const holding = projects
+    .filter((one) => one.path !== null && folderWithin(folder, one.path))
+    .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))
+    .at(0);
   return {
     folder,
+    project: holding?.name ?? null,
     now: now.toISOString(),
     session: shown ? sessionInfo(shown, now) : null,
     roots: rootList,

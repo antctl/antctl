@@ -65,6 +65,14 @@ export interface UiProps {
   hidden?: HiddenStore | undefined;
 }
 
+/** Whether a project holds the folder (P50 point 10): its name when it isn't the folder's own. */
+function projectWords(data: TreeData | undefined, folder: string): Line {
+  if (!data) return [];
+  if (data.project === null) return [{ t: '  no project', tone: 'dim' }];
+  if (data.project === folderName(folder)) return [];
+  return [{ t: `  project ${data.project}`, tone: 'dim' }];
+}
+
 function headerLine(
   data: TreeData | undefined,
   folder: string,
@@ -77,6 +85,7 @@ function headerLine(
     { t: WORDMARK[1], tone: 'brand', bold: true },
     { t: '  ' },
     { t: folderName(folder), bold: true },
+    ...projectWords(data, folder),
     { t: `  ${folder}`, tone: 'dim' },
   ];
   if (!data) return fitLine(left, width);

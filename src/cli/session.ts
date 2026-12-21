@@ -8,7 +8,7 @@ import {
   agentProgram,
   foundSession,
   noteSession,
-  sessionAlive,
+  sessionAt,
   touchActive,
   type Noted,
 } from '../sessions/outside.js';
@@ -67,7 +67,5 @@ export async function recordedSession(
   const caller = ledger.verifiedCaller;
   if (caller.kind !== 'local' || caller.desk !== undefined) return undefined;
   const found = foundSession(ctx.io.env, process.ppid);
-  return (await ledger.sessions({ live: true })).find(
-    (one) => one.key === found.key && sessionAlive(one),
-  );
+  return sessionAt(ledger, await ledger.sessions({ live: true }), found.key, ctx.io.cwd);
 }

@@ -20,7 +20,7 @@ import { visibleFor } from '../ledger/visible.js';
 import { COMMAND, RUN_TOKEN_ENV } from '../name.js';
 import { PIPE_INTERFACE, pingPipe, rawCall } from '../pipe/raw.js';
 import { sessionName } from '../sessions/names.js';
-import { foundSession, sessionOpen } from '../sessions/outside.js';
+import { foundSession, sessionAt, sessionOpen } from '../sessions/outside.js';
 import { routedQuestions } from '../sessions/route.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
@@ -120,11 +120,17 @@ async function callerSession(ctx: Context): Promise<SessionRow | undefined> {
     const found = foundSession(ctx.io.env, process.ppid);
     if (found.tool === 'shell') return undefined;
     const { withReadLedger } = await import('./read-ledger.js');
-    return await withReadLedger(ctx, async (ledger) =>
-      (await ledger.sessions({ live: true })).find(
-        (one) => one.key === found.key && sessionOpen(one),
-      ),
-    );
+    return await withReadLedger(ctx, async (ledger) => {
+      const live = await ledger.sessions({ live: true });
+      // The row of the project the call is in, else the session's last active one (P50 point 1).
+      return (
+        (await sessionAt(ledger, live, found.key, ctx.io.cwd, sessionOpen)) ??
+        live
+          .filter((one) => one.key === found.key && sessionOpen(one))
+          .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+          .at(0)
+      );
+    });
   } catch {
     return undefined;
   }
