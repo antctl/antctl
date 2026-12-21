@@ -10,7 +10,7 @@ import type { TreeData, TreeNode } from '../tree/build.js';
 import type { Timeline } from '../tree/timeline.js';
 import { shortId } from '../cli/ids.js';
 import { LOGO_LINES } from '../logo.js';
-import { COMMAND } from '../name.js';
+import { COMMAND, WORDMARK } from '../name.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { selectedToneColor, selectionColor, toneColor, type ColorDepth } from './color.js';
 import { fitLine, lineWidth, pad, titleLine } from './lines.js';
@@ -73,7 +73,8 @@ function headerLine(
   daemon: boolean | undefined,
 ): Line {
   const left: Line = [
-    { t: COMMAND, tone: 'brand', bold: true },
+    { t: WORDMARK[0], tone: 'text', bold: true },
+    { t: WORDMARK[1], tone: 'brand', bold: true },
     { t: '  ' },
     { t: folderName(folder), bold: true },
     { t: `  ${folder}`, tone: 'dim' },

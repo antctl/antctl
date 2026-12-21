@@ -6,6 +6,9 @@ export const PRODUCT_NAME = 'antctl';
 /** The command people type, and the package's `bin` entry. */
 export const COMMAND = 'antctl';
 
+/** The name in two parts, as the logo's wordmark colours it: the first plain, the second in the brand green. */
+export const WORDMARK = ['ant', 'ctl'] as const;
+
 /** The npm package name (ADR-0003). Kept in sync with package.json by a test. */
 export const PACKAGE_NAME = 'antctl';
 

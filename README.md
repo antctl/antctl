@@ -1,8 +1,13 @@
-<p align="center"><img src="assets/logo.png" width="120" alt="antctl"></p>
+<p align="center"><img src="assets/logo.png" width="120" alt=""></p>
 
-# antctl
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+    <img src="assets/wordmark-light.svg" height="56" alt="antctl">
+  </picture>
+</h1>
 
-A harness for agent fleets.
+<p align="center">A harness for agent <b>fleets</b>.</p>
 
 You ask for work in plain words, in any agent session you already use. antctl creates the agents for it and runs them on the subscriptions you already pay for: Claude Code, Codex, Antigravity CLI and OpenCode. Every run, answer and change is recorded in a local ledger on your machine. Clear, simple work goes to cheap models.
 
