@@ -28,6 +28,7 @@ import type {
   RunSpec,
   SessionRecordInput,
   Supports,
+  ToolLevel,
   ToolSteps,
   Trim,
   TurnCommand,
@@ -224,12 +225,25 @@ export function askFlags(): string[] {
 }
 
 /**
- * What it can trim (P22): nothing. On 2.2.6 an agent file under the config folder's `agent/` isn't
- * found, and an agent defined in `opencode.json` with its tools off hung for 2 minutes; its default
- * base is about 6.5k tokens and caches, so it keeps its own base and tools.
+ * What it can trim (P22): its tools, exactly, through `permission` (see `levelDenies`); not its base.
+ * On 2.2.6 an agent file under the config folder's `agent/` isn't found, and an agent defined in
+ * `opencode.json` with its tools off hung for 2 minutes; its default base is about 6.5k tokens and
+ * caches, so it keeps its own base. A denied action is refused at once, even under `--auto`.
  */
 export function trim(): Trim {
-  return { base: false, tools: 'none' };
+  return { base: false, tools: 'exact' };
+}
+
+/**
+ * The actions a run at `level` is denied (P50): `bash` below `shell`, `edit` below `edit`, and its
+ * read tools at `none`. The `permission` keys are read from OpenCode's config schema.
+ */
+function levelDenies(level: ToolLevel | undefined): Record<string, 'deny'> {
+  const keys: string[] = [];
+  if (level === 'none') keys.push('read', 'glob', 'grep', 'list');
+  if (level === 'none' || level === 'read') keys.push('edit');
+  if (level === 'none' || level === 'read' || level === 'edit') keys.push('bash');
+  return Object.fromEntries(keys.map((key) => [key, 'deny' as const]));
 }
 
 /** The task's config file, where the run's tool servers and permissions go with its instructions. */
@@ -267,7 +281,11 @@ const join = (run: RunSpec, ...parts: string[]): string =>
 function abilities(run: RunSpec): Record<string, unknown> {
   const needs: RunNeeds = run.needs ?? { servers: [], web: false, browser: false, adapters: {} };
   const file = abilityConfig(needs).files?.find((one) => one.path === CONFIG_FILE);
-  return file ? (JSON.parse(file.content) as Record<string, unknown>) : {};
+  const config = file ? (JSON.parse(file.content) as Record<string, unknown>) : {};
+  const denies = levelDenies(run.tools);
+  if (Object.keys(denies).length === 0) return config;
+  const permission = (config.permission ?? {}) as Record<string, unknown>;
+  return { ...config, permission: { ...permission, ...denies } };
 }
 
 /** The task's config folder and the settings every turn needs. */

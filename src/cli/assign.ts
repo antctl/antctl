@@ -23,6 +23,7 @@ import {
   BASE_CHOICES,
   baseFileText,
   toolLevelOf,
+  toolsRun,
   trimNotes,
   trimOf,
   wantedOf,
@@ -36,7 +37,7 @@ import { COMMAND, NO_AUTO_DAEMON_ENV } from '../name.js';
 import { hasVersionControl, projectFolder } from '../history/project.js';
 import { daemonAlive } from '../daemon/alive.js';
 import { parseAgentRef } from '../agents/names.js';
-import { firstJobLines, toolsInWords } from '../agents/reach.js';
+import { firstJobLines, toolsRunInWords } from '../agents/reach.js';
 import { daemonStartedLine } from '../daemon/idle.js';
 import { isCapped } from '../lanes/caps.js';
 import { readPickFacts } from '../lanes/pick.js';
@@ -111,24 +112,30 @@ function toolsAndBase(ctx: Context, options: AssignOptions): Asked {
 
 /**
  * Lines for a lane whose tool can't do what the task asked (P22): a warning, never a refusal. The
- * `run.started` row's `honoured` is the record, since the daemon may pick another lane.
+ * `run.started` row's `honoured` is the record, since the daemon may pick another lane. `canDo` is
+ * the level worded as it runs on that lane, with what was asked when the tool can't keep to it (P50).
  */
 async function trimWarnings(
   ctx: Context,
   assign: AssignDeps,
   task: TaskRow,
   asked: Asked,
-): Promise<string[]> {
-  const lane = task.lane === null ? undefined : assign.lanes.lanes[task.lane];
-  if (!lane) return [];
+): Promise<{ notes: string[]; canDo: string }> {
   const person = assign.agents.find((one) => one.ref === task.owner)?.person?.tools;
   const wanted = wantedOf(asked, person, assign.settings.runs.tools);
-  if (wanted.tools === 'full' && wanted.base === 'full') return [];
+  const said = { notes: [] as string[], canDo: toolsRunInWords(wanted.tools, wanted.tools) };
+  const lane = task.lane === null ? undefined : assign.lanes.lanes[task.lane];
+  if (!lane) return said;
+  if (wanted.tools === 'full' && wanted.base === 'full') return said;
   const resolution = await assign.loader.resolve('adapter', lane.tool);
-  if (!resolution) return [];
+  if (!resolution) return said;
   const { withHost } = await import('./host.js');
   const trim = await withHost(ctx, (host) => trimOf(host, resolution.part), assign.settings);
-  return trimNotes(lane.tool, wanted, trim);
+  const run = toolsRun(lane.tool, wanted, trim);
+  return {
+    notes: trimNotes(lane.tool, wanted, trim),
+    canDo: toolsRunInWords(wanted.tools, run.level, run.limit),
+  };
 }
 
 const collect = (value: string, previous: string[]): string[] => [...previous, value];
@@ -656,7 +663,8 @@ async function run(
       });
       uiFolder = await uiToOpen(ctx, ledger, noted?.session, task);
       // The tool can't do what was asked (P22): said now, from the lane known now.
-      notes.push(...(await trimWarnings(ctx, assign, task, asked)));
+      const trimmed = await trimWarnings(ctx, assign, task, asked);
+      notes.push(...trimmed.notes);
       // The first job in a folder says what agents can reach, once, naming its tool (P30 point 5): the
       // project's folder, else the folder you gave it from (each job without a project has its own
       // scratch folder, which would say it every time).
@@ -668,8 +676,7 @@ async function run(
           project: task.project ?? undefined,
         })),
       );
-      const personTools = assign.agents.find((one) => one.ref === task.owner)?.person?.tools;
-      const canDo = toolsInWords(wantedOf(asked, personTools, assign.settings.runs.tools).tools);
+      const canDo = trimmed.canDo;
       const running = await daemonRunning(ctx, ledger);
       return {
         task,

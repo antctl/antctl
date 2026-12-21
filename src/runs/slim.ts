@@ -116,6 +116,29 @@ const TOOL_WORDS: Record<string, string> = {
   opencode: 'OpenCode',
 };
 
+/** A tool as people call it. */
+export function toolName(tool: string): string {
+  return TOOL_WORDS[tool] ?? tool;
+}
+
+/**
+ * The tool level a run really gets on `tool` (P50): the one used, or `full` when the tool can't
+ * keep to it, with `limit` saying why. `assign` and `task` word this level, not the one asked.
+ */
+export function toolsRun(
+  tool: string,
+  wanted: Wanted,
+  trim: Trim,
+): { level: ToolLevel; limit?: string } {
+  const used = usedOf(wanted, trim);
+  if (used.honoured.tools) return { level: used.tools };
+  const name = TOOL_WORDS[tool] ?? tool;
+  return {
+    level: 'full',
+    limit: trim.tools === 'none' ? `${name} can't limit its tools` : `${name} runs every tool here`,
+  };
+}
+
 /**
  * What `assign` says when the tool can't do what was asked (P22): one line each, never a refusal.
  * The `run.started` row's `honoured` is the record; this is the early warning.
@@ -123,14 +146,10 @@ const TOOL_WORDS: Record<string, string> = {
 export function trimNotes(tool: string, wanted: Wanted, trim: Trim): string[] {
   const name = TOOL_WORDS[tool] ?? tool;
   const used = usedOf(wanted, trim);
-  const { base, tools } = used.honoured;
   const notes: string[] = [];
-  if (!base && !tools) {
-    notes.push(`${name} can't trim its base or tools; this task runs with all of them`);
-  } else if (!base) {
+  // Its tools are worded where the job's level is (`toolsRun`), so only the base is said here.
+  if (!used.honoured.base) {
     notes.push(`${name} can't trim its base; this task runs with its own base`);
-  } else if (!tools) {
-    notes.push(`${name} can't trim its tools; this task runs with all of them`);
   }
   if (trim.tools === 'coarse' && wanted.tools !== 'full') {
     notes.push(`${name} keeps its own tools above "read" level only by sandbox`);

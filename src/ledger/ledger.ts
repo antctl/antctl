@@ -6736,6 +6736,19 @@ export class Ledger {
     return typeof raw?.cwd === 'string' ? raw.cwd : undefined;
   }
 
+  /** The tool level a run used and whether its tool honoured it, from its `run.started` row (P50). */
+  async runTools(run: string): Promise<{ tools: string; honoured: boolean } | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.tools') AS tools, json_extract(body, '$.honoured.tools') AS honoured
+         FROM history WHERE type = ? AND json_extract(body, '$.run') = ? LIMIT 1`,
+      )
+      .get(WORK_EVENTS.runStarted, run);
+    return typeof raw?.tools === 'string'
+      ? { tools: raw.tools, honoured: raw.honoured !== 0 }
+      : undefined;
+  }
+
   /** What a run's start-up context loaded (its `run.context` row), if it's recorded. */
   async runContext(run: string): Promise<Record<string, unknown> | undefined> {
     const raw = this.db

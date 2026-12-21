@@ -29,7 +29,8 @@ import { tokensText } from '../scorecard/tokens.js';
 import { shortId } from './ids.js';
 import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';
-import { toolsInWords } from '../agents/reach.js';
+import { toolsRunInWords } from '../agents/reach.js';
+import { toolName } from '../runs/slim.js';
 import { readTextFile } from '../files/text.js';
 import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
 
@@ -341,6 +342,20 @@ async function toolsLevelOf(deps: ResultDeps, task: TaskRow): Promise<ToolLevel>
 }
 
 /**
+ * What a task's agent can do, as its latest run had it (P50): the level used, with what was asked
+ * when its tool couldn't keep to it; the level asked for before any run started.
+ */
+async function canDoOf(deps: ResultDeps, task: TaskRow, runs: RunRow[]): Promise<string> {
+  const asked = await toolsLevelOf(deps, task);
+  const last = runs.at(-1);
+  const used = last ? await deps.ledger.runTools(last.id) : undefined;
+  if (!last || !used || used.honoured) return toolsRunInWords(asked, asked);
+  const tool = deps.lanes.lanes[last.lane]?.tool;
+  const name = tool === undefined ? 'its tool' : toolName(tool);
+  return toolsRunInWords(asked, 'full', `${name} can't limit its tools`);
+}
+
+/**
  * Where a task's tokens went, as one line: the size of the start-up context antctl sent, the tool
  * actions (each one re-reads the whole conversation), and the share that was cached re-reads.
  */
@@ -424,7 +439,7 @@ export async function taskResult(
   return {
     merge,
     spend: await spendLine(ledger, runs, usage),
-    canDo: toolsInWords(await toolsLevelOf(deps, task)),
+    canDo: await canDoOf(deps, task, runs),
     commit: handed?.type === 'commit' ? { branch: handed.branch, sha: handed.sha, repo } : null,
     next:
       task.state === 'done' && merge !== 'merged' && handed
