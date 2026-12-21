@@ -98,7 +98,11 @@ async function copy(f: Fleet, name: string, args: string[]): Promise<void> {
   }
 }
 
+/** The last daemon's log, shown when a wait times out. */
+let daemonLog: string[] = [];
+
 async function daemon(f: Fleet): Promise<Daemon> {
+  daemonLog = [];
   const running = await Daemon.start({
     home: f.home,
     homedir: homedir(),
@@ -107,7 +111,7 @@ async function daemon(f: Fleet): Promise<Daemon> {
     host: f.host,
     loader: f.loader,
     settings: () => Promise.resolve(SETTINGS),
-    log: () => undefined,
+    log: (line) => void daemonLog.push(line),
   });
   cleanups.push(() => running.stop('the test ended'));
   return running;
@@ -123,7 +127,10 @@ async function until(
 ): Promise<void> {
   const end = Date.now() + ms;
   while (!(await test())) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end) {
+      const log = daemonLog.slice(-40).join('\n');
+      throw new Error(`timed out waiting for ${what}; the daemon's log:\n${log}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
@@ -134,98 +141,109 @@ function defaultLane(home: string, person: string): string | undefined {
 }
 
 describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
-  it('the orchestrator, woken for a goal it plans, splits it into a plan (FR-16.09)', async () => {
-    const f = await fleet();
-    await copy(f, 'orchestrator', ['--lane', 'fake/print-report']);
-    await copy(f, 'researcher', ['--lane', 'fake/report']);
-    const goal = await addGoal(f.home, [
-      'Compare three static site tools',
-      '--planner',
-      'orchestrator',
-    ]);
-    const plan = path.join(tempDir(), 'plan.toml');
-    writeFileSync(
-      plan,
-      [
-        '[[task]]',
-        'key = "research"',
-        'to = "researcher"',
-        'task = "Find three static site tools and compare them"',
-        'done_when = "A doc compares three tools with a source each"',
-        '',
-      ].join('\n'),
-    );
-    // Named its planner, it's woken by the goal's creation (FR-09.22); its flow says to plan a
-    // goal with `antctl plan`, and the fake reads it and does so.
-    script(f, [
-      {
-        when: ['# Plan a goal', 'Compare three static site tools'],
-        run: [['plan', goal, '--file', plan, '--why', 'first plan']],
-      },
-    ]);
-    await daemon(f);
-    await until('the plan', async () => (await f.ledger.planVersions(goal)).length > 0);
-    const [version] = await f.ledger.planVersions(goal);
-    const task = await f.ledger.task(Object.values(version!.tasks)[0]!);
-    expect(task).toMatchObject({ owner: 'person:researcher', goal });
-    expect(version!.by).toBe('person:orchestrator');
-  }, 120_000);
+  it(
+    'the orchestrator, woken for a goal it plans, splits it into a plan (FR-16.09)',
+    async () => {
+      const f = await fleet();
+      await copy(f, 'orchestrator', ['--lane', 'fake/print-report']);
+      await copy(f, 'researcher', ['--lane', 'fake/report']);
+      const goal = await addGoal(f.home, [
+        'Compare three static site tools',
+        '--planner',
+        'orchestrator',
+      ]);
+      const plan = path.join(tempDir(), 'plan.toml');
+      writeFileSync(
+        plan,
+        [
+          '[[task]]',
+          'key = "research"',
+          'to = "researcher"',
+          'task = "Find three static site tools and compare them"',
+          'done_when = "A doc compares three tools with a source each"',
+          '',
+        ].join('\n'),
+      );
+      // Named its planner, it's woken by the goal's creation (FR-09.22); its flow says to plan a
+      // goal with `antctl plan`, and the fake reads it and does so.
+      script(f, [
+        {
+          when: ['# Plan a goal', 'Compare three static site tools'],
+          run: [['plan', goal, '--file', plan, '--why', 'first plan']],
+        },
+      ]);
+      await daemon(f);
+      await until('the plan', async () => (await f.ledger.planVersions(goal)).length > 0);
+      const [version] = await f.ledger.planVersions(goal);
+      const task = await f.ledger.task(Object.values(version!.tasks)[0]!);
+      expect(task).toMatchObject({ owner: 'person:researcher', goal });
+      expect(version!.by).toBe('person:orchestrator');
+    },
+    120_000 * SCALE,
+  );
 
-  it('the caretaker hands the orchestrator to a backup lane on quota.threshold, and back on quota.freed (FR-16.09)', async () => {
-    const f = await fleet();
-    await copy(f, 'orchestrator', ['--lane', 'fake/print-report']);
-    await copy(f, 'caretaker', [
-      '--report-to',
-      'you',
-      '--mode',
-      'ongoing',
-      '--messages',
-      '--lane',
-      'fake/report',
-      '--as',
-      'orchestrator',
-    ]);
-    script(f, [
-      {
-        when: [
-          '# Keep the orchestrator on a lane with quota',
-          'quota.threshold for pool other-plan',
-        ],
-        run: [['handoff', 'orchestrator', '--lane', 'fake/silent']],
-      },
-      {
-        when: ['# Keep the orchestrator on a lane with quota', 'quota.freed for pool other-plan'],
-        run: [['handoff', 'orchestrator', '--lane', 'fake/print-report']],
-      },
-    ]);
-    const running = await daemon(f);
-    // The first cycle loads the step and starts its cursor.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    await f.ledger.append({
-      type: 'quota.threshold',
-      body: { pool: 'other-plan', reason: 'spare', percent: 82, threshold: 70 },
-    });
-    running.poke();
-    await until('the hand-over', async () => defaultLane(f.home, 'orchestrator') === 'fake/silent');
-    await until('its firing to end', async () =>
-      (await f.ledger.tasks()).every((task) => task.state === 'done'),
-    );
-    await f.ledger.append({
-      type: 'quota.freed',
-      body: { pool: 'other-plan', percent: 40, threshold: 70 },
-    });
-    running.poke();
-    await until(
-      'the hand-back',
-      async () => defaultLane(f.home, 'orchestrator') === 'fake/print-report',
-    );
-    const handoffs = (await f.ledger.history({})).filter(
-      (row) =>
-        row.type === 'file.changed' &&
-        (row.body as { path?: string }).path === 'persons/orchestrator/person.toml',
-    );
-    expect(handoffs.length).toBeGreaterThanOrEqual(2);
-  }, 120_000);
+  it(
+    'the caretaker hands the orchestrator to a backup lane on quota.threshold, and back on quota.freed (FR-16.09)',
+    async () => {
+      const f = await fleet();
+      await copy(f, 'orchestrator', ['--lane', 'fake/print-report']);
+      await copy(f, 'caretaker', [
+        '--report-to',
+        'you',
+        '--mode',
+        'ongoing',
+        '--messages',
+        '--lane',
+        'fake/report',
+        '--as',
+        'orchestrator',
+      ]);
+      script(f, [
+        {
+          when: [
+            '# Keep the orchestrator on a lane with quota',
+            'quota.threshold for pool other-plan',
+          ],
+          run: [['handoff', 'orchestrator', '--lane', 'fake/silent']],
+        },
+        {
+          when: ['# Keep the orchestrator on a lane with quota', 'quota.freed for pool other-plan'],
+          run: [['handoff', 'orchestrator', '--lane', 'fake/print-report']],
+        },
+      ]);
+      const running = await daemon(f);
+      // The first cycle loads the step and starts its cursor.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await f.ledger.append({
+        type: 'quota.threshold',
+        body: { pool: 'other-plan', reason: 'spare', percent: 82, threshold: 70 },
+      });
+      running.poke();
+      await until(
+        'the hand-over',
+        async () => defaultLane(f.home, 'orchestrator') === 'fake/silent',
+      );
+      await until('its firing to end', async () =>
+        (await f.ledger.tasks()).every((task) => task.state === 'done'),
+      );
+      await f.ledger.append({
+        type: 'quota.freed',
+        body: { pool: 'other-plan', percent: 40, threshold: 70 },
+      });
+      running.poke();
+      await until(
+        'the hand-back',
+        async () => defaultLane(f.home, 'orchestrator') === 'fake/print-report',
+      );
+      const handoffs = (await f.ledger.history({})).filter(
+        (row) =>
+          row.type === 'file.changed' &&
+          (row.body as { path?: string }).path === 'persons/orchestrator/person.toml',
+      );
+      expect(handoffs.length).toBeGreaterThanOrEqual(2);
+    },
+    120_000 * SCALE,
+  );
 
   it("the rich inbox's step adds the ledger's evidence to a request raised to you (FR-16.18)", async () => {
     const f = await fleet();

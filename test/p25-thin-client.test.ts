@@ -563,7 +563,8 @@ describe("the daemon's command runner (P25 point 3)", () => {
       settings: () => Promise.resolve(DEFAULT_SETTINGS),
       log: (line) => log.push(line),
       build: BUILD,
-      slowMs: 0,
+      // Below 0: a command that ends within half a millisecond, 0 ms rounded, is logged too.
+      slowMs: -1,
     });
     const both = await Promise.all([
       commands.runCommand(call(['inbox'], home)),

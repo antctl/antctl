@@ -18,8 +18,6 @@ const SKIPPED: Record<string, string> = {
     'your own change during a live run is credited to the run on Linux',
   'test/grants.test.ts > taking a grant back ends the runs that hold it (FR-03.20, FR-07.12) > ends a live run revoked with its token, and stops its agent process':
     "the revoked run's agent process is still alive after 10 s on Linux",
-  "test/p25-thin-client.test.ts > the daemon's command runner (P25 point 3) > a read longer than 250 ms is logged, and commands run one at a time":
-    'the slow read is not logged on Linux',
   'test/p30-words.test.ts > one id: the short one on screens, id and shortId in --json (FR-15.33, P30 point 3) > no screen shows a task’s long id':
     "a task's long id shows on a screen on Linux",
   "test/run-credentials.test.ts > a run's credentials (FR-07.05, FR-07.06, FR-07.11) > builds the next run without a credential taken back (FR-07.12)":

@@ -230,7 +230,12 @@ describe("agents' runs in the daemon's terminal host (FR-11.02; ADR-0032 points 
         turns: [{ turn: 1, exit: 0, ended: 'report' }],
         usage: { source: 'reported' },
       });
-      // Hosted, the terminal went with its launcher; off, there was none.
+      // Hosted, the terminal goes with its launcher, a moment after the run ends; off, there was none.
+      await until(
+        'the terminal to go',
+        async () => hosted.f.daemon.terminals.list().length === 0,
+        10_000,
+      );
       expect(hosted.f.daemon.terminals.list()).toEqual([]);
       expect(hosted.f.log.some((line) => line.startsWith('terminal host on'))).toBe(true);
       expect(plain.f.log.some((line) => line.startsWith('terminal host off'))).toBe(true);
