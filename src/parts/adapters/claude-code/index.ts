@@ -340,8 +340,7 @@ const LIST_HINT =
 function baseOf(run: RunSpec): string {
   const level = run.tools;
   return level === 'read' || level === 'edit'
-    ? [run.baseText!, LIST_HINT].join('
-')
+    ? [run.baseText!, LIST_HINT].join('\n')
     : run.baseText!;
 }
 
