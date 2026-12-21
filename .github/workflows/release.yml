@@ -110,6 +110,9 @@ jobs:
           # GitHub's machines are slower than a developer's: each test gets three times as long, six
           # on Windows, where one `antctl doctor` or `antctl init` takes 25 to 55 seconds there.
           ANTCTL_TEST_TIMEOUT_SCALE: ${{ runner.os == 'Windows' && 6 || 3 }}
+          # Windows runners' process queries (PowerShell, CIM) slow down past antctl's 15 s limit under
+          # the suite's load; two test files at a time instead of three keeps them under it.
+          ANTCTL_TEST_MAX_WORKERS: ${{ runner.os == 'Windows' && 2 || '' }}
 
   publish:
     name: publish to npm
