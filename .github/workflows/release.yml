@@ -90,6 +90,16 @@ jobs:
           $temp = Join-Path $env:USERPROFILE 'AppData\Local\Temp'
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
+      # A fresh Windows runner answers its first process queries (CIM) slowly, past the 15 s antctl
+      # gives one, so a run's `antctl` call fails there; asking once first warms it up.
+      - name: warm up process queries on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($class in 'Win32_Process', 'Win32_LogicalDisk') {
+            $took = Measure-Command { Get-CimInstance $class | Out-Null }
+            "$class took $([int]$took.TotalMilliseconds) ms"
+          }
       - run: pnpm install --frozen-lockfile
       # On Linux, test/ci-linux-skips.ts skips the tests that fail there by name, each with why.
       - name: the suite
