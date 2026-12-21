@@ -14,11 +14,14 @@ const maxWorkers = Number(process.env[`${ENV_PREFIX}TEST_MAX_WORKERS`]) || undef
 // In CI (GitHub's runners set CI=true) a failed test runs up to twice more: a few tests that
 // depend on file timing fail now and then on the runners. One that fails all three times fails.
 const retry = process.env['CI'] === 'true' ? 2 : 0;
+// In CI the real agent tools' tests don't run at all: GitHub's machines have no Claude Code, Codex,
+// Antigravity or OpenCode, so there is nothing for them to test. On your machine they run.
+const realTools = process.env['CI'] === 'true' ? [] : ['test/real-tools.test.ts'];
 
 export default defineConfig({
   test: {
     include: [
-      'test/real-tools.test.ts',
+      ...realTools,
       'test/chain-speed.test.ts',
       'test/speed.test.ts',
       'test/install.test.ts',
