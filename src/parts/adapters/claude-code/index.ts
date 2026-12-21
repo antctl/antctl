@@ -329,6 +329,22 @@ function toolArgs(run: RunSpec): string[] {
   return level === 'full' ? [] : ['--tools', TOOLS[level]];
 }
 
+/**
+ * Below `shell` a run has Glob and no Bash, so the base says how to list a folder (P50): Glob
+ * lists files, and shows no empty folders.
+ */
+const LIST_HINT =
+  "To list a folder, use Glob: pattern `*` lists the folder's files and `*/*` shows its subfolders. Glob shows no empty folders.";
+
+/** The base text of a slim run: antctl's, with the listing hint at the levels that have no shell. */
+function baseOf(run: RunSpec): string {
+  const level = run.tools;
+  return level === 'read' || level === 'edit'
+    ? [run.baseText!, LIST_HINT].join('
+')
+    : run.baseText!;
+}
+
 /** On the slim base (P22) the run's whole system prompt is `baseText`, from a file of the task folder. */
 const slim = (run: RunSpec): boolean => run.base === 'slim' && run.baseText !== undefined;
 
@@ -370,7 +386,7 @@ function turnArgs(run: RunSpec): string[] {
 function config(run: RunSpec): NonNullable<TurnCommand['files']> {
   return [
     ...(abilityConfig(needsOf(run)).files ?? []),
-    ...(slim(run) ? [{ path: 'claude/system.md', content: run.baseText! }] : []),
+    ...(slim(run) ? [{ path: 'claude/system.md', content: baseOf(run) }] : []),
   ];
 }
 
