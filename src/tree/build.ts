@@ -222,8 +222,8 @@ export interface TreeHistory {
 
 export interface TreeData {
   folder: string;
-  /** The name of the project that holds the folder (the deepest one); null when none does (P50 point 10). */
-  project: string | null;
+  /** The name of the project that holds the folder (the deepest one); null when none does (P50 point 10), left out by an older tree. */
+  project?: string | null;
   now: string;
   /** The session the UI was opened from, when it is one of the folder's (P46 point 4). */
   session: TreeSession | null;

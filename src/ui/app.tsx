@@ -67,7 +67,7 @@ export interface UiProps {
 
 /** Whether a project holds the folder (P50 point 10): its name when it isn't the folder's own. */
 function projectWords(data: TreeData | undefined, folder: string): Line {
-  if (!data) return [];
+  if (!data || data.project === undefined) return [];
   if (data.project === null) return [{ t: '  no project', tone: 'dim' }];
   if (data.project === folderName(folder)) return [];
   return [{ t: `  project ${data.project}`, tone: 'dim' }];
