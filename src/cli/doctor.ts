@@ -385,6 +385,7 @@ export async function doctorChecks(ctx: Context, options: DoctorOptions = {}): P
     forInit: options.forInit ?? false,
     busyTimeoutMs: settings.ledger.busyTimeoutMs,
     fullLogDays: settings.logs.fullLogDays,
+    updateCheck: settings.updateCheck,
   });
   if (error) {
     findings.push({

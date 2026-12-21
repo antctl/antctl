@@ -8,6 +8,8 @@ You need Node 24 or newer.
 npm i -g antctl
 ```
 
+When a newer version is on npm, antctl says so once a day, in one line after a command you run in a terminal, with the command that updates it; the UI's header and `antctl doctor` show it too. antctl never updates itself. The background helper asks npm at most once a day; commands never wait on the network. The line never shows with `--json`, in CI or inside an agent's run. To turn the check off, set `update_check = false` in `~/.antctl/colonies/main/antctl.toml`, or set the `NO_UPDATE_NOTIFIER` environment variable.
+
 ## Agent tools
 
 antctl runs your jobs on agent tools you install and log in to yourself. It supports Claude Code, Codex, Antigravity CLI and OpenCode. Install at least one and log in the way that tool says.

@@ -10,12 +10,14 @@ import { coreCaller } from '../cli/caller.js';
 import { describeProblem } from '../cli/ledger.js';
 import { BRIEF_FILE, templateProblem } from '../briefs/template.js';
 import { AppError } from '../errors.js';
-import { LEDGER_DIR, homeIsSetUp, ledgerFile } from '../home/home.js';
+import { LEDGER_DIR, homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { openLedger, type Ledger } from '../ledger/ledger.js';
 import { dueFullLogs, sizeText } from '../runs/prune.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
 import { COLONY_ENV, COMMAND, LEDGER_FILE, NEST_ENV, PRODUCT_NAME } from '../name.js';
 import { MIN_NODE, RECOMMENDED_NODE, nodeMajor } from '../node-version.js';
+import { appVersion } from '../app.js';
+import { newerVersion, readUpdateState, UPDATE_COMMAND } from '../update/update.js';
 import { folderLocation, realLocationDeps, type LocationDeps } from './location.js';
 
 /**
@@ -28,6 +30,7 @@ export type Level = 'ok' | 'info' | 'note' | 'warning' | 'problem';
 export interface Finding {
   check:
     | 'node'
+    | 'version'
     | 'folder'
     | 'location'
     | 'ledger'
@@ -77,6 +80,10 @@ export interface DoctorOptions {
   now?: number;
   /** From your settings file (ADR-0028). */
   busyTimeoutMs?: number;
+  /** `update_check` from your settings file (P53). */
+  updateCheck?: boolean;
+  /** The installed version; the package's by default. */
+  installedVersion?: string;
   /** `[logs] full_log_days` from your settings file (FR-12.08). */
   fullLogDays?: number;
 }
@@ -111,6 +118,32 @@ export function checkNode(version: string): Finding {
     };
   }
   return { check: 'node', level: 'ok', message: `Node ${shown}` };
+}
+
+/**
+ * The installed version and the latest the background helper found on npm (P53 decision 5), read
+ * from the nest's file only: no network call. A newer one is `info`, never a warning or problem.
+ */
+export function checkVersion(options: DoctorOptions): Finding {
+  const installed = options.installedVersion ?? appVersion();
+  const mine = `${PRODUCT_NAME} ${installed}`;
+  if (options.updateCheck === false) {
+    return { check: 'version', level: 'ok', message: `${mine} (update check off)` };
+  }
+  const state = readUpdateState(nestDir(options.env, options.homedir));
+  if (state.latest === undefined) {
+    return { check: 'version', level: 'ok', message: `${mine} (latest not checked yet)` };
+  }
+  const newer = newerVersion(installed, state.latest);
+  if (newer !== undefined) {
+    return {
+      check: 'version',
+      level: 'info',
+      message: `${mine} (latest ${newer})`,
+      fix: `update with \`${UPDATE_COMMAND}\``,
+    };
+  }
+  return { check: 'version', level: 'ok', message: `${mine} (the latest)` };
 }
 
 /** The part of `dir` that exists: itself, or its nearest existing parent. */
@@ -412,7 +445,10 @@ async function checkBrief(options: DoctorOptions): Promise<Finding> {
 
 /** Every check of this plan's part of doctor, in order. Changes nothing (FR-15.13). */
 export async function runDoctor(options: DoctorOptions): Promise<Finding[]> {
-  const findings: Finding[] = [checkNode(options.nodeVersion ?? process.versions.node)];
+  const findings: Finding[] = [
+    checkNode(options.nodeVersion ?? process.versions.node),
+    checkVersion(options),
+  ];
   const folder = await checkFolder(options);
   findings.push(...folder);
   findings.push(...(await checkLocation(options)));

@@ -79,6 +79,7 @@ function headerLine(
   now: Date,
   width: number,
   daemon: boolean | undefined,
+  update?: string,
 ): Line {
   const left: Line = [
     { t: WORDMARK[0], tone: 'text', bold: true },
@@ -105,6 +106,7 @@ function headerLine(
       tone: f.waiting > 0 ? 'wait' : 'muted',
     },
     { t: `  ${tokensText(f.tokens)} tokens`, tone: 'muted' },
+    ...(update === undefined ? [] : [{ t: `  update: ${update}`, tone: 'muted' as const }]),
     { t: `  ${clockText(now.toISOString())}`, tone: 'dim' },
   ];
   const room = width - lineWidth(right) - 1;
@@ -238,6 +240,8 @@ export function Ui(props: UiProps) {
   // Whether the background helper runs (the header says so when it doesn't), and the timeline of the
   // selected item, read when it is selected (P41 points 5 to 7).
   const [daemon, setDaemon] = useState<boolean | undefined>(undefined);
+  // A newer antctl on npm, shown muted in the header (P53).
+  const [update, setUpdate] = useState<string | undefined>(undefined);
   const [detail, setDetail] = useState<Timeline | undefined>(undefined);
   // How far the right side is scrolled from where it starts (its top, or the end of a log), and the
   // bounds that hold for what it shows now.
@@ -291,6 +295,7 @@ export function Ui(props: UiProps) {
         again.current = false;
         const next = await source.read();
         void source.daemon?.().then(setDaemon, () => undefined);
+        void source.update?.().then(setUpdate, () => undefined);
         setData(next);
         setProblem(undefined);
         onData.current?.(next);
@@ -711,7 +716,7 @@ export function Ui(props: UiProps) {
 
   return (
     <Box flexDirection="column" width={columns} height={screenRows}>
-      <Lines lines={[headerLine(data, props.folder, now, columns, daemon)]} depth={depth} />
+      <Lines lines={[headerLine(data, props.folder, now, columns, daemon, update)]} depth={depth} />
       {zoom ? (
         right
       ) : g.stacked ? (

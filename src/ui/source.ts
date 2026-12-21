@@ -6,7 +6,9 @@ import path from 'node:path';
 import { stopBranch } from '../cli/stop.js';
 import type { Context } from '../cli/context.js';
 import { withLedger } from '../cli/open.js';
-import { ledgerFile } from '../home/home.js';
+import { appVersion } from '../app.js';
+import { ledgerFile, nestDir } from '../home/home.js';
+import { newerVersion, readUpdateState, updateCheckOffByEnv } from '../update/update.js';
 import { openLedger, type Ledger } from '../ledger/ledger.js';
 import { buildTree, type TreeData, type TreeNode } from '../tree/build.js';
 import { readTimeline, type Timeline } from '../tree/timeline.js';
@@ -46,6 +48,8 @@ export interface UiSource {
   timeline?(node: TreeNode, kids: readonly TreeNode[], hold: string | null): Promise<Timeline>;
   /** Whether the background helper runs (the header says so when it doesn't). */
   daemon?(): Promise<boolean>;
+  /** A newer antctl on npm, from the file the background helper keeps (P53); none when off. */
+  update?(): Promise<string | undefined>;
   /** Stops the task and every task under it; the lines say what happened. */
   stop(task: string): Promise<string[]>;
   /** Stops a flow run as `flow stop <run>` does. */
@@ -141,6 +145,11 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     },
     async daemon() {
       return (await pipeOf()) !== undefined;
+    },
+    async update() {
+      if (!settings.updateCheck || updateCheckOffByEnv(ctx.io.env)) return undefined;
+      const state = readUpdateState(nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd));
+      return newerVersion(appVersion(), state.latest);
     },
     signal: () => ledger.historyEnd(),
     async watch(node) {

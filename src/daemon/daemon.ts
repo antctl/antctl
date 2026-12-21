@@ -25,7 +25,7 @@ import { appVersion } from '../app.js';
 import { AppError, RefusedError } from '../errors.js';
 import { installFlowLaneResolver } from '../flows/run.js';
 import type { ModHost } from '../host/client.js';
-import { LEDGER_DIR } from '../home/home.js';
+import { LEDGER_DIR, nestDir } from '../home/home.js';
 import { localDate } from '../ledger/backups.js';
 import { DAEMON_EVENTS, LEASES, type Ledger, type RunRow } from '../ledger/ledger.js';
 import type { PartsLoader } from '../mods/loader.js';
@@ -741,6 +741,8 @@ export class Daemon {
     // tool allows it, else a one-word check turn at a longer interval (P32, ADR-0030 point 13). Made
     // beside the cycle, so a slow tool or a turn never holds the dispatch; one at a time.
     this.checkLimits(settings, now);
+    // Once a day, npm asked for a newer antctl, beside the cycle (P53, ADR-0039 point 1).
+    this.checkUpdate(settings);
     // Once a day, the lanes' strengths corrected from the scorecard, with no model (FR-13.16).
     const strengths = await step('correcting strengths', () =>
       dailyStrengths({ ledger, home, settings }),
@@ -779,6 +781,34 @@ export class Daemon {
 
   /** The limit check going now, if one is (P32); the next waits for it. */
   private checkingLimits: Promise<void> | undefined;
+
+  /** The update ask going now, if one is (P53): at most one at a time. */
+  private checkingUpdate: Promise<void> | undefined;
+
+  /**
+   * Asks npm for antctl's latest version when the last ask in the nest is a day old (P53, ADR-0039
+   * point 1), beside the cycle so it never holds the dispatch. Off with `update_check = false`,
+   * `NO_UPDATE_NOTIFIER` or in CI; a failure is one line in the log and waits a day.
+   */
+  private checkUpdate(settings: Settings): void {
+    if (this.checkingUpdate || this.stopping || !settings.updateCheck) return;
+    const { env, homedir, log } = this.deps;
+    const nest = nestDir(env, homedir);
+    this.checkingUpdate = import('../update/check.js')
+      .then(async ({ checkForUpdate, colonyOfNest }) => {
+        // Only a colony of the nest it found writes there: on Windows a detached helper starts
+        // without its caller's variables, so a throwaway nest's helper (a test's) would otherwise
+        // write yours.
+        if (!(await colonyOfNest(this.deps.home, nest))) return;
+        const done = await checkForUpdate({ nest, env, enabled: settings.updateCheck });
+        if (done.kind === 'checked') log(`npm's latest ${COMMAND} is ${done.latest}`);
+        if (done.kind === 'failed') log(`note: npm wasn't asked for a new ${COMMAND}: ${done.why}`);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.checkingUpdate = undefined;
+      });
+  }
 
   /**
    * Tells the open sessions the questions that went to them, beside the cycle (P42 point 4, P46

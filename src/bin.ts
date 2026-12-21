@@ -54,6 +54,14 @@ try {
       const { dispatchMain } = await import('./cli/dispatch.js');
       process.exitCode = await dispatchMain(args);
     }
+    // A newer antctl on npm, told once a day from the file the daemon keeps (P53); never throws.
+    // Its own catch: a module missing here must not run the command again.
+    try {
+      const { printUpdateNotice } = await import('./update/notice.js');
+      await printUpdateNotice(args);
+    } catch {
+      // No line then.
+    }
   }
 } catch (error) {
   if (!rebuilding(error)) throw error;

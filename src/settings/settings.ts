@@ -178,6 +178,8 @@ export interface Settings {
   uiAutoOpen: boolean;
   /** Whether a session is told of the questions that went to it, typed into its terminal and as a banner (P42 point 4, P46 point 3). */
   deliverQuestions: boolean;
+  /** Whether the daemon asks npm for a new antctl version once a day and commands tell of it (P53). */
+  updateCheck: boolean;
 }
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -280,6 +282,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ui: { scrollback: 5_000, refreshMs: 5_000 },
   uiAutoOpen: true,
   deliverQuestions: true,
+  updateCheck: true,
 };
 
 const positive = v.pipe(v.number(), v.minValue(0.001, 'must be more than 0'));
@@ -407,6 +410,7 @@ export const SettingsFileSchema = v.object({
   ),
   ui_auto_open: v.optional(v.boolean()),
   deliver_questions: v.optional(v.boolean()),
+  update_check: v.optional(v.boolean()),
   ui: v.optional(
     v.object({
       scrollback: v.optional(
@@ -521,6 +525,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
     },
     uiAutoOpen: file.ui_auto_open ?? defaults.uiAutoOpen,
     deliverQuestions: file.deliver_questions ?? defaults.deliverQuestions,
+    updateCheck: file.update_check ?? defaults.updateCheck,
   };
 }
 
