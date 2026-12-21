@@ -87,8 +87,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          $temp = "$env:USERPROFILEAppDataLocalTemp"
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
         env:
