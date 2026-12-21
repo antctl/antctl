@@ -40,6 +40,7 @@ import { parseAgentRef } from '../agents/names.js';
 import { firstJobLines, toolsRunInWords } from '../agents/reach.js';
 import { daemonStartedLine } from '../daemon/idle.js';
 import { isCapped } from '../lanes/caps.js';
+import { resolveLane } from '../lanes/resolve.js';
 import { readPickFacts } from '../lanes/pick.js';
 import { runDirs } from '../runs/folder.js';
 import { taskHints } from '../scorecard/scorecard.js';
@@ -524,6 +525,10 @@ async function run(
     ctx,
     async (ledger): Promise<AssignResult> => {
       const assign = await deps(ctx, ledger);
+      // A short form of a lane's name is the full name from here on (P50).
+      if (options.lane !== undefined) {
+        options = { ...options, lane: resolveLane(assign.lanes.lanes, options.lane) };
+      }
       // A job in words and `--task` together: the words aren't a person (P30 point 3).
       if (
         !options.bare &&

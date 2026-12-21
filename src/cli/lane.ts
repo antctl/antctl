@@ -2,6 +2,7 @@ import { detectTool } from '../adapters/detect.js';
 import { AppError, UsageError } from '../errors.js';
 import { capWords, isToolCap, setToolCap, toolCaps, TOOL_CAPS } from '../lanes/caps.js';
 import { readLanes, type Lane } from '../lanes/lanes-file.js';
+import { resolveLane } from '../lanes/resolve.js';
 import { upkeepLanes } from '../lanes/upkeep.js';
 import { COMMAND } from '../name.js';
 import { coreCaller } from './caller.js';
@@ -12,7 +13,7 @@ import { guardedLoader, redactionNotices, withLedger } from './open.js';
 /** The lane `name` in lanes.toml. */
 async function knownLane(ctx: Context, name: string): Promise<Lane> {
   const { file } = await readLanes(ctx.home.dir);
-  const lane = file.lanes[name];
+  const lane = file.lanes[resolveLane(file.lanes, name)];
   if (!lane) {
     throw new AppError(`there's no model named "${name}" in lanes.toml`, {
       fix: `see the models with \`${COMMAND} status\``,
@@ -32,6 +33,8 @@ export async function lanesNamed(
     .filter(([, lane]) => lane.tool === name)
     .map(([lane]) => lane);
   if (lanes.length > 0) return { lanes, tool: name };
+  const short = resolveLane(file.lanes, name);
+  if (file.lanes[short]) return { lanes: [short] };
   throw new AppError(`there's no model or tool named "${name}" in lanes.toml`, {
     fix: `see the models with \`${COMMAND} status\``,
   });

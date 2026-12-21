@@ -7,6 +7,7 @@ import { agentRef, parseAgentRef, type CreatorRef } from '../agents/names.js';
 import { writeBrief, type BriefInput } from '../briefs/render.js';
 import { AppError, RefusedError, UsageError } from '../errors.js';
 import type { Effort } from '../lanes/effort.js';
+import { resolveLane } from '../lanes/resolve.js';
 import {
   flowOfAssigner,
   type GoalRow,
@@ -305,8 +306,10 @@ function personOwner(name: string): TaskOwner {
 function ownerAndLane(
   deps: AssignDeps,
   to: Assignee,
-  lane: string | undefined,
+  given: string | undefined,
 ): { owner: TaskOwner; lane: string } {
+  // A short form of a lane's name is the full name from here on (P50).
+  const lane = given === undefined ? undefined : resolveLane(deps.lanes.lanes, given);
   if ('bare' in to) {
     if (lane === undefined) {
       throw new UsageError('a bare lane needs its lane', { fix: 'give --lane <lane>' });

@@ -13,6 +13,7 @@ import { AppError, RefusedError } from '../errors.js';
 import { writeRecorded } from '../history/recorder.js';
 import type { Effort } from '../lanes/effort.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
+import { resolveLane } from '../lanes/resolve.js';
 import { flowOfAssigner, type Ledger, type RecordedFile, type TaskRow } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
@@ -87,6 +88,7 @@ export async function handOff(deps: HandoffDeps, input: HandoffInput): Promise<H
     });
   }
   const from = info.person.default_lane;
+  input = { ...input, lane: resolveLane(lanes.lanes, input.lane) };
   const lane = lanes.lanes[input.lane];
   if (!lane) await refuse(ledger, command, `there's no lane ${input.lane} in lanes.toml`);
   // The person's own checks (FR-09.18): its limits and abilities on the new lane.

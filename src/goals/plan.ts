@@ -12,6 +12,7 @@ import { AppError, RefusedError, UsageError } from '../errors.js';
 import { parseToml, validateToml } from '../files/toml.js';
 import { EFFORTS, type Effort } from '../lanes/effort.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
+import { resolveLane } from '../lanes/resolve.js';
 import { canonicalJson } from '../ledger/canonical.js';
 import type { GoalRow, Ledger, NewGoalTask, PlanVersion, TaskOwner } from '../ledger/ledger.js';
 import { badKind, isFinalTask } from '../ledger/states.js';
@@ -169,7 +170,7 @@ export async function writePlan(
     if (keep[entry.key] !== undefined) continue;
     const problem = (why: string): void => void problems.push(`task ${entry.key}: ${why}`);
     let owner: TaskOwner | undefined;
-    let lane = entry.lane;
+    let lane = entry.lane === undefined ? undefined : resolveLane(deps.lanes.lanes, entry.lane);
     if (entry.to === 'bare') {
       if (lane === undefined) problem('a bare lane needs its `lane`');
       else owner = `bare:${lane}`;

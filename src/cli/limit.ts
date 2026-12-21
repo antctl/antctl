@@ -1,6 +1,8 @@
 import { declareLoadedKeys } from '../abilities/load.js';
 import { UsageError } from '../errors.js';
 import { changeLimit, type LimitChanged, type LimitRequest } from '../limits/change.js';
+import { readLanes } from '../lanes/lanes-file.js';
+import { resolveLane } from '../lanes/resolve.js';
 import { COMMAND } from '../name.js';
 import { confirmChange } from './confirm.js';
 import { plainValue } from './create.js';
@@ -8,8 +10,19 @@ import type { CommandSpec, Context } from './context.js';
 import { guardedLoader, redactionNotices, withLedger } from './open.js';
 import { toolProgramNames } from './tools.js';
 
+/** `allowed_lanes` items as full lane names: a short form that names one lane alone is spelled out (P50). */
+async function withFullLanes(ctx: Context, request: LimitRequest): Promise<LimitRequest> {
+  if (request.key !== 'allowed_lanes' || !Array.isArray(request.value)) return request;
+  const { file } = await readLanes(ctx.home.dir);
+  const value = request.value.map((item: unknown) =>
+    typeof item === 'string' && !item.endsWith('/*') ? resolveLane(file.lanes, item) : item,
+  );
+  return { ...request, value };
+}
+
 /** Runs one change, asking for your typed confirmation when it must (ADR-0009 §8). */
-async function run(ctx: Context, request: LimitRequest): Promise<void> {
+async function run(ctx: Context, asked: LimitRequest): Promise<void> {
+  const request = await withFullLanes(ctx, asked);
   const changed: LimitChanged = await withLedger(
     ctx,
     async (ledger) => {

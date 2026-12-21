@@ -7,6 +7,7 @@
 import { UsageError } from '../errors.js';
 import { isEffort, EFFORTS, type Effort } from '../lanes/effort.js';
 import { readLanes, type LanesFile } from '../lanes/lanes-file.js';
+import { resolveLane } from '../lanes/resolve.js';
 import { reviewStatus, reviewText } from '../lanes/review.js';
 import { TASK_CHOICES, type Ledger, type TaskChoice, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
@@ -158,6 +159,7 @@ async function run(
   }
   if (options.lane !== undefined) {
     const { file } = await readLanes(ctx.home.dir);
+    options.lane = resolveLane(file.lanes, options.lane);
     if (!(options.lane in file.lanes)) {
       throw new UsageError(`there's no model ${options.lane} in lanes.toml`, {
         fix: `\`${COMMAND} status\` lists the models`,

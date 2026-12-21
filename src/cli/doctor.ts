@@ -20,6 +20,7 @@ import { knownCredentials } from '../credentials/values.js';
 import { AppError } from '../errors.js';
 import { homeIsSetUp, ledgerFile } from '../home/home.js';
 import { countsText, upkeepLanes } from '../lanes/upkeep.js';
+import { laneName } from '../lanes/apply.js';
 import { openLedger } from '../ledger/ledger.js';
 import { LedgerGuard } from '../mods/guard.js';
 import { PartsLoader } from '../mods/loader.js';
@@ -80,7 +81,7 @@ export async function detectAgentTools(
 }
 
 function modelList(report: ToolReport): string {
-  const names = report.models.map((model) => model.model);
+  const names = report.models.map((model) => laneName(report.tool, model.model));
   const shown = names.slice(0, MODELS_SHOWN).join(', ');
   return names.length > MODELS_SHOWN ? `${shown} and ${names.length - MODELS_SHOWN} more` : shown;
 }
@@ -282,7 +283,7 @@ async function laneFindings(
       findings.push({
         check: 'lanes',
         level: 'ok',
-        message: `added ${added.length} model(s) to ${label}: ${added.map((lane) => lane.name.slice(lane.tool.length + 1)).join(', ')} (\`${COMMAND} status --lanes\` lists them)`,
+        message: `added ${added.length} model(s) to ${label}: ${added.map((lane) => lane.name).join(', ')} (\`${COMMAND} status --lanes\` lists them)`,
       });
     }
     if (upkeep.filled.length > 0) {
