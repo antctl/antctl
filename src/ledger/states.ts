@@ -99,9 +99,11 @@ const TASK_MOVES: Record<TaskState | '', readonly TaskState[]> = {
     'failed',
   ],
   'awaiting-assigner': ['queued', 'done', 'failed', 'dropped'],
-  'waiting-quota': ['queued', 'waiting-decision', 'dropped'],
-  // `done`: a flow's `you` step answered; `dropped`: its timeout, or a held flow's entry given up.
-  'waiting-decision': ['queued', 'waiting-quota', 'done', 'dropped'],
+  // `awaiting-assigner`: a stop, or its ability switched off while it waited.
+  'waiting-quota': ['queued', 'waiting-decision', 'awaiting-assigner', 'dropped'],
+  // `done`: a flow's `you` step answered; `dropped`: its timeout, or a held flow's entry given up;
+  // `awaiting-assigner`: a stop, its question withdrawn.
+  'waiting-decision': ['queued', 'waiting-quota', 'awaiting-assigner', 'done', 'dropped'],
   blocked: ['queued', 'dropped', 'awaiting-assigner'],
   'in-review': ['done', 'dropped', 'queued'],
   done: [],

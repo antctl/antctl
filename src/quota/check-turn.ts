@@ -3,6 +3,7 @@
 // with the tool's own tools off where it can, in a folder of its own. It is a run like any other
 // (a `desk` run with `ask` and no task, why "limit check"), so it is recorded honestly: its usage
 // counts in its pool, and the windows its turn reports move the pool's windows as after any run.
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,7 +27,7 @@ const CHECK_TURN_BASE = 'Answer in as few words as asked.';
 
 /** Runs one check turn on `pick`; the run's end is what it returns. */
 export async function runCheckTurn(deps: RunnerDeps, pick: TurnPick): Promise<TurnEnd> {
-  const folder = `limit-check-${pick.name}`;
+  const folder = randomUUID();
   const cwd = mkdtempSync(path.join(tmpdir(), `${COMMAND}-limit-check-`));
   try {
     // No tools where the tool can turn them off, and its slim base: a sliver of the limit.

@@ -1793,6 +1793,14 @@ export const CHOICES_IN: Partial<Record<TaskState, readonly TaskChoice[]>> = {
   'in-review': ['retry'],
 };
 
+/** A task that never ran is dropped in one step: `drop` also works in these states (P50). */
+const DROP_IN: readonly TaskState[] = ['queued', 'waiting-quota'];
+
+/** The decisions a task in `state` takes. */
+function choicesNow(state: TaskState): readonly TaskChoice[] {
+  return CHOICES_IN[state] ?? (DROP_IN.includes(state) ? ['drop'] : []);
+}
+
 const CHOICE_STATE: Record<TaskChoice, TaskState> = {
   retry: 'queued',
   accept: 'done',
@@ -4711,13 +4719,13 @@ export class Ledger {
       : undefined;
     await this.writeOrRefuse(`task ${id} ${choice}`, () => {
       const state = String(this.db.prepare('SELECT state FROM tasks WHERE id = ?').get(id)?.state);
-      if (!(CHOICES_IN[state as TaskState] ?? []).includes(choice)) {
+      const takes = choicesNow(state as TaskState);
+      if (!takes.includes(choice)) {
         return new Refusal(
           { entity: 'task', id, from: state, to: CHOICE_STATE[choice], cause: `task ${choice}` },
-          `task ${id} is ${state}; \`${choice}\` works on a task in ${Object.entries(CHOICES_IN)
-            .filter(([, choices]) => choices.includes(choice))
-            .map(([from]) => from)
-            .join(', ')}`,
+          takes.length > 0
+            ? `task ${id} is ${state}; it takes ${takes.join(' or ')}, not ${choice}`
+            : `task ${id} is ${state}; no decision works on it`,
         );
       }
       if (moved) this.replayWork(this.insertRow(moved));
