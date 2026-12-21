@@ -1,4 +1,4 @@
-// The antctl ant-head mark (P37): a 7-line Unicode half-block logo for any terminal, plus its
+// The antctl ant-head mark (P37): the logo in Unicode half blocks for any terminal, plus its
 // dual-theme brand emerald (#15a36d). Dependency-free so `cli/help-table.ts` can load it on the
 // fast `--help` path without importing Commander or chalk. Change `LOGO_COLOR.hex` (or run
 // `node scripts/render-logo.mjs --color #rrggbb`) to recolour every terminal and image surface.
@@ -13,19 +13,21 @@ export const LOGO_COLOR = {
   basic: 'green',
 } as const;
 
-/** The 7-line symmetric solid-head half-block ant mark (19 columns wide). */
+/** The ant mark in half blocks, drawn from `assets/icon.svg` by `scripts/render-logo.mjs`; don't edit by hand. */
 export const LOGO_LINES: readonly string[] = [
-  ' ▄█▀█▄        ▄█▀█▄',
-  ' ▀   ▀█▄    ▄█▀   ▀',
-  '  ▄▄████████████▄▄',
-  ' ██▀   ██████   ▀██',
-  ' ▀█▄▄  ██████  ▄▄█▀',
-  '   ▀███▀▀▀▀▀▀███▀',
-  '     ▀██    ██▀',
+  ' ▄███▄▄          ▄▄▄▄',
+  '▀▀▀▀ ▀██       ▄█▀▀▀▀▀',
+  '     ▄▄██▄▄▄▄▄██',
+  '  ▄██████████████▄',
+  ' ▄███     ▀███   ▀█',
+  '  ████     ███   ▄█',
+  '  ▀████████████████',
+  '    ▀▀███████   ██',
+  '        ▀▀▀██  █▀',
 ];
 
 /** Display width of the widest line in `LOGO_LINES`. */
-export const LOGO_WIDTH = 19;
+export const LOGO_WIDTH = 22;
 
 /** The output stream shape checked when colouring the ANSI logo. */
 export interface LogoStream {

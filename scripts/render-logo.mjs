@@ -1,4 +1,5 @@
-// Generates the antctl SVG and 512x512 PNG logo assets from one brand colour (P37).
+// Generates the antctl SVG and 512x512 PNG logo assets, and the terminal mark in src/logo.ts, from one
+// brand colour and one drawing (P37).
 // Reads `LOGO_COLOR.hex` from `src/logo.ts` by default, or pass `--color #rrggbb` to recolour
 // both `src/logo.ts` and every SVG/PNG in one step.
 //
@@ -102,6 +103,55 @@ async function svgToPng(page, svg) {
   return await page.screenshot({ type: 'png', omitBackground: true });
 }
 
+// The terminal mark: the icon cropped to the mark, drawn at MARK_COLS x MARK_PX pixels, two pixel rows
+// per line with half blocks, so it is the same shape as the images.
+const MARK_COLS = 22;
+const MARK_PX = 18;
+const MARK_BOX = [55, 74, 415, 384];
+
+/* global document, Image -- this function body runs in the browser page */
+async function svgToHalfBlocks(page, svg) {
+  await page.setContent('<canvas id="c"></canvas>');
+  return await page.evaluate(
+    async ({ svg, w, h, box }) => {
+      const img = new Image();
+      img.src = `data:image/svg+xml;base64,${btoa(svg)}`;
+      await img.decode();
+      const canvas = document.getElementById('c');
+      canvas.width = w;
+      canvas.height = h;
+      const g = canvas.getContext('2d');
+      g.drawImage(img, box[0], box[1], box[2], box[3], 0, 0, w, h);
+      const data = g.getImageData(0, 0, w, h).data;
+      const on = (x, y) => y < h && data[(y * w + x) * 4 + 3] > 110;
+      const lines = [];
+      for (let y = 0; y < h; y += 2) {
+        let line = '';
+        for (let x = 0; x < w; x++) {
+          const top = on(x, y);
+          const bottom = on(x, y + 1);
+          line += top && bottom ? '█' : top ? '▀' : bottom ? '▄' : ' ';
+        }
+        lines.push(line.replace(/\s+$/, ''));
+      }
+      return lines;
+    },
+    { svg, w: MARK_COLS, h: MARK_PX, box: MARK_BOX },
+  );
+}
+
+function updateLogoLines(lines) {
+  const width = Math.max(...lines.map((line) => line.length));
+  const src = readFileSync(LOGO_TS, 'utf8');
+  const next = src
+    .replace(
+      /export const LOGO_LINES: readonly string\[\] = \[[\s\S]*?\n\];/,
+      `export const LOGO_LINES: readonly string[] = [\n${lines.map((line) => `  '${line}',`).join('\n')}\n];`,
+    )
+    .replace(/export const LOGO_WIDTH = \d+;/, `export const LOGO_WIDTH = ${width};`);
+  if (next !== src) writeFileSync(LOGO_TS, next, 'utf8');
+}
+
 const args = parseArgs(process.argv.slice(2));
 const color = (args.color ?? readBrandHex()).toLowerCase();
 const tile = args.tile.toLowerCase();
@@ -117,6 +167,7 @@ const logoSvg = buildLogoSvg(color, tile);
 const browser = await launchBrowser();
 let iconPng;
 let logoPng;
+let markLines;
 try {
   const page = await browser.newPage({
     viewport: { width: SIZE, height: SIZE },
@@ -124,9 +175,13 @@ try {
   });
   iconPng = await svgToPng(page, iconSvg);
   logoPng = await svgToPng(page, logoSvg);
+  markLines = await svgToHalfBlocks(page, iconSvg);
 } finally {
   await browser.close();
 }
+
+updateLogoLines(markLines);
+console.log(`wrote the ${markLines.length}-line terminal mark -> ${LOGO_TS}`);
 
 const targets = [args.out, ...args.mirrors];
 for (const dir of targets) {
