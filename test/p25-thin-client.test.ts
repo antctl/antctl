@@ -563,7 +563,8 @@ describe("the daemon's command runner (P25 point 3)", () => {
       settings: () => Promise.resolve(DEFAULT_SETTINGS),
       log: (line) => log.push(line),
       build: BUILD,
-      slowMs: 0,
+      // Below 0: a command that ends within half a millisecond, 0 ms rounded, is logged too.
+      slowMs: -1,
     });
     const both = await Promise.all([
       commands.runCommand(call(['inbox'], home)),
@@ -873,10 +874,13 @@ describe('wait through the daemon (P25 point 5)', () => {
       home,
     ]);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
+    // The client loses its daemon, but the colony still has one (this process keeps its lease), so
+    // the task can still start and `wait` doesn't end as `not-starting` (P19 point 12). The lease
+    // stays through the stop: released and taken again, a poll in between would see no daemon.
+    const release = ledger.releaseLease.bind(ledger);
+    ledger.releaseLease = async (name, options) =>
+      name === LEASES.daemon ? true : release(name, options);
     await stop();
-    // The client loses its daemon, but the colony still has one (this process holds its lease), so
-    // the task can still start and `wait` doesn't end as `not-starting` (P19 point 12).
-    await ledger.takeLease(LEASES.daemon);
     await endTask(ledger, task.id);
     const out = await Promise.race([
       waiting,

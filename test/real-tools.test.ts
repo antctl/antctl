@@ -66,12 +66,17 @@ describe.skipIf(!WIN)('the real agent tools on this machine', () => {
     expect(ms).toBeLessThan(30_000);
   });
 
-  it("init writes lanes for each ready tool only; doctor disables a hidden tool's lanes; a hand edit survives", async () => {
+  it("init writes lanes for each ready tool only; doctor disables a hidden tool's lanes; a hand edit survives", async ({
+    skip,
+  }) => {
     const home = path.join(tempDir(), 'fleet');
     const init = runNode(['init', '--no-check', '--colony', home]);
     expect(init.code, init.stderr).toBe(0);
     // "checking your agent tools… 4 found: …", then "setting up <folder>… done (34 models)".
-    const found = Number(/^checking your agent tools… (\d+) found: /m.exec(init.stdout)?.[1]);
+    const counted = /^checking your agent tools… (\d+) found: /m.exec(init.stdout);
+    // With no agent tool installed (CI), there are no lanes to write and no tool to hide.
+    if (!counted) return skip('no agent tool is installed here');
+    const found = Number(counted[1]);
     const lanesFile = path.join(home, 'lanes.toml');
     const lanes = parseLanes(readFileSync(lanesFile, 'utf8')).lanes;
     const tools = new Set(Object.values(lanes).map((lane) => lane.tool));

@@ -31,6 +31,22 @@ Run the built CLI with `node dist/bin.js`.
 - Add or update a test for behaviour you change.
 - Say in the pull request what changed and why.
 
+## Releasing
+
+For maintainers. A version goes out from GitHub Actions (`.github/workflows/release.yml`) when its tag is pushed. GitHub runs the checks and the suite on Linux only, so first run the whole suite on Windows:
+
+```sh
+npm version X.Y.Z --no-git-tag-version
+pnpm test          # on Windows; a file that times out under load is run again on its own
+git commit -am "antctl X.Y.Z"
+git tag -a vX.Y.Z -m "antctl X.Y.Z"
+git push origin main vX.Y.Z
+```
+
+A test file that times out while the whole suite runs is run again alone (`pnpm vitest run test/<file>`); a timeout that passes alone isn't a failure.
+
+The workflow checks that the tag is `package.json`'s version, runs the checks and the whole suite on Linux, publishes to npm with provenance (trusted publishing, no token), and creates the GitHub Release with generated notes, marked Latest. Running the workflow by hand (Actions, Release, Run workflow) is a dry run: everything runs, nothing is published.
+
 ## License
 
 antctl is Apache-2.0. By contributing you agree that your contribution is licensed under Apache-2.0, the same as the project (inbound is outbound).

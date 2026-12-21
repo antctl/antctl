@@ -20,7 +20,7 @@ import {
 } from '../src/name.js';
 import { MIN_NODE, RECOMMENDED_NODE, nodeVersionProblem } from '../src/node-version.js';
 import { noStore } from './fake-store.js';
-import { REPO_DIR, runNode, tempDir } from './helpers.js';
+import { REPO_DIR, runNode, tempDir, TIMEOUT_SCALE } from './helpers.js';
 
 const version = (
   JSON.parse(readFileSync(path.join(REPO_DIR, 'package.json'), 'utf8')) as { version: string }
@@ -179,33 +179,37 @@ describe('finding your colony (FR-15.02, ADR-0004)', () => {
     expect(homeIsSetUp(dir)).toBe(true);
   });
 
-  it('sets the default folder up on the first run, saying so, then runs the command (FR-15.22)', async () => {
-    const { spec, seen } = probe();
-    const homedir = tempDir();
-    const cwd = tempDir();
-    const result = await run(['probe'], { homedir, cwd, commands: [spec] });
-    expect(result.code, result.stderr).toBe(EXIT.ok);
-    const home = mainColony(homedir);
-    expect(homeIsSetUp(home)).toBe(true);
-    expect(seen.map((ctx) => ctx.home)).toEqual([{ dir: home, source: 'default' }]);
-    // One welcome line and the one next step, on stderr (P30 point 4).
-    expect(result.stderr).toContain(`welcome to ${COMMAND}: set up in ${home}\n`);
-    expect(result.stderr).toContain(`next: ${COMMAND} assign "<job>"`);
-    // No terminal to ask: no test task runs (R05 decision 4).
-    expect(result.stderr).not.toMatch(/test task/);
-    // Init's lines go to stderr, so the command's own output is as it would be.
-    expect(result.stdout).toBe('');
-    // The directory it ran in is unchanged.
-    expect(readdirSync(cwd)).toEqual([]);
-    // The same folder `init` makes.
-    const made = path.join(tempDir(), 'by-init');
-    expect((await run(['init', '--colony', made])).code).toBe(EXIT.ok);
-    expect(files(home)).toEqual(files(made));
-    // A second command sets nothing up again.
-    const again = await run(['probe'], { homedir, commands: [spec] });
-    expect(again.stderr).toBe('');
-    expect(seen).toHaveLength(2);
-  }, 60_000);
+  it(
+    'sets the default folder up on the first run, saying so, then runs the command (FR-15.22)',
+    async () => {
+      const { spec, seen } = probe();
+      const homedir = tempDir();
+      const cwd = tempDir();
+      const result = await run(['probe'], { homedir, cwd, commands: [spec] });
+      expect(result.code, result.stderr).toBe(EXIT.ok);
+      const home = mainColony(homedir);
+      expect(homeIsSetUp(home)).toBe(true);
+      expect(seen.map((ctx) => ctx.home)).toEqual([{ dir: home, source: 'default' }]);
+      // One welcome line and the one next step, on stderr (P30 point 4).
+      expect(result.stderr).toContain(`welcome to ${COMMAND}: set up in ${home}\n`);
+      expect(result.stderr).toContain(`next: ${COMMAND} assign "<job>"`);
+      // No terminal to ask: no test task runs (R05 decision 4).
+      expect(result.stderr).not.toMatch(/test task/);
+      // Init's lines go to stderr, so the command's own output is as it would be.
+      expect(result.stdout).toBe('');
+      // The directory it ran in is unchanged.
+      expect(readdirSync(cwd)).toEqual([]);
+      // The same folder `init` makes.
+      const made = path.join(tempDir(), 'by-init');
+      expect((await run(['init', '--colony', made])).code).toBe(EXIT.ok);
+      expect(files(home)).toEqual(files(made));
+      // A second command sets nothing up again.
+      const again = await run(['probe'], { homedir, commands: [spec] });
+      expect(again.stderr).toBe('');
+      expect(seen).toHaveLength(2);
+    },
+    60_000 * TIMEOUT_SCALE,
+  );
 
   it('sets the default folder up before `status`, which then prints the status (FR-15.22)', async () => {
     const homedir = tempDir();
@@ -241,16 +245,20 @@ describe('finding your colony (FR-15.02, ADR-0004)', () => {
     );
   });
 
-  it('sets nothing up for --help or --version, but doctor sets a fresh folder up (FR-15.22, P30 point 4)', async () => {
-    const homedir = tempDir();
-    for (const argv of [['--help'], ['--version'], ['status', '--help']]) {
-      await run(argv, { homedir });
-      expect(existsSync(mainColony(homedir)), argv.join(' ')).toBe(false);
-    }
-    const doctor = await run(['doctor'], { homedir });
-    expect(doctor.stderr).not.toContain('no colony');
-    expect(existsSync(mainColony(homedir)), 'doctor').toBe(true);
-  }, 60_000);
+  it(
+    'sets nothing up for --help or --version, but doctor sets a fresh folder up (FR-15.22, P30 point 4)',
+    async () => {
+      const homedir = tempDir();
+      for (const argv of [['--help'], ['--version'], ['status', '--help']]) {
+        await run(argv, { homedir });
+        expect(existsSync(mainColony(homedir)), argv.join(' ')).toBe(false);
+      }
+      const doctor = await run(['doctor'], { homedir });
+      expect(doctor.stderr).not.toContain('no colony');
+      expect(existsSync(mainColony(homedir)), 'doctor').toBe(true);
+    },
+    60_000 * TIMEOUT_SCALE,
+  );
 
   it('runs the command against the folder it found', async () => {
     const homedir = tempDir();
@@ -274,12 +282,16 @@ describe('finding your colony (FR-15.02, ADR-0004)', () => {
     ]);
   });
 
-  it('lets init and doctor run without a folder', async () => {
-    for (const command of ['init', 'doctor']) {
-      const result = await run([command]);
-      expect(result.stderr).not.toContain(`no colony`);
-    }
-  }, 60_000);
+  it(
+    'lets init and doctor run without a folder',
+    async () => {
+      for (const command of ['init', 'doctor']) {
+        const result = await run([command]);
+        expect(result.stderr).not.toContain(`no colony`);
+      }
+    },
+    60_000 * TIMEOUT_SCALE,
+  );
 });
 
 describe('global flags', () => {

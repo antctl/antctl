@@ -427,10 +427,10 @@ describe('antctl doctor', () => {
     writeFileSync(home, 'not a folder');
     const code = await main(['doctor', '--colony', home], io);
     expect(code).toBe(EXIT.failed);
-    expect(stdout).toContain(`problem  ${home} is a file, not a folder; `);
+    expect(stdout, stderr).toContain(`problem  ${home} is a file, not a folder; `);
     // Notes are hidden by default, with a count (P30 point 4).
     expect(stdout).toMatch(/\d+ notes? you can't act on: `antctl doctor --verbose` shows/);
-    expect(stderr).toBe(
+    expect(stderr, stdout).toBe(
       'error: doctor found 1 problem(s); fix each as its line says, then run doctor again\n',
     );
     stdout = '';

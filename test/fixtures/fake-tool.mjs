@@ -92,6 +92,7 @@ function antctl(argv, quiet = false) {
       kind: 'command',
       text: `${command} ${argv.join(' ')}`,
       ok: result.status === 0,
+      ...(result.status === 0 ? {} : { error: `${result.stderr ?? ''}${result.error ?? ''}` }),
     });
   }
   return result;
