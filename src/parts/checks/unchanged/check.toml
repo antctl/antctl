@@ -1,0 +1,13 @@
+# The built-in `unchanged` check (FR-01.08, ADR-0026): a process's `skip_if` that holds while its
+# `path` is unchanged since the process's last run. Copy this folder to your colony's
+# checks/unchanged/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "unchanged"
+kind = "check"
+version = "1.0.0"
+description = "Skips a firing while a path is unchanged since the process's last run"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+
+[check]
+args = ["path"]

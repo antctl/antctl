@@ -1,0 +1,487 @@
+// The lane picker (FR-13.09–FR-13.11, FR-13.20, FR-13.21, FR-09.16, FR-09.18, FR-08.06, FR-08.27;
+// ADR-0027 point 4; P06 phase 7): the lane a task's run uses now. First the task's own lane, then
+// the agent's `fallback_lanes` in turn, or, with none set, lanes of the same tier or higher of the
+// same vendor, own-vendor tool first, then, only where switching vendors is allowed, other
+// vendors'; a `strong` lane only for a task that ran on one. A lane the task can't use is skipped,
+// never refused: one above its tool's cap (even the task's own), one that isn't `ready`, whose pool
+// is out or is `probing` with its one run going, outside the agent's or the assigner's
+// `allowed_lanes` or the project's `allowed_vendors`, lacking an ability the agent needs, unable to
+// run the effort within `max_effort`, or, for `low` work, without spare quota or above the tier it
+// ran on. It doesn't choose for anyone: every lane it may return is one the task's agent and
+// assigner may use.
+import { abilityProblem } from '../agents/load.js';
+import { parseAgentRef } from '../agents/names.js';
+import { parsePersonToml, settingsPath } from '../agents/files.js';
+import { readTextFile } from '../files/text.js';
+import {
+  flowOfAssigner,
+  type LaneStateRow,
+  type Ledger,
+  type PoolStateRow,
+  type PoolWindowRow,
+  type TaskRow,
+} from '../ledger/ledger.js';
+import type { EndReason } from '../ledger/states.js';
+import { checkEffort, checkLane, type HeldLimit } from '../limits/check.js';
+import { heldLimits } from '../limits/check-data.js';
+import type { PartsLoader, Resolution } from '../mods/loader.js';
+import { readPoolViews } from '../quota/windows.js';
+import type { Effort } from './effort.js';
+import { capAllows, capOf, capWhy } from './caps.js';
+import { ANY_VENDOR_HINT, anyVendorOf } from './fallback.js';
+import { DEFAULT_SPARE_THRESHOLD, readLanes, type LanesFile, type Tier } from './lanes-file.js';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+/** What the picker reads: lanes.toml, each lane's state, and each pool's state and windows. */
+export interface PickFacts {
+  lanes: LanesFile;
+  states: ReadonlyMap<string, LaneStateRow>;
+  pools: ReadonlyMap<string, PoolStateRow>;
+  windows: ReadonlyMap<string, readonly PoolWindowRow[]>;
+  /** Each adapter's kinds of need, by tool (FR-08.16, P08 point 0.4); none checks no kinds. */
+  supports?: ReadonlyMap<string, readonly string[]> | undefined;
+  /**
+   * Each pool's percentage now, its windows' shares moved on by antctl's usage since their
+   * reports (P10 point 0.2); without it, the shares last reported.
+   */
+  percents?: ReadonlyMap<string, number> | undefined;
+}
+
+export async function readPickFacts(
+  ledger: Ledger,
+  home: string,
+  supports?: ReadonlyMap<string, readonly string[]>,
+  now = Date.now(),
+): Promise<PickFacts> {
+  const lanes = (await readLanes(home)).file;
+  const views = await readPoolViews(ledger, lanes, now);
+  return {
+    supports,
+    lanes,
+    states: await ledger.laneStates(),
+    pools: await ledger.poolStates(),
+    windows: await ledger.poolWindows(),
+    percents: new Map([...views].map(([pool, view]) => [pool, view.percent])),
+  };
+}
+
+export interface PickRequest {
+  /** The task's own lane, tried first. */
+  lane: string;
+  /** The lane its last run ran on, for `low` work's tier; the task's lane when none ran. */
+  ranOn?: string | undefined;
+  effort: Effort;
+  /** `low` work (the goal's priority): spare quota only, never a higher tier (FR-09.16). */
+  low: boolean;
+  /** The agent's `fallback_lanes`; none means lanes of the same tier or higher. */
+  fallbacks: readonly string[];
+  /** Switching vendors is allowed for it (FR-13.20); false when not given. */
+  anyVendor?: boolean | undefined;
+  assignee: readonly HeldLimit[];
+  assigner: readonly HeldLimit[];
+  project: readonly HeldLimit[];
+  abilities: readonly string[];
+  abilityParts: ReadonlyMap<string, Resolution>;
+  /** Lanes not to try (e.g. the pool or tool a run just failed on). */
+  skip?: readonly string[] | undefined;
+  /** A review's author (ADR-0015, P08 point 0.14): lanes it may not move to. */
+  review?: ReviewAuthor | undefined;
+}
+
+/**
+ * Who wrote the work a review task reviews (ADR-0015 point 2): the vendors and models of every run
+ * of the reviewed task. A review by another vendor never moves to an author's vendor; one recorded
+ * `same_vendor` never moves to an author's own model.
+ */
+export interface ReviewAuthor {
+  task: string;
+  vendors: readonly string[];
+  models: readonly string[];
+  sameVendor: boolean;
+}
+
+export type Picked =
+  | {
+      lane: string;
+      why: string;
+      probe: boolean;
+      /** The lanes tried before it, each with why it was skipped (FR-13.10). */
+      skipped: { lane: string; why: string }[];
+    }
+  | {
+      lane: null;
+      why: string;
+      /** A lane would do once its pool's probe run ends: the task waits `queued`. */
+      busy: boolean;
+      skipped: { lane: string; why: string }[];
+    };
+
+export const TIER_RANK: Readonly<Record<Tier, number>> = {
+  cheap: 0,
+  mid: 1,
+  strong: 2,
+  unconfirmed: -1,
+};
+
+/** The vendor most of a tool's lanes have: the tool's own (FR-08.09). */
+function toolVendors(lanes: LanesFile): Map<string, string> {
+  const counts = new Map<string, Map<string, number>>();
+  for (const lane of Object.values(lanes.lanes)) {
+    const byVendor = counts.get(lane.tool) ?? new Map<string, number>();
+    byVendor.set(lane.vendor, (byVendor.get(lane.vendor) ?? 0) + 1);
+    counts.set(lane.tool, byVendor);
+  }
+  const out = new Map<string, string>();
+  for (const [tool, byVendor] of counts) {
+    out.set(tool, [...byVendor].sort((a, b) => b[1] - a[1])[0]![0]);
+  }
+  return out;
+}
+
+/** True while every window of the pool is below its threshold (FR-13.09). */
+export function hasSpare(facts: PickFacts, pool: string): boolean {
+  const threshold = facts.lanes.pools[pool]?.spare_threshold ?? DEFAULT_SPARE_THRESHOLD;
+  const percent = facts.percents?.get(pool);
+  if (percent !== undefined) return percent < threshold;
+  return (facts.windows.get(pool) ?? []).every((window) => window.used * 100 < threshold);
+}
+
+/**
+ * The order the lanes are tried in, after the task's own (FR-13.11): the agent's `fallback_lanes`
+ * as named; else lanes of the same tier or higher of the own lane's vendor, then, only where
+ * switching vendors is allowed (FR-13.20), other vendors'; `strong` ones only for a task that ran
+ * on a strong lane (FR-13.21).
+ */
+export function fallbackOrder(facts: PickFacts, request: PickRequest): string[] {
+  if (request.fallbacks.length > 0) return [...request.fallbacks];
+  const own = facts.lanes.lanes[request.lane];
+  const base = own ? TIER_RANK[own.tier] : 0;
+  const ranOn = facts.lanes.lanes[request.ranOn ?? request.lane];
+  const strong = ranOn?.tier === 'strong';
+  const vendors = toolVendors(facts.lanes);
+  const names = Object.keys(facts.lanes.lanes);
+  const sameVendor = (lane: { vendor: string }): boolean => lane.vendor === own?.vendor;
+  return names
+    .filter((name) => {
+      const lane = facts.lanes.lanes[name]!;
+      if (lane.tier === 'unconfirmed' || TIER_RANK[lane.tier] < base) return false;
+      if (lane.tier === 'strong' && !strong) return false;
+      return request.anyVendor === true || sameVendor(lane);
+    })
+    .map((name, at) => ({ name, at, lane: facts.lanes.lanes[name]! }))
+    .sort(
+      (a, b) =>
+        Number(sameVendor(b.lane)) - Number(sameVendor(a.lane)) ||
+        TIER_RANK[a.lane.tier] - TIER_RANK[b.lane.tier] ||
+        Number(vendors.get(b.lane.tool) === b.lane.vendor) -
+          Number(vendors.get(a.lane.tool) === a.lane.vendor) ||
+        a.at - b.at,
+    )
+    .map((one) => one.name);
+}
+
+/** Why `lane` can't review `author`'s work (ADR-0015 points 2–4), or null. */
+export function reviewProblem(
+  lane: { vendor: string; model: string },
+  author: ReviewAuthor,
+): string | null {
+  if (!author.sameVendor && author.vendors.includes(lane.vendor)) {
+    return `its vendor ${lane.vendor} wrote the work under review`;
+  }
+  if (author.models.includes(lane.model)) {
+    return `its model ${lane.model} wrote the work under review`;
+  }
+  return null;
+}
+
+/** Why `name` can't take the task's run now, or null; `busy` for a probing pool's gate. */
+export function unusable(
+  facts: PickFacts,
+  request: PickRequest,
+  name: string,
+  tierCap: number | undefined,
+): { why: string; busy?: boolean } | null {
+  const lane = facts.lanes.lanes[name];
+  if (!lane) return { why: "it isn't in lanes.toml" };
+  const cap = capOf(facts.lanes, lane.tool);
+  if (!capAllows(cap, lane.tier)) return { why: capWhy(lane.tool, cap, lane.tier) };
+  if (tierCap !== undefined && TIER_RANK[lane.tier] > tierCap) {
+    return { why: `low work never moves to a higher tier (${lane.tier})` };
+  }
+  const state = facts.states.get(name)?.state;
+  if (state !== 'ready') return { why: `it is ${state ?? 'unchecked'}` };
+  const pool = facts.pools.get(lane.pool);
+  if (pool?.state === 'out') return { why: `pool ${lane.pool} is out of quota` };
+  if (pool?.state === 'probing' && pool.probeRun !== null) {
+    return { why: `pool ${lane.pool} is probing and its one run is going`, busy: true };
+  }
+  const allowed = checkLane({
+    lane: name,
+    vendor: lane.vendor,
+    assignee: request.assignee,
+    assigner: request.assigner,
+    project: request.project,
+  });
+  if (!allowed.allowed) return { why: allowed.why };
+  const review = request.review ? reviewProblem(lane, request.review) : null;
+  if (review) return { why: review };
+  for (const ability of request.abilities) {
+    const problem = abilityProblem(
+      request.abilityParts,
+      ability,
+      facts.lanes,
+      name,
+      facts.supports,
+    );
+    if (problem) return { why: problem };
+  }
+  const effort = checkEffort({
+    lane: name,
+    asked: request.effort,
+    offered: lane.efforts,
+    limits: request.assignee,
+  });
+  if (!effort.allowed) return { why: effort.why };
+  if (request.low && !hasSpare(facts, lane.pool)) {
+    return { why: `pool ${lane.pool} has no spare quota for low work` };
+  }
+  return null;
+}
+
+/** The lane the task's run uses now, with why; or why none (FR-13.10–FR-13.12). */
+export function pickLane(facts: PickFacts, request: PickRequest): Picked {
+  const skip = new Set(request.skip ?? []);
+  const ranOn = facts.lanes.lanes[request.ranOn ?? request.lane];
+  const tierCap = request.low && ranOn ? TIER_RANK[ranOn.tier] : undefined;
+  const skipped: { lane: string; why: string }[] = [];
+  let busy = false;
+  const tried = new Set<string>();
+  for (const name of [request.lane, ...fallbackOrder(facts, request)]) {
+    if (tried.has(name)) continue;
+    tried.add(name);
+    if (skip.has(name)) {
+      skipped.push({ lane: name, why: 'its run just failed there' });
+      continue;
+    }
+    const why = unusable(facts, request, name, tierCap);
+    if (why) {
+      if (why.busy) busy = true;
+      skipped.push({ lane: name, why: why.why });
+      continue;
+    }
+    const pool = facts.pools.get(facts.lanes.lanes[name]!.pool);
+    const probe = pool?.state === 'probing';
+    if (name === request.lane) {
+      return { lane: name, why: "the task's lane, as its assigner chose it", probe, skipped };
+    }
+    const first = skipped[0];
+    return {
+      lane: name,
+      why: `a fallback: ${first ? `${first.lane} ${first.why}` : 'the task lane was skipped'}`,
+      probe,
+      skipped,
+    };
+  }
+  const why =
+    skipped.length === 0
+      ? 'no lane to try'
+      : `no lane it can use now: ${skipped.map((one) => `${one.lane} (${one.why})`).join('; ')}`;
+  return {
+    lane: null,
+    why: otherVendorReady(facts, request, tried, tierCap) ? `${why}; ${ANY_VENDOR_HINT}` : why,
+    busy,
+    skipped,
+  };
+}
+
+/**
+ * True when another vendor's lane outside the order could take the task now, so the waiting task
+ * says switching vendors isn't allowed for it and how to allow it (FR-13.12).
+ */
+function otherVendorReady(
+  facts: PickFacts,
+  request: PickRequest,
+  tried: ReadonlySet<string>,
+  tierCap: number | undefined,
+): boolean {
+  if (request.anyVendor === true) return false;
+  const own = facts.lanes.lanes[request.lane];
+  if (!own) return false;
+  const skip = new Set(request.skip ?? []);
+  return Object.entries(facts.lanes.lanes).some(
+    ([name, lane]) =>
+      !tried.has(name) &&
+      !skip.has(name) &&
+      lane.vendor !== own.vendor &&
+      lane.tier !== 'strong' &&
+      lane.tier !== 'unconfirmed' &&
+      TIER_RANK[lane.tier] >= TIER_RANK[own.tier] &&
+      unusable(facts, request, name, tierCap) === null,
+  );
+}
+
+/**
+ * A person's `fallback_lanes`, `fallback_any_vendor` and abilities from its `person.toml`; none
+ * when it can't be read.
+ */
+async function personSettings(
+  home: string,
+  name: string,
+): Promise<{ fallbacks: string[]; anyVendor?: boolean; abilities: string[] }> {
+  const file = path.join(home, ...settingsPath('person', name).split('/'));
+  if (!existsSync(file)) return { fallbacks: [], abilities: [] };
+  try {
+    const settings = parsePersonToml(await readTextFile(file), file);
+    return {
+      fallbacks: settings.fallback_lanes,
+      ...(settings.fallback_any_vendor === undefined
+        ? {}
+        : { anyVendor: settings.fallback_any_vendor }),
+      abilities: settings.abilities,
+    };
+  } catch {
+    return { fallbacks: [], abilities: [] };
+  }
+}
+
+/**
+ * What the picker needs about a task, from the ledger and your colony. `deps.anyVendor` is the
+ * settings' `fallback_any_vendor`, under the task's `--fallback` and its person's (FR-13.20).
+ */
+export async function pickRequestFor(
+  deps: { ledger: Ledger; home: string; loader: PartsLoader; anyVendor?: boolean | undefined },
+  task: TaskRow,
+  options: { effort: Effort; low: boolean; skip?: readonly string[] },
+): Promise<PickRequest> {
+  const { ledger } = deps;
+  const owner = task.owner ?? '';
+  const ref = parseAgentRef(owner);
+  const bare = owner.startsWith('bare:');
+  let fallbacks: string[] = [];
+  let abilities: string[] = [];
+  let personAnyVendor: boolean | undefined;
+  if (ref?.kind === 'person') {
+    const settings = await personSettings(deps.home, ref.name);
+    ({ fallbacks, abilities } = settings);
+    personAnyVendor = settings.anyVendor;
+  }
+  const created = ((await ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
+  if (bare) {
+    const named =
+      created.abilities ?? (created.brief as Record<string, unknown> | undefined)?.abilities;
+    abilities = Array.isArray(named) ? named.filter((one) => typeof one === 'string') : [];
+  }
+  const anyVendor = anyVendorOf(
+    created.fallback_any_vendor === true ? true : undefined,
+    personAnyVendor,
+    deps.anyVendor,
+  );
+  const runs = await ledger.runs(task.id);
+  const review = await reviewAuthorOf(ledger, deps.home, task);
+  return {
+    ...(review ? { review } : {}),
+    lane: task.lane ?? '',
+    ...(runs.length > 0 ? { ranOn: runs.at(-1)!.lane } : {}),
+    effort: options.effort,
+    low: options.low,
+    fallbacks,
+    anyVendor,
+    assignee: await heldLimits(ledger, bare ? 'bare' : owner),
+    // The assigner's `allowed_lanes` hold only for a lane it picked (P44 point 4); the task says.
+    assigner:
+      task.assigner === 'you' ||
+      flowOfAssigner(task.assigner) !== undefined ||
+      (!bare && !(await ledger.taskLanePicked(task.id)))
+        ? []
+        : await heldLimits(ledger, task.assigner),
+    project: task.project ? await heldLimits(ledger, `project:${task.project}`) : [],
+    abilities,
+    abilityParts:
+      abilities.length > 0
+        ? await deps.loader.effective('ability', task.project ?? undefined)
+        : new Map(),
+    ...(options.skip ? { skip: options.skip } : {}),
+  };
+}
+
+/**
+ * The author of the work `task` reviews (ADR-0015 point 2), when its assignment named one with
+ * `--reviews`: the vendors and models of every run of the reviewed task, or of its lane while it
+ * has none. The dispatcher reads them again at every pick, so a later run of the author counts.
+ */
+export async function reviewAuthorOf(
+  ledger: Ledger,
+  home: string,
+  task: TaskRow,
+): Promise<ReviewAuthor | undefined> {
+  const created = ((await ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
+  if (typeof created.reviews !== 'string') return undefined;
+  const lanes = (await readLanes(home)).file;
+  return {
+    task: created.reviews,
+    ...(await authorOf(ledger, lanes, await ledger.task(created.reviews))),
+    sameVendor: created.same_vendor === true,
+  };
+}
+
+/** The vendors and models `task`'s runs ran on, or its own lane's while it has none. */
+export async function authorOf(
+  ledger: Ledger,
+  lanes: LanesFile,
+  task: TaskRow | undefined,
+): Promise<{ vendors: string[]; models: string[] }> {
+  const vendors: string[] = [];
+  const models: string[] = [];
+  if (!task) return { vendors, models };
+  const names = (await ledger.runs(task.id)).map((run) => run.lane);
+  if (names.length === 0 && task.lane) names.push(task.lane);
+  for (const name of names) {
+    const lane = lanes.lanes[name];
+    if (!lane) continue;
+    if (!vendors.includes(lane.vendor)) vendors.push(lane.vendor);
+    if (!models.includes(lane.model)) models.push(lane.model);
+  }
+  return { vendors, models };
+}
+
+/**
+ * The lanes to skip after a run ended `reason` on `lane` (FR-13.10, FR-08.19): out of quota, every
+ * lane of its pool; an adapter failure, every lane of its tool.
+ */
+export function failedLanes(lanes: LanesFile, lane: string, reason: EndReason): string[] {
+  const failed = lanes.lanes[lane];
+  if (!failed) return [lane];
+  return Object.entries(lanes.lanes)
+    .filter(
+      ([name, one]) =>
+        name === lane ||
+        (reason === 'out-of-quota' && one.pool === failed.pool) ||
+        (reason === 'adapter-failure' && one.tool === failed.tool),
+    )
+    .map(([name]) => name);
+}
+
+/**
+ * The lane picker a run's end asks after `out-of-quota` or `adapter-failure` (FR-13.10, FR-08.19,
+ * P06 point 0.8): whether the task has a lane it can use now, its pool or tool left out.
+ */
+export function taskLanePicker(deps: {
+  ledger: Ledger;
+  home: string;
+  loader: PartsLoader;
+  effort: Effort;
+  anyVendor?: boolean | undefined;
+}): (task: TaskRow, run: { lane: string }, reason: EndReason) => Promise<string | undefined> {
+  return async (task, run, reason) => {
+    const facts = await readPickFacts(deps.ledger, deps.home);
+    const goal = task.goal === null ? undefined : await deps.ledger.goal(task.goal);
+    const request = await pickRequestFor(deps, task, {
+      effort: task.effort ?? deps.effort,
+      low: goal?.priority === 'low',
+      skip: failedLanes(facts.lanes, run.lane, reason),
+    });
+    const picked = pickLane(facts, request);
+    return picked.lane ?? undefined;
+  };
+}

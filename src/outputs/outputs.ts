@@ -1,0 +1,218 @@
+// What tasks produced, and where it is (FR-12.18; P11 point 0.8): each output of each report, with
+// its type, value, task, run and origin. A `file` or `doc` with a relative path is resolved against
+// the folder its run worked in (recorded with the run's start), then against its task's outputs
+// folder; one that's no longer there is marked gone, with why when the ledger knows it (its
+// worktree was removed). A link (`url`, `pr`) is where it is; other types have no place.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { Ledger, OutputRow } from '../ledger/ledger.js';
+import type { Visible } from '../ledger/visible.js';
+import { outputsDir } from '../runs/folder.js';
+import { git, type GitEnv } from '../worktrees/git.js';
+import { worktreeDir } from '../worktrees/worktrees.js';
+
+/** The types whose value is a path. */
+const PATH_TYPES = new Set(['file', 'doc']);
+/** The types whose value is a link. */
+const LINK_TYPES = new Set(['url', 'pr']);
+
+/** With no task or goal, this many of the latest outputs (may change). */
+export const LATEST_OUTPUTS = 20;
+
+export interface ListedOutput extends OutputRow {
+  /** Where it is: a full path, a link, or none for a type with no place. */
+  where: string | null;
+  /** `here` (a path that exists), `gone`, `link`, or `none`. */
+  state: 'here' | 'gone' | 'link' | 'none';
+  /** Why it's gone, when that's known. */
+  gone?: string;
+  /** True for what the harness found of a code task's work (R05 M8), not a report's output. */
+  found?: true;
+  /**
+   * True for a changed file in a shared folder that nothing shows this run wrote: it changed while
+   * the run was there, and may be someone else's.
+   */
+  maybe?: true;
+}
+
+/** The files `run`'s own tool actions wrote, as its turns recorded them (colony-relative paths). */
+async function ownWrites(
+  ledger: Ledger,
+  run: { id: string; startedAt: string },
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const row of await ledger.history({ type: 'run.turn', since: run.startedAt })) {
+    const body = (row.body ?? {}) as { run?: unknown; writes?: unknown };
+    if (body.run !== run.id || !Array.isArray(body.writes)) continue;
+    for (const one of body.writes) if (typeof one === 'string') out.push(one);
+  }
+  return out;
+}
+
+/** True when one of `writes` is `file`, or a folder above it (paths may differ by a leading folder). */
+function wroteFile(writes: readonly string[], file: string): boolean {
+  const norm = (text: string): string => (process.platform === 'win32' ? text.toLowerCase() : text);
+  const f = norm(file);
+  return writes.some((raw) => {
+    const w = norm(raw).replace(/\/+$/, '');
+    return w === f || f.startsWith(`${w}/`) || w.endsWith(`/${f}`) || f.endsWith(`/${w}`);
+  });
+}
+
+/** A path as your colony names it (forward slashes), or undefined outside it. */
+function inHome(home: string, file: string): string | undefined {
+  const relative = path.relative(home, file);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return undefined;
+  return relative.split(path.sep).join('/');
+}
+
+/** Why a run's working folder isn't there any more, when the ledger knows. */
+async function goneWhy(ledger: Ledger, home: string, cwd: string): Promise<string | undefined> {
+  const relative = inHome(home, cwd);
+  const worktree = relative === undefined ? undefined : await ledger.worktree(relative);
+  if (worktree?.removedAt) return 'worktree removed';
+  if (!existsSync(cwd)) return 'its working folder was removed';
+  return undefined;
+}
+
+/** Where one output is (P11 point 0.8). */
+async function place(ledger: Ledger, home: string, row: OutputRow): Promise<ListedOutput> {
+  if (LINK_TYPES.has(row.type)) return { ...row, where: row.value, state: 'link' };
+  if (!PATH_TYPES.has(row.type)) return { ...row, where: null, state: 'none' };
+  const value = row.value.trim();
+  const cwd = await ledger.runCwd(row.run);
+  const candidates = path.isAbsolute(value)
+    ? [value]
+    : [
+        ...(cwd === undefined ? [] : [path.resolve(cwd, value)]),
+        ...(row.goal === null ? [] : [path.resolve(outputsDir(home, row.task), value)]),
+      ];
+  const found = candidates.find((one) => existsSync(one));
+  if (found) return { ...row, where: found, state: 'here' };
+  const where = candidates[0] ?? value;
+  const why =
+    cwd === undefined || path.isAbsolute(value) ? undefined : await goneWhy(ledger, home, cwd);
+  return { ...row, where, state: 'gone', ...(why ? { gone: why } : {}) };
+}
+
+/**
+ * Lists outputs (FR-12.18): of a task, of a goal's tasks, or the latest `LATEST_OUTPUTS`; filtered
+ * by type, and by what the caller may see (ADR-0018): an output of a project hidden from a run's
+ * vendor is counted, not shown.
+ */
+export async function listOutputs(
+  ledger: Ledger,
+  home: string,
+  visible: Visible,
+  filter: { task?: string; goal?: string; type?: string } = {},
+): Promise<ListedOutput[]> {
+  const rows = await ledger.outputRows({
+    ...filter,
+    ...(filter.task === undefined && filter.goal === undefined ? { limit: LATEST_OUTPUTS } : {}),
+  });
+  const shown = await visible.filter(rows, (row) => row.project);
+  const out: ListedOutput[] = [];
+  for (const row of shown) out.push(await place(ledger, home, row));
+  return out;
+}
+
+/** The commits on `branch` since `base` in `dir`, newest first, as `<sha> <subject>`. */
+async function commitsSince(
+  deps: GitEnv,
+  dir: string,
+  base: string | null,
+  branch: string,
+): Promise<string[]> {
+  try {
+    const range = base ? `${base}..${branch}` : branch;
+    const result = await git(deps, dir, ['log', '--format=%h %s', '-n', '20', range]);
+    if (result.code !== 0) return [];
+    return result.stdout
+      .split(/\r?\n/)
+      .map((one) => one.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What a code task handed in beyond its report's outputs (R05 M8): the worktree it worked in and
+ * its branch, the commits on that branch since its base (with `git`), and the files its runs
+ * changed in a folder without a worktree. Each is a row of origin `core` on the task's latest
+ * run; one its report already names is left out.
+ */
+export async function workOutputs(
+  ledger: Ledger,
+  home: string,
+  task: string,
+  options: { git?: GitEnv; reported?: readonly OutputRow[] } = {},
+): Promise<ListedOutput[]> {
+  const row = await ledger.task(task);
+  const runs = await ledger.runs(task);
+  const last = runs.at(-1);
+  if (!row || !last) return [];
+  const base = {
+    run: last.id,
+    task,
+    goal: row.goal,
+    project: row.project,
+    at: last.endedAt ?? last.startedAt,
+    origin: 'core' as const,
+    found: true as const,
+  };
+  const named = new Set((options.reported ?? []).map((one) => `${one.type} ${one.value}`));
+  const out: ListedOutput[] = [];
+  const add = (one: ListedOutput): void => {
+    if (!named.has(`${one.type} ${one.value}`)) out.push(one);
+  };
+  const worktrees = (await ledger.worktrees({ all: true })).filter((one) => one.task === task);
+  const worktree = worktrees.find((one) => one.removedAt === null) ?? worktrees.at(-1);
+  if (worktree) {
+    const dir = worktreeDir(home, worktree.path);
+    const there = worktree.removedAt === null && existsSync(dir);
+    add({
+      ...base,
+      type: 'worktree',
+      value: worktree.path,
+      where: dir,
+      state: there ? 'here' : 'gone',
+      ...(there ? {} : { gone: 'worktree removed' }),
+    });
+    add({ ...base, type: 'branch', value: worktree.branch, where: worktree.repo, state: 'none' });
+    if (options.git) {
+      const at = there ? dir : worktree.repo;
+      for (const commit of await commitsSince(options.git, at, worktree.base, worktree.branch)) {
+        add({ ...base, type: 'commit', value: commit, where: null, state: 'none' });
+      }
+    }
+  }
+  const folder = row.project ? (await ledger.project(row.project))?.path : undefined;
+  const seen = new Set<string>();
+  for (const run of runs) {
+    const files = (await ledger.report(run.id))?.files ?? [];
+    // A shared folder (no worktree): only what its own tool actions wrote is the agent's.
+    const writes = files.length > 0 && !worktree ? await ownWrites(ledger, run) : undefined;
+    for (const file of files) {
+      if (seen.has(file.path)) continue;
+      seen.add(file.path);
+      const where = folder ? path.join(folder, ...file.path.split('/')) : null;
+      const own = writes === undefined || wroteFile(writes, file.path);
+      add({
+        ...base,
+        run: run.id,
+        type: 'changed',
+        value: `${file.path} (${file.change})`,
+        ...(own ? {} : { maybe: true as const }),
+        where,
+        state:
+          where === null || file.change === 'deleted'
+            ? 'none'
+            : existsSync(where)
+              ? 'here'
+              : 'gone',
+      });
+    }
+  }
+  return out;
+}

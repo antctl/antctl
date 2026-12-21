@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ Fleet · Goals                           [/]
+ ready for you                                        │   goal / task               state
+ >                                                    │ ▸ ▾ Beta landing page       in-progress
+                                                      │   ├ ▾ form tests            running
+                                                      │     └ fix email validation  queued
+                                                      │   └ hero copy               done
+                                                      │
+                                                      │ ── Selected ───────────────────────────────
+                                                      │
+                                                      │ tasks            2 of 3 open
+                                                      │ created by       you
+                                                      │ project          shop
+                                                      │ tokens, 30 days  61k
+                                                      │  [n] new goal    [a] assign    [r] retry
+                                                      │  [A] accept    [f] fail    [d] drop
+                                                      │  [x] cancel goal    [g] good    [b] bad
+ ──────────────────────────────────────────────────── │
+                                                      │
+ LIMITS   5h  as of                                   │
+ Codex                            out · back in 3h 0m │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ AGENTS  1 running                                    │
+ ▸ id000001                claude/haiku  <1m working  │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · [/] sub-view · : command · / search · ^] main session   F4 all folders · F3 Home

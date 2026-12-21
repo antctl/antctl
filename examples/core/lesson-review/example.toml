@@ -1,0 +1,8 @@
+# B6: a routine around lesson review. Copy files/procedures/ into the orchestrator's procedures/ and
+# files/rules.md into its rules; the `core/lesson-cleanup` process merges duplicates.
+schema = 1
+name = "lesson-review"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "The orchestrator's first pass over new lessons, risky and conflicting ones first, before your review"

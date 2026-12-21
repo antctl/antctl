@@ -1,0 +1,11 @@
+# The built-in `dependency-stores` ability (FR-04.04, FR-06.06, FR-06.07, ADR-0013 §5): every worktree
+# of a project shares one store of downloaded dependencies per tool, at work/<project>/_deps/<tool>/.
+# stores.toml beside this file is the table of common tools' store variables that a recipe's
+# [[deps]] can name by tool. Copy this folder to your colony's abilities/dependency-stores/ to change
+# it (the table too); deleting your copy brings this one back.
+schema = 1
+name = "dependency-stores"
+kind = "ability"
+version = "1.0.0"
+description = "Installing a project's dependencies from its shared stores, so a worktree costs little disk"
+{{command}} = ">=0.0.0"

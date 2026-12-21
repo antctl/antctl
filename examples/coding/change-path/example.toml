@@ -1,0 +1,11 @@
+# B9: a change path for the parts of your colony (abilities, adapters, triggers, commands, output types,
+# steps, checks): a draft copy under work/, review by another vendor, {{product}}'s own checks in a test
+# copy, approval by size, and going live without a restart. Copy files/procedures/change-path.md and
+# files/rules.md into the persons that change your colony's parts (the orchestrator first), with the
+# `coding/reviewer` person to review.
+schema = 1
+name = "change-path"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Changing your colony's parts safely: a draft, review by another vendor, checks in a test copy, approval by size"

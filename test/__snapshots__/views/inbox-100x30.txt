@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ ───────────────────────────────────────────
+ ready for you                                        │      what
+ >                                                    │ ▸ ?  ana proposes lesson id000001 (persons…
+                                                      │   ?  Allow one real signup on staging?
+                                                      │   i  done: wrote it (task id000002 is done…
+                                                      │
+                                                      │ ── Selected ───────────────────────────────
+                                                      │
+                                                      │ ana proposes lesson id000001
+                                                      │ (persons/ana/memory/yyyy-mm-dd-cents-not-fl
+                                                      │ oats.md) for everyone. Read it, then answer
+                                                      │ share (it moves into team/knowledge/), keep
+                                                      │ (it stays ana's) or drop (it's deleted;
+                                                      │ file history keeps it):.
+                                                      │ kind      request
+                                                      │ from      core
+ ──────────────────────────────────────────────────── │ priority  normal
+                                                      │  [a] answer    [o] browser for the task
+ LIMITS   5h  as of                                   │  [w] watch the asker    [x] dismiss
+ Codex                            out · back in 3h 0m │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ AGENTS  1 running                                    │
+ ▸ id000003                claude/haiku  <1m working  │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · : command · / search · ^] main session                  F4 all folders · F3 Home

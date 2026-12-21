@@ -1,0 +1,87 @@
+<p align="center"><img src="assets/logo.png" width="120" alt="antctl"></p>
+
+# antctl
+
+A harness for agent fleets.
+
+You ask for work in plain words, in any agent session you already use. antctl creates the agents for it and runs them on the subscriptions you already pay for: Claude Code, Codex, Antigravity CLI and OpenCode. Every run, answer and change is recorded in a local ledger on your machine. Clear, simple work goes to cheap models.
+
+antctl has no chat of its own. Your agent session is where you ask, and the antctl UI is where you watch.
+
+## Requirements
+
+- Node 24 or newer.
+- At least one agent tool installed and logged in: Claude Code, Codex, Antigravity CLI or OpenCode.
+- Windows is the main platform. Linux works (it is checked on Node 24 and 26 in Docker). macOS is untested.
+
+## Install
+
+```sh
+npm i -g antctl
+```
+
+## First run
+
+```sh
+antctl doctor
+```
+
+`doctor` checks your agent tools (installed, logged in, which models) and your machine. The first antctl command sets up a folder of your own at `~/.antctl`; your projects are not touched.
+
+Then open the UI:
+
+```sh
+antctl
+```
+
+Open the UI in a terminal window of its own, for example a second PowerShell window, next to the agent session you work in. The UI is for watching. Closing it stops nothing.
+
+Now ask your agent session for something, or give a job from a terminal:
+
+```sh
+antctl assign "sum up notes.md in SUMMARY.md"
+```
+
+See [Getting started](docs/getting-started.md) for more.
+
+## Everyday commands
+
+| Command                     | What it does                                              |
+| --------------------------- | --------------------------------------------------------- |
+| `antctl`                    | Open the UI: watch your agents and their work.            |
+| `antctl assign "<job>"`     | Give a job to an agent. It runs in the background.        |
+| `antctl status`             | What is running, what is done and what needs you.         |
+| `antctl wait <id>`          | Wait for a task to finish, then print its result.         |
+| `antctl doctor`             | Check this machine and your agent tools.                  |
+| `antctl here`               | What runs in this folder and what waits for this session. |
+| `antctl flow list`          | List your flows and the examples.                         |
+| `antctl lane cap all cheap` | Use only cheap models.                                    |
+
+`antctl --help all` lists every command. `antctl <command> --help` shows one. See [Commands](docs/commands.md).
+
+## How it works
+
+- **Agents.** A person is an agent with a name, a model and rules. A process is a job that runs on its own, on a schedule or an event. Your session can create either from a plain request.
+- **Flows.** A flow is a set of steps and who does each one. You can check, explain and run them. See [Flows](docs/flows.md).
+- **The background helper.** `antctl daemon --detach` starts it. It starts and watches the runs. Closing a terminal or the UI does not stop the work. `antctl daemon stop` stops it.
+- **The ledger.** antctl writes everything that happens to a local ledger, so you can look at it later: `antctl history`, `antctl ledger`, `antctl stats`.
+- **Limits.** `antctl lane` pauses a model or a whole tool. `antctl limit` sets a limit on a person, a process or a project. Nothing is limited until you ask.
+
+## Status
+
+Version 0.1.0. This is an early release. Expect rough edges.
+
+Two dependencies are pre-releases on purpose. `playwright-core` is pinned to the version `@playwright/mcp` needs. The latest release of `@lydell/node-pty` is a beta.
+
+## More
+
+- [Getting started](docs/getting-started.md)
+- [The UI](docs/the-ui.md)
+- [Commands](docs/commands.md)
+- [Flows](docs/flows.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

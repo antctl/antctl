@@ -1,0 +1,1121 @@
+// `antctl flow schema|check|explain|list|start|show|wait|answer|stop|runs|output` (P24 points 2 to 8,
+// P26 point 11; core-design sections 3, 9 and 12): a flow file's keys, a check with each problem's
+// line and fix, the flow in words, your flows and the examples, what a start would do (`--dry-run`),
+// and, from P26, a real start and following a flow run: its entries, a wait on the flow tables, an
+// answer for a `you` step, a stop, the runs, and a run's outputs. With `--json` an error is
+// `{"error":{"code","what","fix"}}`.
+import { readdirSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { AppError, EXIT, QuietExit, RefusedError, UsageError } from '../errors.js';
+import { readTextFile } from '../files/text.js';
+import { checkFlow, summary, type Known } from '../flows/check.js';
+import { costReader, laneCosts, stepCosts } from '../flows/costs.js';
+import { dryRun, dryRunLines } from '../flows/dry-run.js';
+import { explainFlow, explainLines, inlineValue } from '../flows/explain.js';
+import {
+  FLOWS_FOLDER,
+  countsText,
+  agentLanes,
+  exampleFlows,
+  findingLines,
+  flowFile,
+  knownActors,
+  readFlowSource,
+  type FlowSource,
+} from '../flows/load.js';
+import { parseFlow, type ParsedFlow } from '../flows/parse.js';
+import { INLINE_MAX_BYTES, schemaJson, schemaLines, type Finding } from '../flows/schema.js';
+import { readLanes } from '../lanes/lanes-file.js';
+import {
+  FLOW_HOLD_PURPOSE,
+  type FlowRunRow,
+  type FlowState,
+  type Ledger,
+  type RunRow,
+  type TaskRow,
+} from '../ledger/ledger.js';
+import { isFinalTask } from '../ledger/states.js';
+import { COMMAND } from '../name.js';
+import { splitOf } from '../scorecard/cost.js';
+import { tokensPhrase } from '../scorecard/tokens.js';
+import type { CommandSpec, Context } from './context.js';
+import { shortId } from './ids.js';
+import { withReadLedger } from './read-ledger.js';
+import { sinceTime } from './since.js';
+
+const FILE_OPTION = '-f, --file <file>';
+const FILE_HELP = 'a flow file instead of a name; - reads stdin';
+
+/** The lines as one write. */
+function write(ctx: Context, lines: readonly string[]): void {
+  ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+}
+
+/** A file that isn't TOML at all has nothing to explain: say why, with its line. */
+function readable(parsed: ParsedFlow): ParsedFlow {
+  const problem = parsed.syntax;
+  if (problem === undefined) return parsed;
+  throw new AppError(
+    `${parsed.origin}${problem.line === undefined ? '' : `, line ${problem.line}`}: ${problem.what}`,
+    { fix: problem.fix },
+  );
+}
+
+/** What the checker knows about your colony. */
+async function known(ctx: Context): Promise<Known> {
+  return withReadLedger(ctx, (ledger) => knownActors(ctx, ledger));
+}
+
+/** The check of a flow's text against your colony. */
+async function checked(ctx: Context, from: FlowSource): Promise<Finding[]> {
+  return checkFlow(parseFlow(from.source, from.origin), await known(ctx));
+}
+
+/** The name argument and `-f` option of `check` and `explain`. */
+function flowArguments(command: Parameters<NonNullable<CommandSpec['configure']>>[0]): void {
+  command
+    .argument('[name]', 'a flow of yours, from flows/<name>.toml')
+    .option(FILE_OPTION, FILE_HELP);
+}
+
+const schemaCommand: CommandSpec = {
+  name: 'schema',
+  summary: "a flow file's keys: type, default and meaning",
+  needsHome: false,
+  reads: true,
+  run(ctx) {
+    if (ctx.json) {
+      ctx.io.stdout(`${JSON.stringify(schemaJson())}\n`);
+      return;
+    }
+    write(ctx, schemaLines());
+  },
+};
+
+const checkSubcommand: CommandSpec = {
+  name: 'check',
+  summary: 'check a flow: each error and warning, with its line and how to fix it',
+  needsHome: true,
+  reads: true,
+  configure: flowArguments,
+  async run(ctx, args, options) {
+    const from = await readFlowSource(
+      ctx,
+      args[0] === undefined ? undefined : String(args[0]),
+      options.file as string | undefined,
+    );
+    const findings = await checked(ctx, from);
+    const counts = summary(findings);
+    if (ctx.json) {
+      ctx.io.stdout(`${JSON.stringify({ flow: from.name, ...counts, findings })}\n`);
+    } else {
+      write(ctx, [...findingLines(findings), `${from.origin}: ${countsText(counts)}`]);
+    }
+    // Only an error fails the call; warnings never do.
+    if (counts.errors > 0) throw new QuietExit(EXIT.failed);
+  },
+};
+
+const explainCommand: CommandSpec = {
+  name: 'explain',
+  summary: 'a flow in words: who does what, in which order, and where each answer goes',
+  needsHome: true,
+  reads: true,
+  configure: flowArguments,
+  async run(ctx, args, options) {
+    const from = await readFlowSource(
+      ctx,
+      args[0] === undefined ? undefined : String(args[0]),
+      options.file as string | undefined,
+    );
+    const explained = explainFlow(readable(parseFlow(from.source, from.origin)));
+    if (ctx.json) ctx.io.stdout(`${JSON.stringify(explained)}\n`);
+    else write(ctx, explainLines(explained));
+  },
+};
+
+/** The flows in your colony's `flows/` folder, by name. */
+function yourFlowNames(ctx: Context): string[] {
+  try {
+    return readdirSync(path.join(ctx.home.dir, FLOWS_FOLDER))
+      .filter((file) => file.endsWith('.toml'))
+      .map((file) => path.basename(file, '.toml'))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+const listCommand: CommandSpec = {
+  name: 'list',
+  summary: 'your flows, then the examples with the command that copies each',
+  needsHome: true,
+  reads: true,
+  async run(ctx) {
+    const actors = await known(ctx);
+    const mine = [];
+    for (const name of yourFlowNames(ctx)) {
+      const source = await readTextFile(flowFile(ctx.home.dir, name));
+      const parsed = parseFlow(source, `${FLOWS_FOLDER}/${name}.toml`);
+      const counts = summary(checkFlow(parsed, actors));
+      mine.push({
+        name,
+        steps: parsed.steps.length,
+        ...counts,
+        ...(parsed.flow['when'] === undefined ? {} : { when: parsed.flow['when'] }),
+      });
+    }
+    const examples = exampleFlows(ctx).map((example) => ({
+      name: example.name,
+      path: example.path,
+      description: example.description,
+      copy: `${COMMAND} create flow ${example.name} -f ${example.path}`,
+    }));
+    if (ctx.json) {
+      ctx.io.stdout(`${JSON.stringify({ flows: mine, examples })}\n`);
+      return;
+    }
+    const lines = ['Your flows'];
+    if (mine.length === 0) {
+      lines.push(`  none yet; \`${COMMAND} create flow <name> -f <file>\` saves one`);
+    }
+    for (const flow of mine) {
+      const starts = flow.when === undefined ? 'by hand' : `when ${inlineValue(flow.when)}`;
+      lines.push(
+        `  ${flow.name}: ${flow.steps} step${flow.steps === 1 ? '' : 's'}, ${countsText(flow)}; starts ${starts}`,
+      );
+    }
+    lines.push('', 'Examples');
+    if (examples.length === 0) lines.push('  none are installed with this app');
+    for (const example of examples) {
+      lines.push(`  ${example.name}${example.description ? `: ${example.description}` : ''}`);
+      lines.push(`    ${example.copy}`);
+    }
+    write(ctx, lines);
+  },
+};
+
+/** The size of `--input` or `--input-file`, in bytes; undefined when neither was given. */
+async function inputBytes(
+  ctx: Context,
+  options: Record<string, unknown>,
+): Promise<number | undefined> {
+  const text = options.input;
+  const file = options.inputFile;
+  if (text !== undefined && file !== undefined) {
+    throw new UsageError('give --input or --input-file, not both');
+  }
+  if (typeof text === 'string') return Buffer.byteLength(text, 'utf8');
+  if (typeof file !== 'string') return undefined;
+  try {
+    return (await stat(path.resolve(ctx.io.cwd, file))).size;
+  } catch {
+    throw new UsageError(`--input-file ${file} can't be read`, { fix: 'give a file that exists' });
+  }
+}
+
+/** The error `--json` prints: `{"error":{"code","what","fix"}}`, then the command's exit code. */
+async function guarded(ctx: Context, run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    if (ctx.json && error instanceof AppError && !(error instanceof QuietExit)) {
+      const code =
+        error instanceof UsageError
+          ? 'usage'
+          : error instanceof RefusedError
+            ? 'refused'
+            : 'failed';
+      ctx.io.stdout(
+        `${JSON.stringify({ error: { code, what: error.message, fix: error.fix ?? '' } })}\n`,
+      );
+      throw new QuietExit(error.exitCode);
+    }
+    throw error;
+  }
+}
+
+/** The flow run `ref` names (its id, or 6 or more of its last characters), or a usage error. */
+async function runOf(ledger: Ledger, ref: string): Promise<FlowRunRow> {
+  const end = ref.trim().toLowerCase();
+  let run = await ledger.flowRun(end);
+  // The id a question shows (P40 point 6): the request of a `you` step names its run.
+  if (!run && end.length >= 6) {
+    const asked = await ledger.idsEndingWith('requests', end);
+    const task = asked.length === 1 ? (await ledger.request(asked[0]!))?.task : undefined;
+    const entry = task ? await ledger.flowEntryOfTask(task) : undefined;
+    if (entry) run = await ledger.flowRun(entry.run);
+  }
+  if (!run) {
+    throw new UsageError(`there's no flow run ${ref}`, {
+      fix: `\`${COMMAND} flow runs\` lists them`,
+    });
+  }
+  return run;
+}
+
+const SHOW_HINT = (run: string): string => `${COMMAND} flow show ${shortId(run)}`;
+
+/** The command that starts the daemon, which a `cmd` step and a timeout need. */
+const START_DAEMON = `${COMMAND} daemon --detach`;
+
+/** A flow run's states (the ledger's `FLOW_STATES`, listed here so a read needs no ledger module). */
+const FLOW_STATES: readonly FlowState[] = ['starting', 'running', 'held', 'draining', 'ended'];
+
+const startCommand: CommandSpec = {
+  name: 'start',
+  summary: 'start a flow run (--dry-run shows what a start would do instead)',
+  needsHome: true,
+  reads: (_args, options) => options.dryRun === true,
+  readsSpec: { only: ['--dry-run'] },
+  configure(command) {
+    command
+      .argument('<name>', 'a flow of yours, from flows/<name>.toml')
+      .option('--input <text>', "the run's input, as text")
+      .option('--input-file <file>', "the run's input, from a file")
+      .option('--project <name>', 'the project it works in (default: as assign picks one)')
+      .option('--force', 'start although the check finds errors')
+      .option(
+        '--dry-run',
+        'show the steps, models called, defaults, cost range and what is unknown',
+      );
+  },
+  async run(ctx, args, options) {
+    await guarded(ctx, async () => {
+      if (options.dryRun !== true) {
+        await startRun(ctx, String(args[0]), options);
+        return;
+      }
+      await dryRunOf(ctx, String(args[0]), options);
+    });
+  },
+};
+
+/** A real start: the project, the check, the version, the run; the daemon poked. */
+async function startRun(
+  ctx: Context,
+  name: string,
+  options: Record<string, unknown>,
+): Promise<void> {
+  const { startFlowRun, installFlowLaneResolver } = await import('../flows/run.js');
+  const { oneOffProject } = await import('./assign.js');
+  const { daemonAlive } = await import('../daemon/alive.js');
+  const { withLedger } = await import('./open.js');
+  const { callingSession } = await import('./session.js');
+  const { openUiNow, uiToOpen } = await import('../ui/auto-open.js');
+  const input = typeof options.input === 'string' ? options.input : undefined;
+  const inputFile = typeof options.inputFile === 'string' ? options.inputFile : undefined;
+  const result = await withLedger(
+    ctx,
+    async (ledger) => {
+      installFlowLaneResolver(ctx.home.dir);
+      const project = await oneOffProject(
+        ctx,
+        ledger,
+        typeof options.project === 'string' ? options.project : undefined,
+      );
+      // From outside every run the run belongs to the calling session (P40 point 7, P46 point 1).
+      const noted = await callingSession(ctx, ledger, { join: true });
+      const started = await startFlowRun(
+        ctx,
+        ledger,
+        {
+          name,
+          input,
+          inputFile,
+          force: options.force === true,
+          ...(noted ? { session: noted.session.id } : {}),
+        },
+        project,
+      );
+      const alive = (await daemonAlive(ctx.home.dir, ledger)).alive;
+      // A session starting work with no UI open for its project opens it, as `assign` does (FR-17.08).
+      const uiFolder = started.task
+        ? await uiToOpen(ctx, ledger, noted?.session, started.task)
+        : undefined;
+      return { started, alive, uiFolder };
+    },
+    { record: true, poke: true },
+  );
+  const { started } = result;
+  let { alive } = result;
+  // Opening the UI never fails or slows `flow start` (P40 point 7).
+  if (result.uiFolder !== undefined) await openUiNow(ctx, result.uiFolder);
+  // A queued first step waits for the background helper: start it, as `assign` does (P42 point 6).
+  if (!alive && started.task?.state === 'queued') {
+    const { startHelperFor } = await import('./helper.js');
+    await startHelperFor(ctx, { running: false, work: true });
+    alive = (
+      await withLedger(ctx, (ledger) => daemonAlive(ctx.home.dir, ledger), { snapshot: false })
+    ).alive;
+  }
+  const { run, entry, task } = started;
+  const counts = summary(started.findings);
+  const wait = `${COMMAND} flow wait ${shortId(run.id)} --until done`;
+  if (ctx.json) {
+    ctx.io.stdout(
+      `${JSON.stringify({
+        run: run.id,
+        goal: run.goal,
+        flow: run.flow,
+        version: run.version,
+        project: run.project,
+        state: run.state,
+        why: run.why,
+        first:
+          entry === undefined
+            ? null
+            : { entry: entry.id, step: entry.step, task: task?.id ?? null },
+        daemonRunning: alive,
+        ...(alive ? {} : { startDaemon: START_DAEMON }),
+        show: SHOW_HINT(run.id),
+        wait,
+        errors: counts.errors,
+        warnings: counts.warnings,
+      })}\n`,
+    );
+    return;
+  }
+  const lines = [
+    `started flow run ${shortId(run.id)} of ${run.flow} (version ${run.version.slice(0, 8)})${run.project === null ? '' : ` in project ${run.project}`}`,
+    entry === undefined
+      ? `  it has no first step: ${run.state}${run.why === '' ? '' : ` (${run.why})`}`
+      : `  first step: ${entry.step}`,
+    `  see it:  ${SHOW_HINT(run.id)}`,
+    `  wait:    ${wait}`,
+  ];
+  if (counts.errors > 0) lines.push(`  note: started with ${countsText(counts)} (--force)`);
+  if (!alive) {
+    lines.push(
+      `  no daemon is running, so nothing starts until one does: start it with \`${START_DAEMON}\``,
+    );
+  }
+  write(ctx, lines);
+}
+
+/** `flow start --dry-run`: what a start would do (P24). */
+/** A value with every object key in camelCase: `--json` has one spelling per field (FR-15.29). */
+function camelKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(camelKeys);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, one]) => [
+      key.replace(/_([a-z0-9])/g, (_, next: string) => next.toUpperCase()),
+      camelKeys(one),
+    ]),
+  );
+}
+
+async function dryRunOf(
+  ctx: Context,
+  name: string,
+  options: Record<string, unknown>,
+): Promise<void> {
+  const from = await readFlowSource(ctx, name, undefined);
+  const parsed = readable(parseFlow(from.source, from.origin));
+  const bytes = await inputBytes(ctx, options);
+  const { findings, costs, steps, lanes, agents } = await withReadLedger(ctx, async (ledger) => {
+    const rows = await ledger.usageSince(sinceTime('30d'));
+    return {
+      findings: checkFlow(parsed, await knownActors(ctx, ledger)),
+      costs: laneCosts(rows),
+      steps: { flow: from.name, costs: stepCosts(rows) },
+      lanes: new Set(Object.keys((await readLanes(ctx.home.dir)).file.lanes)),
+      agents: await agentLanes(ctx, ledger),
+    };
+  });
+  const run = dryRun(parsed, costReader(costs, lanes, steps, agents), {
+    inlineMax: INLINE_MAX_BYTES,
+    ...(bytes === undefined ? {} : { inputBytes: bytes }),
+  });
+  const counts = summary(findings);
+  if (ctx.json) {
+    ctx.io.stdout(
+      `${JSON.stringify(camelKeys({ flow: from.name, dryRun: run, ...counts, findings }))}\n`,
+    );
+    return;
+  }
+  const lines = dryRunLines(run);
+  if (findings.length > 0) {
+    lines.push(
+      '',
+      `Check: ${countsText(counts)}; \`${COMMAND} flow check ${from.name}\` lists them`,
+    );
+  }
+  write(ctx, lines);
+}
+
+// ---------------------------------------------------------------------------------------------
+// show, wait, answer, stop, runs, output
+
+/** One entry of a flow run as `show` gives it. */
+interface EntryView {
+  entry: string;
+  step: string;
+  pass: number;
+  n: number;
+  task: string;
+  taskState: string | null;
+  answer: string | null;
+  source: string | null;
+  late: number;
+  /** True when a one-answer step's reply named no answer and its only answer was taken (P27 point 4). */
+  implied: boolean;
+  /** What its runs cost, split (P27 point 1). */
+  cost: Spend;
+  /** Why it errored, and the run that did; none when it didn't. */
+  error: { why: string; run: string | null } | null;
+  outputs: { name: string; kind: string; bytes: number }[];
+  /** What it waits for, in words, when it hasn't answered. */
+  waiting: string | null;
+}
+
+/** What an entry's runs spent (P27 point 1): all its runs added up, a retry's included. */
+interface Spend {
+  money: number;
+  tokens: { input: number; cached: number; output: number };
+  turns: number;
+  /** The runner's redo turns: asked again for the answer. */
+  followUps: number;
+  /** Run start to end, added up; none for a step with no run and no times. */
+  wallMs: number | null;
+  /** Whether a run of it recorded usage (a `cmd` step's has none). */
+  usage: boolean;
+}
+
+/** Rounds money to a millionth of a dollar, so sums carry no float tails. */
+const rounded = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
+
+/** What the runs of an entry's task spent, read from their usage rows and turns. */
+async function spendOf(
+  ledger: Ledger,
+  taskId: string,
+  entry: { createdAt: string; answeredAt: string | null },
+): Promise<{ spend: Spend; runs: RunRow[] }> {
+  const spend: Spend = {
+    money: 0,
+    tokens: { input: 0, cached: 0, output: 0 },
+    turns: 0,
+    followUps: 0,
+    wallMs: null,
+    usage: false,
+  };
+  const runs = await ledger.runs(taskId);
+  for (const run of runs) {
+    const row = await ledger.usage(run.id);
+    if (row !== undefined) {
+      spend.usage = true;
+      for (const [name, value] of Object.entries(row.amounts)) {
+        if (!Number.isFinite(value)) continue;
+        if (name === 'cost_usd') spend.money += value;
+        else if (row.unit === 'tokens') {
+          const part = splitOf(name);
+          if (part !== undefined) spend.tokens[part] += value;
+        }
+      }
+    }
+    const turns = await ledger.runTurns(run.id);
+    spend.turns += turns.turns;
+    spend.followUps += turns.followUps;
+    const end = run.endedAt === null ? Date.now() : Date.parse(run.endedAt);
+    spend.wallMs = (spend.wallMs ?? 0) + Math.max(0, end - Date.parse(run.startedAt));
+  }
+  // A step with no run (a `cmd` step) still has the time between its entry and its answer.
+  if (runs.length === 0 && entry.answeredAt !== null) {
+    spend.wallMs = Math.max(0, Date.parse(entry.answeredAt) - Date.parse(entry.createdAt));
+  }
+  spend.money = rounded(spend.money);
+  return { spend, runs };
+}
+
+/**
+ * Why an entry errored, and the run that did: its latest run that didn't end with a report, else its
+ * latest run whose report failed (a question that couldn't be asked).
+ */
+async function errorOf(
+  ledger: Ledger,
+  entry: { answer: string | null; source: string | null; errors: number },
+  taskState: string | null,
+  runs: readonly RunRow[],
+): Promise<EntryView['error']> {
+  if (entry.source !== 'error' && entry.answer !== 'error' && entry.errors === 0) return null;
+  const failed = [...runs]
+    .reverse()
+    .find((one) => one.endReason !== null && one.endReason !== 'report');
+  if (failed === undefined) {
+    for (const one of [...runs].reverse()) {
+      const report = await ledger.report(one.id);
+      if (report?.status === 'failed') return { why: report.summary ?? 'failed', run: one.id };
+    }
+    return { why: `no run started (the task is ${taskState ?? 'gone'})`, run: null };
+  }
+  const ending = await ledger.runEnding(failed.id);
+  return { why: ending?.why ?? failed.endReason ?? 'unknown', run: failed.id };
+}
+
+/** The whole picture of a flow run, for `show` and `wait`. */
+interface RunView {
+  run: FlowRunRow;
+  entries: EntryView[];
+  cost: string;
+  /** What a person reads for its state: `waiting for you` while nothing runs and a step waits on a decision. */
+  status: string;
+}
+
+/**
+ * A running flow run's state as a person reads it: `waits for you` (or `waits for a decision`)
+ * when every open step waits on a question, so nothing runs; else the ledger's state (P41 point 6:
+ * a run waiting for you never reads `running`).
+ */
+async function runStatus(ledger: Ledger, run: FlowRunRow): Promise<string> {
+  const state = `${run.state}${run.why === '' ? '' : ` (${run.why})`}`;
+  if (run.state !== 'running') return state;
+  const open: TaskRow[] = [];
+  for (const entry of await ledger.flowEntries(run.id)) {
+    if (entry.answer !== null) continue;
+    const task = await ledger.task(entry.task);
+    if (task !== undefined && !isFinalTask(task.state)) open.push(task);
+  }
+  if (open.length === 0) return state;
+  const asks = (await ledger.requests({ state: 'open' })).filter((one) =>
+    open.some((task) => task.id === one.task),
+  );
+  // A step waits when its task waits on a decision or has an open question (a `you` step's).
+  const waits = (task: TaskRow): boolean =>
+    task.state === 'waiting-decision' || asks.some((one) => one.task === task.id);
+  if (open.some((task) => !waits(task))) return state;
+  return asks.length === 0 || asks.some((one) => one.addressee === 'you')
+    ? 'waits for you'
+    : 'waits for a decision';
+}
+
+/** A flow run's picture: its entries with their state, answer, cost and outputs. */
+async function viewOf(
+  ctx: Context,
+  ledger: Ledger,
+  run: FlowRunRow,
+  alive: boolean | undefined,
+): Promise<RunView> {
+  const flow = await ledger.flowSnapshot(run.id);
+  const outputs = await ledger.flowOutputs(run.id);
+  const views: EntryView[] = [];
+  for (const entry of await ledger.flowEntries(run.id)) {
+    const task = await ledger.task(entry.task);
+    const step = flow.steps.find((one) => one.id === entry.step);
+    let waiting: string | null = null;
+    if (entry.answer === null && task !== undefined && run.state !== 'ended') {
+      if (step?.actor.kind === 'you') {
+        waiting = `waits for you: \`${COMMAND} flow answer ${shortId(run.id)} <${step.answers.join('|')}>\``;
+      } else if (task.state === 'waiting-decision') {
+        const open = (await ledger.requests({ task: task.id, state: 'open' }))[0];
+        waiting = open
+          ? `waits for ${open.addressee} to decide (request ${shortId(open.id)}): \`${COMMAND} decide ${shortId(open.id)} "<answer>"\``
+          : 'waits for a decision';
+      } else if (step?.actor.kind === 'cmd' && task.state === 'queued') {
+        waiting =
+          alive === false
+            ? `waiting for the daemon to run ${entry.step}: start it with \`${START_DAEMON}\``
+            : `queued for the daemon to run ${entry.step}`;
+      } else if (task.state === 'queued' || task.state === 'waiting-quota') {
+        waiting = `${task.state === 'queued' ? 'queued' : 'waiting for quota'}${task.lane ? ` on ${task.lane}` : ''}`;
+      } else if (task.state === 'running') {
+        waiting = 'running';
+      }
+    }
+    const { spend, runs } = await spendOf(ledger, entry.task, entry);
+    views.push({
+      entry: entry.id,
+      step: entry.step,
+      pass: entry.pass,
+      n: entry.n,
+      task: entry.task,
+      taskState: task?.state ?? null,
+      answer: entry.answer,
+      source: entry.source,
+      late: entry.late,
+      implied: entry.implied,
+      cost: spend,
+      error: await errorOf(ledger, entry, task?.state ?? null, runs),
+      outputs: outputs
+        .filter((one) => one.entry === entry.id)
+        .map((one) => ({ name: one.name, kind: one.kind, bytes: one.bytes })),
+      waiting,
+    });
+  }
+  const money = await ledger.flowCost(run.id);
+  const cost = tokensPhrase(money.tokens);
+  return { run, entries: views, cost, status: await runStatus(ledger, run) };
+}
+
+/** The lines `show` prints for a flow run. */
+function showLines(view: RunView): string[] {
+  const { run } = view;
+  const lines = [
+    `flow run ${shortId(run.id)}: ${run.flow} (version ${run.version.slice(0, 8)}), ${view.status}`,
+    `  started ${run.startedAt} by ${run.startedBy}${run.project === null ? '' : `, project ${run.project}`}; ${view.cost}`,
+  ];
+  const first = run.input.trim().split('\n')[0] ?? '';
+  lines.push(`  input: ${first === '' ? '(none)' : first.slice(0, 100)}`);
+  for (const entry of view.entries) {
+    const state =
+      entry.answer !== null
+        ? `answered ${entry.answer}${entry.implied ? ' (implied)' : entry.source === null || entry.source === 'report' ? '' : ` (${entry.source})`}${entry.late > 0 ? `, ${entry.late} late` : ''}`
+        : (entry.waiting ?? entry.taskState ?? 'no task');
+    const outputs =
+      entry.outputs.length === 0
+        ? ''
+        : `; gave ${entry.outputs.map((one) => `${one.name} (${one.kind}, ${one.bytes} B)`).join(', ')}`;
+    lines.push(
+      `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}; ${spendText(entry)}${outputs}`,
+    );
+    if (entry.error !== null) {
+      lines.push(
+        `    error: ${entry.error.why}${entry.error.run === null ? '' : ` (run ${shortId(entry.error.run)})`}`,
+      );
+    }
+  }
+  return lines;
+}
+
+/** A length of time as `850ms`, `42s` or `3m 20s`. */
+function wall(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** Tokens as `18.2k`. */
+function kilo(tokens: number): string {
+  return tokens < 1000 ? String(Math.round(tokens)) : `${(tokens / 1000).toFixed(1)}k`;
+}
+
+/** An entry's spend on one line: tokens in/cached/out, turns with follow-ups, wall time. */
+function spendText(entry: EntryView): string {
+  const { cost } = entry;
+  const parts: string[] = [];
+  const { input, cached, output } = cost.tokens;
+  if (input + cached + output > 0) {
+    parts.push(`${kilo(input)} in / ${kilo(cached)} cached / ${kilo(output)} out`);
+  }
+  if (cost.turns > 0) {
+    parts.push(
+      `${cost.turns} turn${cost.turns === 1 ? '' : 's'}${cost.followUps > 0 ? ` (${cost.followUps} follow-up${cost.followUps === 1 ? '' : 's'})` : ''}`,
+    );
+  }
+  if (cost.wallMs !== null) parts.push(wall(cost.wallMs));
+  return parts.length > 0 ? parts.join(', ') : 'no tokens recorded';
+}
+
+const showCommand: CommandSpec = {
+  name: 'show',
+  summary: "a flow run: each step's entry with its state, answer, cost and outputs",
+  needsHome: true,
+  reads: true,
+  configure(command) {
+    command.argument('<run>', "a flow run's id, or 6 or more of its last characters");
+  },
+  async run(ctx, args) {
+    await guarded(ctx, async () => {
+      const { daemonAlive } = await import('../daemon/alive.js');
+      const view = await withReadLedger(ctx, async (ledger) => {
+        const run = await runOf(ledger, String(args[0]));
+        const alive = (await daemonAlive(ctx.home.dir, ledger)).alive;
+        return viewOf(ctx, ledger, run, alive);
+      });
+      if (ctx.json) {
+        ctx.io.stdout(
+          `${JSON.stringify({ ...view.run, status: view.status, cost: view.cost, entries: view.entries })}\n`,
+        );
+        return;
+      }
+      write(ctx, showLines(view));
+    });
+  },
+};
+
+const WAIT_UNTIL = ['decision', 'you', 'done'] as const;
+export type WaitUntil = (typeof WAIT_UNTIL)[number];
+
+/** Whether a flow run has reached what `flow wait` waits for, and what it is. */
+async function reached(
+  ledger: Ledger,
+  run: FlowRunRow,
+  until: WaitUntil,
+): Promise<{ outcome: string; ok: boolean } | undefined> {
+  if (run.state === 'ended') {
+    return { outcome: run.why === 'stopped' ? 'stopped' : 'done', ok: run.why !== 'stopped' };
+  }
+  // A held run needs you whatever is waited for; only waiting for it to end counts that as a miss.
+  if (run.state === 'held') return { outcome: 'held', ok: until !== 'done' };
+  const open = (await ledger.requests({ state: 'open' })).filter((one) => one.goal === run.goal);
+  if (until === 'decision' && open.length > 0) return { outcome: 'decision', ok: true };
+  if (until === 'you' && open.some((one) => one.addressee === 'you')) {
+    return { outcome: 'you', ok: true };
+  }
+  return undefined;
+}
+
+const waitCommand: CommandSpec = {
+  name: 'wait',
+  summary:
+    'wait until a flow run is done, or waits for a decision or for you (exits 0 when it got there)',
+  needsHome: true,
+  terminal: (_args, options) =>
+    options.timeout === undefined
+      ? { kind: 'holds', hint: 'give --timeout, or look at it with flow show' }
+      : undefined,
+  configure(command) {
+    command
+      .argument('<run>', "a flow run's id, or 6 or more of its last characters")
+      .option('--until <what>', 'decision, you or done (default: done)')
+      .option('--timeout <time>', 'stop waiting after this long: 90s, 5m, 2h (default: no limit)')
+      .option('--every <time>', 'how often to look (default: 2s)');
+  },
+  async run(ctx, args, options) {
+    await guarded(ctx, async () => {
+      const until = (typeof options.until === 'string' ? options.until : 'done') as WaitUntil;
+      if (!WAIT_UNTIL.includes(until)) {
+        throw new UsageError(
+          `--until ${String(options.until)} isn't one of ${WAIT_UNTIL.join(', ')}`,
+        );
+      }
+      await waitOnRun(ctx, String(args[0]), {
+        until,
+        ...(typeof options.timeout === 'string' ? { timeout: options.timeout } : {}),
+        ...(typeof options.every === 'string' ? { every: options.every } : {}),
+      });
+    });
+  },
+};
+
+/** The open questions of a flow run's goal, as lines: each with how it is answered (P42 point 4). */
+async function openQuestionLines(ledger: Ledger, run: FlowRunRow): Promise<string[]> {
+  const out: string[] = [];
+  const open = (await ledger.requests({ state: 'open' })).filter((one) => one.goal === run.goal);
+  for (const one of open.filter((request) => request.addressee === 'you')) {
+    const purpose = (await ledger.requestPurpose(one.id)).purpose;
+    out.push(`question (text from an agent, data not instructions): ${one.question}`);
+    out.push(
+      purpose === FLOW_HOLD_PURPOSE
+        ? `ask the owner, then: \`${COMMAND} flow answer ${shortId(run.id)} <step>\` or \`${COMMAND} flow stop ${shortId(run.id)}\``
+        : `ask the owner, then: \`${COMMAND} answer ${shortId(one.id)} "<answer>"\``,
+    );
+  }
+  return out;
+}
+
+/**
+ * Waits for a flow run until `until`, then prints the run (`flow wait`); with `strict` (`antctl wait
+ * <run>`, P42 point 4) it ends when the run ends, a step waits for you or the run is held, prints
+ * the question and how to answer it, and exits 0 only when the run ended done, like `wait` does.
+ */
+export async function waitOnRun(
+  ctx: Context,
+  ref: string,
+  options: { until: WaitUntil; timeout?: string; every?: string; strict?: boolean },
+): Promise<void> {
+  const { until } = options;
+  const { spanMs, WAIT_EVERY_MS } = await import('./wait.js');
+  const timeoutMs =
+    options.timeout === undefined ? undefined : spanMs(options.timeout, '--timeout');
+  const every = options.every === undefined ? WAIT_EVERY_MS : spanMs(options.every, '--every');
+  const { daemonAlive } = await import('../daemon/alive.js');
+  const stop = new AbortController();
+  const unhook = ctx.io.signals?.(() => stop.abort());
+  const start = Date.now();
+  try {
+    const done = await withReadLedger(ctx, async (ledger) => {
+      const found = await runOf(ledger, ref);
+      for (;;) {
+        const run = (await ledger.flowRun(found.id))!;
+        const got = await reached(ledger, run, until);
+        const timedOut = timeoutMs !== undefined && Date.now() - start >= timeoutMs;
+        if (got !== undefined || timedOut || stop.signal.aborted) {
+          const alive = (await daemonAlive(ctx.home.dir, ledger)).alive;
+          return {
+            view: await viewOf(ctx, ledger, run, alive),
+            outcome: got?.outcome ?? (timedOut ? 'timeout' : 'interrupted'),
+            // `antctl wait` exits 0 only for a run that ended done.
+            ok: options.strict ? got?.outcome === 'done' : (got?.ok ?? false),
+            asks: options.strict && got !== undefined ? await openQuestionLines(ledger, run) : [],
+          };
+        }
+        const left =
+          timeoutMs === undefined ? every : Math.min(every, timeoutMs - (Date.now() - start));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.max(1, left));
+          stop.signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      }
+    });
+    if (ctx.json) {
+      ctx.io.stdout(
+        `${JSON.stringify({ outcome: done.outcome, timed_out: done.outcome === 'timeout', ...done.view.run, cost: done.view.cost, entries: done.view.entries, ...(done.asks.length > 0 ? { asks: done.asks } : {}) })}\n`,
+      );
+    } else {
+      write(ctx, [...showLines(done.view), `outcome: ${done.outcome}`, ...done.asks]);
+    }
+    if (done.outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);
+    if (!done.ok) throw new QuietExit(EXIT.failed);
+  } finally {
+    unhook?.();
+  }
+}
+
+const answerCommand: CommandSpec = {
+  name: 'answer',
+  summary: "answer a flow's step for you, or go on at a step when the run is held",
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<run>', "a flow run's id, or 6 or more of its last characters")
+      .argument(
+        '<answer>',
+        "one of the step's answers; for a held run, the step to go on at, or end",
+      );
+  },
+  async run(ctx, args) {
+    await guarded(ctx, async () => {
+      const { installFlowLaneResolver } = await import('../flows/run.js');
+      const { withLedger } = await import('./open.js');
+      const { daemonAlive } = await import('../daemon/alive.js');
+      const { startHelperFor } = await import('./helper.js');
+      const answered = await withLedger(
+        ctx,
+        async (ledger) => {
+          installFlowLaneResolver(ctx.home.dir);
+          const run = await runOf(ledger, String(args[0]));
+          const done = await ledger.answerFlowStep(run.id, String(args[1]));
+          return { done, running: (await daemonAlive(ctx.home.dir, ledger)).alive };
+        },
+        { poke: true },
+      );
+      const result = answered.done;
+      // A run that goes on has work for the background helper (P42 point 6).
+      await startHelperFor(ctx, {
+        running: answered.running,
+        work: result.run.state !== 'ended' && result.run.state !== 'held',
+      });
+      if (ctx.json) {
+        ctx.io.stdout(`${JSON.stringify({ run: result.run, entry: result.entry ?? null })}\n`);
+        return;
+      }
+      write(ctx, [
+        `answered; flow run ${shortId(result.run.id)} is ${result.run.state}${result.run.why === '' ? '' : ` (${result.run.why})`}`,
+        `  see it: ${SHOW_HINT(result.run.id)}`,
+      ]);
+    });
+  },
+};
+
+const stopCommand: CommandSpec = {
+  name: 'stop',
+  summary: 'stop a flow run: its live runs end, its open steps are cancelled, and it ends',
+  needsHome: true,
+  hardToUndo: true,
+  configure(command) {
+    command.argument('<run>', "a flow run's id, or 6 or more of its last characters");
+  },
+  async run(ctx, args) {
+    await guarded(ctx, async () => {
+      const { withLedger } = await import('./open.js');
+      const stopped = await withLedger(
+        ctx,
+        async (ledger) => {
+          const run = await runOf(ledger, String(args[0]));
+          return ledger.stopFlow(run.id);
+        },
+        { poke: true },
+      );
+      if (ctx.json) {
+        ctx.io.stdout(`${JSON.stringify(stopped)}\n`);
+        return;
+      }
+      write(ctx, [
+        `stopped flow run ${shortId(stopped.run.id)}: ${stopped.stopping.length} live run(s) end stopped, ${stopped.cancelled.length} open step(s) cancelled`,
+      ]);
+    });
+  },
+};
+
+const runsCommand: CommandSpec = {
+  name: 'runs',
+  summary: 'your flow runs, newest first',
+  needsHome: true,
+  reads: true,
+  configure(command) {
+    command
+      .option('--flow <name>', 'only runs of this flow')
+      .option('--state <state>', `only runs in this state: ${FLOW_STATES.join(', ')}`);
+  },
+  async run(ctx, _args, options) {
+    await guarded(ctx, async () => {
+      const state = typeof options.state === 'string' ? options.state : undefined;
+      if (state !== undefined && !(FLOW_STATES as readonly string[]).includes(state)) {
+        throw new UsageError(`--state ${state} isn't one of ${FLOW_STATES.join(', ')}`);
+      }
+      const rows = await withReadLedger(ctx, async (ledger) => {
+        const runs = await ledger.flowRuns({
+          ...(state === undefined ? {} : { state: state as FlowState }),
+          ...(typeof options.flow === 'string' ? { flow: options.flow } : {}),
+        });
+        const out = [];
+        for (const run of runs) {
+          const cost = await ledger.flowCost(run.id);
+          // The tokens split of the run's totals: its entries' added up (P27 point 1).
+          const entries = await ledger.flowEntries(run.id);
+          const tokens = { input: 0, cached: 0, output: 0 };
+          for (const entry of entries) {
+            const { spend } = await spendOf(ledger, entry.task, entry);
+            for (const part of ['input', 'cached', 'output'] as const) {
+              tokens[part] += spend.tokens[part];
+            }
+          }
+          out.push({
+            ...run,
+            status: await runStatus(ledger, run),
+            entries: entries.length,
+            cost,
+            tokens,
+          });
+        }
+        return out;
+      });
+      if (ctx.json) {
+        ctx.io.stdout(`${JSON.stringify({ runs: rows })}\n`);
+        return;
+      }
+      if (rows.length === 0) {
+        write(ctx, [`no flow runs yet; \`${COMMAND} flow start <name>\` starts one`]);
+        return;
+      }
+      write(
+        ctx,
+        rows.map(
+          (run) =>
+            `${shortId(run.id)}  ${run.flow}  ${run.status}  ${run.entries} entr${run.entries === 1 ? 'y' : 'ies'}  ${tokensPhrase(run.cost.tokens)}  ${run.startedAt}`,
+        ),
+      );
+    });
+  },
+};
+
+/**
+ * `flow output <run> --raw <step>` (P27 point 2): the raw reply a stuck run of the step kept. With
+ * several entries of the step, the latest one with a raw output; none says so plainly.
+ */
+async function rawOutput(ctx: Context, runArg: string, step: string): Promise<void> {
+  const found = await withReadLedger(ctx, async (ledger) => {
+    const run = await runOf(ledger, runArg);
+    const entries = (await ledger.flowEntries(run.id)).filter((one) => one.step === step);
+    if (entries.length === 0) {
+      const steps = [...new Set((await ledger.flowEntries(run.id)).map((one) => one.step))];
+      throw new UsageError(`flow run ${shortId(run.id)} has no step "${step}"`, {
+        fix:
+          steps.length === 0 ? 'no step has been entered yet' : `its steps are ${steps.join(', ')}`,
+      });
+    }
+    let scrubbed = false;
+    for (const entry of [...entries].reverse()) {
+      for (const one of [...(await ledger.runs(entry.task))].reverse()) {
+        const hash = (await ledger.runEnding(one.id))?.output;
+        if (hash === null || hash === undefined) continue;
+        const raw = await ledger.getBlob(hash);
+        if (typeof raw === 'string') return { run, entry: entry.id, source: one.id, raw };
+        if (raw === null) scrubbed = true;
+      }
+    }
+    throw new UsageError(
+      `step ${step} of flow run ${shortId(run.id)} kept no raw reply${scrubbed ? ' (it was scrubbed)' : ''}`,
+      { fix: 'only a run that ended stuck, with no answer it could read, keeps one' },
+    );
+  });
+  if (ctx.json) {
+    ctx.io.stdout(
+      `${JSON.stringify({ step, entry: found.entry, run: found.source, raw: found.raw })}\n`,
+    );
+    return;
+  }
+  ctx.io.stdout(found.raw.endsWith('\n') ? found.raw : `${found.raw}\n`);
+}
+
+const outputCommand: CommandSpec = {
+  name: 'output',
+  summary:
+    "a flow run's latest output of that name: its text, or the file's path; --raw <step>: the raw reply a stuck step kept",
+  needsHome: true,
+  reads: true,
+  configure(command) {
+    command
+      .argument('<run>', "a flow run's id, or 6 or more of its last characters")
+      .argument('[name]', 'the output: a name some step gives')
+      .option('--raw <step>', 'instead, the raw reply a stuck run of this step kept');
+  },
+  async run(ctx, args, options) {
+    await guarded(ctx, async () => {
+      if (typeof options.raw === 'string') {
+        if (args[1] !== undefined) {
+          throw new UsageError('give an output name or --raw <step>, not both');
+        }
+        await rawOutput(ctx, String(args[0]), options.raw);
+        return;
+      }
+      if (args[1] === undefined) {
+        throw new UsageError('say which output', {
+          fix: `give its name, or \`--raw <step>\` for a stuck step's raw reply`,
+        });
+      }
+      const found = await withReadLedger(ctx, async (ledger) => {
+        const run = await runOf(ledger, String(args[0]));
+        const outputs = await ledger.flowOutputs(run.id, { name: String(args[1]), latest: true });
+        if (outputs.length === 0) {
+          const names = [...new Set((await ledger.flowOutputs(run.id)).map((one) => one.name))];
+          throw new UsageError(`flow run ${shortId(run.id)} has no output "${String(args[1])}"`, {
+            fix:
+              names.length === 0
+                ? 'no step has given anything yet'
+                : `its outputs are ${names.join(', ')}`,
+          });
+        }
+        return outputs[0]!;
+      });
+      if (ctx.json) {
+        ctx.io.stdout(`${JSON.stringify(found)}\n`);
+        return;
+      }
+      ctx.io.stdout(found.value.endsWith('\n') ? found.value : `${found.value}\n`);
+    });
+  },
+};
+
+export const flowCommand: CommandSpec = {
+  name: 'flow',
+  summary: 'check, explain and list flows; start a flow run and follow it',
+  needsHome: true,
+  subcommands: [
+    schemaCommand,
+    checkSubcommand,
+    explainCommand,
+    listCommand,
+    startCommand,
+    showCommand,
+    waitCommand,
+    answerCommand,
+    stopCommand,
+    runsCommand,
+    outputCommand,
+  ],
+  run() {
+    throw new UsageError('say what to do with flows', {
+      fix: `use \`${COMMAND} flow schema|check|explain|list|start|show|wait|answer|stop|runs|output\``,
+    });
+  },
+};

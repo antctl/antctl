@@ -1,0 +1,14 @@
+# Tells the settings-watch process about each agent.mismatch row, so it fires once per row.
+schema = 1
+name = "settings-watch-step"
+kind = "hook"
+version = "1.0.0"
+description = "Messages the settings-watch process on agent.mismatch"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+example = "core/settings-watch"
+example_version = "1.0.0"
+
+[hook]
+events = ["agent.mismatch"]
+to = "process:settings-watch"

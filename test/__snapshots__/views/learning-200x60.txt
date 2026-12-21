@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ Agents · Limits & access · Lessons(2) · Projects · Add-ons · Setup & health          [/]
+ >                                                                                                           │
+                                                                                                             │   person / lesson                   note                              date
+                                                                                                             │ ▸ ▾ ana                             2 unreviewed
+                                                                                                             │   ├ id000001 Cents not floats       shop · proposed id000002          mm-dd
+                                                                                                             │   └ id000003 Staging tip            shop                              mm-dd
+                                                                                                             │   ▾ proposals to you                1 to answer: share, keep or drop
+                                                                                                             │   └ id000002 ana's lesson id000001  share · keep · drop
+                                                                                                             │
+                                                                                                             │ ── knowledge layers, in load order · a file you last changed wins (7) ──────────────────
+                                                                                                             │
+                                                                                                             │   layer  folder                        files · lessons · new
+                                                                                                             │       1  persons/ana/knowledge         0 files · 0 lessons · 0 new
+                                                                                                             │       1  persons/ana/memory            1 files · 1 lessons · 1 new
+                                                                                                             │       1  persons/bo/knowledge          0 files · 0 lessons · 0 new
+                                                                                                             │       1  persons/bo/memory             0 files · 0 lessons · 0 new
+                                                                                                             │       2  team/knowledge                0 files · 0 lessons · 0 new
+                                                                                                             │       3  team/projects/shop/knowledge  0 files · 0 lessons · 0 new
+                                                                                                             │       4  persons/ana/projects/shop     1 files · 1 lessons · 1 new
+                                                                                                             │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │  [k] keep    [e] edit    [p] promote    [d] drop    [a] answer proposal
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS   5h  as of                                                                                          │
+ Codex                                                                                   out · back in 3h 0m │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  1 running                                                                                           │
+ ▸ id000004                                                                       claude/haiku  <1m working  │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · [/] sub-view · : command · / search · ^] main session                                                                                                       F4 all folders · F3 Home

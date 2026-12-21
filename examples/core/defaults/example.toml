@@ -1,0 +1,10 @@
+# B11: small defaults. Copy files/rules.md into the rules of the persons it fits (the orchestrator's
+# first), and files/checks/spot-check/ into your colony's checks/ for processes that should look
+# again after a long "all fine" streak.
+schema = 1
+name = "defaults"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "72-hour approvals, 7-day notices, the dependency-manifest check, urgent findings as goals, spot-checks"
+parts = [{ kind = "check", name = "spot-check" }]

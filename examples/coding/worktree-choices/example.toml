@@ -1,0 +1,8 @@
+# B7: how whoever assigns coding tasks picks each task's worktree. Copy files/procedures/worktree-choice.md
+# into the procedures/ of the persons that assign coding work (the orchestrator first).
+schema = 1
+name = "worktree-choices"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Picking a task's worktree: fresh, rework on the same branch, or building on another task's branch"

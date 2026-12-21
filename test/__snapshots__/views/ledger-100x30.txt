@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ ───────────────────────────────────────────
+ ready for you                                        │ origin (f): [any] you local outside agent …
+ >                                                    │ kind (t): [any] agent app file goal grant …
+                                                      │    #  what
+                                                      │ ▸ 67  lane codex/luna · state out-of-quota
+                                                      │   66  pool codex-plan · state out
+                                                      │   65  run id000001
+                                                      │   64  run id000001 running → ended (finish…
+                                                      │   63  run id000001 new → running (started)
+                                                      │   62  kind desk · lane claude-code/haiku ·…
+                                                      │   61  changed persons/ana/rules.md
+                                                      │   60  agent bo · copy waits for the brand
+                                                      │   59  changed persons/ana/person.toml
+                                                      │
+                                                      │ ── integrity ──────────────────────────────
+                                                      │
+ ──────────────────────────────────────────────────── │ ↓ 2 below · PgUp PgDn or wheel
+                                                      │
+ LIMITS   5h  as of                                   │ ── Selected · wheel scrolls ───────────────
+ Codex                            out · back in 3h 0m │
+                                                      │ lane    codex/luna
+ ──────────────────────────────────────────────────── │ quota   out
+                                                      │ reason  quota.threshold of pool codex-plan
+ AGENTS  1 running                                    │  [h] file history    [u] undo this change
+ ▸ id000002                claude/haiku  <1m working  │  [v] verify    [s] snapshot
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · : command · / search · ^] main session                  F4 all folders · F3 Home

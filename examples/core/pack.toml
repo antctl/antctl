@@ -1,0 +1,8 @@
+# The core pack (DESIGN Part B: B1–B6, B10, B11): sample persons, processes, and setups that run a fleet.
+# Nothing here runs until it's copied into your colony; once copied,
+# it's yours to change.
+schema = 1
+name = "core"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Persons, processes and setups that run a fleet: an orchestrator, an interviewer, samples, approvals, lessons, a rich inbox and defaults"

@@ -1,0 +1,14 @@
+# B1, B3: a person whose flows manage the others. Copy it with:
+#   {{command}} create person orchestrator --lane <a strong lane> --fallback <a mid lane>
+#     --ability learning --ability processes --files <this folder>/files
+schema = 1
+name = "orchestrator"
+kind = "person"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Splits goals into tasks, writes briefs, picks lanes, answers agents' questions and writes a daily summary"
+
+[suggests]
+tier = "strong"
+fallback_tiers = ["mid"]
+abilities = ["learning", "processes"]

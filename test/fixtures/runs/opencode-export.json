@@ -1,0 +1,24 @@
+{
+  "info": { "id": "ses_3f2b8c1e1d2a4c3b9e8f0a1b2c3d4e5f", "title": "main session" },
+  "messages": [
+    { "info": { "id": "msg_1", "role": "user" }, "parts": [{ "type": "text", "text": "list my goals" }] },
+    {
+      "info": {
+        "id": "msg_2",
+        "role": "assistant",
+        "cost": 0.0021,
+        "tokens": { "input": 900, "output": 30, "reasoning": 10, "cache": { "read": 4000, "write": 200 } }
+      },
+      "parts": [{ "type": "text", "text": "Checking." }]
+    },
+    {
+      "info": {
+        "id": "msg_3",
+        "role": "assistant",
+        "cost": 0.0009,
+        "tokens": { "input": 100, "output": 15, "reasoning": 0, "cache": { "read": 4800, "write": 0 } }
+      },
+      "parts": [{ "type": "text", "text": "You have 2 goals." }]
+    }
+  ]
+}

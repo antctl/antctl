@@ -1,0 +1,113 @@
+// Runs left behind (FR-11.11, FR-11.12, ADR-0020, ADR-0022): a `running` run whose command is gone
+// (it crashed, its terminal closed, or a second Ctrl+C didn't wait) is ended `interrupted` at the
+// start of the next `check`, `init` or `status`. Its launcher and an agent process it started that
+// still run are stopped with everything they started, its token ends, and a test task is given up and its folder
+// removed, as the check that started it would have done. A run whose command still runs is left
+// alone, also between its turns. A run whose report was stored but which never ended (the command
+// went between the two writes) ends `report` with that report, and its task moves as the report
+// says instead of being queued again (P20 phase 2).
+import { RefusedError } from '../errors.js';
+import type { Ledger, RunRow } from '../ledger/ledger.js';
+import { killTree } from '../proc/kill.js';
+import { isAlive, type ProcessId } from '../proc/start-time.js';
+import { removeRunDir } from './folder.js';
+import { DEFAULT_SETTINGS } from '../settings/settings.js';
+import { endTask } from './end.js';
+import type { ReportStatus } from '../reports/report.js';
+
+export interface LeftoverDeps {
+  /** Writes as the harness (`core`). */
+  ledger: Ledger;
+  home: string;
+  /** `[runs] interruptions_in_a_row`; the default when absent. */
+  interruptionsInARow?: number;
+  /** How a process's liveness is judged: pid and start time (ADR-0028); for tests. */
+  isAlive?: (process: ProcessId) => Promise<boolean>;
+  /** Runs left alone: the daemon's own, which it serves itself. */
+  except?: (run: RunRow) => boolean;
+  /** Told of each process ended with its tree, for the daemon's record (FR-11.12). */
+  killed?: (run: RunRow, what: 'launcher' | 'agent', process: ProcessId) => void;
+}
+
+/** Ends every `running` run whose command is gone; returns them as they ended. */
+export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
+  const { ledger } = deps;
+  const alive = deps.isAlive ?? isAlive;
+  const ended: RunRow[] = [];
+  for (const run of await ledger.runningRuns()) {
+    if (deps.except?.(run)) continue;
+    if (run.holder && (await alive(run.holder))) continue;
+    // Its launcher and its agent, each with everything it started (ADR-0020).
+    if (run.launcher && (await alive(run.launcher))) {
+      await killTree(run.launcher.pid);
+      deps.killed?.(run, 'launcher', run.launcher);
+    }
+    if (run.process && (await alive(run.process))) {
+      await killTree(run.process.pid, { group: process.platform !== 'win32' });
+      deps.killed?.(run, 'agent', run.process);
+    }
+    // A flow's `cmd` step the daemon was running when it went (P26 point 7): queued again only if
+    // the step is idempotent; otherwise it's an error of the step (its task goes to its assigner,
+    // which the flow reads as the error).
+    if (run.kind === 'command' && run.task !== null) {
+      const entry = await ledger.flowEntryOfTask(run.task);
+      const flowRun = entry ? await ledger.flowRun(entry.run) : undefined;
+      const step = flowRun
+        ? (await ledger.flowSnapshot(flowRun.id)).steps.find((one) => one.id === entry!.step)
+        : undefined;
+      const why = `the daemon running it (pid ${run.holder?.pid ?? '?'}) is gone`;
+      try {
+        await ledger.revokeTokens(run.id, 'run ended: interrupted');
+        await ledger.endRun(run.id, {
+          reason: 'interrupted',
+          task: step?.idempotent === true ? 'queued' : 'awaiting-assigner',
+          detail: {
+            why:
+              step?.idempotent === true ? `${why}; the step is idempotent, so it runs again` : why,
+            found: 'left behind',
+          },
+        });
+      } catch (error) {
+        if (error instanceof RefusedError) continue;
+        throw error;
+      }
+      ended.push((await ledger.run(run.id)) ?? run);
+      continue;
+    }
+    // A report stored before the crash ends the run as it would have ended: the command went
+    // between the two writes (P20 phase 2). Only a run with a task has one.
+    const stored = run.task === null ? undefined : await ledger.report(run.id);
+    const reason = stored ? 'report' : 'interrupted';
+    await ledger.revokeTokens(run.id, `run ended: ${reason}`);
+    const why = run.holder
+      ? `the command running it (pid ${run.holder.pid}) is gone`
+      : 'no command running it was recorded';
+    try {
+      await ledger.endRun(run.id, {
+        reason,
+        task: await endTask(ledger, run, reason, {
+          ...(stored
+            ? { report: { status: stored.status as ReportStatus, outputs: stored.outputs } }
+            : {}),
+          interruptionsInARow:
+            deps.interruptionsInARow ?? DEFAULT_SETTINGS.runs.interruptionsInARow,
+        }),
+        detail: { why, found: 'left behind', ...(stored ? { report: 'stored' } : {}) },
+      });
+    } catch (error) {
+      // Another command ended it meanwhile.
+      if (error instanceof RefusedError) continue;
+      throw error;
+    }
+    if (run.kind === 'check' && run.task !== null) {
+      // A test task never moves to another lane: given up, then its folder goes (ADR-0022).
+      const state = (await ledger.task(run.task))?.state;
+      if (state === 'awaiting-assigner') {
+        await ledger.moveTask(run.task, 'failed', `the check gave it up: ${why}`);
+      }
+      await removeRunDir(deps.home, run.task);
+    }
+    ended.push((await ledger.run(run.id)) ?? run);
+  }
+  return ended;
+}

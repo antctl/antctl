@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox 4Tools 5Hist 6More
+                                                      │ SPACES & COLONIES
+                                                      │ Spaces of this colony
+                                                      │   ○ C:\dev\docs        Codex Luna · <1m ago
+                                                      │ ▸ ● C:\dev\shop         Claude Haiku · here
+                                                      │
+                                                      │ Colonies you've opened
+                                                      │   ◆ main                           this one
+                                                      │   ◇ C:\work\fleet                      gone
+                                                      │   + new colony: a name in the nest, or a f…
+                                                      │
+                                                      │ ↑ ↓ pick · Enter open · Esc close
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ LIMITS  as of                                        │
+ no plan limits known yet                             │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ AGENTS  none running                                 │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ↑ ↓ pick · Enter open · Esc close

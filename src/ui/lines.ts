@@ -1,0 +1,98 @@
+// Small helpers the frame and the tree's layout share: text cut or padded to a width, and lines of
+// coloured pieces cut or padded to a width (P38 point 6).
+import type { Line, Seg, Tone } from './model.js';
+
+/** A text cut to `width` columns, with `…` where it was cut. */
+export const fit = (text: string, width: number): string => {
+  if (width <= 0) return '';
+  const chars = [...text];
+  if (chars.length <= width) return text;
+  return width === 1 ? '…' : `${chars.slice(0, width - 1).join('')}…`;
+};
+export const pad = (text: string, width: number): string => {
+  const n = [...text].length;
+  return n >= width ? text : text + ' '.repeat(width - n);
+};
+export const padLeft = (text: string, width: number): string => {
+  const n = [...text].length;
+  return n >= width ? text : ' '.repeat(width - n) + text;
+};
+export const lineWidth = (line: Line): number => line.reduce((n, s) => n + [...s.t].length, 0);
+
+/** A line cut or padded to exactly `width` columns. */
+export function fitLine(line: Line, width: number): Line {
+  const out: Seg[] = [];
+  let left = width;
+  for (const seg of line) {
+    if (left <= 0) break;
+    const text = fit(seg.t, left);
+    out.push({ ...seg, t: text });
+    left -= [...text].length;
+  }
+  if (left > 0) out.push({ t: ' '.repeat(left) });
+  return out;
+}
+
+/**
+ * Every separator in the tree column has one look: a label in the accent colour on a dim rule,
+ * `Title · note ────── hint`, or centred `────── label ──────` for a button.
+ */
+export function ruleLine(
+  label: Line,
+  width: number,
+  opts: { center?: boolean; hint?: string } = {},
+): Line {
+  const hint: Line = opts.hint ? [{ t: ` ${opts.hint}`, tone: 'muted' }] : [];
+  const room = Math.max(0, width - lineWidth(label) - lineWidth(hint) - 2);
+  const before = opts.center ? Math.floor(room / 2) : 0;
+  return fitLine(
+    [
+      ...(before > 0 ? [{ t: '─'.repeat(before), tone: 'dim' as const }] : []),
+      ...(before > 0 ? [{ t: ' ' }] : []),
+      ...label,
+      { t: ' ' },
+      { t: '─'.repeat(room - before + (before > 0 ? 0 : 1)), tone: 'dim' },
+      ...hint,
+    ],
+    width,
+  );
+}
+
+/** A section title: `Tree · 12 ────── hint`. */
+export function titleLine(
+  title: string,
+  note: string,
+  width: number,
+  hint = '',
+  tone: Tone = 'accent',
+): Line {
+  return ruleLine(
+    [
+      { t: title, tone, bold: true },
+      ...(note === '' ? [] : [{ t: ` · ${note}`, tone: 'dim' as const }]),
+    ],
+    width,
+    hint === '' ? { center: true } : { center: true, hint },
+  );
+}
+
+/** An agent's name and short id, padded to `space`: `haiku 09d8d74d`. */
+export function nameSegs(
+  name: string,
+  id: string,
+  more: string,
+  space: number,
+  tone: Tone,
+  bold: boolean,
+): Line {
+  const idText = id === '' ? '' : ` ${id}`;
+  const nameRoom = Math.max(1, space - [...idText].length - [...more].length);
+  const shownName = fit(name, nameRoom);
+  const used = [...shownName].length + [...idText].length + [...more].length;
+  return [
+    { t: shownName, tone, bold },
+    ...(idText === '' ? [] : [{ t: idText, tone: 'dim' as const }]),
+    ...(more === '' ? [] : [{ t: more, tone }]),
+    { t: ' '.repeat(Math.max(0, space - used)) },
+  ];
+}

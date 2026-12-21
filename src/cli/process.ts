@@ -1,0 +1,122 @@
+// `antctl process show|set <name>` (FR-14.24, P39): a process read back, or changed by command, so
+// nobody writes a file for it. A change goes through the fleet's checks, rights and recording.
+import { currentPart } from '../agents/change-part.js';
+import { UsageError } from '../errors.js';
+import { COMMAND } from '../name.js';
+import type { CommandSpec } from './context.js';
+import { collect } from './create.js';
+import { runPartChange } from './part-change.js';
+import { limitsText, textBlock } from './person.js';
+import { withReadLedger } from './read-ledger.js';
+import { asFileText, textOptions } from './text-option.js';
+
+const showCommand: CommandSpec = {
+  name: 'show',
+  summary: 'show a process: who it reports to, when it runs, its lane and its process.md',
+  needsHome: true,
+  reads: true,
+  configure(command) {
+    command.argument('<name>', 'the process');
+  },
+  async run(ctx, args) {
+    const name = String(args[0]);
+    const part = await withReadLedger(ctx, (ledger) =>
+      currentPart(ctx.home.dir, ledger, 'process', name),
+    );
+    const p = part.value;
+    if (ctx.json) {
+      ctx.io.stdout(`${JSON.stringify(p)}\n`);
+      return;
+    }
+    const when = [
+      ...(p.schedule !== undefined ? [`schedule ${p.schedule}`] : []),
+      ...(p.events ?? []).map((event) => `event ${event}`),
+      ...(p.messages === true ? ['a message to it'] : []),
+    ];
+    const lines = [
+      `process ${name}`,
+      `  reports to: ${p.reportTo}`,
+      `  mode: ${p.mode ?? 'once'}`,
+      `  runs on: ${when.join(', ') || 'nothing yet'}`,
+      `  lane: ${p.lane ?? (p.tier !== undefined ? `the cheapest ready ${p.tier} lane` : '(the default)')}`,
+      `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
+      `  scope: ${p.scope ?? 'global'}`,
+      ...(p.skipIf !== undefined ? [`  skips a firing when: ${p.skipIf}`] : []),
+      `  limits: ${limitsText(p.limits)}`,
+      ...textBlock('process.md', p.text),
+      `change it with \`${COMMAND} process set ${name} …\``,
+    ];
+    ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+  },
+};
+
+const setCommand: CommandSpec = {
+  name: 'set',
+  summary: "change a process's reports, mode, schedule, events, lane, abilities or process.md",
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<name>', 'the process')
+      .option('--report-to <you|person>', 'who gets its reports and assigns its tasks')
+      .option('--mode <once|ongoing>', 'a one-time job, or one woken by each firing')
+      .option('--schedule <cron>', 'five-field cron in local time, e.g. "0 7 * * 1-5"')
+      .option('--event <type>', 'an event that fires it (repeatable; replaces the list)', collect)
+      .option('--no-events', 'no events')
+      .option('--messages <on|off>', 'whether a message to it fires it')
+      .option('--lane <lane>', 'the lane it runs on')
+      .option('--tier <tier>', 'or the tier whose cheapest ready lane it runs on')
+      .option('--ability <name>', 'an ability it has (repeatable; replaces the list)', collect)
+      .option('--no-abilities', 'no abilities')
+      .option('--about <text>', 'what it does, step by step, its whole process.md; - reads stdin');
+  },
+  async run(ctx, args, options) {
+    const name = String(args[0]);
+    const { about } = await textOptions(ctx, options, { about: '--about' });
+    const text = (key: string): string | undefined =>
+      typeof options[key] === 'string' ? (options[key] as string) : undefined;
+    const messages = text('messages')?.toLowerCase();
+    if (messages !== undefined && messages !== 'on' && messages !== 'off') {
+      throw new UsageError(`--messages "${messages}" isn't on or off`);
+    }
+    const events = options.event as string[] | undefined;
+    const abilities = options.ability as string[] | undefined;
+    const asked =
+      ['reportTo', 'mode', 'schedule', 'lane', 'tier'].some((key) => text(key) !== undefined) ||
+      events !== undefined ||
+      options.events === false ||
+      messages !== undefined ||
+      abilities !== undefined ||
+      options.abilities === false ||
+      about !== undefined;
+    if (!asked) {
+      throw new UsageError('say what to change', {
+        fix: `e.g. \`${COMMAND} process set ${name} --schedule "0 6 * * *"\`; \`${COMMAND} process set --help\` lists the options`,
+      });
+    }
+    await runPartChange(ctx, 'process', name, `process set ${name}`, (p) => {
+      if (text('reportTo') !== undefined) p.reportTo = text('reportTo')!;
+      if (text('mode') !== undefined) p.mode = text('mode')!;
+      if (text('schedule') !== undefined) p.schedule = text('schedule')!;
+      if (events !== undefined) p.events = events;
+      else if (options.events === false) p.events = [];
+      if (messages !== undefined) p.messages = messages === 'on';
+      if (text('lane') !== undefined) p.lane = text('lane')!;
+      if (text('tier') !== undefined) p.tier = text('tier')!;
+      if (abilities !== undefined) p.abilities = abilities;
+      else if (options.abilities === false) p.abilities = [];
+      if (about !== undefined) p.text = asFileText(about);
+    });
+  },
+};
+
+export const processCommand: CommandSpec = {
+  name: 'process',
+  summary: 'show or change a process',
+  needsHome: true,
+  subcommands: [showCommand, setCommand],
+  run() {
+    throw new UsageError('say what to do', {
+      fix: `use \`${COMMAND} process show <name>\` or \`${COMMAND} process set <name> …\``,
+    });
+  },
+};

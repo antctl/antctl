@@ -1,0 +1,9 @@
+# B5: approvals and decisions. Copy files/decisions.toml and files/rules.md into the orchestrator's
+# folder, and files/procedures/ into its procedures/. The `core/settings-watch` process catches settings
+# changed behind the harness's back.
+schema = 1
+name = "approvals"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Who decides what, the decisions you always keep, a clean decider session, outside content quoted"

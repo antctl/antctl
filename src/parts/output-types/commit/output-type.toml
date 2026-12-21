@@ -1,0 +1,15 @@
+# The built-in `commit` output type (FR-10.09, FR-10.10, ADR-0025, ADR-0015 §5): a commit handed in on
+# a branch, for a project with no remote; it doesn't wait for an outcome. The `worktrees` ability
+# brings it. Copy this folder to your colony's output-types/commit/ to change it; deleting your copy
+# brings this one back.
+schema = 1
+name = "commit"
+kind = "output-type"
+version = "1.0.0"
+description = "A commit handed in on a branch: the branch and the commit's sha"
+{{command}} = ">=0.0.0"
+
+[output-type]
+value = "text"
+outcome = false
+example = "commit {{command}}/ana/1a2b3c4d 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"

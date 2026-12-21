@@ -1,0 +1,301 @@
+// P06 phase 9: the daemon (ADR-0026; FR-11.07–FR-11.12, FR-11.26, FR-11.27, FR-03.23; P06 points
+// 0.13, 0.21). One daemon per folder through its lease, a crash mid-run reconciled at the next
+// start, no agent left running when the daemon stops or is killed, `stop <task>`, `stop --all`
+// and `resume` with who may lift a hold, pokes, and `status` saying whether it runs. Every agent is
+// the fake tool; a daemon a test starts is stopped (or killed) by the test.
+import { spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Daemon } from '../src/daemon/daemon.js';
+import { ModHost } from '../src/host/client.js';
+import { DAEMON_EVENTS, type Ledger, type RunRow } from '../src/ledger/ledger.js';
+import { PartsLoader } from '../src/mods/loader.js';
+import { killTree } from '../src/proc/kill.js';
+import { SETTINGS_FILE } from '../src/name.js';
+import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
+import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
+import { addGoal, assign, core, liveRun, ok } from './goal-helpers.js';
+import { BIN, identify, processesGone } from './helpers.js';
+import { cli, folder } from './work-helpers.js';
+
+/** Settings for a daemon in this process: only pokes and run ends wake it, never the clock. */
+const SETTINGS: Settings = {
+  ...DEFAULT_SETTINGS,
+  daemon: { ...DEFAULT_SETTINGS.daemon, cycleMs: 600_000, wakeWindowMs: 0 },
+  runs: { ...DEFAULT_SETTINGS.runs, turnTimeoutMs: 60_000, startTimeoutMs: 15_000 },
+};
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+/** Waits until `check` gives something, or fails after `ms`. */
+async function until<T>(what: string, check: () => Promise<T | undefined | false>, ms = 30_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const found = await check();
+    if (found) return found;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+interface Fleet {
+  home: string;
+  goal: string;
+  ledger: Ledger;
+}
+
+/** A folder with the fake tool ready, ana on `lane`, a goal, and the ledger as the harness. */
+async function fleet(lane = 'fake/wait-go'): Promise<Fleet> {
+  const home = await folder();
+  addFakeTool(home);
+  await ok(home, ['create', 'person', 'ana', '--lane', lane]);
+  await ok(home, ['create', 'person', 'bo', '--lane', lane]);
+  const goal = await addGoal(home, ['keep going']);
+  const ledger = await core(home);
+  cleanups.push(() => ledger.close());
+  await ledger.setLaneStates(FAKE_MODES.map((mode) => ({ lane: `fake/${mode}`, installed: true })));
+  return { home, goal, ledger };
+}
+
+/** A daemon in this process, stopped after the test; its log lines. */
+async function daemonHere(f: Fleet): Promise<{ daemon: Daemon; log: string[] }> {
+  const log: string[] = [];
+  const host = new ModHost({ env: { ...process.env } });
+  const daemon = await Daemon.start({
+    home: f.home,
+    homedir: homedir(),
+    env: process.env,
+    ledger: f.ledger,
+    host,
+    loader: new PartsLoader({ home: f.home }),
+    settings: () => Promise.resolve(SETTINGS),
+    log: (line) => log.push(line),
+  });
+  cleanups.push(async () => {
+    await daemon.stop('the test ended');
+    await host.stop();
+  });
+  return { daemon, log };
+}
+
+/** Gives ana a task on `lane`; its id. */
+function task(f: Fleet, lane = 'fake/wait-go', to = 'ana'): Promise<string> {
+  return assign(f.home, [
+    to,
+    '--goal',
+    f.goal,
+    '--lane',
+    lane,
+    '--task',
+    'go on',
+    '--done-when',
+    'done',
+  ]);
+}
+
+/** The task's run once its agent process is recorded. */
+function agentRunning(f: Fleet, id: string): Promise<RunRow> {
+  return until(`task ${id}'s agent`, async () =>
+    (await f.ledger.runs(id)).find((run) => run.state === 'running' && run.process !== null),
+  );
+}
+
+/** A run once it has ended. */
+function ended(f: Fleet, run: string): Promise<RunRow> {
+  return until(`run ${run}'s end`, async () => {
+    const found = await f.ledger.run(run);
+    return found?.state === 'ended' ? found : undefined;
+  });
+}
+
+/** `antctl.toml` with the daemon cycling every second, for a daemon in its own process. */
+function fastCycle(home: string): void {
+  const file = path.join(home, SETTINGS_FILE);
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replace(/^cycle_seconds = \d+/m, 'cycle_seconds = 1'),
+  );
+}
+
+describe('one daemon per folder (FR-11.09)', () => {
+  it('a second daemon exits naming the first, and status says it runs', async () => {
+    const f = await fleet();
+    expect(await ok(f.home, ['status'])).toMatch(
+      /^background helper: not running; work waits until /,
+    );
+    await daemonHere(f);
+    const second = await cli(f.home, ['daemon']);
+    expect(second.code).toBe(1);
+    expect(second.stderr).toMatch(
+      new RegExp(`a daemon already runs for this colony \\(pid ${process.pid}, since `),
+    );
+    expect(await ok(f.home, ['status'])).toMatch(/^background helper: running since /);
+    const started = await f.ledger.history({ type: DAEMON_EVENTS.started });
+    expect(started.at(-1)?.body).toMatchObject({ pid: process.pid });
+    expect((await f.ledger.history({ type: DAEMON_EVENTS.reconciled })).length).toBe(1);
+  });
+});
+
+describe('the cycle, pokes and stopping (ADR-0026, FR-11.26, FR-11.27)', () => {
+  it('starts a task when assign pokes it; stop --all stops it and holds until resume', async () => {
+    const f = await fleet();
+    await daemonHere(f);
+    const id = await task(f);
+    // Only the poke wakes the daemon: its cycle is ten minutes.
+    const first = await agentRunning(f, id);
+    const agent = first.process!;
+    await ok(f.home, ['stop', '--all']);
+    const stopped = await ended(f, first.id);
+    expect(stopped.endReason).toBe('stopped');
+    expect((await f.ledger.task(id))?.state).toBe('queued');
+    expect(await processesGone([agent])).toEqual([]);
+    // Nothing starts while the hold is on, whatever pokes the daemon.
+    await ok(f.home, ['message', 'you', 'hello']);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(await f.ledger.runs(id)).toHaveLength(1);
+    await ok(f.home, ['resume']);
+    const second = await until('a new run', async () => (await f.ledger.runs(id))[1]);
+    // The new run resumes the session, and the fake tool reports when resumed.
+    expect((await ended(f, second.id)).endReason).toBe('report');
+    expect((await f.ledger.task(id))?.state).toBe('done');
+  }, 60_000);
+
+  it('stop <task> ends its run stopped and sends it to its assigner, recorded with who ran it', async () => {
+    const f = await fleet();
+    await daemonHere(f);
+    const id = await task(f);
+    const run = await agentRunning(f, id);
+    await ok(f.home, ['stop', id, '--why', 'not now']);
+    expect((await ended(f, run.id)).endReason).toBe('stopped');
+    const after = (await f.ledger.task(id))!;
+    expect(after.state).toBe('awaiting-assigner');
+    expect(after.owner).toBe('person:ana');
+    const stop = (await f.ledger.history({ type: 'run.stop' })).at(-1)!;
+    expect(stop.actor).toBe('local');
+    expect(stop.body).toMatchObject({ run: run.id, reason: 'stopped', stop: 'task', by: 'you' });
+    expect((await f.ledger.inbox('you')).some((item) => item.task === id)).toBe(true);
+    // A task that hasn't started goes to its assigner at once.
+    await ok(f.home, ['stop', '--all']);
+    const waiting = await task(f);
+    expect(await ok(f.home, ['stop', waiting])).toMatch(/hadn't started; it is awaiting-assigner/);
+    await ok(f.home, ['resume']);
+  });
+
+  it("a cancelled goal's live run ends cancelled, and so does its task (FR-09.12)", async () => {
+    const f = await fleet();
+    await daemonHere(f);
+    const id = await task(f);
+    const run = await agentRunning(f, id);
+    await ok(f.home, ['goal', f.goal, 'cancel', '--why', 'not needed']);
+    expect((await ended(f, run.id)).endReason).toBe('cancelled');
+    expect((await f.ledger.task(id))?.state).toBe('cancelled');
+  });
+
+  it('stopping the daemon ends its runs interrupted and leaves no agent running (FR-11.11)', async () => {
+    const f = await fleet();
+    const { daemon } = await daemonHere(f);
+    const id = await task(f);
+    const run = await agentRunning(f, id);
+    await daemon.stop('SIGINT');
+    const after = (await f.ledger.run(run.id))!;
+    expect(after.endReason).toBe('interrupted');
+    expect((await f.ledger.task(id))?.state).toBe('queued');
+    expect(await processesGone([run.process!, run.launcher!])).toEqual([]);
+    expect((await f.ledger.history({ type: DAEMON_EVENTS.stopped })).at(-1)?.body).toMatchObject({
+      why: 'SIGINT',
+    });
+    expect(await f.ledger.daemon()).toBeUndefined();
+  });
+});
+
+describe('who may resume (FR-11.27, FR-03.23)', () => {
+  it("an agent's stop --all can be resumed by anyone; yours only by you", async () => {
+    const f = await fleet();
+    const ana = await liveRun(f.home, 'person:ana');
+    const bo = await liveRun(f.home, 'person:bo');
+    expect((await cli(f.home, ['stop', '--all'], ana.env)).code).toBe(0);
+    expect((await f.ledger.hold())?.by).toBe('person:ana');
+    expect((await f.ledger.history({ type: 'hold.set' })).at(-1)?.actor).toBe(`run:${ana.run}`);
+    expect((await cli(f.home, ['resume'], bo.env)).code).toBe(0);
+    expect(await f.ledger.hold()).toBeUndefined();
+
+    await ok(f.home, ['stop', '--all']);
+    const refused = await cli(f.home, ['resume'], ana.env);
+    expect(refused.code).toBe(3);
+    expect(refused.stderr).toMatch(/only you can run `antctl resume`/);
+    expect(
+      (await f.ledger.history({ type: 'command.refused' })).some(
+        (row) => (row.body as { command?: string }).command === 'resume',
+      ),
+    ).toBe(true);
+    expect(await f.ledger.hold()).toMatchObject({ by: 'you' });
+    await ok(f.home, ['resume']);
+    expect(await f.ledger.hold()).toBeUndefined();
+  });
+});
+
+describe('a daemon in its own process (FR-11.08, FR-11.11, FR-11.12)', () => {
+  it('--detach returns once it runs; killing it leaves no agent it started running', async () => {
+    const f = await fleet();
+    fastCycle(f.home);
+    const id = await task(f);
+    const started = await cli(f.home, ['daemon', '--detach'], process.env);
+    expect(started.code, started.stderr).toBe(0);
+    const pid = Number(/\(pid (\d+),/.exec(started.stdout)?.[1]);
+    cleanups.push(() => killTree(pid));
+    const run = await agentRunning(f, id);
+    expect(run.pipe).toBe((await f.ledger.daemon())?.pipe);
+    // Killed outright: its launcher sees the pipe close and ends the agent's tree.
+    process.kill(pid, 'SIGKILL');
+    expect(await processesGone([run.process!, run.launcher!])).toEqual([]);
+  });
+
+  it('after a crash mid-run, the next start ends that run and its agent, records both, and runs the task again', async () => {
+    const f = await fleet();
+    fastCycle(f.home);
+    const id = await task(f);
+    const child = spawn(process.execPath, [BIN, 'daemon', '--colony', f.home], {
+      env: process.env,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    cleanups.push(() => (child.pid === undefined ? Promise.resolve() : killTree(child.pid)));
+    const run = await agentRunning(f, id);
+    // The daemon crashes: killed outright, its run stays `running` in the ledger. Its launcher
+    // ends the agent as the pipe closes (on Windows the OS would take it anyway), so an agent left
+    // alive is a stand-in process, recorded as the run's agent for a later turn.
+    process.kill(child.pid!, 'SIGKILL');
+    expect(await processesGone([run.process!, run.launcher!])).toEqual([]);
+    const standIn = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    standIn.unref();
+    cleanups.push(() => killTree(standIn.pid!));
+    const [agent] = await identify([standIn.pid!]);
+    await f.ledger.recordProcess(run.id, 2, agent!);
+    expect((await f.ledger.run(run.id))?.state).toBe('running');
+
+    const { log } = await daemonHere(f);
+    const first = (await f.ledger.run(run.id))!;
+    expect(first.endReason).toBe('interrupted');
+    expect(await processesGone([agent!])).toEqual([]);
+    const reconciled = (await f.ledger.history({ type: DAEMON_EVENTS.reconciled })).at(-1)!;
+    expect(reconciled.body).toMatchObject({
+      runs: [run.id],
+      processes: [{ run: run.id, what: 'agent', pid: agent!.pid }],
+      chain: 'ok',
+    });
+    expect(log.some((line) => /^reconciled: 1 run\(s\) ended interrupted/.test(line))).toBe(true);
+    // Its task gets a new run, which resumes the session and reports.
+    const second = await until('a new run', async () => (await f.ledger.runs(id))[1]);
+    expect((await ended(f, second.id)).endReason).toBe('report');
+    expect((await f.ledger.task(id))?.state).toBe('done');
+  }, 60_000);
+});

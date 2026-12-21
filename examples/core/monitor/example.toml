@@ -1,0 +1,13 @@
+# B3: a sample monitor, often run by a process on a schedule. Copy it with:
+#   {{command}} create person monitor --lane <a cheap lane> --files <this folder>/files
+schema = 1
+name = "monitor"
+kind = "person"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Looks at something on a schedule and raises only what changed or broke"
+
+[suggests]
+tier = "cheap"
+fallback_tiers = ["mid"]
+abilities = []

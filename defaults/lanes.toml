@@ -1,0 +1,18 @@
+# {{product}}'s lanes. A lane is one agent tool + one model + the subscription that pays for it.
+# `{{command}} init` adds a lane for each model each ready agent tool offers; you can add, change or remove any.
+# Which lanes are ready, paused or out of quota is kept in the ledger, not here.
+#
+# A lane entry holds:
+#
+# [lanes."claude-code/sonnet"]
+# tool = "claude-code"              # the agent tool (its adapter) that runs it
+# model = "sonnet"                  # the model the tool is asked for
+# vendor = "anthropic"              # the company behind the model, not the tool
+# pool = "claude-plan"              # lanes on one subscription share its limits
+# tier = "mid"                      # strong | mid | cheap
+# efforts = ["low", "medium", "high"] # the effort levels it offers; with none, a run's effort is ignored
+# weight = 1.0                      # this model's cost weight in its pool (learned)
+# strengths = ["coding", "review"]  # what it's good at: first guesses, corrected by the scorecard
+#
+# Each pool also holds its limit windows (rolling 5 hours, daily, weekly, each with what counts as 100%) and its
+# spare-quota threshold (70% by default), learned and correctable here.

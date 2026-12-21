@@ -1,0 +1,11 @@
+{"type":"thread.started","thread_id":"01a25d61-734d-7123-9e6d-9618277ae80c"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll perform the three requested file operations in order."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -NoProfile -Command \"Set-Content -LiteralPath notes.txt -Value 'one' -NoNewline\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -NoProfile -Command \"Set-Content -LiteralPath notes.txt -Value 'one' -NoNewline\"","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -NoProfile -Command \"(Get-Content -Raw -LiteralPath notes.txt).Replace('one','two') | Set-Content -LiteralPath notes.txt -NoNewline\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -NoProfile -Command \"(Get-Content -Raw -LiteralPath notes.txt).Replace('one','two') | Set-Content -LiteralPath notes.txt -NoNewline\"","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"\"C:\\\\windows\\\\system32\\\\cmd.exe\" /c 'echo three > log.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"\"C:\\\\windows\\\\system32\\\\cmd.exe\" /c 'echo three > log.txt'","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"DONE"}}
+{"type":"turn.completed","usage":{"input_tokens":54011,"cached_input_tokens":39936,"cache_write_input_tokens":0,"output_tokens":182,"reasoning_output_tokens":0}}

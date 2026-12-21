@@ -1,0 +1,14 @@
+# The built-in `no-new-events` check (FR-14.11, ADR-0026): a process's `skip_if` that holds while no
+# history row was written since the process's last firing, other than its own runs' rows and the
+# harness's bookkeeping. Copy this folder to your colony's checks/no-new-events/ to change it;
+# deleting your copy brings this one back.
+schema = 1
+name = "no-new-events"
+kind = "check"
+version = "1.0.0"
+description = "Skips a firing while nothing new is in the ledger since the process's last firing"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+
+[check]
+args = []

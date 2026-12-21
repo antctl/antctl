@@ -1,0 +1,81 @@
+{
+  "name": "antctl",
+  "version": "0.1.0",
+  "description": "A harness for agent fleets.",
+  "keywords": [
+    "ai",
+    "agents",
+    "agent-fleet",
+    "cli",
+    "claude-code",
+    "codex",
+    "opencode",
+    "antigravity",
+    "orchestration",
+    "terminal"
+  ],
+  "homepage": "https://github.com/antctl/antctl#readme",
+  "bugs": {
+    "url": "https://github.com/antctl/antctl/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/antctl/antctl.git"
+  },
+  "author": "Yervand Abrahamyan <yervand@antctl.com>",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "antctl": "dist/bin.js"
+  },
+  "files": [
+    "assets",
+    "dist",
+    "defaults",
+    "LICENSE",
+    "NOTICE",
+    "!dist/**/*.map"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run && vitest run --config vitest.tools.config.ts",
+    "test:changed": "vitest run --changed main",
+    "check:native": "node scripts/check-native.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:native",
+    "check:linux": "node scripts/check-linux.mjs"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.18",
+    "@playwright/mcp": "0.0.86",
+    "@xterm/addon-serialize": "0.14.0",
+    "@xterm/headless": "6.0.0",
+    "chalk": "6.0.1",
+    "commander": "15.1.0",
+    "ink": "8.0.0",
+    "playwright-core": "1.66.0-alpha-2026-11-18",
+    "react": "19.3.1",
+    "smol-toml": "1.9.1",
+    "valibot": "1.6.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "esbuild": "0.25.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}

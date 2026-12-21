@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ ‹ Projects · Add-ons · Setup & health   [/]
+ ready for you                                        │ runtime     auto
+ >                                                    │ lanes       0 of 2 ready
+                                                      │ last check  none yet: c runs one
+                                                      │
+                                                      │ ── disk ───────────────────────────────────
+                                                      │
+                                                      │ work/ and browser temp  ····  not measured…
+                                                      │
+                                                      │ ── this colony ────────────────────────────
+                                                      │
+                                                      │ settings         antctl.toml · lanes.toml …
+                                                      │ browser profile  browser/main/ · logins ar…
+                                                      │
+                                                      │ ── spaces of this colony (1) ──────────────
+                                                      │
+ ──────────────────────────────────────────────────── │   space        lane               live
+                                                      │ ▸ <path>       claude-code/haiku
+ LIMITS   5h  as of                                   │ ↑ 9 above · ↓ 5 below · PgUp PgDn or wheel
+ Codex                            out · back in 3h 0m │
+                                                      │ ── Selected ───────────────────────────────
+ ──────────────────────────────────────────────────── │
+                                                      │  [d] doctor    [c] check
+ AGENTS  1 running                                    │  [b] browser open    [D] stop daemon
+ ▸ id000001                claude/haiku  <1m working  │  [X] stop all
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · [/] sub-view · : command · / search · ^] main session   F4 all folders · F3 Home

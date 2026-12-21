@@ -1,0 +1,77 @@
+// The abilities' short index (FR-04.02, ADR-0008 point 1, P08 point 0.3): one line per ability the
+// run can see (the built-in ones, yours and the project's), its name and its manifest's
+// description, the agent's own marked, with the path of its full text. It's built from what the
+// parts loader sees each time a start-up context is built, so it's never stale and needs no stored
+// file; no ability's full text goes into the context. The cheap-work rule (FR-13.01, DESIGN A7; P10
+// point 0.15) heads it: a few lines of text given to whoever gives out work, not a rule the harness
+// applies, naming `stats` as where the numbers are.
+import path from 'node:path';
+import type { Resolution } from '../mods/loader.js';
+import { ABILITY_TEXT } from '../mods/manifest.js';
+import { COMMAND } from '../name.js';
+import { resolveNeeds } from './needs.js';
+
+/** The line every index starts with. */
+export const INDEX_RULE = "Read an ability's full text only when you're about to use it.";
+
+/**
+ * The cheap-work rule (FR-13.01, DESIGN A7): how to give out work, at the head of the index so it
+ * reaches every start-up context and the main session's. Text, not code: the harness applies only
+ * the parts DESIGN A7 makes rules (moving up is shown, `low` work waits for spare quota).
+ */
+export const CHEAP_WORK_RULE: readonly string[] = [
+  'Giving out work:',
+  '- Give each piece of work to the cheapest lane that can do it well, at the lowest effort that does it well. A large volume of work with a detailed brief goes to cheap lanes, several in parallel, at low effort; an unclear task, design choices or a tricky problem goes to a strong lane or a higher effort.',
+  '- A higher effort on the same lane is often cheaper than a stronger lane: try it first.',
+  '- Write briefs detailed enough for a cheap lane.',
+  '- A task that failed twice on one lane moves up, to a higher effort or a stronger lane, as its assigner chooses; nothing raises it by itself.',
+  '- `low` work runs only on lanes whose pool has spare quota.',
+  `- \`${COMMAND} stats\` shows how each lane, effort and kind of task has done and the lowest effort that kept passing; \`${COMMAND} stats --tokens\` shows the tokens used.`,
+];
+
+/** One ability as the index shows it. */
+export interface IndexEntry {
+  name: string;
+  description: string;
+  /** Its `ability.md`. */
+  text: string;
+  /** Turned on for this agent: given to it, or needed by one that is. */
+  own: boolean;
+}
+
+/** The index's entries, by name: `own` and the abilities they need are marked. */
+export function indexEntries(
+  abilities: ReadonlyMap<string, Resolution>,
+  own: readonly string[] = [],
+): IndexEntry[] {
+  const resolved = resolveNeeds(abilities, own);
+  const mine = new Set('needs' in resolved ? resolved.needs.abilities : own);
+  return [...abilities.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, resolution]) => ({
+      name,
+      description: resolution.part.manifest.description,
+      text: path.join(resolution.part.dir, ABILITY_TEXT),
+      own: mine.has(name),
+    }));
+}
+
+/**
+ * The index as a start-up context's section (Markdown), the cheap-work rule first; empty when there
+ * are no abilities.
+ */
+export function indexText(entries: readonly IndexEntry[]): string {
+  if (entries.length === 0) return '';
+  return [
+    '## Abilities',
+    '',
+    ...CHEAP_WORK_RULE,
+    '',
+    `Every ability you can be given, one line each; those marked "given to you" are on for you. ${INDEX_RULE}`,
+    '',
+    ...entries.map(
+      (entry) =>
+        `- ${entry.name}${entry.own ? ' (given to you)' : ''}: ${entry.description} (full text: ${entry.text})`,
+    ),
+  ].join('\n');
+}

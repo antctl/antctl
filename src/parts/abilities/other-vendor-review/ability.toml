@@ -1,0 +1,15 @@
+# The built-in `other-vendor-review` ability (FR-04.04, FR-06.15, FR-08.21, ADR-0015): a review
+# assigned with `{{command}} assign <reviewer> --reviews <task>` runs on a lane of another vendor
+# than the author's, or on another model of the author's vendor when none can take it. It brings
+# the `review` output type. Copy this folder to your colony's abilities/other-vendor-review/ to
+# change it; deleting your copy brings this one back.
+schema = 1
+name = "other-vendor-review"
+kind = "ability"
+version = "1.0.0"
+description = "Reviewing work on another vendor's model, with a verdict per commit"
+{{command}} = ">=0.0.0"
+
+[[adds]]
+kind = "output-type"
+name = "review"

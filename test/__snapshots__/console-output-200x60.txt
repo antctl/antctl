@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox  4 Tools  5 History  6 More
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ OUTPUT · antctl ledger --help · exit 0
+ >                                                                                                           │
+                                                                                                             │ Usage: antctl ledger [options] [command]
+                                                                                                             │
+                                                                                                             │ list history rows; show, list and feed give its views
+                                                                                                             │
+                                                                                                             │ Options:
+                                                                                                             │   --type <type>            only rows of this event type, e.g. goal.created
+                                                                                                             │   --actor <actor>          only rows by this actor, e.g. local
+                                                                                                             │   --since <time>           only rows from this time on: a date or time, or 30m,
+                                                                                                             │                            2h, 7d
+                                                                                                             │   --limit <n>              show at most the latest n rows (default: "100")
+                                                                                                             │   -h, --help               show help
+                                                                                                             │
+                                                                                                             │ Global Options:
+                                                                                                             │   -V, --version            print the version
+                                                                                                             │   --colony <name or path>  use this colony: a name in the nest or a folder
+                                                                                                             │                            (default: $ANTCTL_COLONY, then main)
+                                                                                                             │   --safe                   start with only the built-in parts
+                                                                                                             │   --json                   print machine-readable output (JSON) instead of text
+                                                                                                             │   --debug                  add the stack to errors
+                                                                                                             │
+                                                                                                             │ Commands:
+                                                                                                             │   verify [options]         check the checksum chain from the last checkpoint,
+                                                                                                             │                            and write a new checkpoint
+                                                                                                             │   reanchor [options]       accept the ledger as it is now as a new start for the
+                                                                                                             │                            checksum chain
+                                                                                                             │   scrub <row>              blank a row's content, such as a leaked secret, here
+                                                                                                             │                            and in every snapshot
+                                                                                                             │   snapshot                 take today's snapshot of the ledger now, into
+                                                                                                             │                            ledger/backups/
+                                                                                                             │   restore <date>           restore a snapshot of the ledger, keeping the current
+                                                                                                             │                            one beside it
+                                                                                                             │   rebuild                  rebuild the caches (lanes, tasks, runs, reports,
+                                                                                                             │                            usage, pools, lessons) from history
+                                                                                                             │   show <id>                show one goal, plan version, task, run, request or
+                                                                                                             │                            message, with its history rows
+                                                                                                             │   list [options] <what>    list goals, tasks, runs or requests, with status's
+                                                                                                             │                            filters
+                                                                                                             │   feed [options]           the activity feed: one line per history row, --follow
+                                                                                                             │                            to keep watching
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS  as of                                                                                               │
+ no plan limits known yet                                                                                    │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  none running                                                                                        │ lines 1–39 of 39 · ↑ ↓ PgUp PgDn scroll · Esc closes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ✓ antctl ledger --help · Usage: antctl ledger [options] [command]  ^R all of it
+ ↑ ↓ PgUp PgDn Home End scroll · Esc or ^R closes

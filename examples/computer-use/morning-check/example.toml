@@ -1,0 +1,17 @@
+# B8, J07: a morning check of a page with no API, running as the computer user. Copy it with:
+#   {{command}} create process morning-check --report-to you --mode ongoing --schedule "0 8 * * 1-5"
+#     --tier cheap --ability browser --as computer-user --files <this folder>/files
+# then write the page's address and what "fine" looks like into its process.md.
+schema = 1
+name = "morning-check"
+kind = "process"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Each weekday morning, checks a status page with no API and tells you only when something's wrong"
+
+[suggests]
+tier = "cheap"
+mode = "ongoing"
+schedule = "0 8 * * 1-5"
+abilities = ["browser"]
+as_person = "computer-user"

@@ -1,0 +1,197 @@
+// Where the UI's data comes from (P38 point 6): the folder's tree built in this process from the
+// ledger, the daemon's terminals for watching, and Stop. Nothing here writes except Stop, which is
+// the same stop as `antctl stop`.
+import { open, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { stopBranch } from '../cli/stop.js';
+import type { Context } from '../cli/context.js';
+import { withLedger } from '../cli/open.js';
+import { ledgerFile } from '../home/home.js';
+import { openLedger, type Ledger } from '../ledger/ledger.js';
+import { buildTree, type TreeData, type TreeNode } from '../tree/build.js';
+import { readTimeline, type Timeline } from '../tree/timeline.js';
+import { attachTerminal, consoleCaller, listTerminals } from '../terminals/client.js';
+import { HerdrClient } from '../runtime/herdr/client.js';
+import { findHc } from '../runtime/herdr/detect.js';
+import { loadScreenKit, type ScreenKitLoad } from '../terminals/kit.js';
+import { runLogLines } from './log.js';
+import { RunScreen, type RunTarget } from './run-screen.js';
+import { PRODUCT_NAME } from '../name.js';
+
+/** How much of a `cmd` step's output file the UI reads. */
+const OUTPUT_BYTES = 64 * 1024;
+
+/** What the right side of the UI shows for an agent. */
+export type Watch =
+  | { kind: 'none'; why: string }
+  | { kind: 'terminal'; target: RunTarget }
+  | { kind: 'log'; lines: string[]; note: string };
+
+export interface UiSource {
+  /** The tree now. */
+  read(): Promise<TreeData>;
+  /** A number that grows when the ledger changed (the daemon's change signal). */
+  signal(): Promise<number>;
+  /** What to show for `node`: its live terminal, or its log. */
+  watch(node: TreeNode): Promise<Watch>;
+  /**
+   * What a `cmd` step printed, from the file it is in (P40 point 4): its last 64 KB, read again only
+   * when the file changed. `base` is the step's folder, which a relative file is read from.
+   */
+  output?(file: string, base: string): Promise<string>;
+  /**
+   * The timeline of the selected row, read when it is selected and kept until the ledger moves
+   * (P41 point 7): one indexed read per run or task.
+   */
+  timeline?(node: TreeNode, kids: readonly TreeNode[], hold: string | null): Promise<Timeline>;
+  /** Whether the background helper runs (the header says so when it doesn't). */
+  daemon?(): Promise<boolean>;
+  /** Stops the task and every task under it; the lines say what happened. */
+  stop(task: string): Promise<string[]>;
+  /** Stops a flow run as `flow stop <run>` does. */
+  stopFlow?(run: string): Promise<string[]>;
+  /** The watch-only terminal follower. */
+  screen: RunScreen;
+  close(): Promise<void>;
+}
+
+/**
+ * Opens the folder's ledger and what reads the terminals; `ctx` is the colony as any command gets
+ * it. `viewer` is the session the UI was opened from (P46 point 4).
+ */
+export async function openSource(ctx: Context, folder: string, viewer?: string): Promise<UiSource> {
+  const settings = await ctx.settings();
+  const home = ctx.home.dir;
+  const caller = consoleCaller(ctx.io.env);
+  // The terminal drawing library loads while the ledger opens (it is pure JavaScript).
+  const screens: ScreenKitLoad | Promise<ScreenKitLoad> = loadScreenKit();
+  screens.catch(() => undefined);
+  const ledger: Ledger = await openLedger(ledgerFile(home), {
+    caller: ctx.caller(),
+    // A write by the daemon never freezes the drawing (R06 B4).
+    busyTimeoutMs: Math.min(settings.ledger.busyTimeoutMs, 1_500),
+    processChain: ctx.io.processChain,
+  });
+  try {
+    ledger.onlyYou('ui');
+  } catch (error) {
+    await ledger.close();
+    throw error;
+  }
+  const pipeOf = async (): Promise<string | undefined> => {
+    const daemon = await ledger.daemon();
+    if (!daemon?.pipe) return undefined;
+    return (await ledger.holderAlive(daemon.holder)) ? daemon.pipe : undefined;
+  };
+  let client: HerdrClient | undefined;
+  const program = findHc(ctx.io.env);
+  const screen = new RunScreen({
+    screens: await screens,
+    attach: async (terminal, size) => {
+      const pipe = await pipeOf();
+      if (!pipe) throw new Error('the daemon is off');
+      return attachTerminal(pipe, { terminal, caller, ...size });
+    },
+    ...(program
+      ? {
+          read: (terminal: string, lines?: number) =>
+            (client ??= new HerdrClient({ program, env: ctx.io.env })).read(terminal, lines ?? 200),
+          release: async () => {
+            await client?.close();
+            client = undefined;
+          },
+        }
+      : {}),
+  });
+  const resolved = path.resolve(folder);
+  const timelines = new Map<string, { at: number; value: Timeline }>();
+  const outputs = new Map<string, { mtime: number; size: number; text: string }>();
+  return {
+    screen,
+    async output(file, base) {
+      const place = [path.resolve(base, file), path.resolve(resolved, file)];
+      for (const one of place) {
+        const info = await stat(one).catch(() => undefined);
+        if (!info?.isFile()) continue;
+        const known = outputs.get(one);
+        if (known?.mtime === info.mtimeMs && known.size === info.size) return known.text;
+        const handle = await open(one, 'r');
+        try {
+          const length = Math.min(info.size, OUTPUT_BYTES);
+          const buffer = Buffer.alloc(length);
+          await handle.read(buffer, 0, length, info.size - length);
+          const text = buffer.toString('utf8');
+          outputs.set(one, { mtime: info.mtimeMs, size: info.size, text });
+          return text;
+        } finally {
+          await handle.close();
+        }
+      }
+      throw new Error(`can't read ${file}`);
+    },
+    read: () => buildTree(ledger, { home, folder: resolved, viewer }),
+    async timeline(node, kids, hold) {
+      const key = node.kind === 'task' ? node.id : (node.flow?.run ?? node.id);
+      const at = await ledger.historyEnd();
+      const known = timelines.get(key);
+      if (known?.at === at) return known.value;
+      const value = await readTimeline(ledger, node, kids, hold);
+      timelines.set(key, { at, value });
+      return value;
+    },
+    async daemon() {
+      return (await pipeOf()) !== undefined;
+    },
+    signal: () => ledger.historyEnd(),
+    async watch(node) {
+      if (node.run === null) {
+        return node.state === 'queued'
+          ? { kind: 'none', why: 'queued' }
+          : { kind: 'none', why: 'this agent has no run yet' };
+      }
+      const run = await ledger.run(node.run);
+      if (!run) return { kind: 'none', why: 'its run is gone' };
+      if (run.state === 'running') {
+        if (run.runtime !== 'native' && run.terminal) {
+          return {
+            kind: 'terminal',
+            target: { run: run.id, terminal: run.terminal, manager: true },
+          };
+        }
+        const pipe = await pipeOf();
+        if (pipe) {
+          const list = await listTerminals(pipe, caller, 5_000).catch(() => undefined);
+          const found = list?.on
+            ? list.terminals.find((one) => one.kind === 'run' && one.labels.run === run.id)
+            : undefined;
+          if (found) return { kind: 'terminal', target: { run: run.id, terminal: found.id } };
+        }
+      }
+      const lines = runLogLines(home, run.id);
+      return {
+        kind: 'log',
+        lines,
+        note:
+          run.state === 'running'
+            ? "its terminal can't be watched here; this is what it printed so far"
+            : 'this is its whole terminal',
+      };
+    },
+    stop: (task) =>
+      withLedger(ctx, (open) => stopBranch(open, task, `stopped from the ${PRODUCT_NAME} UI`), {
+        poke: true,
+        snapshot: false,
+      }),
+    stopFlow: async (run) => {
+      const stopped = await withLedger(ctx, (open) => open.stopFlow(run), {
+        poke: true,
+        snapshot: false,
+      });
+      return [`stopped flow run ${run}: ${stopped.stopping.length} live run(s) end stopped`];
+    },
+    async close() {
+      await screen.close().catch(() => undefined);
+      await ledger.close();
+    },
+  };
+}

@@ -1,0 +1,8 @@
+# The coding pack (DESIGN Part B: B7, B9): a coder and a reviewer, the worktree choices, merging that
+# nobody does on their own pull request, an agent identity on the host, a disk cleanup process and a
+# change path for code. Nothing here runs until it's copied into your colony; once copied, it's yours.
+schema = 1
+name = "coding"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "A coder, a reviewer on another vendor, worktree choices, merging rules, disk cleanup and a change path"

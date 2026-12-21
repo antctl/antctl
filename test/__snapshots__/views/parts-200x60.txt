@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ Agents · Limits & access · Lessons(2) · Projects · Add-ons · Setup & health          [/]
+ >                                                                                                           │
+                                                                                                             │ kind (k): [any] ability adapter check front-door output-type view
+                                                                                                             │   kind         name                 what      scope   state   changed by
+                                                                                                             │ ▸ ability      browser              built-in  global  in use  built-in
+                                                                                                             │   ability      channels             built-in  global  in use  built-in
+                                                                                                             │   ability      computer-use         built-in  global  in use  built-in
+                                                                                                             │   ability      credentials          built-in  global  in use  built-in
+                                                                                                             │   ability      dependency-stores    built-in  global  in use  built-in
+                                                                                                             │   ability      disk-cleanup         built-in  global  in use  built-in
+                                                                                                             │   ability      front-doors          built-in  global  in use  built-in
+                                                                                                             │   ability      learning             built-in  global  in use  built-in
+                                                                                                             │   ability      other-vendor-review  built-in  global  in use  built-in
+                                                                                                             │   ability      processes            built-in  global  in use  built-in
+                                                                                                             │   ability      pull-requests        built-in  global  in use  built-in
+                                                                                                             │   ability      setup-recipe         built-in  global  in use  built-in
+                                                                                                             │   ability      tests-and-checks     built-in  global  in use  built-in
+                                                                                                             │   ability      web-search           built-in  global  in use  built-in
+                                                                                                             │   ability      worktrees            built-in  global  in use  built-in
+                                                                                                             │   adapter      antigravity          built-in  global  in use  built-in
+                                                                                                             │   adapter      claude-code          built-in  global  in use  built-in
+                                                                                                             │   adapter      codex                built-in  global  in use  built-in
+                                                                                                             │   adapter      opencode             built-in  global  in use  built-in
+                                                                                                             │   output-type  commit               built-in  global  in use  built-in
+                                                                                                             │   output-type  doc                  built-in  global  in use  built-in
+                                                                                                             │   output-type  file                 built-in  global  in use  built-in
+                                                                                                             │   output-type  pr                   built-in  global  in use  built-in
+                                                                                                             │   output-type  review               built-in  global  in use  built-in
+                                                                                                             │   output-type  tests                built-in  global  in use  built-in
+                                                                                                             │   output-type  url                  built-in  global  in use  built-in
+                                                                                                             │   front-door   cli                  built-in  global  in use  built-in
+                                                                                                             │   front-door   console              built-in  global  in use  built-in
+                                                                                                             │   check        no-new-events        built-in  global  in use  built-in
+                                                                                                             │   check        unchanged            built-in  global  in use  built-in
+                                                                                                             │   view         agents               built-in  global  in use  built-in
+                                                                                                             │   view         fleet                built-in  global  in use  built-in
+                                                                                                             │   view         goals                built-in  global  in use  built-in
+                                                                                                             │   view         home                 built-in  global  in use  built-in
+                                                                                                             │   view         inbox                built-in  global  in use  built-in
+                                                                                                             │   view         lanes                built-in  global  in use  built-in
+                                                                                                             │   view         learning             built-in  global  in use  built-in
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │   view         ledger               built-in  global  in use  built-in
+                                                                                                             │   view         parts                built-in  global  in use  built-in
+ LIMITS   5h  as of                                                                                          │   view         projects             built-in  global  in use  built-in
+ Codex                                                                                   out · back in 3h 0m │   view         rules                built-in  global  in use  built-in
+                                                                                                             │   view         system               built-in  global  in use  built-in
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+ AGENTS  1 running                                                                                           │
+ ▸ id000001                                                                       claude/haiku  <1m working  │  [h] file history
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · [/] sub-view · : command · / search · ^] main session                                                                                                       F4 all folders · F3 Home

@@ -1,0 +1,175 @@
+// A run's records in `ledger/logs/<goal>/<run>/` (ADR-0019, FR-12.19): the full log of every line
+// the tool printed (`full.jsonl`, kept 30 days) and the short list of its actions (`actions.jsonl`,
+// kept). Everything goes through redaction first: the secret patterns and the exact values this
+// process knows, such as the run's live tokens (ADR-0012). A test task has no goal, so its runs go
+// in `check/`.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { LEDGER_DIR } from '../home/home.js';
+import { COMMAND } from '../name.js';
+import {
+  SECRET_PATTERNS,
+  credentialPatterns,
+  valuePatterns,
+  type HiddenValue,
+  type SecretPattern,
+} from '../redact/patterns.js';
+import { redactJson, redactText } from '../redact/redact.js';
+
+/**
+ * What starts each line `antctl sync --show` prints (ADR-0034 point 6): a line of the tool's
+ * output holding it is kept as "session text not kept", in the full log and the action list, so a
+ * session read for a sync is never copied into the colony.
+ */
+export const SESSION_TEXT_MARK = `[${COMMAND}:session]`;
+const NOT_KEPT = 'session text not kept';
+
+export interface RunLogOptions {
+  home: string;
+  /** The goal's id, or `check` for a test task. */
+  goal: string;
+  run: string;
+}
+
+export class RunLog {
+  readonly dir: string;
+  private readonly secrets: { name: string; value: string }[] = [];
+  private credentials: readonly HiddenValue[] = [];
+  private patterns: readonly SecretPattern[] = SECRET_PATTERNS;
+
+  constructor(options: RunLogOptions) {
+    this.dir = path.join(options.home, LEDGER_DIR, 'logs', options.goal, options.run);
+    mkdirSync(this.dir, { recursive: true });
+  }
+
+  get full(): string {
+    return path.join(this.dir, 'full.jsonl');
+  }
+
+  get actions(): string {
+    return path.join(this.dir, 'actions.jsonl');
+  }
+
+  /** Hides `value` from here on, as `[redacted:<name>]`. */
+  hide(name: string, value: string): void {
+    this.secrets.push({ name, value });
+    this.update();
+  }
+
+  /** Hides every known credential value from here on (ADR-0012 §6), as the ledger does. */
+  hideCredentials(values: readonly HiddenValue[]): void {
+    this.credentials = values;
+    this.update();
+  }
+
+  private update(): void {
+    this.patterns = [
+      ...valuePatterns(this.secrets),
+      ...credentialPatterns(this.credentials),
+      ...SECRET_PATTERNS,
+    ];
+  }
+
+  /** `text` with every known secret hidden. */
+  redact(text: string): string {
+    return redactText(text, this.patterns).value;
+  }
+
+  /** One line the tool printed, with the turn it came from. */
+  line(turn: number, stream: 'out' | 'err', text: string): void {
+    const line = text.includes(SESSION_TEXT_MARK) ? NOT_KEPT : this.redact(text);
+    this.append(this.full, { at: new Date().toISOString(), turn, stream, line });
+  }
+
+  /** The turn's actions, read by the adapter; returns the action as logged, redacted. */
+  action(turn: number, action: Record<string, unknown>): LoggedAction {
+    const kept = Object.fromEntries(
+      Object.entries(action).map(([key, value]) => [
+        key,
+        JSON.stringify(value)?.includes(SESSION_TEXT_MARK) ? NOT_KEPT : value,
+      ]),
+    );
+    const { value } = redactJson(kept, this.patterns);
+    const entry = { at: new Date().toISOString(), turn, ...value } as LoggedAction;
+    this.append(this.actions, entry);
+    return entry;
+  }
+
+  private append(file: string, entry: Record<string, unknown>): void {
+    appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  }
+}
+
+/** One action as `actions.jsonl` holds it: when, its turn, and the adapter's fields. */
+export interface LoggedAction {
+  at: string;
+  turn: number;
+  kind?: string;
+  text?: string;
+  ok?: boolean;
+  [key: string]: unknown;
+}
+
+/** Which of a run's logs: its actions, or every line the tool printed. */
+export type RunLogKind = 'actions' | 'full';
+
+/** A run's log file in the ledger. */
+export function runLogFile(home: string, goal: string, run: string, kind: RunLogKind): string {
+  return path.join(home, LEDGER_DIR, 'logs', goal, run, `${kind}.jsonl`);
+}
+
+/**
+ * The folder under `ledger/logs/` that holds `run`'s logs (its goal, `check` or `inbox`), or none
+ * while the run has written none.
+ */
+export function runLogGoal(home: string, run: string): string | undefined {
+  const logs = path.join(home, LEDGER_DIR, 'logs');
+  if (!existsSync(logs)) return undefined;
+  for (const entry of readdirSync(logs, { withFileTypes: true })) {
+    if (entry.isDirectory() && existsSync(path.join(logs, entry.name, run))) return entry.name;
+  }
+  return undefined;
+}
+
+/**
+ * A run's log entries from line `from` on, as stored. A line that isn't JSON (one being written)
+ * is left for the next read.
+ */
+export function readRunLog(
+  home: string,
+  goal: string,
+  run: string,
+  kind: RunLogKind,
+  from = 0,
+): { entries: Record<string, unknown>[]; next: number } {
+  const file = runLogFile(home, goal, run, kind);
+  if (!existsSync(file)) return { entries: [], next: from };
+  const lines = readFileSync(file, 'utf8').split('\n');
+  const entries: Record<string, unknown>[] = [];
+  let next = from;
+  for (let at = from; at < lines.length; at++) {
+    const line = lines[at]!;
+    if (line === '') continue;
+    try {
+      entries.push(JSON.parse(line) as Record<string, unknown>);
+      next = at + 1;
+    } catch {
+      break;
+    }
+  }
+  return { entries, next };
+}
+
+/**
+ * A run's actions from its log in the ledger (ADR-0019 `logs`, P07 point 0.5), from line `from` on:
+ * the same in both runtimes, already redacted.
+ */
+export function readRunActions(
+  home: string,
+  goal: string,
+  run: string,
+  from = 0,
+): { actions: LoggedAction[]; next: number } {
+  const { entries, next } = readRunLog(home, goal, run, 'actions', from);
+  return { actions: entries as LoggedAction[], next };
+}

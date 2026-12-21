@@ -1,0 +1,627 @@
+// P24 (words to a flow) checks on flow files: the shipped examples check clean, every kind of
+// error gets its line and its fix, `explain` and `flow start --dry-run` mark the defaults,
+// `create flow -` writes the file and records it in file history, `flow list` and `flow schema`.
+// The checker is pure and tested directly; the commands run in-process on a scratch colony. No
+// model is called.
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { main } from '../src/cli/main.js';
+import { checkFlow, summary, type Known } from '../src/flows/check.js';
+import { parseFlow } from '../src/flows/parse.js';
+import { FLOW_KEYS, STEP_KEYS, schemaJson, type Finding } from '../src/flows/schema.js';
+import { LANES, core, ok } from './goal-helpers.js';
+import { REPO_DIR, tempDir } from './helpers.js';
+import { noStore } from './fake-store.js';
+import { cli, folder } from './work-helpers.js';
+
+const EXAMPLES = path.join(REPO_DIR, 'examples', 'flows');
+
+const KNOWN: Known = { persons: ['ana'], processes: ['nightly'], lanes: ['claude-code/haiku'] };
+
+function check(source: string): Finding[] {
+  return checkFlow(parseFlow(source, 'test.toml'), KNOWN);
+}
+
+/** The 1-based line of the first line holding `text`. */
+function lineOf(source: string, text: string, last = false): number {
+  const lines = source.split('\n');
+  const at = last
+    ? lines.findLastIndex((line) => line.includes(text))
+    : lines.findIndex((line) => line.includes(text));
+  if (at === -1) throw new Error(`no line holds ${text}`);
+  return at + 1;
+}
+
+/** A colony with the lanes the examples use. */
+async function colony(): Promise<string> {
+  const home = await folder();
+  appendFileSync(
+    path.join(home, 'lanes.toml'),
+    ['opus', 'sonnet', 'haiku']
+      .map(
+        (model) =>
+          `\n[lanes."claude-code/${model}"]\ntool = "claude-code"\nmodel = "${model}"\nvendor = "anthropic"\npool = "claude-plan"\ntier = "cheap"\n`,
+      )
+      .join(''),
+  );
+  return home;
+}
+
+describe('the example flows check clean (P24 point 10)', () => {
+  const names = ['summary', 'plan-build-review', 'nightly-check'];
+
+  it('ships the three examples', () => {
+    const files = readdirSync(EXAMPLES).filter((file) => file.endsWith('.toml'));
+    expect(files.sort()).toEqual(names.map((name) => `${name}.toml`).sort());
+  });
+
+  it.each(names)('%s has no errors and no warnings in a colony with its lanes', async (name) => {
+    const home = await colony();
+    const result = await cli(home, [
+      'flow',
+      'check',
+      '-f',
+      path.join(EXAMPLES, `${name}.toml`),
+      '--json',
+    ]);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ errors: 0, warnings: 0, findings: [] });
+  });
+
+  it('uses no sketch keys and no person names, so it works in any colony', () => {
+    for (const name of names) {
+      const parsed = parseFlow(readFileSync(path.join(EXAMPLES, `${name}.toml`), 'utf8'), name);
+      for (const step of parsed.steps) {
+        for (const sketch of ['fanout', 'join', 'on_worker_error', 'flow']) {
+          expect(step.raw[sketch], `${name}/${step.id}: ${sketch}`).toBeUndefined();
+        }
+        const who = step.raw['who'];
+        if (typeof who === 'string') expect(who).toMatch(/^claude-code\//);
+      }
+    }
+  });
+});
+
+describe('each kind of error has its line and its fix (P24 point 4)', () => {
+  interface Case {
+    name: string;
+    source: string;
+    /** The text of the line the error is on. */
+    at?: string;
+    what: RegExp;
+    fix: RegExp;
+    key?: string;
+    last?: boolean;
+  }
+  const cases: Case[] = [
+    {
+      name: 'a TOML syntax error',
+      source: 'name = "a"\n[[step]\nwho = "ana"\n',
+      what: /isn't valid TOML/,
+      fix: /fix the syntax at line 2/,
+    },
+    {
+      name: 'no steps',
+      source: 'name = "a"\n',
+      what: /no steps/,
+      fix: /\[\[step\]\]/,
+    },
+    {
+      name: '`step` that is not a list',
+      source: 'name = "a"\nstep = "x"\n',
+      at: 'step = "x"',
+      what: /`step` must be a list/,
+      fix: /\[\[step\]\]/,
+      key: 'step',
+    },
+    {
+      name: 'an unknown key near a known one',
+      source: '[[step]]\nwho = "ana"\ndose = "x"\n',
+      at: 'dose',
+      what: /unknown key `dose`/,
+      fix: /did you mean `does`/,
+      key: 'dose',
+    },
+    {
+      name: 'an unknown key near nothing',
+      source: '[[step]]\nwho = "ana"\nzzzzzzzzzz = 1\n',
+      at: 'zzzzzzzzzz',
+      what: /unknown key `zzzzzzzzzz`/,
+      fix: /flow schema/,
+    },
+    {
+      name: 'a flow key in a step',
+      source: '[[step]]\nwho = "ana"\nwatchers = ["ana"]\n',
+      at: 'watchers',
+      what: /`watchers` is a flow key, not a step key/,
+      fix: /move `watchers` above the first \[\[step\]\]/,
+    },
+    {
+      name: 'a step key at flow level',
+      source: 'name = "a"\ntools = "read"\n[[step]]\nwho = "ana"\n',
+      at: 'tools = "read"',
+      what: /`tools` is a step key, not a flow key/,
+      fix: /move `tools` into the step/,
+    },
+    {
+      name: 'a wrong type',
+      source: '[[step]]\nwho = "ana"\ntools = 3\n',
+      at: 'tools = 3',
+      what: /`tools` must be one of/,
+      fix: /write `tools` as/,
+      key: 'tools',
+    },
+    {
+      name: 'a wrong type of `gets`',
+      source: '[[step]]\nwho = "ana"\ngets = "plan"\n',
+      at: 'gets = "plan"',
+      what: /`gets` must be a list of strings/,
+      fix: /write `gets` as/,
+    },
+    {
+      name: 'a step with none of who, cmd and flow',
+      source: '[[step]]\ndoes = "think"\n',
+      what: /none of `who`, `cmd` and `flow`/,
+      fix: /add `who = /,
+    },
+    {
+      name: 'a step with two of them',
+      source: '[[step]]\nwho = "ana"\ncmd = "ls"\n',
+      at: 'cmd = "ls"',
+      what: /`who` and `cmd`: only one is allowed/,
+      fix: /keep one of/,
+    },
+    {
+      name: 'a duplicate step id',
+      source: '[[step]]\nid = "a"\nwho = "ana"\n\n[[step]]\nid = "a"\nwho = "ana"\n',
+      at: 'id = "a"',
+      last: true,
+      what: /step id `a` is used twice/,
+      fix: /its own `id/,
+    },
+    {
+      name: 'an explicit id that collides with an earlier default id',
+      source: '[[step]]\nwho = "ana"\n\n[[step]]\nid = "s1"\nwho = "ana"\n',
+      what: /step id `s1` is used twice.*its default id/,
+      fix: /its own `id/,
+    },
+    {
+      name: 'a `next` naming no step',
+      source: '[[step]]\nid = "build"\nwho = "ana"\nnext = "bild"\n',
+      at: 'next = "bild"',
+      what: /`next` names `bild`, which is no step/,
+      fix: /did you mean `build`/,
+      key: 'next',
+    },
+    {
+      name: 'a `next` map for an answer the step cannot give',
+      source:
+        '[[step]]\nid = "r"\nwho = "ana"\nanswers = ["pass", "fail"]\nnext = { pas = "end", fail = "r" }\n',
+      at: 'next = {',
+      what: /`next` maps `pas`, which the step can't give/,
+      fix: /did you mean `pass`/,
+    },
+    {
+      name: '`fail` used as a `next` target',
+      source: '[[step]]\nwho = "ana"\nnext = "fail"\n',
+      at: 'next = "fail"',
+      what: /`fail` is an answer, never a `next` target/,
+      fix: /next = \{ fail = /,
+    },
+    {
+      name: 'a `you` step mapping `next` with no answers beyond done',
+      source: '[[step]]\nid = "ask"\nwho = "you"\nnext = { yes = "end", no = "escalate" }\n',
+      at: 'next = {',
+      what: /a `you` step maps `next` by answer but gives no answer beyond `done`/,
+      fix: /answers = \["yes", "no"\]/,
+    },
+    {
+      name: 'a `loop.then` naming nothing',
+      source: '[[step]]\nwho = "ana"\nloop = { max = 2, then = "nowhere" }\n',
+      at: 'loop =',
+      what: /`loop.then` names `nowhere`/,
+      fix: /use a step id, one of this step's answers/,
+    },
+    {
+      name: 'an `on_error.then` naming nothing',
+      source: '[[step]]\nwho = "ana"\non_error = { retries = 1, then = "nowhere" }\n',
+      at: 'on_error',
+      what: /`on_error.then` names `nowhere`/,
+      fix: /another/,
+    },
+    {
+      name: 'an empty `session:`',
+      source: '[[step]]\nwho = "session:"\n',
+      at: 'who = "session:"',
+      what: /`session:` names no session/,
+      fix: /session:<id>/,
+    },
+  ];
+
+  it.each(cases)('$name', (one) => {
+    const errors = check(one.source).filter((finding) => finding.level === 'error');
+    const match = errors.find((finding) => one.what.test(finding.what));
+    expect(match, JSON.stringify(errors)).toBeDefined();
+    expect(match!.fix).toMatch(one.fix);
+    if (one.key !== undefined) expect(match!.key).toBe(one.key);
+    if (one.at !== undefined) expect(match!.line).toBe(lineOf(one.source, one.at, one.last));
+    // A syntax error stops the check there: it is the only finding.
+    if (/valid TOML/.test(match!.what)) expect(match!.line).toBe(2);
+  });
+
+  it('accepts what the plan lists as valid edge cases (no errors)', () => {
+    const source = [
+      '[[step]]',
+      'id = "pick"',
+      'who = { pick = ["ana", "claude-code/haiku"], where = "idle" }',
+      'answers = ["go", "stop"]',
+      'next = { go = "work", blocked = "end", "needs-decision" = "end" }',
+      '',
+      '[[step]]',
+      'id = "work"',
+      'who = "ana"',
+      'answers = ["done", "again"]',
+      'timeout = { after = "10m", retries = 0, then = "again" }',
+      'on_error = { then = "another" }',
+      'on_worker_error = { then = "lost" }',
+      'next = { again = "revise" }',
+      'gives = ["plan"]',
+      '',
+      '[[step]]',
+      'id = "revise"',
+      'who = "ana"',
+      'gets = ["plan@work"]',
+      'loop = { max = 2, then = "end" }',
+    ].join('\n');
+    const findings = check(source);
+    expect(summary(findings).errors, JSON.stringify(findings)).toBe(0);
+  });
+
+  it('reports each error with a line, a step and a fix, so none is left bare', () => {
+    const findings = check(
+      '[[step]]\nid = "a"\nwho = "ana"\nbogus = 1\nnext = "zzz"\n\n[[step]]\nid = "a"\ndoes = "x"\n',
+    );
+    const errors = findings.filter((finding) => finding.level === 'error');
+    expect(errors.length).toBeGreaterThanOrEqual(3);
+    for (const finding of errors) {
+      expect(finding.line, finding.what).toBeGreaterThan(0);
+      expect(finding.fix.length, finding.what).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('warnings never fail a check (P24 point 4)', () => {
+  function warnings(source: string): Finding[] {
+    const findings = check(source);
+    expect(summary(findings).errors, JSON.stringify(findings)).toBe(0);
+    return findings.filter((finding) => finding.level === 'warning');
+  }
+
+  it.each([
+    [
+      'a `gets` no step gives',
+      '[[step]]\nwho = "ana"\ngets = ["ghost"]\n',
+      /`gets` names `ghost`/,
+      'gets',
+    ],
+    [
+      'an unknown actor',
+      '[[step]]\nwho = "anna"\n',
+      /`anna` is no known person, process or lane/,
+      'who',
+    ],
+    [
+      'a step no path reaches',
+      '[[step]]\nid = "a"\nwho = "ana"\nnext = "end"\n\n[[step]]\nid = "b"\nwho = "ana"\n',
+      /no path reaches step `b`/,
+      undefined,
+    ],
+    [
+      'a loop with no `loop` key',
+      '[[step]]\nid = "a"\nwho = "ana"\n\n[[step]]\nid = "b"\nwho = "ana"\nanswers = ["ok", "no"]\nnext = { ok = "end", no = "a" }\n',
+      /goes back to `a` with no `loop`.*default `loop_max` of 3/,
+      'next',
+    ],
+    [
+      'fanout (a sketch)',
+      '[[step]]\nwho = "ana"\nfanout = { n = 2 }\n',
+      /`fanout` is a sketch/,
+      'fanout',
+    ],
+    ['join (a sketch)', '[[step]]\nwho = "ana"\njoin = "all"\n', /`join` is a sketch/, 'join'],
+    [
+      'on_worker_error (a sketch)',
+      '[[step]]\nwho = "ana"\non_worker_error = { then = "lost" }\n',
+      /`on_worker_error` is a sketch/,
+      'on_worker_error',
+    ],
+    [
+      'who = { pick } (a sketch)',
+      '[[step]]\nwho = { pick = ["ana"] }\n',
+      /`who = \{ pick \}` is a sketch/,
+      'who',
+    ],
+    [
+      'a parallel `next` list',
+      '[[step]]\nid = "a"\nwho = "ana"\nnext = ["b", "c"]\n\n[[step]]\nid = "b"\nwho = "ana"\n\n[[step]]\nid = "c"\nwho = "ana"\n',
+      /forks parallel branches/,
+      'next',
+    ],
+    ['a sub-flow', '[[step]]\nflow = "other"\n', /sub-flows are a sketch/, 'flow'],
+    [
+      'a SIDE line in the brief',
+      '[[step]]\nwho = "ana"\ndoes = """\nwork\nSIDE: note this\n"""\n',
+      /names a `SIDE` or `RETRY` line/,
+      'does',
+    ],
+    [
+      'a `gets` name@step whose step does not give it',
+      '[[step]]\nid = "a"\nwho = "ana"\n\n[[step]]\nid = "b"\nwho = "ana"\ngets = ["plan@a"]\n',
+      /step `a` doesn't give `plan`/,
+      'gets',
+    ],
+  ] as const)('%s', (_name, source, what, key) => {
+    const found = warnings(source).find((finding) => what.test(finding.what));
+    expect(found, JSON.stringify(check(source))).toBeDefined();
+    expect(found!.fix.length).toBeGreaterThan(0);
+    if (key !== undefined) expect(found!.key).toBe(key);
+    expect(found!.line).toBeGreaterThan(0);
+  });
+
+  it('does not warn about a cmd step or tools = "full" (they are listed by --dry-run instead)', () => {
+    expect(
+      warnings('[[step]]\ncmd = "pnpm test"\n\n[[step]]\nwho = "ana"\ntools = "full"\n'),
+    ).toEqual([]);
+  });
+
+  it('suggests the nearest actor for a misspelling', () => {
+    const found = warnings('[[step]]\nwho = "anna"\n').find((finding) => /anna/.test(finding.what));
+    expect(found!.fix).toMatch(/did you mean `ana`/);
+  });
+});
+
+describe('flow check on the command line (P24 point 4)', () => {
+  it('prints each finding with its line and fix, and exits non-zero only for an error', async () => {
+    const home = await colony();
+    const bad = path.join(tempDir(), 'bad.toml');
+    writeFileSync(bad, '[[step]]\nwho = "claude-code/haiku"\nnext = "bild"\n');
+    const failed = await cli(home, ['flow', 'check', '-f', bad]);
+    expect(failed.code).not.toBe(0);
+    expect(failed.stdout).toMatch(/error \(line 3, step s1, key next\)/);
+    expect(failed.stdout).toMatch(/fix: /);
+    expect(failed.stdout).toMatch(/1 error, 0 warnings/);
+
+    const warned = path.join(tempDir(), 'warn.toml');
+    writeFileSync(warned, '[[step]]\nwho = "nobody"\n');
+    const passed = await cli(home, ['flow', 'check', '-f', warned]);
+    expect(passed.code, passed.stderr).toBe(0);
+    expect(passed.stdout).toMatch(/warning \(line 2, step s1, key who\)/);
+  });
+});
+
+/** `antctl <argv>` in this process with `stdin` as what stdin holds. */
+async function withStdin(home: string, argv: string[], stdin: string) {
+  let stdout = '';
+  let stderr = '';
+  const code = await main([...argv, '--colony', home], {
+    stdout: (text: string) => void (stdout += text),
+    stderr: (text: string) => void (stderr += text),
+    env: {},
+    cwd: home,
+    homedir: tempDir(),
+    credentialStore: noStore,
+    readAll: () => Promise.resolve(stdin),
+  } as never);
+  return { code, stdout, stderr };
+}
+
+const NIGHTLY = [
+  '# a small flow, written by hand',
+  'name = "small"',
+  '',
+  '[[step]]',
+  'id = "think"',
+  'who = "claude-code/haiku"',
+  'does = "Think it over."',
+  'gets = ["input"]',
+  'gives = ["thoughts"]',
+  '',
+  '[[step]]',
+  'id = "decide"',
+  'who = "claude-code/haiku"',
+  'does = "Decide."',
+  'gets = ["thoughts"]',
+  'answers = ["yes", "no"]',
+  'next = { yes = "end", no = "think" }',
+  'loop = { max = 2 }',
+  '',
+].join('\n');
+
+describe('create flow, flow list, explain and --dry-run (P24 points 5 to 8)', () => {
+  it('`create flow <name> -f -` writes flows/<name>.toml as given and records it in file history', async () => {
+    const home = await colony();
+    const created = await withStdin(home, ['create', 'flow', 'small', '-f', '-'], NIGHTLY);
+    expect(created.code, created.stderr).toBe(0);
+    expect(created.stdout).toMatch(/created flow small in flows\/small\.toml/);
+    expect(created.stdout).toMatch(/0 errors, 0 warnings/);
+    const file = path.join(home, 'flows', 'small.toml');
+    // Written as given: the comment stays.
+    expect(readFileSync(file, 'utf8')).toBe(NIGHTLY);
+    const ledger = await core(home);
+    try {
+      const changes = await ledger.fileChanges('flows/small.toml');
+      expect(changes).toHaveLength(1);
+      expect(changes[0]!.body).toMatchObject({ path: 'flows/small.toml', change: 'created' });
+    } finally {
+      await ledger.close();
+    }
+    // `history` finds it too, and a replacement keeps the old one in history.
+    const again = await withStdin(
+      home,
+      ['create', 'flow', 'small', '-f', '-'],
+      `${NIGHTLY}# edit\n`,
+    );
+    expect(again.code, again.stderr).toBe(0);
+    expect(again.stdout).toMatch(/replaced flow small .* file history keeps the old one/);
+    const history = await ok(home, ['history', 'flows/small.toml']);
+    expect(history.trim().split('\n')).toHaveLength(2);
+  });
+
+  it('saves a flow with errors anyway and says so, but refuses a name that is not a name', async () => {
+    const home = await colony();
+    const saved = await withStdin(
+      home,
+      ['create', 'flow', 'broken', '-f', '-'],
+      '[[step]]\nnext = "x"\n',
+    );
+    expect(saved.code, saved.stderr).toBe(0);
+    expect(saved.stdout).toMatch(/it's saved, and a start refuses it until the errors are fixed/);
+    expect(existsSync(path.join(home, 'flows', 'broken.toml'))).toBe(true);
+    const bad = await withStdin(home, ['create', 'flow', 'Bad Name', '-f', '-'], NIGHTLY);
+    expect(bad.code).not.toBe(0);
+    expect(existsSync(path.join(home, 'flows', 'Bad Name.toml'))).toBe(false);
+  });
+
+  it('`flow list` shows your flows with counts and when, then the examples with their copy command', async () => {
+    const home = await colony();
+    await withStdin(home, ['create', 'flow', 'small', '-f', '-'], NIGHTLY);
+    const listed = await ok(home, ['flow', 'list']);
+    expect(listed).toMatch(/Your flows\n\s+small: 2 steps, 0 errors, 0 warnings; starts by hand/);
+    expect(listed).toMatch(/Examples\n/);
+    for (const name of ['summary', 'plan-build-review', 'nightly-check']) {
+      expect(listed).toMatch(new RegExp(`antctl create flow ${name} -f .*${name}\\.toml`));
+    }
+  });
+
+  it('`flow explain` says each step in words and marks what is a default', async () => {
+    const home = await colony();
+    await withStdin(home, ['create', 'flow', 'small', '-f', '-'], NIGHTLY);
+    const text = await ok(home, ['flow', 'explain', 'small']);
+    expect(text).toMatch(/^Flow small/m);
+    expect(text).toMatch(/starts: by hand/);
+    expect(text).toMatch(/driver: harness \(default\)/);
+    expect(text).toMatch(/1\. think: claude-code\/haiku/);
+    expect(text).toMatch(/brief: Think it over\./);
+    expect(text).toMatch(/gets input; gives thoughts/);
+    // A default that applied is marked; a value the file wrote is not.
+    expect(text).toMatch(/answers: done \(default\)/);
+    expect(text).toMatch(/next: goes to decide \(default\)/);
+    expect(text).toMatch(/base: slim below full, else full \(default\)/);
+    expect(text).toMatch(/on error: 1 retries \(default\), then escalate \(default\)/);
+    expect(text).toMatch(/answers: yes, no\n/);
+    expect(text).toMatch(/next: yes -> end; no -> think\n/);
+    expect(text).toMatch(/loop: up to 2, then escalate \(default\)/);
+    // The same as fields.
+    const json = JSON.parse(await ok(home, ['flow', 'explain', 'small', '--json'])) as {
+      name: string;
+      driver: { value: string; default: boolean };
+      steps: {
+        id: string;
+        answers: { value: string[]; default: boolean };
+        loop?: { max: { value: number; default: boolean } };
+      }[];
+    };
+    expect(json.name).toBe('small');
+    expect(json.driver).toEqual({ value: 'harness', default: true });
+    expect(json.steps.map((step) => [step.id, step.answers.default])).toEqual([
+      ['think', true],
+      ['decide', false],
+    ]);
+    expect(json.steps[1]!.loop?.max).toEqual({ value: 2, default: false });
+  });
+
+  it('`flow explain` of a file that is not TOML names the line instead of crashing', async () => {
+    const home = await colony();
+    const result = await withStdin(home, ['flow', 'explain', '-f', '-'], 'name = "a"\n[[step]\n');
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toMatch(/line 2/);
+  });
+
+  it('`flow start --dry-run` is explain plus models, defaults, cost, input and what cannot be forecast', async () => {
+    const home = await colony();
+    await withStdin(home, ['create', 'flow', 'small', '-f', '-'], NIGHTLY);
+    const text = await ok(home, ['flow', 'start', 'small', '--dry-run', '--input', 'hello']);
+    expect(text).toMatch(/^Flow small/m);
+    expect(text).toMatch(/Dry run: nothing starts\./);
+    expect(text).toMatch(/think: calls a model; cost no history/);
+    expect(text).toMatch(
+      /defaults: tools are the actor's own setting; base is slim below full, else full; answers are done; next goes to decide/,
+    );
+    expect(text).toMatch(/Cost: no history for any model step\./);
+    expect(text).toMatch(/Input: 5 bytes, inlined\./);
+    expect(text).toMatch(/Can't be forecast\n\s+decide: it goes back to an earlier step/);
+    // Nothing started: no flow run exists.
+    expect(await ok(home, ['flow', 'runs'])).toMatch(/no flow runs yet/);
+    const json = JSON.parse(await ok(home, ['flow', 'start', 'small', '--dry-run', '--json'])) as {
+      flow: string;
+      dryRun: { steps: { id: string; callsModel: boolean; defaults: string[] }[] };
+    };
+    expect(json.flow).toBe('small');
+    expect(json.dryRun.steps.map((step) => [step.id, step.callsModel])).toEqual([
+      ['think', true],
+      ['decide', true],
+    ]);
+    expect(json.dryRun.steps[0]!.defaults.length).toBeGreaterThan(0);
+  });
+
+  it('`flow start --dry-run` measures an input over the inline limit and says it is raised to read', async () => {
+    const home = await colony();
+    await withStdin(home, ['create', 'flow', 'small', '-f', '-'], NIGHTLY);
+    const big = path.join(tempDir(), 'big.txt');
+    writeFileSync(big, 'x'.repeat(40 * 1024));
+    const text = await ok(home, ['flow', 'start', 'small', '--dry-run', '--input-file', big]);
+    expect(text).toMatch(/Input: 40(\.0)? kB, over 32(.0)? kB/);
+  });
+
+  it('`flow start --dry-run` lists a cmd step and full tools, and runs no model for a cmd step', async () => {
+    const home = await colony();
+    const source =
+      '[[step]]\nid = "run"\ncmd = "pnpm test"\n\n[[step]]\nid = "fix"\nwho = "claude-code/haiku"\ntools = "full"\n';
+    await withStdin(home, ['create', 'flow', 'ops', '-f', '-'], source);
+    const text = await ok(home, ['flow', 'start', 'ops', '--dry-run']);
+    expect(text).toMatch(/run: no model call; cost none/);
+    expect(text).toMatch(/Runs a command: run \(listed, never blocked\)/);
+    expect(text).toMatch(/Full tools: fix \(listed, never blocked\)/);
+  });
+});
+
+describe('flow schema lists the key table (P24 point 2)', () => {
+  it('prints every flow and step key, sketches marked', async () => {
+    const home = await colony();
+    const text = await ok(home, ['flow', 'schema']);
+    for (const key of [...FLOW_KEYS, ...STEP_KEYS]) {
+      const label = key.sketch ? `${key.name} (sketch)` : key.name;
+      expect(text, key.name).toContain(`  ${label}`);
+      expect(text, key.name).toContain(key.meaning);
+    }
+    expect(text).toMatch(/Step keys \(exactly one of who, cmd, flow\)/);
+  });
+
+  it('gives the same table as JSON', async () => {
+    const home = await colony();
+    const json = JSON.parse(await ok(home, ['flow', 'schema', '--json'])) as ReturnType<
+      typeof schemaJson
+    >;
+    expect(json.flow.map((key) => key.name)).toEqual(FLOW_KEYS.map((key) => key.name));
+    expect(json.step.map((key) => key.name)).toEqual(STEP_KEYS.map((key) => key.name));
+    expect(json.defaults).toMatchObject({ loop_max: 3 });
+    // Every key the checker rejects as unknown is absent, and every one it knows is present.
+    for (const key of ['who', 'cmd', 'flow', 'next', 'loop', 'on_error', 'timeout']) {
+      expect(json.step.map((one) => one.name)).toContain(key);
+    }
+  });
+
+  it('checks that the parser accepts every step key in the table', () => {
+    // The checker reads the same table, so a key listed there is never "unknown".
+    for (const key of STEP_KEYS) {
+      const finding = check(`[[step]]\nwho = "ana"\n${key.name} = 1\n`).find(
+        (one) => one.key === key.name && /unknown key|is a flow key/.test(one.what),
+      );
+      expect(finding, key.name).toBeUndefined();
+    }
+  });
+});
+
+// The lanes the goal helpers define stay in scope for a colony with persons.
+void LANES;

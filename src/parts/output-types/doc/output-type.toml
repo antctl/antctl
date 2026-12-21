@@ -1,0 +1,13 @@
+# The built-in `doc` output type (FR-10.09, FR-10.10, ADR-0025). Copy this folder to your colony's
+# output-types/doc/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "doc"
+kind = "output-type"
+version = "1.0.0"
+description = "A document the run wrote, by its path"
+{{command}} = ">=0.0.0"
+
+[output-type]
+value = "text"
+outcome = false
+example = "doc docs/plan.md"

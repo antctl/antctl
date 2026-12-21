@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ ‹ Lessons(2) · Projects · Add-ons ›     [/]
+ ready for you                                        │   person / lesson
+ >                                                    │ ▸ ▾ ana
+                                                      │   ├ id000001 Cents not floats
+                                                      │   └ id000002 Staging tip
+                                                      │   ▾ proposals to you
+                                                      │   └ id000003 ana's lesson id000001
+                                                      │
+                                                      │ ── knowledge layers, in load order · a fil…
+                                                      │
+                                                      │   layer  folder
+                                                      │       1  persons/ana/knowledge
+                                                      │       1  persons/ana/memory
+                                                      │       1  persons/bo/knowledge
+                                                      │       1  persons/bo/memory
+                                                      │       2  team/knowledge
+ ──────────────────────────────────────────────────── │       3  team/projects/shop/knowledge
+                                                      │       4  persons/ana/projects/shop
+ LIMITS   5h  as of                                   │
+ Codex                            out · back in 3h 0m │ ── Selected ───────────────────────────────
+                                                      │
+ ──────────────────────────────────────────────────── │  [k] keep    [e] edit    [p] promote
+                                                      │  [d] drop    [a] answer proposal
+ AGENTS  1 running                                    │
+ ▸ id000004                claude/haiku  <1m working  │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · [/] sub-view · : command · / search · ^] main session   F4 all folders · F3 Home

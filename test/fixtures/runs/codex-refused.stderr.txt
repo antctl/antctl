@@ -1,0 +1,1 @@
+2026-12-08T18:20:28.722241Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"`\\\"C:\\\\\\\\windows\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command \\\"node -e \\\\\\\"require('fs').writeFileSync('denied.txt','x');console.log('WROTE')\\\\\\\"\\\"` rejected: blocked by policy\")" }

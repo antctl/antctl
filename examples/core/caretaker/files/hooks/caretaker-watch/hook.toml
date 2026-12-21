@@ -1,0 +1,16 @@
+# Tells the caretaker process when a quota pool crosses its spare threshold or is freed: one message
+# per event, and a message to a process fires it.
+schema = 1
+name = "caretaker-watch"
+kind = "hook"
+version = "1.0.0"
+description = "Messages the caretaker process on quota.threshold and quota.freed"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+example = "core/caretaker"
+example_version = "1.0.0"
+
+[hook]
+events = ["quota.threshold", "quota.freed"]
+# The process to tell.
+to = "process:caretaker"

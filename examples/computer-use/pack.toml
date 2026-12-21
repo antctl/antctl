@@ -1,0 +1,8 @@
+# The computer-use pack (DESIGN Part B: B8): a computer user that works websites like a person, free in
+# the browser and stopping at payments, its six scenarios as flows, and a morning check as a process.
+# Nothing here runs until it's copied into your colony; once copied, it's yours.
+schema = 1
+name = "computer-use"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "A computer user for websites, free in the browser and stopping at payments, with its scenarios and a morning check"

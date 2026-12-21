@@ -1,0 +1,10 @@
+# The built-in `setup-recipe` ability (FR-04.04, FR-06.09, FR-06.10, ADR-0013 §6–7): how an agent
+# reads, follows and corrects a project's setup recipe, team/projects/<project>/setup.toml. Copy this
+# folder to your colony's abilities/setup-recipe/ to change it; deleting your copy brings this one
+# back.
+schema = 1
+name = "setup-recipe"
+kind = "ability"
+version = "1.0.0"
+description = "Following and fixing a project's setup recipe: setup command, stores, copied files, build servers"
+{{command}} = ">=0.0.0"

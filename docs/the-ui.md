@@ -1,0 +1,69 @@
+# The UI
+
+```sh
+antctl
+```
+
+`antctl` with no command opens the UI. `antctl ui [folder]` opens it for another folder. It works in any terminal. Open it in a terminal window of its own, such as a second PowerShell window, next to your agent session.
+
+The UI is for watching. It starts nothing. Closing it stops nothing, and opening it again shows everything as it is. The window must be at least 60 columns wide and 12 rows high.
+
+## What it shows
+
+The UI shows the work of one folder's project: the tree of agents, tasks and flow runs on the left, and the one you select on the right.
+
+**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running.
+
+**The tree** starts with sessions: the agent sessions you work in. Work hangs under the session that started it. Work started from a terminal with no session shows under `started without a session`.
+
+Under each session the work is in groups, in this order:
+
+- `waits for you`: a live agent is waiting for an answer from you.
+- `working now`: what runs or is queued.
+- `done`: everything that ended, failed and stopped included. Work that waits for your accept, retry or drop is marked `to decide`.
+
+Flow runs show their steps, one row per step.
+
+Each row has two lines. The first starts with a state icon:
+
+| Icon | State         |
+| ---- | ------------- |
+| `●`  | working       |
+| `○`  | queued        |
+| `?`  | waits for you |
+| `!`  | held          |
+| `✓`  | done          |
+| `×`  | failed        |
+| `■`  | stopped       |
+
+The second line is dim: the time span, what started it, and more.
+
+**The right side** shows the selected agent, step or run: its live terminal, its answer and its history. Press `enter` to see a terminal full size.
+
+## Keys
+
+| Key           | What it does                                                               |
+| ------------- | -------------------------------------------------------------------------- |
+| `↑` `↓`       | Pick a row.                                                                |
+| `←` `→`       | Fold or open a branch.                                                     |
+| `enter`       | Show the terminal, or a command step's output, full size. `esc` goes back. |
+| `s`           | Stop the agent, or the flow run, and everything under it. It asks first.   |
+| `pgup` `pgdn` | Page the tree. In the full-size view, scroll it.                           |
+| `[` `]`       | Scroll the right side. The mouse wheel works there too.                    |
+| `home` `end`  | The first and the last row (`g` and `G` do the same).                      |
+| `x`           | Hide the row and everything under it. Only the view changes.               |
+| `X`           | Show or hide the hidden items.                                             |
+| `?`           | Show the icons and keys.                                                   |
+| `q`           | Close the UI. The work goes on.                                            |
+
+A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
+
+## Answering
+
+The UI does not take answers. A question shows as `waits for you` with the session to answer in. Answer there, or with `antctl answer <id> "<answer>"`.
+
+## Sessions
+
+`antctl here` lists what runs in a folder and what waits for each open session. `antctl leave` takes the current session out of antctl without closing it; its open questions go to another session. `antctl join` brings it back.
+
+The UI may also open by itself when a session starts work and no UI is open for the project. The setting `ui_auto_open` turns this off.

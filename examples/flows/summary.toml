@@ -1,0 +1,10 @@
+# A one-off job: one cheap step that sums up the input.
+name = "summary"
+
+[[step]]
+id = "sum"
+who = "claude-code/haiku"
+does = "Sum up the input in five lines or fewer: what it is, and what matters in it."
+gets = ["input"]
+gives = ["summary"]
+tools = "read"

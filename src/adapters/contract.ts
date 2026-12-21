@@ -1,0 +1,698 @@
+// The adapter contract (ADR-0017, FR-08.12, FR-08.16): what an adapter's functions take and return,
+// as schemas the harness checks every result against before using it (ADR-0010). An adapter only
+// describes: it returns data, and the harness runs every program and reads every file.
+import * as v from 'valibot';
+import { EFFORTS, type Effort } from '../lanes/effort.js';
+import { PERIODS, TIERS } from '../lanes/lanes-file.js';
+
+const text = v.pipe(v.string(), v.minLength(1, "can't be empty"));
+const env = v.record(
+  v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_()]*$/, 'must be a variable name')),
+  v.string(),
+);
+
+/** How to find the tool's program (ADR-0003, ADR-0020). */
+export const ProgramSpecSchema = v.object({
+  /** The command name on PATH, e.g. `claude`. */
+  command: v.pipe(text, v.regex(/^[A-Za-z0-9._-]+$/, 'must be a plain command name')),
+  /**
+   * Where the native program sits inside the npm package of a shim's JS entry, relative to the
+   * package's root, first match wins (e.g. Codex's platform package).
+   */
+  native: v.optional(v.array(text)),
+  /** Other places it's installed, with `${VAR}` for an environment variable. */
+  paths: v.optional(v.array(text)),
+});
+
+/** One command `detect` asks the harness to run. */
+export const DetectCommandSchema = v.object({
+  id: v.pipe(text, v.regex(/^[a-z][a-z0-9-]*$/, 'must be a lowercase word')),
+  args: v.array(v.string()),
+  /** Text written to the program's stdin, which is then closed. */
+  stdin: v.optional(v.string()),
+  /** Variables added for this command; `${cwd}` is the folder it runs in. */
+  env: v.optional(env),
+  timeoutSeconds: v.optional(v.pipe(v.number(), v.minValue(0.1), v.maxValue(120))),
+});
+
+/** What `detect()` returns: the program to find and the commands to run with it. */
+export const DetectPlanSchema = v.pipe(
+  v.object({
+    program: ProgramSpecSchema,
+    /** Variables added for every command, e.g. a tool's switch for its self-updater. */
+    env: v.optional(env),
+    commands: v.pipe(v.array(DetectCommandSchema), v.minLength(1), v.maxLength(10)),
+  }),
+  v.check(
+    (plan) => new Set(plan.commands.map((c) => c.id)).size === plan.commands.length,
+    'command ids must be unique',
+  ),
+);
+
+/** What one command did, as the harness hands it to the adapter's parser. */
+export interface CommandOutput {
+  code: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  /** Why it couldn't run at all, e.g. the program vanished. */
+  error?: string;
+  ms: number;
+}
+
+/** What the harness hands to `parseDetect(input)`. */
+export type DetectInput =
+  { found: false } | { found: true; program: string; outputs: Record<string, CommandOutput> };
+
+export const ModelInfoSchema = v.object({
+  model: text,
+  /** The name the tool shows, if it gives one. */
+  name: v.optional(v.string()),
+  vendor: text,
+  tier: v.picklist(TIERS),
+  /** The effort levels the tool says the model offers, on the scale (FR-08.24); none if unsaid. */
+  efforts: v.optional(v.array(v.picklist(EFFORTS))),
+  strengths: v.array(v.string()),
+  pool: text,
+});
+
+export const WindowSchema = v.object({
+  /** The tool's own name for the window (e.g. `five_hour`); a default window's is its period. */
+  name: v.optional(text),
+  period: v.optional(v.picklist(PERIODS)),
+  source: v.picklist(['reported', 'default']),
+  quota_estimate: v.optional(v.pipe(v.number(), v.minValue(0))),
+});
+
+export const PoolInfoSchema = v.object({
+  name: text,
+  windows: v.array(WindowSchema),
+});
+
+export const TOOL_STATUSES = ['not-installed', 'not-logged-in', 'ready'] as const;
+
+/** What `parseDetect` returns (FR-15.09, FR-15.11). */
+export const DetectResultSchema = v.pipe(
+  v.object({
+    status: v.picklist(TOOL_STATUSES),
+    version: v.optional(v.string()),
+    /** The models it offers as lanes, with the adapter's model-table metadata (FR-08.06). */
+    models: v.array(ModelInfoSchema),
+    /** The pools those models bill to, with their limit windows (ADR-0030). */
+    pools: v.array(PoolInfoSchema),
+    /** How to fix a missing tool or login. */
+    fix: v.optional(text),
+    /** Models the tool lists that the adapter doesn't offer as lanes by itself. */
+    skipped: v.optional(
+      v.object({ count: v.pipe(v.number(), v.integer(), v.minValue(1)), note: text }),
+    ),
+    /**
+     * Why `models` may be short: the tool's own model list didn't answer (R05 m4), so it holds
+     * only the models the adapter knows, or none; init says so, and running it again adds the rest.
+     */
+    partial: v.optional(text),
+  }),
+  v.check((result) => result.status === 'ready' || result.fix !== undefined, 'a gap needs its fix'),
+  v.check(
+    (result) =>
+      result.models.every((model) => result.pools.some((pool) => pool.name === model.pool)),
+    "every model's pool must be in pools",
+  ),
+);
+
+/**
+ * What `supports()` returns: the kinds of ability need it can turn on (FR-08.16), `web` being the
+ * tool's own web tools (P08 point 0.4).
+ */
+export const SupportsSchema = v.array(
+  v.picklist(['program', 'tool-server', 'browser', 'credential', 'web']),
+);
+
+/**
+ * A run's needs as the harness hands them to the adapter (P08 point 0.4, ADR-0017): its abilities'
+ * tool servers with every placeholder filled, whether the tool's own web tools are on, and each
+ * ability's data for adapters. Empty when the agent has no abilities.
+ */
+export interface RunNeeds {
+  servers: { name: string; command: string; args: string[]; env: Record<string, string> }[];
+  web: boolean;
+  browser: boolean;
+  /** Each ability's `[adapters.<adapter>]` data, by ability. */
+  adapters: Record<string, Record<string, unknown>>;
+}
+
+/** No abilities: no tool servers, and the tool's own web tools off. */
+export const NO_RUN_NEEDS: RunNeeds = { servers: [], web: false, browser: false, adapters: {} };
+
+/** What `testModel(models)` returns: the model a test task uses, or null to take the first. */
+export const TestModelSchema = v.nullable(v.string());
+
+/**
+ * One run's turn, as the harness hands it to `startCommand`, `resumeCommand`, `afterTurn` and
+ * `cleanup` (plain data).
+ */
+export interface RunSpec {
+  run: string;
+  task: string;
+  kind: string;
+  lane: string;
+  model: string;
+  /**
+   * The effort level the run uses, picked by the harness from the lane's levels (ADR-0017); every
+   * turn of the run gets it. Absent when the lane lists none: the tool gets no effort setting.
+   */
+  effort?: Effort;
+  /** The task's folder, `runs/<task-id>/`; config file paths are relative to it. */
+  dir: string;
+  /** The folder the tool starts in. */
+  cwd: string;
+  /** The start-up context file (ADR-0008). */
+  context: string;
+  /** The start-up context's text, for a tool that takes it another way than by its file. */
+  contextText: string;
+  /** The first turn's prompt (the brief); a later turn's message is `resumeCommand`'s. */
+  prompt: string;
+  /** A fresh UUID, for a tool whose session id is chosen up front. */
+  uuid: string;
+  /** 1 for the first turn. */
+  turn: number;
+  /** The tool's session id, once known (resume, after a turn, cleanup). */
+  session?: string;
+  /** The OS, as Node names it. */
+  platform: string;
+  /**
+   * The run's needs (P08 point 0.4): every turn's command carries what `abilityConfig(needs)` returns
+   * for them. None is the same as no abilities.
+   */
+  needs?: RunNeeds;
+  /**
+   * The run's tool level (P22), as far as this tool's `trim()` allows: the harness hands `full`
+   * to a tool whose `trim().tools` is `none`. Absent is `full`.
+   */
+  tools?: ToolLevel;
+  /**
+   * The run's base (P22): `slim` only to a tool whose `trim().base` is true. With `slim`, the tool's
+   * own base prompt is replaced by `baseText`; with `full` (or absent) it's kept, and the start-up
+   * context is added as before.
+   */
+  base?: Base;
+  /** With `base: 'slim'`: antctl's slim prompt (or a `--base` file's text), then the start-up context. */
+  baseText?: string;
+}
+
+/** What `startCommand` and `resumeCommand` return: one turn, which the harness starts. */
+export const TurnCommandSchema = v.object({
+  /** The tool's arguments; the program comes from `detect` (ADR-0020). */
+  args: v.array(v.string()),
+  /** The prompt (and for some tools the start-up context), written to stdin. */
+  stdin: v.string(),
+  /** The tool's own setting variables, plain values (ADR-0012); never a credential. */
+  env: v.optional(env),
+  /** Config files written into the task's folder before the turn, then hashed. */
+  files: v.optional(v.array(v.object({ path: text, content: v.string() }))),
+  /** The session id, when it's chosen up front (ADR-0020). */
+  session: v.optional(text),
+});
+
+/** What `interactiveCommand` is asked for (P11 point 0.6): a session to open, and the context. */
+export interface InteractiveOptions {
+  /** The session to open; none for a new one. */
+  session?: string;
+  /** The start-up context's file, for a tool that takes it by file or flag. */
+  contextFile: string;
+  /** Whether to pass "don't ask" auto-approve flags (true by default for take-overs; opt-in for desk, FR-08.14). */
+  dontAsk?: boolean;
+}
+
+/**
+ * What `interactiveCommand(run, options)` returns (ADR-0017, ADR-0019; P11 point 0.6): the tool's own
+ * interactive mode, with only antctl's setup, the context delivered its way and the tool's own
+ * permission prompts on: on the session given (a desk resumed, a terminal taken over by hand), else
+ * on a new one, named when it's chosen up front. `firstTurn` when the tool takes the context only as
+ * a first message or names a new session only after a turn: the harness opens the session with a
+ * headless turn and asks again with it. None when the tool has no interactive mode.
+ */
+export const InteractiveCommandSchema = v.nullable(
+  v.union([
+    v.strictObject({ firstTurn: v.literal(true) }),
+    v.object({
+      /** The tool's arguments; the program comes from `detect` (ADR-0020). */
+      args: v.array(v.string()),
+      /** The tool's own setting variables, plain values (ADR-0012); never a credential. */
+      env: v.optional(env),
+      /** Config files written into the run's folder before it starts, then hashed. */
+      files: v.optional(v.array(v.object({ path: text, content: v.string() }))),
+      /** The new session's id, when it's chosen up front. */
+      session: v.optional(text),
+    }),
+  ]),
+);
+
+/** What a turn did, as the harness hands it to the output readers. */
+export interface TurnOutput {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  /** Why the program couldn't start. */
+  error?: string;
+}
+
+const ACTION_KINDS = ['command', 'tool', 'message', 'other'] as const;
+
+/** What `parseTurn(output)` returns. */
+export const ParsedTurnSchema = v.object({
+  /** The tool's session id, read from its output. */
+  session: v.optional(text),
+  /** The run's actions, for its action list (ADR-0019). */
+  actions: v.array(
+    v.object({
+      kind: v.picklist(ACTION_KINDS),
+      text: v.string(),
+      ok: v.optional(v.boolean()),
+      /**
+       * The files it wrote, created or removed, as the tool gave them (absolute, or relative to
+       * the turn's working folder): an edit or write tool call's, or a command's the adapter reads
+       * as writing (ADR-0029 point 3, P05 point 0.14). File history counts a changed file as the
+       * run's only when one of its actions shows it.
+       */
+      writes: v.optional(v.array(v.string())),
+    }),
+  ),
+  /** Actions the tool refused (ADR-0021). */
+  refusals: v.array(v.string()),
+  /** A failure, and whether it points at the adapter (FR-08.18) or the login. */
+  failure: v.optional(
+    v.object({ kind: v.picklist(['adapter', 'login', 'other']), message: v.string() }),
+  ),
+});
+
+/** What `parseReport(output)` returns: the run's last output, where a report may be. */
+export const ReportTextSchema = v.object({ text: v.nullable(v.string()) });
+
+/** Files named after the session, found in `dir` (`${VAR}` for an environment variable). */
+const SessionFilesSchema = v.object({
+  dir: text,
+  /** Folder levels below `dir` to look in (default 1: only `dir` itself). */
+  depth: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6))),
+  /** Remove a folder that's left with nothing but empty folders (cleanup only). */
+  removeEmpty: v.optional(v.boolean()),
+  /**
+   * For `quotaCheck` only (P32): read the newest this many files under `dir`, whatever their
+   * names, instead of those named after a session.
+   */
+  newest: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10))),
+});
+
+/**
+ * What `afterTurn(run)`, `cleanup(run)` and `quotaCheck()` return: commands to run, session files
+ * to find.
+ */
+export const ToolStepsSchema = v.object({
+  commands: v.optional(v.pipe(v.array(DetectCommandSchema), v.maxLength(5))),
+  files: v.optional(v.pipe(v.array(SessionFilesSchema), v.maxLength(5))),
+});
+
+/** What the harness hands to `parseUsage` from `afterTurn`'s steps. */
+export interface AfterTurnInput {
+  outputs: Record<string, CommandOutput>;
+  files: { path: string; content: string }[];
+}
+
+/** A limit window the tool reported, with the share used. */
+export const ReportedWindowSchema = v.object({
+  /** The tool's name for it, e.g. `five_hour`. */
+  name: text,
+  period: v.optional(v.picklist(PERIODS)),
+  /** Its length, when the tool gives it. */
+  minutes: v.optional(v.pipe(v.number(), v.minValue(1))),
+  /** Share used, 0 to 1. */
+  used: v.pipe(v.number(), v.minValue(0)),
+  resetsAt: v.optional(v.string()),
+});
+
+/** What `parseUsage(output, after, previous)` returns; null when the output shows none. */
+export const UsageSchema = v.nullable(
+  v.object({
+    unit: v.picklist(['tokens', 'runs']),
+    source: v.picklist(['reported', 'estimated']),
+    /** This turn's amounts, e.g. `input`, `output`, `cache_read`, `cost_usd`. */
+    amounts: v.record(v.string(), v.number()),
+    /** Running totals of the session, for the next turn's difference (Codex, Antigravity). */
+    totals: v.optional(v.record(v.string(), v.number())),
+    windows: v.optional(v.array(ReportedWindowSchema)),
+  }),
+);
+
+/** What `isLimitError(output)` returns (ADR-0030 point 5). */
+export const LimitSchema = v.object({
+  limited: v.boolean(),
+  /** The reset time the tool gave (ISO-8601). */
+  resetAt: v.optional(v.string()),
+  message: v.optional(v.string()),
+});
+
+/**
+ * What `parseQuota(after)` returns: the pool's window shares in `quotaCheck`'s outputs, for the
+ * reset check (ADR-0030 point 6); none when they show none.
+ */
+export const WindowSharesSchema = v.array(ReportedWindowSchema);
+
+/**
+ * What `sessionUsage(run, input)` reads (P11 point 0.6): what `sessionRecord`'s steps gave before the
+ * interactive session started (its commands; the files of a resumed session) and after it ended.
+ */
+export interface SessionRecordInput {
+  before: AfterTurnInput;
+  after: AfterTurnInput;
+}
+
+/** What `permissionFlags()` returns: arguments every turn's argv must hold, in this order. */
+export const PermissionFlagsSchema = v.pipe(v.array(text), v.minLength(1));
+
+/**
+ * What `askFlags()` returns (P21 part 1): the arguments that make the tool's interactive mode ask
+ * first, passed explicitly when auto-approve is off so the tool's own default mode doesn't apply;
+ * an empty list when the tool asks by default; null when the tool has no ask mode at all.
+ */
+export const AskFlagsSchema = v.nullable(v.array(text));
+
+/** A run's tool level (P22): `full` is the tool's own tools; each lower level gives fewer. */
+export const TOOL_LEVELS = ['none', 'read', 'edit', 'shell', 'full'] as const;
+export type ToolLevel = (typeof TOOL_LEVELS)[number];
+
+/** A run's base prompt (P22): `slim` replaces the tool's own with antctl's; `full` keeps it. */
+export const BASES = ['slim', 'full'] as const;
+export type Base = (typeof BASES)[number];
+
+/**
+ * What `trim()` returns (P22): whether the tool can take antctl's base in place of its own, and how
+ * closely it can keep a run to a tool level: `exact` (only the level's tools), `coarse` (by a
+ * sandbox, not by tool) or `none`.
+ */
+export const TrimSchema = v.object({
+  base: v.boolean(),
+  tools: v.picklist(['exact', 'coarse', 'none']),
+  /** False when the slim base comes only with a level below `full` (e.g. a tool list it must name). */
+  baseAtFull: v.optional(v.boolean()),
+  /** Levels that run with every tool on this platform, so a request for them isn't honoured. */
+  allTools: v.optional(v.array(v.picklist(TOOL_LEVELS))),
+});
+export type Trim = v.InferOutput<typeof TrimSchema>;
+
+/** What an adapter without `trim()` can trim: nothing. */
+export const NO_TRIM: Trim = { base: false, tools: 'none' };
+
+/**
+ * What `abilityConfig(needs)` returns (ADR-0017, P08 point 0.4): the run's tool servers and the
+ * tool's own web tools on or off, in this tool's format: arguments, setting variables (plain values)
+ * and config files in the task's folder. A turn's command carries them in the tool's own places.
+ */
+export const AbilityConfigSchema = v.object({
+  args: v.array(v.string()),
+  env: v.optional(env),
+  files: v.optional(v.array(v.object({ path: text, content: v.string() }))),
+});
+
+/** What `userFiles()` returns: your user-level files of the tool (`${VAR}` paths). */
+export const UserFilesSchema = v.array(text);
+
+/** A regular expression's source, checked to compile. */
+const pattern = v.pipe(
+  text,
+  v.check((source) => {
+    try {
+      new RegExp(source);
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'must be a regular expression'),
+);
+
+/**
+ * Folders to look in (`${VAR}` for an environment variable; the last level may hold `*`, matched
+ * ignoring case on Windows and macOS). Each one that exists is used, the same folder once.
+ */
+const historyDirs = v.pipe(v.array(text), v.minLength(1), v.maxLength(6));
+const historyDepth = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)));
+
+/** One read-only query of a tool's own database: a single `select`. */
+const selectSql = v.pipe(
+  text,
+  v.regex(/^\s*(?:select|with)\b[^;]*;?\s*$/i, 'must be one select statement'),
+);
+
+/** Session files, one session per file (ADR-0017 `historySource`, FR-08.26). */
+export const SessionFilesPlaceSchema = v.object({
+  kind: v.literal('files'),
+  dirs: historyDirs,
+  /** Folder levels below each folder to look in (default 1: only the folder itself). */
+  depth: historyDepth,
+  /** The session files' names, as a regular expression. */
+  name: pattern,
+  /**
+   * How a file is matched to the folder: `place` when the folder it's in is the folder's own
+   * (named from the folder's path, so it decides even when the session names an older path of a
+   * moved folder), `field` when the folder its text names (`parseSession`'s `folder`) must be it.
+   */
+  match: v.picklist(['place', 'field']),
+});
+
+/**
+ * Sessions in the tool's own database file, read only. `sessions` lists every session with the
+ * columns `id`, `folder`, `start`, `end` (ISO-8601 or epoch milliseconds) and `bytes`; the harness
+ * keeps those of the folder. `read` reads one session (`:id`): each row is handed to
+ * `parseSession` as one JSON line, `{"query": <name>, "row": {...}}`, the queries in order.
+ */
+export const SessionDatabasePlaceSchema = v.object({
+  kind: v.literal('sqlite'),
+  /** The database file, by its usual places; the first one found is used. */
+  files: historyDirs,
+  sessions: selectSql,
+  read: v.pipe(
+    v.array(
+      v.object({
+        name: v.pipe(text, v.regex(/^[a-z][a-z0-9_-]*$/, 'must be a lowercase word')),
+        sql: selectSql,
+      }),
+    ),
+    v.minLength(1),
+    v.maxLength(8),
+  ),
+});
+
+/** The tool's own instruction or memory files for the folder (e.g. a project memory folder). */
+export const ToolFilesPlaceSchema = v.object({
+  kind: v.picklist(['instructions', 'memory']),
+  dirs: historyDirs,
+  depth: historyDepth,
+  name: pattern,
+});
+
+/**
+ * What `historySource(folder)` returns (ADR-0017, ADR-0034; FR-08.26): where the tool keeps its
+ * sessions for the folder and how one is matched to it, and its own instruction and memory files
+ * for it; `none` (with why) when the tool's history can't be found or read. The harness lists and
+ * reads the files; the adapter never does, and nothing there is ever written.
+ */
+export const HistorySourceSchema = v.union([
+  v.strictObject({ none: text }),
+  v.object({
+    /** Where the tool keeps its history at all, for `doctor`: found when one of them exists. */
+    roots: v.pipe(v.array(text), v.minLength(1), v.maxLength(6)),
+    sessions: v.pipe(
+      v.array(v.variant('kind', [SessionFilesPlaceSchema, SessionDatabasePlaceSchema])),
+      v.maxLength(6),
+    ),
+    files: v.pipe(v.array(ToolFilesPlaceSchema), v.maxLength(6)),
+  }),
+]);
+
+const isoTime = v.pipe(
+  text,
+  v.check((time) => !Number.isNaN(Date.parse(time)), 'must be a time (ISO-8601)'),
+);
+
+/**
+ * One message of a session, in order: yours (`user`), the agent's (`agent`), or a tool call the
+ * agent made, as one line (`tool`).
+ */
+export const SessionMessageSchema = v.object({
+  role: v.picklist(['user', 'agent', 'tool']),
+  text: v.string(),
+  at: v.optional(isoTime),
+});
+
+/**
+ * What `parseSession(text)` returns (ADR-0017): one session from its file (or its database rows),
+ * which may be only its first part when the harness lists sessions: its id, folder, start and
+ * end, the model and its vendor when it says, and the messages in order.
+ */
+export const ParsedSessionSchema = v.object({
+  id: v.optional(text),
+  folder: v.optional(text),
+  start: v.optional(isoTime),
+  end: v.optional(isoTime),
+  model: v.optional(text),
+  vendor: v.optional(text),
+  messages: v.array(SessionMessageSchema),
+});
+
+export type ProgramSpec = v.InferOutput<typeof ProgramSpecSchema>;
+export type DetectCommand = v.InferOutput<typeof DetectCommandSchema>;
+export type DetectPlan = v.InferOutput<typeof DetectPlanSchema>;
+export type ModelInfo = v.InferOutput<typeof ModelInfoSchema>;
+export type PoolInfo = v.InferOutput<typeof PoolInfoSchema>;
+export type DetectResult = v.InferOutput<typeof DetectResultSchema>;
+export type ToolStatus = (typeof TOOL_STATUSES)[number];
+export type Supports = v.InferOutput<typeof SupportsSchema>;
+export type TurnCommand = v.InferOutput<typeof TurnCommandSchema>;
+export type InteractiveCommand = v.InferOutput<typeof InteractiveCommandSchema>;
+export type ParsedTurn = v.InferOutput<typeof ParsedTurnSchema>;
+export type ReportText = v.InferOutput<typeof ReportTextSchema>;
+export type ToolSteps = v.InferOutput<typeof ToolStepsSchema>;
+export type ReportedWindow = v.InferOutput<typeof ReportedWindowSchema>;
+export type Usage = v.InferOutput<typeof UsageSchema>;
+export type Limit = v.InferOutput<typeof LimitSchema>;
+export type AbilityConfig = v.InferOutput<typeof AbilityConfigSchema>;
+export type HistorySource = v.InferOutput<typeof HistorySourceSchema>;
+export type SessionFilesPlace = v.InferOutput<typeof SessionFilesPlaceSchema>;
+export type SessionDatabasePlace = v.InferOutput<typeof SessionDatabasePlaceSchema>;
+export type ToolFilesPlace = v.InferOutput<typeof ToolFilesPlaceSchema>;
+export type SessionMessage = v.InferOutput<typeof SessionMessageSchema>;
+export type ParsedSession = v.InferOutput<typeof ParsedSessionSchema>;
+
+/** Every function of the contract (ADR-0017), each called by this app through the host. */
+export const ADAPTER_FUNCTIONS = {
+  detect: { returns: 'the commands that tell installed, logged in and models' },
+  parseDetect: { returns: "the tool's state, version, models and pools" },
+  supports: { returns: 'the kinds of ability need it can turn on' },
+  testModel: { returns: 'the model a test task uses: the cheapest' },
+  startCommand: {
+    returns:
+      'argv with the model and effort, stdin, setting variables, config files, the session id',
+  },
+  resumeCommand: { returns: 'the same for the next turn of the same session' },
+  interactiveCommand: {
+    returns:
+      "argv, variables and files for the tool's interactive mode on a session, or a first turn first",
+  },
+  abilityConfig: {
+    returns: "the run's tool servers and web tools as the tool's arguments, variables and files",
+  },
+  permissionFlags: { returns: 'the tool\'s "don\'t ask" flags' },
+  askFlags: { returns: 'the tool\'s "ask first" flags for its interactive mode, or null' },
+  trim: {
+    returns:
+      "whether the tool can take the harness's short base, and how closely it keeps a tool level",
+  },
+  parseTurn: { returns: 'session id, actions, refusals, and what a failure points at' },
+  parseReport: { returns: "the run's last output, where a report may be" },
+  afterTurn: { returns: 'commands and session files to read for usage' },
+  parseUsage: { returns: 'tokens or runs, reported or estimated, and window shares' },
+  isLimitError: { returns: 'whether the tool hit its quota, and the reset time' },
+  quotaCheck: { returns: "commands that tell the pool's window shares with no model call" },
+  parseQuota: { returns: "the window shares in quotaCheck's outputs" },
+  cleanup: { returns: "how to remove a final task's sessions from the tool" },
+  userFiles: { returns: 'your user-level files of the tool' },
+  sessionRecord: { returns: "what tells a finished interactive session's usage" },
+  sessionUsage: {
+    returns: "an interactive session's tokens or runs, from its record before and after",
+  },
+  finalText: { returns: "a headless turn's last answer" },
+  historySource: {
+    returns:
+      "where the tool keeps a folder's sessions, how one is matched, and its own instruction and memory files",
+  },
+  trustFolder: {
+    returns:
+      "the edits to the tool's own settings that mark a folder trusted, before a main session opens",
+  },
+  parseSession: {
+    returns: 'one session: id, folder, start and end, model and vendor, the messages in order',
+  },
+} as const;
+
+export type AdapterFunction = keyof typeof ADAPTER_FUNCTIONS;
+
+/** The shape of an adapter module, for adapter authors (built-in adapters are typed with it). */
+export interface AdapterModule {
+  detect(): DetectPlan;
+  parseDetect(input: DetectInput): DetectResult;
+  supports(): Supports;
+  testModel(models: string[]): string | null;
+  startCommand(run: RunSpec): TurnCommand;
+  resumeCommand(run: RunSpec, session: string, message: string): TurnCommand;
+  /**
+   * Optional: an adapter without it opens no desk, and makes `take` only stop the run (ADR-0019).
+   */
+  interactiveCommand?(run: RunSpec, options: InteractiveOptions): InteractiveCommand;
+  abilityConfig(needs: RunNeeds): AbilityConfig;
+  permissionFlags(): string[];
+  /**
+   * Optional (P21 part 1): the flags of the tool's interactive "ask first" mode; none when it asks
+   * by default, null when it can't ask. An adapter without it counts as one that can't ask.
+   */
+  askFlags?(): string[] | null;
+  /**
+   * Optional (P22): what the tool can trim. An adapter without it trims nothing, and the harness
+   * hands it `base: 'full'` and `tools: 'full'` whatever the run asked for. `platform` is the OS as
+   * Node names it, for a tool whose sandbox differs there.
+   */
+  trim?(platform: string): Trim;
+  parseTurn(output: TurnOutput): ParsedTurn;
+  parseReport(output: TurnOutput): ReportText;
+  afterTurn(run: RunSpec): ToolSteps;
+  parseUsage(
+    output: TurnOutput,
+    after: AfterTurnInput,
+    previous: Record<string, number> | null,
+  ): Usage;
+  isLimitError(output: TurnOutput): Limit;
+  quotaCheck(): ToolSteps;
+  parseQuota(after: AfterTurnInput): ReportedWindow[];
+  cleanup(run: RunSpec): ToolSteps;
+  userFiles(): string[];
+  /** Optional, with `sessionUsage`: without them a desk counts as one estimated run. */
+  sessionRecord?(run: RunSpec, session: string): ToolSteps;
+  sessionUsage?(run: RunSpec, input: SessionRecordInput): Usage;
+  /** Optional: without it, `antctl ask` prints what `parseReport` finds. */
+  finalText?(output: TurnOutput): ReportText;
+  /**
+   * Optional, with `parseSession` (FR-08.26): without them the tool has no history source.
+   * `folder` is absolute, as the harness was given it.
+   */
+  historySource?(folder: string): HistorySource;
+  parseSession?(text: string): ParsedSession;
+  /**
+   * Optional (FR-17.34, ADR-0021): the edits that mark `input.folder` trusted in the tool's own
+   * settings, so its interactive mode opens without asking; none when it never asks.
+   */
+  trustFolder?(input: TrustInput): TrustEdit[];
+}
+
+/** What `trustFolder` is asked about: the main session's folder, your home folder and the tool's variables. */
+export interface TrustInput {
+  folder: string;
+  homedir: string;
+  platform: NodeJS.Platform;
+  /** The tool's own setting variables as the main session would get them (e.g. one moving its config). */
+  env: Record<string, string>;
+}
+
+/**
+ * One edit `trustFolder` returns (FR-17.34, ADR-0021): set the value at `path` (keys from the top)
+ * in the tool's own settings file, a JSON or TOML file, unless it's already set. The harness makes
+ * the edit, never rewriting what else the file holds.
+ */
+export const TrustEditSchema = v.object({
+  file: text,
+  format: v.picklist(['json', 'toml']),
+  path: v.pipe(v.array(text), v.minLength(1)),
+  value: v.union([v.string(), v.boolean(), v.number()]),
+});
+export type TrustEdit = v.InferOutput<typeof TrustEditSchema>;
+export const TrustEditsSchema = v.array(TrustEditSchema);

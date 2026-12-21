@@ -1,0 +1,14 @@
+# The built-in `browser` ability (FR-04.04, FR-05.06, FR-05.07, FR-05.09, ADR-0016): one shared
+# browser tool, Playwright MCP on the pinned Chromium build, started by the agent tool as a tool
+# server; a clean throwaway browser for an agent granted no site, else the task's copy of
+# {{product}}'s profile holding only the granted sites' logins. Copy this folder to your colony's
+# abilities/browser/ to change its text; deleting your copy brings this one back.
+schema = 1
+name = "browser"
+kind = "ability"
+version = "1.0.0"
+description = "Working websites in a browser, logged in where you're granted a site"
+{{command}} = ">=0.0.0"
+
+[needs]
+browser = true

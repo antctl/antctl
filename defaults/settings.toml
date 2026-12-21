@@ -1,0 +1,177 @@
+# {{product}}'s global settings: defaults that don't belong to one lane, person or project.
+# Every key is an ordinary default you can change. A change takes effect from the daemon's next cycle.
+# Values marked "may change" are first picks that later versions may tune.
+
+# How agents are started and watched: "auto" runs each new run in a terminal manager's live terminals when one is
+# installed and running (e.g. Herdr), and starts agent tools itself otherwise; "native" always starts them itself;
+# "herdr" always uses Herdr, and runs wait while it isn't running. Each run keeps the runtime it started with.
+runtime = "auto"
+
+# Minutes of quiet (no running agent or main session, no waiting task, no open flow, no live terminal) after which the
+# background helper that `assign` started stops itself; 0 never stops it. One you start with
+# `daemon --detach` always keeps running.
+daemon_idle_stop = 30
+
+# true: the first work a main session starts in a folder opens `{{command}} ui` in its own window, once per piece of work.
+# false: the UI opens only when you run `{{command}} ui`.
+ui_auto_open = true
+
+# true: what waits for you (a question, a step for you, a held run) is told to the folder's main session: typed into its
+# terminal when that is safe, and printed first by any {{command}} command it runs. false: it is only listed.
+deliver_questions = true
+
+[terminal_manager]
+# Labels added to every agent's terminal, as "key=value", e.g. ["show=beside"] to open each one beside yours.
+labels = []
+
+[daemon]
+# Seconds between the daemon's checks when nothing wakes it sooner (may change).
+cycle_seconds = 15
+# Minutes with no new action, no running command and no CPU use before an agent counts as quiet and its task's
+# assigner is woken. Persons and tasks can override it.
+quiet_minutes = 10
+# Times the quiet threshold after which a quiet agent is stopped and its task goes back to its assigner.
+quiet_stop_times = 3
+# Seconds events for one goal are collected before waking whoever handles them, so several events cost one wake-up.
+wake_window_seconds = 60
+
+[runs]
+# The effort a run gets when whoever starts it names none: low, medium, high, xhigh or max. Each agent tool runs it
+# at the nearest level its model offers.
+effort = "medium"
+# The tools a run gets when its task and its person name none: none, read, edit, shell or full. "full" is the agent
+# tool's own tools; each lower level gives fewer, and a lower level also starts the run on {{product}}'s short base
+# prompt instead of the tool's own. A person's `tools` in its person.toml and `{{command}} assign --tools` win over it.
+tools = "full"
+# New runs started per minute at most, so a burst of work doesn't hit a vendor all at once.
+start_rate = 3
+# Times a run is asked again for a valid report before it counts as stuck.
+report_redos = 1
+# Minutes a turn may run before it's stopped with everything it started (some tools retry a limit forever).
+turn_minutes = 60
+# Seconds a test task's turn may run (`{{command}} check` and init's test of each agent tool).
+check_turn_seconds = 180
+# Seconds an agent tool may take to print anything before its run counts as an adapter failure.
+start_timeout_seconds = 60
+# Runs of a task that end interrupted in a row before the task goes to its assigner instead of a new run.
+interruptions_in_a_row = 2
+# `failed` reports of one task on one lane at one effort after which its assigner is told to move it up: retry it at
+# a higher effort or on a stronger lane. The assigner chooses; {{product}} never raises an effort by itself.
+failures_to_move_up = 2
+# A task whose vendor has no lane left may move to another vendor's lane on its own. Off by default: it waits for
+# quota instead. A person's `fallback_any_vendor` in its person.toml, and `{{command}} assign --fallback` for one
+# task, win over this. A lane named in a person's `fallback_lanes` counts as allowed anyway.
+fallback_any_vendor = false
+# Environment variables every agent process gets from yours; names not set on this machine are skipped. A person's
+# credentials and the run's token are added to these, nothing else.
+base_environment = [
+  "PATH", "PATHEXT", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "TMPDIR",
+  "LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "USERNAME", "LOGNAME", "SHELL", "TERM",
+  "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+  "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+  "{{colony_env}}", "{{nest_env}}",
+]
+
+[quota]
+# Minutes between checks for a used-up quota pool's reset when its agent tool doesn't say when: each failed check
+# waits the next, the last one repeating. Where the tool can't report its quota without a model call, the pool's next
+# run is the check.
+reset_check_minutes = [5, 15, 30, 60]
+# While the fleet is on, each ready agent tool's limits are checked again when its latest report is older than this many
+# minutes: with no model call where the tool allows it (its own usage report, or its own session records, yours
+# outside {{product}} included), and `{{command}} status` does the same when no daemon runs.
+refresh_minutes = 5
+# A tool that tells its limits only in a turn gets one one-word check turn on its cheapest lane when its latest report
+# is older than this many minutes. It costs a sliver of the limit and never runs while the fleet is off.
+turn_check_minutes = 30
+# Window sizes, model weights and window periods are learned from what the agent tools report and from limit
+# errors, and written into lanes.toml (a value you set there by hand is never overwritten). A learned value is
+# written once this many solutions in a row, each from a new observation, agree...
+learn_after = 2
+# ...within this share of each other (0.25: 25%), and differ from the value in lanes.toml by more than that.
+learn_tolerance = 0.25
+
+[scorecard]
+# Passes in a row after which an effort is the one shown for a kind of task on a lane: whoever chooses a run's
+# effort sees the lowest effort whose last this many tasks of that kind on that lane all passed. Shown, never applied.
+streak = 3
+# A lane's strengths in lanes.toml start as guesses and are corrected once a day from the scorecard, with no model:
+# with at least this many final tasks of a kind on a lane in the last 60 days...
+min_tasks = 5
+# ...a pass rate at or above this adds the kind to the lane's strengths (0.8: 80%)...
+strong_pass = 0.8
+# ...and one below this removes it. A strength you added or removed by hand stays as you left it.
+weak_pass = 0.5
+
+[messages]
+# Times delivering a message is tried before it counts as failed and the sender is told.
+delivery_attempts = 3
+
+[polling]
+# Seconds between checks of your projects' repos for new commits (may change).
+repos_seconds = 120
+# Seconds between checks of open pull requests for reviews, merges and closes (may change).
+pull_requests_seconds = 120
+
+[disk]
+# Days build output in a worktree may stay untouched before the cleanup job deletes it.
+stale_output_days = 7
+# Times removing a finished task's worktree is tried before it's left to the cleanup job.
+remove_tries = 3
+# A total disk budget for all worktrees and browser copies, in GB, is left out until you want one, e.g.:
+# disk_budget_gb = 200
+
+[context]
+# Tokens past which doctor warns that a person's start-up context is growing, naming its biggest files.
+# Nothing is cut: everything a person has is still loaded.
+soft_limit_tokens = 30000
+
+[sync]
+# How many days back a folder's first sync reads its agent tools' sessions; a later sync reads only what's new since
+# the last one, unless asked for more (`{{command}} sync --since`).
+first_days = 90
+# One sync reads at most this many sessions, the ones matching its hint first, then the newest; of each, only your
+# messages and the agent's final reply to each one (no tool calls or their output).
+max_sessions = 20
+# And at most about this many tokens, all its sources together; the estimate is shown before it starts.
+budget_tokens = 200000
+# The one lane a sync reads every tool's history on. Unset: the cheapest ready lane of the vendor the folder's main
+# session runs on (else of any ready vendor).
+# lane = "claude-code/haiku"
+# true: each tool's history is read only on a lane of its own vendor, so no history crosses vendors.
+per_vendor = false
+
+[ui]
+# Lines of scrollback the daemon keeps for each live terminal (an agent's), so a UI that attaches gets them at once
+# (may change).
+scrollback = 5000
+# Seconds between an open UI's reads of its data when nothing new is in the ledger, for values that change with
+# time, e.g. how long an agent has run (may change).
+refresh_seconds = 5
+
+[modifications]
+# Failures in a row after which a modification is switched off (rolled back) and whoever made it is told.
+rollback_after = 3
+# Seconds a call into a modification's code may take before it's stopped; a part's manifest may ask for longer.
+call_timeout_seconds = 10
+
+[logs]
+# Days a run's full log is kept in ledger/logs/; the short list of its actions is kept for good.
+full_log_days = 30
+
+[ledger]
+# Seconds a write waits for another process to finish with the ledger before retrying.
+busy_timeout_seconds = 15
+# Daily snapshots of the ledger kept in ledger/backups/.
+snapshots = 14
+# How long earlier versions of your files are kept in file history: "forever", or a number of days.
+keep_file_history = "forever"
+
+[history]
+# A run in a project folder without version control has every file it changes recorded in file history, with a copy
+# of its earlier content in history/blobs/ so it can be undone. These folders are left out, by name at any depth,
+# unless the project's setup recipe names its own dependency and build output folders (may change).
+skip_folders = ["node_modules", ".venv", "venv", "__pycache__", "target", "build", "dist", "out", ".next", ".gradle"]
+# Files bigger than this, in MB, are listed but not copied, so they can't be undone.
+max_file_mb = 5

@@ -1,0 +1,2186 @@
+[
+  {
+    "id": "FR-01.01",
+    "title": "Person folder",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.02",
+    "title": "`person.toml`",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.03",
+    "title": "A person is not a lane",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.04",
+    "title": "Any persons, any number",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.05",
+    "title": "A person belongs to its project",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.06",
+    "title": "Who writes per-project files",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.07",
+    "title": "Process folder",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.08",
+    "title": "When and where a process runs",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.09",
+    "title": "Running as a person",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.10",
+    "title": "What an agent loads at the start",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.11",
+    "title": "Which layer wins",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.13",
+    "title": "`report_to`",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-01.14",
+    "title": "A repo's own agent instruction files",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
+    "id": "FR-02.01",
+    "title": "Knowledge layers",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.02",
+    "title": "Knowledge stays in your colony folder",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.03",
+    "title": "Writing a lesson",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.04",
+    "title": "The lesson header",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.05",
+    "title": "Lessons apply whether or not reviewed",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.06",
+    "title": "You can change anything",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.07",
+    "title": "Proposing a lesson for everyone",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.08",
+    "title": "Lessons stay personal unless shared",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.09",
+    "title": "Lessons from projects with `allowed_vendors`",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-02.10",
+    "title": "`antctl review`",
+    "tag": "v1",
+    "frd": "FRD-02"
+  },
+  {
+    "id": "FR-03.01",
+    "title": "Limits are set by whoever creates the agent",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.02",
+    "title": "The optional limit keys",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.03",
+    "title": "Other limits",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.04",
+    "title": "Limits live in the ledger",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.05",
+    "title": "The limited agent can't loosen its own limits",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.06",
+    "title": "Creations inherit",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.07",
+    "title": "Your limits need your typed confirmation",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.08",
+    "title": "`allowed_lanes` and `can_assign`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.09",
+    "title": "`budget`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.10",
+    "title": "`max_depth`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.11",
+    "title": "`max_parallel`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.12",
+    "title": "`can_create_persons` and `can_create_mods`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.13",
+    "title": "`max_effort`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.14",
+    "title": "`antctl limit set|remove`",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.15",
+    "title": "A creation tree is counted together",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.16",
+    "title": "Assigned work stays inside the assigner's lane limits",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.17",
+    "title": "A restore keeps limits and grants",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.18",
+    "title": "Grants",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.19",
+    "title": "Who may give a grant",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.20",
+    "title": "Taking a grant away",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.21",
+    "title": "Every call is a run's or yours",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.22",
+    "title": "The main session acts as you",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.23",
+    "title": "Commands only you can run",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-04.01",
+    "title": "Ability manifests",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.02",
+    "title": "The short index",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.03",
+    "title": "Abilities per agent",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.04",
+    "title": "The abilities antctl ships",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.05",
+    "title": "A missing ability is created on the spot",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.06",
+    "title": "What can be added or overridden",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.07",
+    "title": "The installed app is never written to",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.08",
+    "title": "Override by name",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.09",
+    "title": "`antctl mods`",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.10",
+    "title": "Told when an update changes an overridden built-in",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.11",
+    "title": "Per-project modifications",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.12",
+    "title": "One manifest format",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.13",
+    "title": "Live at once",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.14",
+    "title": "Every modification is recorded",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.15",
+    "title": "Safe mode",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.16",
+    "title": "Automatic rollback",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.17",
+    "title": "`antctl check`",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.18",
+    "title": "Steps after events",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.20",
+    "title": "The core can't be overridden",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.21",
+    "title": "`can_create_mods` holds at load time",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-04.22",
+    "title": "Built-in parts are never switched off",
+    "tag": "v1",
+    "frd": "FRD-04"
+  },
+  {
+    "id": "FR-05.01",
+    "title": "antctl's own browser profile",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.02",
+    "title": "`antctl browser open [site]`",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.03",
+    "title": "A profile copy per task",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.04",
+    "title": "A login during a task",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.05",
+    "title": "`antctl browser open --task <id>`",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.06",
+    "title": "The `browser` ability",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.07",
+    "title": "A clean browser, or the granted logins",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.08",
+    "title": "Computer use",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.09",
+    "title": "No vendor-specific browser features",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.10",
+    "title": "Page content is outside content",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-05.12",
+    "title": "Site logins are grants",
+    "tag": "v1",
+    "frd": "FRD-05"
+  },
+  {
+    "id": "FR-06.01",
+    "title": "Whoever assigns a task names its worktree",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.02",
+    "title": "Fresh worktrees",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.03",
+    "title": "Leftover changes never land silently",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.04",
+    "title": "Work never changes your checkout; a local merge may",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.05",
+    "title": "Worktrees stay out of file history and backups",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.06",
+    "title": "Shared dependency stores",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.07",
+    "title": "Tools that can't share a store",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.08",
+    "title": "Disk cleanup",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.09",
+    "title": "The setup recipe",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.10",
+    "title": "Background build servers don't outlive runs",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.11",
+    "title": "Repo and pull-request triggers",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.12",
+    "title": "A task with an open pull request waits `in-review`",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.13",
+    "title": "The merge route is found out",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.14",
+    "title": "Merging the exact commit",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.15",
+    "title": "Review by another vendor",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.16",
+    "title": "An identity on the remote host",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.17",
+    "title": "Version control is never required",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.18",
+    "title": "Runs share a project's folder",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.19",
+    "title": "The work is in place",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.20",
+    "title": "Every task in a version-controlled folder gets a worktree",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.21",
+    "title": "A run's work ends as a commit",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.22",
+    "title": "Inspecting diffs and undoing a local merge",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-07.01",
+    "title": "Values only outside antctl's files",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.02",
+    "title": "Referred to only by name",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.03",
+    "title": "`credentials.toml`",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.04",
+    "title": "`antctl credential set <name>`",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.05",
+    "title": "Credentials are grants",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.06",
+    "title": "A run's environment",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.07",
+    "title": "Projects with `allowed_vendors`",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.08",
+    "title": "Bare lanes",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.09",
+    "title": "Copied local config files",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.10",
+    "title": "Hiding secrets",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.11",
+    "title": "Use is recorded by name",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.12",
+    "title": "Taking a credential away",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-07.13",
+    "title": "What antctl can't hide",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
+    "id": "FR-08.01",
+    "title": "A lane",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.02",
+    "title": "Lanes are configuration",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.03",
+    "title": "Lane names",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.04",
+    "title": "Vendor",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.05",
+    "title": "Pools and weights",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.06",
+    "title": "Strengths start as guesses",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.07",
+    "title": "Lanes written at init",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.08",
+    "title": "Lane state",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.09",
+    "title": "Own vendor's agent tool first",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.10",
+    "title": "One login per vendor and agent tool",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.11",
+    "title": "One adapter per agent tool",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.12",
+    "title": "What an adapter provides",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.13",
+    "title": "The harness starts every agent process",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.14",
+    "title": "\"Don't ask\" mode",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.15",
+    "title": "Only antctl's setup",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.16",
+    "title": "Adapters declare which abilities they support",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.17",
+    "title": "Tool quirks are the adapter's job",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.18",
+    "title": "Healing on failure, not on a schedule",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.19",
+    "title": "The healing steps",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.20",
+    "title": "Every vendor by default; `allowed_vendors` is a project limit",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.21",
+    "title": "`allowed_vendors` keeps a project with those vendors",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.22",
+    "title": "Loosening `allowed_vendors` needs you",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.23",
+    "title": "Effort per run",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.24",
+    "title": "The adapter maps the effort",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.25",
+    "title": "Tools don't load a repo's instruction files themselves",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.26",
+    "title": "Each tool's history source",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.27",
+    "title": "One cap per agent tool",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-09.01",
+    "title": "Goals",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.02",
+    "title": "The plan",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.03",
+    "title": "Tasks",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.04",
+    "title": "Tasks can wait for other tasks",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.05",
+    "title": "Steps inside a task aren't tracked",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.06",
+    "title": "Giving work directly",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.07",
+    "title": "Chains can't run away",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.08",
+    "title": "One owner per task, for the task's whole life",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.09",
+    "title": "Runs",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.10",
+    "title": "Run end reasons",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.11",
+    "title": "Task states",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.12",
+    "title": "Goal states and cancelling",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.13",
+    "title": "Run identity",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.14",
+    "title": "Three priorities",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.15",
+    "title": "Urgent goes first",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.16",
+    "title": "Low runs only on spare quota",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.17",
+    "title": "The assigner chooses the lane and the effort",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.18",
+    "title": "Checks on the chosen lane",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.19",
+    "title": "`antctl handoff`",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.20",
+    "title": "Bare lanes",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.21",
+    "title": "Escalation",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.22",
+    "title": "Every goal has a planner",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.23",
+    "title": "A task's kind",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.24",
+    "title": "Run kinds",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.25",
+    "title": "Wake runs",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.26",
+    "title": "Deciding on a task: `antctl task`",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.27",
+    "title": "What a blocked task waits for",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.28",
+    "title": "Waiting for a decision",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.29",
+    "title": "Tasks in review",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.30",
+    "title": "A task without a goal gets a one-off goal",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.31",
+    "title": "`antctl task <id>` shows a task",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-10.01",
+    "title": "The brief template",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.02",
+    "title": "The brief's parts",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.03",
+    "title": "Projects and modifications add parts",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.04",
+    "title": "Briefs can be shaped per task",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.05",
+    "title": "The brief is the only thing a person gets about a task",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.06",
+    "title": "Briefs are stored with their task",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.07",
+    "title": "One report format",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.08",
+    "title": "Status values",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.09",
+    "title": "Typed outputs",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.10",
+    "title": "New output types",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.11",
+    "title": "`antctl report`",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.12",
+    "title": "Reports are read into the ledger",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.13",
+    "title": "No valid report: one more try, then stuck",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.14",
+    "title": "A report ends its run",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.15",
+    "title": "Messages go through the ledger first",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.16",
+    "title": "Front doors",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.18",
+    "title": "Asking for a decision or an answer",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.19",
+    "title": "Answering a request",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.20",
+    "title": "What a request shows",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.21",
+    "title": "Urgent requests first",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.22",
+    "title": "Request states",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.23",
+    "title": "Every answer is recorded",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.24",
+    "title": "Requests are addressed by name",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-11.01",
+    "title": "One runtime interface",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.02",
+    "title": "Native runtime",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.03",
+    "title": "Terminal-manager runtime",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.04",
+    "title": "Status and live output per runtime",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.05",
+    "title": "Start rate",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.07",
+    "title": "A daemon with no model",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.08",
+    "title": "You start it",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.09",
+    "title": "One daemon per colony folder",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.10",
+    "title": "The daemon cycle",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.11",
+    "title": "Agents stop with the daemon",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.12",
+    "title": "Startup reconciliation",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.14",
+    "title": "Events are consumed, not lost",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.15",
+    "title": "Collected before waking",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.16",
+    "title": "Triggers are plug-ins",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.17",
+    "title": "Built-in triggers",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.19",
+    "title": "Process runs",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.20",
+    "title": "Processes sleep between firings",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.21",
+    "title": "Claims and locks are leases",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.22",
+    "title": "The stuck watcher",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.23",
+    "title": "Quiet too long",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.24",
+    "title": "Every prompt and answer is recorded",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.25",
+    "title": "Per-task run data",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.26",
+    "title": "Stopping one task",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.27",
+    "title": "Stopping everything, and resuming",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.28",
+    "title": "Every agent runs under a launcher",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.29",
+    "title": "Built-in triggers keep going",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.30",
+    "title": "The daemon keeps main sessions",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.31",
+    "title": "`antctl daemon stop`",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.32",
+    "title": "Pausing and resuming an agent",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.33",
+    "title": "`antctl fire <process>`",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.34",
+    "title": "Work given with no daemon says so",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-12.01",
+    "title": "One database file",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.02",
+    "title": "What it holds",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.03",
+    "title": "Written as it happens",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.04",
+    "title": "Safe concurrent writes",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.05",
+    "title": "Access only through `antctl`, through one module",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.06",
+    "title": "Who, where and origin on every row",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.07",
+    "title": "Three kinds of tables",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.08",
+    "title": "Two records of every run",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.09",
+    "title": "File history without a version-control tool",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.10",
+    "title": "One recorder",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.11",
+    "title": "Changes no run accounts for",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.12",
+    "title": "What file history leaves out",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.13",
+    "title": "Secrets are hidden in recorded changes",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.14",
+    "title": "A checksum chain",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.15",
+    "title": "`antctl ledger scrub`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.16",
+    "title": "`antctl ledger reanchor`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.17",
+    "title": "`antctl status`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.18",
+    "title": "`antctl outputs [task|goal]`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.19",
+    "title": "`antctl watch <person|task>`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.20",
+    "title": "`antctl inbox`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.21",
+    "title": "Ledger views and the activity feed",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.22",
+    "title": "\"Since you last looked\"",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.23",
+    "title": "No desktop notifications in v1",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.24",
+    "title": "Daily snapshots",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.25",
+    "title": "Never backed up",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.26",
+    "title": "Restoring a snapshot",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.27",
+    "title": "Current state is derived",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.28",
+    "title": "Ledger commands only you can run",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.29",
+    "title": "A run's changes in a project folder without version control",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.30",
+    "title": "`antctl history --run <run>`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.31",
+    "title": "`antctl wait <task|goal>`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-13.01",
+    "title": "The cheapest lane that can do it well",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.02",
+    "title": "Escalate after repeated failures",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.03",
+    "title": "Usage per run",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.04",
+    "title": "Quota pools",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.05",
+    "title": "\"Limit reached\"",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.06",
+    "title": "Windows come from the agent tool",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.07",
+    "title": "Pool usage",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.08",
+    "title": "Weights",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.09",
+    "title": "Spare quota",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.10",
+    "title": "Switching on run-out",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.11",
+    "title": "The fallback order",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.12",
+    "title": "Waiting for quota",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.13",
+    "title": "Urgent work asks you",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.14",
+    "title": "The scorecard",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.15",
+    "title": "Your ratings",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.16",
+    "title": "The scorecard corrects strengths",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.17",
+    "title": "The cost overview",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.18",
+    "title": "Finding the reset",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.19",
+    "title": "Budget per pool window",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.20",
+    "title": "Another vendor only when allowed",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.21",
+    "title": "Strong lanes only when named",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.22",
+    "title": "Cost where the work is",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-14.02",
+    "title": "`antctl desk`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.03",
+    "title": "`antctl ask \"…\"`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.06",
+    "title": "`antctl create person`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.07",
+    "title": "`antctl create process`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.08",
+    "title": "Any person can create",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.09",
+    "title": "Fleets",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.10",
+    "title": "Retiring",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.11",
+    "title": "The analyzer",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.12",
+    "title": "Retiring a process",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.13",
+    "title": "`antctl sync`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.14",
+    "title": "What a sync reads",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.15",
+    "title": "Privacy and cost",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.16",
+    "title": "The proposals: one request",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.17",
+    "title": "A person per project",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.18",
+    "title": "`antctl person`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-15.01",
+    "title": "The app is read-only",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.02",
+    "title": "The nest and your colonies",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.03",
+    "title": "Folder layout",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.04",
+    "title": "`antctl.toml`",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.05",
+    "title": "The other settings files",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.06",
+    "title": "The project folder",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.07",
+    "title": "Install with one command",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.08",
+    "title": "Agent tools are installed separately",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.09",
+    "title": "Doctor checks agent tools",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.10",
+    "title": "Doctor enables only ready lanes",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.11",
+    "title": "Doctor explains how to fix gaps",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.12",
+    "title": "Doctor checks your colony and the machine",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.13",
+    "title": "Doctor runs any time",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.14",
+    "title": "Step 1: doctor",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.15",
+    "title": "Step 2: create the colony",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.16",
+    "title": "Step 4: test the tools you use, if you say yes",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.17",
+    "title": "Init with no lane ready",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.18",
+    "title": "Running init again",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.19",
+    "title": "`antctl project add`",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.21",
+    "title": "The colonies you've opened",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.22",
+    "title": "The first run sets itself up",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.23",
+    "title": "Picking a colony",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.24",
+    "title": "The first time in a folder",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.25",
+    "title": "Step 3: which agent tools you use",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.26",
+    "title": "A quiet start",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.27",
+    "title": "`--json` on every command",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-16.01",
+    "title": "A separate folder",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.02",
+    "title": "Manifest",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.03",
+    "title": "Self-contained",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.04",
+    "title": "Only what any agent could use",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.05",
+    "title": "Picking and copying",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.06",
+    "title": "When an example is updated",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.07",
+    "title": "Names within an example",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.09",
+    "title": "Orchestrator and front desk",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.10",
+    "title": "Interviewer and challenges",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.11",
+    "title": "Sample persons",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.12",
+    "title": "A hiring flow",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.13",
+    "title": "Approvals and decisions",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.14",
+    "title": "Reviewing lessons",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.15",
+    "title": "Coding setup",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.16",
+    "title": "Computer-use setup",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.17",
+    "title": "A change path for code",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.18",
+    "title": "A rich inbox",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.19",
+    "title": "Small example defaults",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-17.01",
+    "title": "Opening the console",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.02",
+    "title": "Closing it stops nothing",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.03",
+    "title": "Several consoles at once",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.06",
+    "title": "The main session in the agent tool's own screen",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.12",
+    "title": "Switching spaces and colonies",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.18",
+    "title": "What a view declares",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.30",
+    "title": "Needs you: one item per event, answered with buttons",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.31",
+    "title": "Cost, the model used and where the result is",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.34",
+    "title": "The chat starts without asking for folder trust, with explicit auto-approve",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "NFR-01",
+    "title": "Low token use is a design rule",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-02",
+    "title": "Nothing idles on quota",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-03",
+    "title": "No hard-coded work logic",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-04",
+    "title": "Nothing predefined, nothing by default",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-05",
+    "title": "Every limit is opt-in",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-06",
+    "title": "Persons live in files, state lives in the ledger",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-07",
+    "title": "No vendor-specific features in the harness",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-08",
+    "title": "No person is tied to a lane",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-09",
+    "title": "A new model or subscription is configuration",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-10",
+    "title": "Easy install",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-11",
+    "title": "No native build step, a checked runtime version",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-12",
+    "title": "Cross-platform",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-13",
+    "title": "License",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-14",
+    "title": "Isolation",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-15",
+    "title": "One user per install, ready for teams",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-16",
+    "title": "Ready for several machines",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-17",
+    "title": "v1 loads everything",
+    "tag": "v1",
+    "frd": "FRD-00"
+  },
+  {
+    "id": "NFR-18",
+    "title": "Nothing is lost",
+    "tag": "v1",
+    "frd": "FRD-00"
+  }
+]

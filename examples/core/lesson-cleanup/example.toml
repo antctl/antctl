@@ -1,0 +1,15 @@
+# B6: merges duplicate lessons once a week, running as the orchestrator. Copy it with:
+#   {{command}} create process lesson-cleanup --report-to you --mode ongoing --schedule "0 9 * * 1"
+#     --tier cheap --as orchestrator --files <this folder>/files
+schema = 1
+name = "lesson-cleanup"
+kind = "process"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Once a week, finds lessons that say the same thing and proposes one in their place"
+
+[suggests]
+tier = "cheap"
+mode = "ongoing"
+schedule = "0 9 * * 1"
+as_person = "orchestrator"

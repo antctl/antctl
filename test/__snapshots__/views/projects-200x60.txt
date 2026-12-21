@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ Agents · Limits & access · Lessons(2) · Projects · Add-ons · Setup & health          [/]
+ >                                                                                                           │
+                                                                                                             │   name  path                                      worktrees  merge rules  setup
+                                                                                                             │ ▸ shop  <path>                                            0               ok
+                                                                                                             │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ path      <path>                                                                        
+                                                                                                             │ added by  you
+                                                                                                             │ recipe    team/projects/shop/setup.toml
+                                                                                                             │  [n] add project    [r] read merge rules
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS   5h  as of                                                                                          │
+ Codex                                                                                   out · back in 3h 0m │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  1 running                                                                                           │
+ ▸ id000001                                                                       claude/haiku  <1m working  │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · [/] sub-view · : command · / search · ^] main session                                                                                                       F4 all folders · F3 Home

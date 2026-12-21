@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox 4Tools 5Hist 6More
+ fake tool                                            │ Fleet · Goals                           [/]
+ ready for you                                        │ ── agents (1) ─────────────────────────────
+ >                                                    │
+                                                      │   agent     task  state  effort  cost today
+                                                      │ ▸ ana             ready
+                                                      │
+                                                      │ ── Selected ───────────────────────────────
+                                                      │
+                                                      │ kind        person · ready
+                                                      │ lanes       claude-code/haiku
+                                                      │ open tasks  0
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ LIMITS  as of                                        │
+ no plan limits known yet                             │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ AGENTS  none running                                 │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ : s▏
+ Tab: stats  status  stop  sync

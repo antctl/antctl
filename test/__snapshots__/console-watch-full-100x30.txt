@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ TERMINAL · ANA · RUN id000001 · WATCHING
+ antctl run id000001: person:ana, task id000002, lane claude-code/haiku, effort l
+ ow, runtime native
+ ── turn 1 started (task)
+   Read: persons/ana/memory/notes.md
+   Bash: pnpm test
+   Write: persons/ana/memory/notes.md
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ live · read only
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watching the run's terminal (read only) · Esc or ^T closes

@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ Fleet · Goals                           [/]
+ ready for you                                        │ ── agents (4) ─────────────────────────────
+ >                                                    │
+                                                      │   agent            task             state
+                                                      │ ▸ ▾ ana     queen  id000001 form …  running
+                                                      │   └ bo             id000002 fix e…  queued
+                                                      │     bo             id000002 fix e…  queued
+                                                      │     ⚙ tidy                          ready
+                                                      │
+                                                      │ ── Selected ───────────────────────────────
+                                                      │
+ ── ANA · LIVE · ^T full · Esc closes ──────────────… │ kind        person · ready
+                                                      │ goal        id000003 Beta landing page
+ antctl run id000004: person:ana, task id000005, lane │ assigner    you
+ ow, runtime native                                   │ live run    id000004 · claude-code/haiku ·…
+ ── turn 1 started (task)                             │ lanes       claude-code/haiku
+   Read: persons/ana/memory/notes.md                  │ open tasks  1
+   Bash: pnpm test                                    │  [w] watch    [m] message    [h] handoff
+                                                      │  [o] outputs    [p] pause    [r] resume
+                                                      │  [s] stop task
+                                                      │
+ live · read only                                     │
+ ──────────────────────────────────────────────────── │
+ LIMITS   5h  as of                                   │
+ Codex                            out · back in 3h 0m │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · [/] sub-view · : command · / search · ^] main session   F4 all folders · F3 Home

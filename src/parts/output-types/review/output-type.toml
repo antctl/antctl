@@ -1,0 +1,16 @@
+# The built-in `review` output type (FR-06.15, FR-10.10, ADR-0015 point 5, ADR-0025): a review's
+# verdict on one commit, the commit's sha then `approve` or `changes-requested`, so whoever merges
+# sees which commit it's for. The `other-vendor-review` ability brings it. Copy this folder to your
+# folder's output-types/review/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "review"
+kind = "output-type"
+version = "1.0.0"
+description = "A review's verdict on one commit: its sha, then approve or changes-requested"
+{{command}} = ">=0.0.0"
+
+[output-type]
+value = "text"
+outcome = false
+example = "review 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 approve"
+pattern = '^[0-9a-f]{7,40}\s+(approve|changes-requested)$'

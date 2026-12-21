@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(1)  4 Tools  5 History  6 More(1)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ Fleet · Goals                                                                        [/]
+ >                                                                                                           │
+                                                                                                             │ ── agents (1) ──────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │   agent     task  state  model              effort  cost today  tokens today
+                                                                                                             │ ▸ ana             ready  claude-code/haiku  low
+                                                                                                             │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ kind        person · ready
+                                                                                                             │ live run    id000001 · claude-code/haiku · low
+                                                                                                             │ lanes       claude-code/haiku
+                                                                                                             │ open tasks  0
+                                                                                                             │ ── terminal · ana ──────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ its screen isn't kept on this machine: its latest output shows instead
+                                                                                                             │  [w] watch    [m] message    [h] handoff    [o] outputs    [p] pause    [r] resume
+                                                                                                             │  [s] stop task
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS  as of                                                                                               │
+ Codex                                                                                   out · back in 3h 0m │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  1 running                                                                                           │
+ ▸ ana                                                                            claude/haiku xxx… waking   │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · [/] sub-view · : command · / search · ^] main session                                                                                                       F4 all folders · F3 Home

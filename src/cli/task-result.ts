@@ -1,0 +1,628 @@
+// A task's or goal's result as `task`, `wait` and their `--json` give it (R05 decision 7, M8, M9;
+// decision 3 and 5 for the command line): its state and what that means for whoever waits on it
+// (done, failed, needs someone, still working, or not starting), the worker's latest report
+// (STATUS, SUMMARY, OUTPUTS, UNSURE, NEXT), each run with the lane it actually used, what it cost
+// in money (or the plan's share), its outputs and where the result is.
+import { existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import type { LanesFile } from '../lanes/lanes-file.js';
+import {
+  FLOW_YOU_PURPOSE,
+  type GoalRow,
+  type Ledger,
+  type RunRow,
+  type TaskRow,
+} from '../ledger/ledger.js';
+import { handedIn } from '../host-api/handed-in.js';
+import { isFinalTask } from '../ledger/states.js';
+import { mergeStateOf } from '../merge/state.js';
+import type { Visible } from '../ledger/visible.js';
+import { listOutputs, workOutputs, type ListedOutput } from '../outputs/outputs.js';
+import { quotaWaitText } from '../quota/wait.js';
+import { outputsDir, runDirs } from '../runs/folder.js';
+import { costOf, planShare, runCosts, NO_COST, type Cost } from '../scorecard/run-cost.js';
+import { COMMAND, PRODUCT_NAME } from '../name.js';
+import type { GitEnv } from '../worktrees/git.js';
+import { worktreeDir } from '../worktrees/worktrees.js';
+import { amount } from '../scorecard/cost.js';
+import { tokensText } from '../scorecard/tokens.js';
+import { shortId } from './ids.js';
+import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
+import { parseAgentRef } from '../agents/names.js';
+import { toolsInWords } from '../agents/reach.js';
+import { readTextFile } from '../files/text.js';
+import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
+
+/**
+ * What a task's or goal's state means for whoever waits on it: `done`; `failed` (failed, dropped
+ * or cancelled); `needs-you` (a decision, an answer or a review: someone must act); `working`
+ * (queued, running, or waiting on its own for quota, a task or a time); `not-starting` (queued,
+ * but nothing will start it: no daemon runs, or everything is on hold).
+ */
+export type Outcome = 'done' | 'failed' | 'needs-you' | 'working' | 'not-starting';
+
+/** One run as a result shows it. */
+export interface RunResult {
+  run: string;
+  /** The lane it actually used. */
+  lane: string;
+  /** The lane the task asked for, when the run used another. */
+  asked?: string;
+  effort: string | null;
+  state: string;
+  endReason: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  cost: Cost | null;
+}
+
+/** The worker's latest report. */
+export interface ReportResult {
+  run: string;
+  status: string | null;
+  summary: string | null;
+  outputs: { type: string; value: string }[];
+  unsure: string | null;
+  next: string | null;
+  at: string;
+  /** `antctl` when the harness wrote the report from the run's work (P19 point 10). */
+  by?: typeof COMMAND;
+}
+
+/** Where a task's result is. */
+export interface Where {
+  kind: 'worktree' | 'outputs' | 'folder';
+  path: string;
+  /** A worktree's branch. */
+  branch?: string;
+  /** False when it was there and is gone (a removed worktree). */
+  there: boolean;
+}
+
+export interface TaskResult {
+  task: string;
+  title: string;
+  state: string;
+  outcome: Outcome;
+  /** Why it's `needs-you`, `working` on its own, or `not-starting`, in plain words. */
+  why?: string;
+  goal: string | null;
+  project: string | null;
+  /**
+   * The folder its runs work in (P19 point 6): its worktree, else its project's folder; only a task
+   * with no project works in a scratch folder of its own.
+   */
+  workDir: string | null;
+  owner: string | null;
+  assigner: string;
+  /** The lane the task asked for, if it named one. */
+  lane: string | null;
+  runs: RunResult[];
+  report: ReportResult | null;
+  outputs: ListedOutput[];
+  where: Where[];
+  cost: Cost;
+  /** `merged`, or `undone` after a merge was undone; none before any merge (P30 point 2). */
+  merge: 'merged' | 'undone' | null;
+  /** The commit it handed in, with its branch and the project's folder, when it handed one in. */
+  commit: { branch: string; sha: string; repo: string | null } | null;
+  /**
+   * The commands that bring finished, unmerged work in, as one line (P30 point 1); empty when there
+   * is none or it's merged.
+   */
+  next: string;
+  /** Where the tokens went, one line: the start-up context, the actions, the cached re-reads; empty when unknown. */
+  spend: string;
+  /** What its agent may touch, in plain words: "can read", "can edit files" (FR-09.35). */
+  canDo: string;
+}
+
+export interface GoalResult {
+  goal: string;
+  text: string;
+  state: string;
+  outcome: Outcome;
+  why?: string;
+  project: string | null;
+  tasks: TaskResult[];
+  cost: Cost;
+}
+
+/** What a result needs beyond the ledger. */
+export interface ResultDeps {
+  ledger: Ledger;
+  home: string;
+  lanes: LanesFile;
+  visible: Visible;
+  git?: GitEnv;
+  /** The settings' tool level, for a task and person that name none; `full` when left out. */
+  defaultTools?: ToolLevel;
+}
+
+/** Why queued work won't start now, or undefined when something will start it. */
+export async function whyNotStarting(ledger: Ledger): Promise<string | undefined> {
+  const hold = await ledger.holdActive();
+  if (hold) return `everything is on hold (${hold})`;
+  const daemon = await ledger.daemon();
+  if (!daemon || !(await ledger.holderAlive(daemon.holder))) {
+    return 'no daemon is running, so queued work waits until one starts';
+  }
+  return undefined;
+}
+
+/** The lane a task asked for: its own, or a bare owner's. */
+function askedLane(task: TaskRow): string | null {
+  if (task.lane) return task.lane;
+  if (task.owner?.startsWith('bare:')) return task.owner.slice('bare:'.length);
+  return null;
+}
+
+/** A task's outcome, and why, from its state. */
+async function taskOutcome(
+  ledger: Ledger,
+  task: TaskRow,
+  notStarting: () => Promise<string | undefined>,
+): Promise<{ outcome: Outcome; why?: string }> {
+  switch (task.state) {
+    case 'done':
+      return { outcome: 'done' };
+    case 'failed':
+    case 'dropped':
+    case 'cancelled':
+      return { outcome: 'failed' };
+    case 'awaiting-assigner': {
+      const last = (await ledger.runs(task.id)).at(-1);
+      const reported = last ? await ledger.report(last.id) : undefined;
+      const partial = reported?.status === 'partial';
+      const choices = `accept it, retry it or drop it: \`${COMMAND} task ${shortId(task.id)} accept|retry|drop\``;
+      const you = task.assigner === 'you' || !parseAgentRef(task.assigner);
+      // The agent that gave it out is told the decision is its own, not passed on (P38).
+      const mine = !you && ledger.callerRef() === task.assigner;
+      return {
+        outcome: 'needs-you',
+        why: you
+          ? `${partial ? 'it reported partial' : 'it stopped short'}; ${choices}`
+          : mine
+            ? `${partial ? 'it reported partial' : 'it stopped short'}; you gave it out, so the decision is yours: ${choices}`
+            : `${partial ? 'it reported partial' : 'it stopped short'}; its assigner (${task.assigner}) decides what's next; if it can't, the decision goes up to whoever started it, and to you at the top, to ${choices}`,
+      };
+    }
+    case 'waiting-decision': {
+      // The agent's question as it asked it; what it is about is never inferred (P30 point 2).
+      const open = (await ledger.requests({ task: task.id, state: 'open' })).at(0);
+      // A question to the agent that started it is that agent's to answer, not the main session's
+      // (P38 point 3): `needs-you` means a question for the main session, or for the one who waits.
+      if (open?.toTask != null) {
+        if (ledger.callerTask() !== open.toTask) {
+          return { outcome: 'working', why: 'it waits for the agent that started it to answer' };
+        }
+        const text = open.question.trim().split(/\r?\n/)[0] ?? '';
+        return {
+          outcome: 'needs-you',
+          why: `it asks you: ${text}; \`${COMMAND} answer ${shortId(open.id)} "<answer>"\` answers it`,
+        };
+      }
+      const first = open?.question.trim().split(/\r?\n/)[0] ?? '';
+      // A flow's `you` step is a question like any other (P40 point 6): `answer` takes its id.
+      if (open && (await ledger.requestPurpose(open.id)).purpose === FLOW_YOU_PURPOSE) {
+        return {
+          outcome: 'needs-you',
+          why: `it asks you: ${first}; \`${COMMAND} answer ${shortId(open.id)} "<answer>"\` answers it`,
+        };
+      }
+      return {
+        outcome: 'needs-you',
+        why: first ? `it asks: ${first}` : 'it waits for a decision',
+      };
+    }
+    case 'in-review':
+      return { outcome: 'needs-you', why: 'it waits for a review' };
+    case 'blocked': {
+      const on = task.blockedOn;
+      if (on?.kind === 'task' || on?.kind === 'time') {
+        return { outcome: 'working', why: `it waits for ${on.kind} ${on.value}` };
+      }
+      if (on?.kind === 'request') {
+        const asked = await ledger.request(on.value);
+        if (asked?.toTask != null && ledger.callerTask() !== asked.toTask) {
+          return { outcome: 'working', why: 'it waits for the agent that started it to answer' };
+        }
+      }
+      return {
+        outcome: 'needs-you',
+        why: on ? `it waits for ${on.kind === 'request' ? 'an answer' : 'a message'}` : 'blocked',
+      };
+    }
+    case 'waiting-quota': {
+      const quota = await quotaWaitText(ledger, task);
+      return { outcome: 'working', why: `it waits for quota${quota ? `: ${quota}` : ''}` };
+    }
+    case 'queued': {
+      const why = await notStarting();
+      return why ? { outcome: 'not-starting', why } : { outcome: 'working' };
+    }
+    default:
+      return { outcome: 'working' };
+  }
+}
+
+/** Where a task's result is: its worktree, its outputs folder, the folder its runs changed. */
+async function whereOf(deps: ResultDeps, task: TaskRow, changedFolder: boolean): Promise<Where[]> {
+  const out: Where[] = [];
+  const worktrees = (await deps.ledger.worktrees({ all: true })).filter(
+    (one) => one.task === task.id,
+  );
+  const worktree = worktrees.find((one) => one.removedAt === null) ?? worktrees.at(-1);
+  if (worktree) {
+    const dir = worktreeDir(deps.home, worktree.path);
+    out.push({
+      kind: 'worktree',
+      path: dir,
+      branch: worktree.branch,
+      there: worktree.removedAt === null && existsSync(dir),
+    });
+  }
+  if (task.goal !== null) {
+    try {
+      const dir = outputsDir(deps.home, task.id);
+      if (existsSync(dir) && readdirSync(dir).length > 0) {
+        out.push({ kind: 'outputs', path: dir, there: true });
+      }
+    } catch {
+      // A task id the outputs folder can't name has none.
+    }
+  }
+  if (changedFolder && task.project) {
+    const folder = (await deps.ledger.project(task.project))?.path;
+    if (folder) out.push({ kind: 'folder', path: folder, there: existsSync(folder) });
+  }
+  return out;
+}
+
+/**
+ * The folder a task works in (P19 point 6): its live worktree, else its project's folder (the one
+ * with file history when it has no version control); a task with no project works in a scratch
+ * folder of its own, which goes when the task is final.
+ */
+async function workDirOf(deps: ResultDeps, task: TaskRow): Promise<string | null> {
+  const worktrees = (await deps.ledger.worktrees({ all: true })).filter(
+    (one) => one.task === task.id,
+  );
+  // Its copy, live or since removed: what it worked in, not the project's folder.
+  const live = worktrees.find((one) => one.removedAt === null) ?? worktrees.at(-1);
+  if (live) return worktreeDir(deps.home, live.path);
+  if (task.project) return (await deps.ledger.project(task.project))?.path ?? null;
+  try {
+    return runDirs(deps.home, task.id).work;
+  } catch {
+    return null;
+  }
+}
+
+/** The command that copies a scratch task's outputs to a folder of yours. */
+function copyOutCommand(from: string): string {
+  return process.platform === 'win32'
+    ? `xcopy "${from}" "<folder>" /E /I`
+    : `cp -r "${from}/." "<folder>"`;
+}
+
+function runResult(run: RunRow, asked: string | null, cost: Cost | undefined): RunResult {
+  return {
+    run: run.id,
+    lane: run.lane,
+    ...(asked !== null && asked !== run.lane ? { asked } : {}),
+    effort: run.effortUsed ?? run.effort,
+    state: run.state,
+    endReason: run.endReason,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    cost: cost ?? null,
+  };
+}
+
+/** The tools level a task's runs get: its own, else its person's, else the settings'. */
+async function toolsLevelOf(deps: ResultDeps, task: TaskRow): Promise<ToolLevel> {
+  const created = ((await deps.ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
+  const own = created.tools;
+  if (typeof own === 'string' && (TOOL_LEVELS as readonly string[]).includes(own)) {
+    return own as ToolLevel;
+  }
+  const ref = task.owner ? parseAgentRef(task.owner) : undefined;
+  if (ref?.kind === 'person') {
+    try {
+      const file = path.join(agentDir(deps.home, 'person', ref.name), SETTINGS_FILES.person);
+      const person = parsePersonToml(await readTextFile(file), file);
+      if (person.tools) return person.tools;
+    } catch {
+      // An unreadable person file falls back to the settings' level.
+    }
+  }
+  return deps.defaultTools ?? 'full';
+}
+
+/**
+ * Where a task's tokens went, as one line: the size of the start-up context antctl sent, the tool
+ * actions (each one re-reads the whole conversation), and the share that was cached re-reads.
+ */
+async function spendLine(
+  ledger: Ledger,
+  runs: RunRow[],
+  usage: { amounts: Record<string, number> }[],
+): Promise<string> {
+  let startup = 0;
+  let actions = 0;
+  for (const run of runs) {
+    const size = (await ledger.runContext(run.id))?.size as { tokens?: unknown } | undefined;
+    if (typeof size?.tokens === 'number') startup = Math.max(startup, size.tokens);
+    actions += await ledger.runActions(run.id);
+  }
+  let cached = 0;
+  let total = 0;
+  for (const one of usage) {
+    for (const [name, value] of Object.entries(one.amounts)) {
+      if (name === 'cost_usd') continue;
+      total += value;
+      if (name === 'cache_read') cached += value;
+    }
+  }
+  const parts = [
+    ...(startup > 0 ? [`${PRODUCT_NAME} start-up context ~${amount(startup)} tokens`] : []),
+    ...(actions > 0 ? [`${amount(actions)} tool actions`] : []),
+    ...(cached > 0 && total > 0
+      ? [`${Math.round((cached / total) * 100)}% cached re-reads of the whole conversation`]
+      : []),
+  ];
+  return parts.join(', ');
+}
+
+/** A task's result. */
+export async function taskResult(
+  deps: ResultDeps,
+  task: TaskRow,
+  notStarting: () => Promise<string | undefined> = () => whyNotStarting(deps.ledger),
+): Promise<TaskResult> {
+  const { ledger } = deps;
+  const runs = await ledger.runs(task.id);
+  const costs = await runCosts(
+    ledger,
+    deps.lanes,
+    runs.map((run) => run.id),
+  );
+  const asked = askedLane(task);
+  let report: ReportResult | null = null;
+  let changedFolder = false;
+  for (const run of runs) {
+    const stored = await ledger.report(run.id);
+    if (!stored) continue;
+    if ((stored.files?.length ?? 0) > 0) changedFolder = true;
+    report = {
+      run: stored.run,
+      status: stored.status,
+      summary: stored.summary,
+      outputs: stored.outputs,
+      unsure: stored.unsure,
+      next: stored.next,
+      at: stored.at,
+      ...(stored.by ? { by: stored.by } : {}),
+    };
+  }
+  const reported = await listOutputs(ledger, deps.home, deps.visible, { task: task.id });
+  const work = await workOutputs(ledger, deps.home, task.id, {
+    ...(deps.git ? { git: deps.git } : {}),
+    reported,
+  });
+  const usage = [];
+  for (const run of runs) {
+    const one = await ledger.usage(run.id);
+    if (one) usage.push(one);
+  }
+  const { outcome, why } = await taskOutcome(ledger, task, notStarting);
+  const handed = await handedIn(ledger, task.id);
+  const merge = await mergeStateOf(ledger, task.id);
+  const repo = task.project ? ((await ledger.project(task.project))?.path ?? null) : null;
+  const short = shortId(task.id);
+  return {
+    merge,
+    spend: await spendLine(ledger, runs, usage),
+    canDo: toolsInWords(await toolsLevelOf(deps, task)),
+    commit: handed?.type === 'commit' ? { branch: handed.branch, sha: handed.sha, repo } : null,
+    next:
+      task.state === 'done' && merge !== 'merged' && handed
+        ? `${COMMAND} diff ${short} · ${COMMAND} merge ${short}`
+        : '',
+    task: task.id,
+    title: task.title,
+    state: task.state,
+    outcome,
+    ...(why ? { why } : {}),
+    goal: task.goal,
+    project: task.project,
+    workDir: await workDirOf(deps, task),
+    owner: task.owner,
+    assigner: task.assigner,
+    lane: asked,
+    runs: runs.map((run) => runResult(run, asked, costs.get(run.id))),
+    report,
+    outputs: [...reported, ...work],
+    where: await whereOf(deps, task, changedFolder),
+    cost: usage.length > 0 ? await costOf(ledger, deps.lanes, usage) : NO_COST,
+  };
+}
+
+/**
+ * A goal's result: closed, it's its state; with every task final, `done` when all are done, else
+ * `failed`; with a task that needs someone, `needs-you`; with queued work nothing will start,
+ * `not-starting`; else `working`.
+ */
+export async function goalResult(deps: ResultDeps, goal: GoalRow): Promise<GoalResult> {
+  const { ledger } = deps;
+  let notStarting: string | undefined | null = null;
+  const once = async (): Promise<string | undefined> =>
+    notStarting === null ? (notStarting = await whyNotStarting(ledger)) : notStarting;
+  const rows = (await ledger.tasks({ goal: goal.id })).reverse();
+  const tasks: TaskResult[] = [];
+  for (const row of rows) tasks.push(await taskResult(deps, row, once));
+  const usage = [];
+  for (const task of tasks) {
+    for (const run of task.runs) {
+      const one = await ledger.usage(run.run);
+      if (one) usage.push(one);
+    }
+  }
+  // A goal whose only task is done and merged is done (P30 point 2).
+  const onlyMerged =
+    tasks.length === 1 && tasks[0]!.state === 'done' && tasks[0]!.merge === 'merged';
+  const state = goal.state !== 'cancelled' && onlyMerged ? 'done' : goal.state;
+  const settle = (): { outcome: Outcome; why?: string } => {
+    if (state === 'done') return { outcome: 'done' };
+    if (goal.state === 'cancelled') return { outcome: 'failed', why: 'the goal was cancelled' };
+    if (tasks.length === 0) return { outcome: 'needs-you', why: 'it has no task yet' };
+    const needs = tasks.find((one) => one.outcome === 'needs-you');
+    if (needs) return { outcome: 'needs-you', why: `task ${shortId(needs.task)}: ${needs.why}` };
+    if (tasks.every((one) => isFinalTask(one.state))) {
+      const failed = tasks.filter((one) => one.outcome === 'failed');
+      return failed.length === 0
+        ? { outcome: 'done' }
+        : {
+            outcome: 'failed',
+            why: `${failed.length} of ${tasks.length} tasks ended without being done`,
+          };
+    }
+    if (tasks.some((one) => one.outcome === 'working')) return { outcome: 'working' };
+    const stuck = tasks.find((one) => one.outcome === 'not-starting');
+    return stuck ? { outcome: 'not-starting', why: stuck.why! } : { outcome: 'working' };
+  };
+  const { outcome, why } = settle();
+  return {
+    goal: goal.id,
+    text: goal.text,
+    state,
+    outcome,
+    ...(why ? { why } : {}),
+    project: goal.project,
+    tasks,
+    cost: usage.length > 0 ? await costOf(ledger, deps.lanes, usage) : NO_COST,
+  };
+}
+
+/** A multi-line value, indented under its label. */
+function block(label: string, text: string | null, indent: string): string[] {
+  const lines = (text ?? '').trim().split(/\r?\n/);
+  if (lines.length === 1) return [`${indent}${label}: ${lines[0] || '-'}`];
+  return [`${indent}${label}:`, ...lines.map((line) => `${indent}  ${line}`)];
+}
+
+/** One output as a short phrase. */
+function outputText(output: ListedOutput, commit: TaskResult['commit'], merged = false): string {
+  // A file whose copy of the folder is removed is on the branch it was committed to (P30 point 1),
+  // and in your folder once merged.
+  const gone = commit
+    ? ` (on branch ${commit.branch}, ${merged ? 'merged into your folder' : 'not in your folder yet'})`
+    : ' (no longer in your folder)';
+  const where =
+    output.state === 'here' ? ` (at ${output.where})` : output.state === 'gone' ? gone : '';
+  const named =
+    output.state === 'gone' && (output.type === 'file' || output.type === 'doc')
+      ? relInRepo(output)
+      : output.value;
+  return `${output.type} ${named}${where}`;
+}
+
+/** A file output's path inside its repository: its name under the removed copy of the folder. */
+export function relInRepo(output: Pick<ListedOutput, 'where' | 'value'>): string {
+  const copy = /[\\/]work[\\/][^\\/]+[\\/]t[\\/][0-9a-f]+[\\/](.+)$/i.exec(
+    output.where || output.value,
+  );
+  const rel =
+    copy?.[1] ?? (path.isAbsolute(output.value) ? path.basename(output.value) : output.value);
+  return rel.replace(/\\/g, '/');
+}
+
+/** A run's line: its lane, the lane asked when it used another, how it ended and its cost. */
+export function runLine(run: RunResult): string {
+  const asked = run.asked ? ` (asked for ${run.asked})` : '';
+  const how = run.state === 'running' ? 'running' : `ended ${run.endReason ?? ''}`.trim();
+  const cost = run.cost ? `, ${run.cost.text}` : '';
+  return `run ${shortId(run.run)} on ${run.lane}${asked}: ${how}${cost}`;
+}
+
+/** The lines of a result's report, cost and where, indented by `indent`. */
+export function resultLines(result: TaskResult, indent = '  '): string[] {
+  const lines: string[] = [];
+  if (result.workDir) lines.push(`${indent}works in: ${result.workDir}`);
+  if (result.canDo) lines.push(`${indent}the agent ${result.canDo}`);
+  // An agent waiting on work it gave out reads that the decision is its own, not "needs-you".
+  const label =
+    result.outcome === 'needs-you' && result.why?.includes('you gave it out')
+      ? 'decide'
+      : result.outcome;
+  if (result.why) lines.push(`${indent}${label}: ${result.why}`);
+  if (result.report) {
+    const report = result.report;
+    lines.push(
+      `${indent}report (run ${shortId(report.run)})${report.by === COMMAND ? `, report written by ${COMMAND}` : ''}:`,
+    );
+    const inner = `${indent}  `;
+    lines.push(`${inner}STATUS: ${report.status ?? '-'}`);
+    lines.push(...block('SUMMARY', report.summary, inner));
+    const outputs = result.outputs.filter((one) => one.run === report.run && !one.found);
+    if (outputs.length === 0) lines.push(`${inner}OUTPUTS: none`);
+    else {
+      lines.push(`${inner}OUTPUTS:`);
+      for (const output of outputs)
+        lines.push(`${inner}  ${outputText(output, result.commit, result.merge === 'merged')}`);
+    }
+    lines.push(...block('UNSURE', report.unsure, inner));
+    lines.push(...block('NEXT', report.next, inner));
+  } else if (result.runs.length > 0) {
+    lines.push(`${indent}report: none yet`);
+  }
+  // The worktree and its branch are on the `result:` line.
+  const work = result.outputs.filter(
+    (one) => one.found && one.type !== 'worktree' && one.type !== 'branch',
+  );
+  for (const output of work) {
+    const text = outputText(output, result.commit, result.merge === 'merged');
+    lines.push(
+      output.maybe
+        ? `${indent}changed while it ran (may not be this agent): ${text}`
+        : `${indent}made: ${text}`,
+    );
+  }
+  for (const where of result.where) {
+    // A removed copy of the folder isn't "gone": its work is on its branch (P30 point 1).
+    if (where.kind === 'worktree' && !where.there) {
+      lines.push(
+        result.commit
+          ? `${indent}result: on branch ${result.commit.branch}, ${result.merge === 'merged' ? 'merged into your folder' : 'not in your folder yet'}`
+          : `${indent}result: ${where.path}, no longer on disk`,
+      );
+      continue;
+    }
+    const what =
+      where.kind === 'worktree'
+        ? `copy of your folder ${where.path}${where.branch ? ` (branch ${where.branch})` : ''}`
+        : where.kind === 'outputs'
+          ? `outputs folder ${where.path}`
+          : `the project's folder ${where.path}`;
+    lines.push(`${indent}result: ${what}${where.there ? '' : ', no longer on disk'}`);
+    // A task with no project has no folder of yours: its outputs are copied out by hand.
+    if (where.kind === 'outputs' && result.project === null && where.there) {
+      lines.push(`${indent}copy them where you want: ${copyOutCommand(where.path)}`);
+    }
+  }
+  if (result.runs.length > 0) {
+    // Tokens, never money (P38 point 9): `tokens: 41k`.
+    lines.push(
+      `${indent}tokens: ${result.cost.count > 0 ? tokensText(result.cost.count) : result.cost.text}`,
+    );
+    if (result.spend) lines.push(`${indent}where the tokens went: ${result.spend}`);
+    // The plan's share is its own line, never beside the task's cost (P30 point 5).
+    const share = planShare(result.cost);
+    if (share !== '') lines.push(`${indent}${share}`);
+  }
+  if (result.merge === 'merged') lines.push(`${indent}merge: merged`);
+  if (result.merge === 'undone') lines.push(`${indent}merge: undone`);
+  if (result.next) lines.push(`${indent}next: ${result.next}`);
+  return lines;
+}

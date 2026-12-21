@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ ───────────────────────────────────────────
+ ready for you                                        │   tool · model       uses        state
+ >                                                    │ ▸ ▹ Claude (claude…  all models  none ready
+                                                      │   ▹ Codex (codex)    all models  none ready
+                                                      │
+                                                      │ ── Selected ───────────────────────────────
+                                                      │
+                                                      │  [Space] turn this tool off
+                                                      │  [c] uses cheap only
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ LIMITS   5h  as of                                   │
+ Codex                            out · back in 3h 0m │
+                                                      │
+ ──────────────────────────────────────────────────── │
+                                                      │
+ AGENTS  1 running                                    │
+ ▸ id000001                claude/haiku  <1m working  │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · : command · / search · ^] main session                  F4 all folders · F3 Home

@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ Agents · Limits & access · Lessons(2) › [/]
+ ready for you                                        │   name  state   lane                 fires
+ >                                                    │ ▸ ana   ready   claude-code/haiku
+                                                      │   bo    paused  claude-code/haiku
+                                                      │   tidy  ready   cheapest ready lane
+                                                      │
+                                                      │ ── Selected · wheel scrolls ───────────────
+                                                      │
+                                                      │ folder      persons/ana/
+                                                      │ created by  you
+                                                      │ lanes       claude-code/haiku
+                                                      │ projects    shop
+                                                      │ limits      proposals_to you (you), max_ef…
+                                                      │ grants      site github.com (you)
+                                                      │ lessons     2, 2 unreviewed
+                                                      │
+ ──────────────────────────────────────────────────── │ ── knowledge, in load order (3) ───────────
+                                                      │
+ LIMITS   5h  as of                                   │   folder
+ Codex                            out · back in 3h 0m │   persons/ana/knowledge
+                                                      │   persons/ana/memory
+ ──────────────────────────────────────────────────── │  [n] new person    [h] handoff
+                                                      │  [l] limit    [g] grant    [p] pause
+ AGENTS  1 running                                    │  [r] resume    [t] fire now    [R] retire
+ ▸ id000001                claude/haiku  <1m working  │
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · [/] sub-view · : command · / search · ^] main session   F4 all folders · F3 Home

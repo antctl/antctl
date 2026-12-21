@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a256e0-7958-72a3-b05d-1a3ccb91c0cf"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'node -e \"console.log(JSON.stringify({stdin:process.stdin.isTTY??null,stdout:process.stdout.isTTY??null,stderr:process.stderr.isTTY??null}))\"'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'node -e \"console.log(JSON.stringify({stdin:process.stdin.isTTY??null,stdout:process.stdout.isTTY??null,stderr:process.stderr.isTTY??null}))\"'","aggregated_output":"\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u001b[m\u001b[H{\"stdin\":true,\"stdout\":true,\"stderr\":true}\r\n\u001b]0;C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u0007\u001b[?25h\u001b[?9001l\u001b[?1004l","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"stdin\":true,\"stdout\":true,\"stderr\":true}"}}
+{"type":"turn.completed","usage":{"input_tokens":70447,"cached_input_tokens":52096,"cache_write_input_tokens":0,"output_tokens":240,"reasoning_output_tokens":0}}

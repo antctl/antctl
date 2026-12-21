@@ -1,0 +1,2 @@
+{"event":"init","conversation_id":"7593db3e-22fb-4e0d-a2bf-90d0e0540758","init":{"model":"gemini-4-hydrogen-low","cwd":"C:\fleet\runs\t\work","permission_mode":"always-proceed"}}
+{"event":"result","result":{"conversation_id":"7593db3e-22fb-4e0d-a2bf-90d0e0540758","status":"ERROR","response":"","error":"You have exhausted your quota on this model.","finished_reason":"error","duration_seconds":0.4,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}}

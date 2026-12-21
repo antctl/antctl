@@ -1,0 +1,463 @@
+// `antctl wait <task|goal|flow run> [--timeout <time>] [--every <time>]` (FR-12.31; R05 decision 7, M9):
+// waits until the task or goal is final, or, for a task, until it needs its assigner or a decision,
+// then prints its result: state, the worker's report, outputs with where each is, the lane each run
+// actually used and the cost (FR-13.22); for a goal, each of its tasks the same way. `--json` gives
+// one object, with `outcome` and whether the time ran out. It exits 0 when the task or goal ended
+// `done`, and 1 otherwise: it ended another way, it stopped for someone, or the time ran out. With
+// no daemon running (or everything on hold) it fails at once and says how to fix it (P19 point 12).
+// It only reads and starts nothing: it looks at the ledger every few seconds, and works the result out again only when something was written since. With a
+// daemon of this build it subscribes to it instead (P25), and polls for the time left if the daemon
+// goes away; a call the daemon won't answer (a run is live and none is named, another build)
+// polls too, as does a call from an agent session, which hears only the questions routed to it
+// (P46 point 3). A flow run (P42 point 4) is waited for until it ends, a step waits for you or it is
+// held, printing the question and how to answer it; it exits 0 only when the run ended done.
+import { envValue } from '../proc/env.js';
+import { currentBuild, readDaemonFile } from '../daemon/daemon-file.js';
+import { EXIT, QuietExit, UsageError } from '../errors.js';
+import { readLanes } from '../lanes/lanes-file.js';
+import type { Ledger, SessionRow } from '../ledger/ledger.js';
+import { visibleFor } from '../ledger/visible.js';
+import { COMMAND, RUN_TOKEN_ENV } from '../name.js';
+import { PIPE_INTERFACE, pingPipe, rawCall } from '../pipe/raw.js';
+import { sessionName } from '../sessions/names.js';
+import { foundSession, sessionOpen } from '../sessions/outside.js';
+import { routedQuestions } from '../sessions/route.js';
+import { gitEnvOf } from '../worktrees/git.js';
+import type { CommandSpec, Context } from './context.js';
+import { tokensText } from '../scorecard/tokens.js';
+import { shortId } from './ids.js';
+import { withLedger } from './open.js';
+import { taskOrGoal } from './outputs.js';
+import {
+  goalResult,
+  relInRepo,
+  resultLines,
+  runLine,
+  taskResult,
+  type GoalResult,
+  type Outcome,
+  type ResultDeps,
+  type TaskResult,
+} from './task-result.js';
+
+/** How often it looks by default, in ms: often enough to feel prompt, rarely enough to cost nothing. */
+export const WAIT_EVERY_MS = 2_000;
+/** It works the result out again at least this often, for what writes no row (a daemon gone). */
+export const RECHECK_MS = 15_000;
+/** The daemon's connection may take this long, in ms; its answer to a ping, this long again. */
+const DAEMON_CONNECT_MS = 150;
+const DAEMON_PING_MS = 1_000;
+/** A subscription's answer may come this long after the time asked for. */
+const DAEMON_SLACK_MS = 10_000;
+
+interface WaitOptions {
+  timeout?: string;
+  every?: string;
+  full?: boolean;
+}
+
+/** What `wait` ends with: the result's outcome, or that the time ran out or it was stopped. */
+export type WaitOutcome = Outcome | 'timeout' | 'interrupted';
+
+/** A time span: `90` or `90s` seconds, `5m` minutes, `2h` hours, `500ms`; in ms. */
+export function spanMs(text: string, what: string): number {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$/i.exec(text);
+  const value = match ? Number(match[1]) : Number.NaN;
+  if (!match || !(value > 0)) {
+    throw new UsageError(`${what} "${text}" isn't a time span`, {
+      fix: 'give seconds (90 or 90s), minutes (5m) or hours (2h)',
+    });
+  }
+  const unit = (match[2] ?? 's').toLowerCase();
+  const factor = unit === 'ms' ? 1 : unit === 's' ? 1_000 : unit === 'm' ? 60_000 : 3_600_000;
+  return Math.round(value * factor);
+}
+
+const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+
+export type Result = { kind: 'task'; result: TaskResult } | { kind: 'goal'; result: GoalResult };
+
+/**
+ * Whether waiting is over: a task stops when it's final or needs someone (its assigner, a
+ * decision, an answer, a review) or can't start; a goal when it's final (closed, or every task final) or
+ * can't start. With
+ * `until` `final`, only the end of either counts, or work that can't start.
+ */
+export function settled(result: Result, until: 'settled' | 'final' = 'settled'): boolean {
+  const outcome = result.result.outcome;
+  if (outcome === 'done' || outcome === 'failed') return true;
+  // Work nothing will start (no daemon, or everything on hold) ends the wait at once, with the fix
+  // (P19 point 12); the daemon's wait uses this too, so both ways act the same.
+  if (outcome === 'not-starting') return true;
+  return until === 'settled' && result.kind === 'task' && outcome === 'needs-you';
+}
+
+/** A task's or goal's result as it is now (the daemon's subscription works it out the same). */
+export async function resultOf(
+  ledger: Ledger,
+  deps: ResultDeps,
+  which: { task: string } | { goal: string },
+): Promise<Result> {
+  if ('task' in which) {
+    return { kind: 'task', result: await taskResult(deps, (await ledger.task(which.task))!) };
+  }
+  return { kind: 'goal', result: await goalResult(deps, (await ledger.goal(which.goal))!) };
+}
+
+/** The recorded, open agent session a call comes from; none from a run, a plain shell or an unknown session. */
+async function callerSession(ctx: Context): Promise<SessionRow | undefined> {
+  try {
+    if (envValue(ctx.io.env, RUN_TOKEN_ENV)) return undefined;
+    const found = foundSession(ctx.io.env, process.ppid);
+    if (found.tool === 'shell') return undefined;
+    const { withReadLedger } = await import('./read-ledger.js');
+    return await withReadLedger(ctx, async (ledger) =>
+      (await ledger.sessions({ live: true })).find(
+        (one) => one.key === found.key && sessionOpen(one),
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a session hears (P46 point 3): a task waiting on a question for you that went to another
+ * session isn't this session's to answer, so for it the task is still working; any open session of
+ * the project may still `answer` it.
+ */
+async function forSession(ledger: Ledger, me: SessionRow, now: Result): Promise<Result> {
+  if (now.kind !== 'task' || now.result.outcome !== 'needs-you') return now;
+  const open = (await ledger.requests({ task: now.result.task, state: 'open' })).at(0);
+  if (!open || open.toTask !== null) return now;
+  const routed = (await routedQuestions(ledger, { pin: false })).find(
+    (one) => one.request.id === open.id,
+  );
+  if (!routed?.to || routed.to.id === me.id) return now;
+  return {
+    kind: 'task',
+    result: {
+      ...now.result,
+      outcome: 'working',
+      why: `it asked a question that went to session '${sessionName(routed.to)}'; any session of the project may answer it with \`${COMMAND} answer ${shortId(open.id)} "<answer>"\``,
+    },
+  };
+}
+
+/** The one-line state for the progress notes and the head of the result. */
+function stateLine(result: Result): string {
+  const id = result.kind === 'task' ? result.result.task : result.result.goal;
+  // A task that stopped short shows as `partial`, never `done` (issue 2).
+  const partial = result.kind === 'task' && result.result.report?.status === 'partial';
+  const state =
+    partial && result.result.state === 'awaiting-assigner'
+      ? 'partial'
+      : partial && result.result.state === 'done'
+        ? 'done (a partial report, accepted)'
+        : result.result.state;
+  return `${result.kind} ${shortId(id)} is ${state}`;
+}
+
+/** The result as lines for people. */
+function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
+  const after =
+    outcome === 'timeout'
+      ? `the time ran out after ${Math.round(waited / 1000)}s`
+      : outcome === 'interrupted'
+        ? 'stopped waiting'
+        : outcome;
+  const head = `${stateLine(result)}: ${after}`;
+  if (result.kind === 'task') {
+    return [`${head} (${result.result.title})`, ...resultLines(result.result)];
+  }
+  const goal = result.result;
+  const out = [`${head} (${goal.text.split(/\r?\n/)[0]})`];
+  if (goal.why) out.push(`  ${goal.outcome}: ${goal.why}`);
+  for (const task of goal.tasks) {
+    out.push(`  task ${shortId(task.task)} ${task.state}: ${task.title}`);
+    for (const run of task.runs) out.push(`    ${runLine(run)}`);
+    out.push(...resultLines(task, '    '));
+  }
+  out.push(`  tokens: ${goal.cost.count > 0 ? tokensText(goal.cost.count) : goal.cost.text}`);
+  return out;
+}
+
+/** One output of a task for the short `--json`: its name, where it is and the command to read it. */
+function shortOutputs(task: TaskResult): { name: string; where: string; next: string }[] {
+  const short = shortId(task.task);
+  const out: { name: string; where: string; next: string }[] = [];
+  const onBranch = task.commit
+    ? `on branch ${task.commit.branch}, ${task.merge === 'merged' ? 'merged into your folder' : 'not in your folder yet'}`
+    : '';
+  for (const output of task.outputs) {
+    // The worktree, branch and commit entries repeat each other; the commit is one entry below.
+    if (output.type === 'worktree' || output.type === 'branch' || output.type === 'commit')
+      continue;
+    if (output.found) continue;
+    const file = output.type === 'file' || output.type === 'doc';
+    const gone = output.state === 'gone';
+    out.push({
+      name: file ? relInRepo(output) : output.value,
+      where: gone ? onBranch || 'no longer on disk' : (output.where ?? output.value),
+      next: file && gone && task.commit ? `${COMMAND} outputs ${short} ${relInRepo(output)}` : '',
+    });
+  }
+  if (task.commit) {
+    out.push({
+      name: `branch ${task.commit.branch}`,
+      where: `commit ${task.commit.sha.slice(0, 12)}`,
+      next: task.next,
+    });
+  }
+  return out;
+}
+
+/** The task's own short facts, shared by the task and its place in a goal. */
+function shortTask(task: TaskResult): Record<string, unknown> {
+  return {
+    id: task.task,
+    shortId: shortId(task.task),
+    state: task.state,
+    summary: task.report?.summary ?? null,
+    outputs: shortOutputs(task),
+    canDo: task.canDo,
+    tokens: task.cost.count,
+    cost: task.cost.text,
+    next: task.next,
+  };
+}
+
+/**
+ * The result as `--json` gives it (P30 point 7): short by default (id, shortId, state, summary,
+ * outputs with name, where and next, cost, next) and everything with `--full`. camelCase only.
+ */
+function jsonOf(
+  result: Result,
+  outcome: WaitOutcome,
+  waited: number,
+  full: boolean,
+): Record<string, unknown> {
+  const base = {
+    outcome,
+    timedOut: outcome === 'timeout',
+    exit: outcome === 'done' ? EXIT.ok : EXIT.failed,
+    waitedSeconds: Math.round(waited / 1000),
+  };
+  if (result.kind === 'goal') {
+    const goal = result.result;
+    if (full) return { kind: 'goal', ...goal, shortId: shortId(goal.goal), ...base };
+    return {
+      kind: 'goal',
+      id: goal.goal,
+      shortId: shortId(goal.goal),
+      state: goal.state,
+      summary: goal.why ?? null,
+      tasks: goal.tasks.map(shortTask),
+      tokens: goal.cost.count,
+      cost: goal.cost.text,
+      next: goal.tasks.map((one) => one.next).find((one) => one !== '') ?? '',
+      ...base,
+    };
+  }
+  const task = result.result;
+  if (full) {
+    return {
+      kind: 'task',
+      id: task.task,
+      shortId: shortId(task.task),
+      summary: task.report?.summary ?? null,
+      laneUsed: task.runs.at(-1)?.lane ?? null,
+      ...task,
+      ...base,
+    };
+  }
+  return { kind: 'task', ...shortTask(task), ...base };
+}
+
+/**
+ * Waits through the daemon's subscription (P25 point 5): the target's result and outcome, or
+ * undefined when the daemon isn't there, is of another build, won't answer for this call (a run
+ * is live and no token is given; the call isn't one it may see) or goes away on the way, so the
+ * caller polls for the time left.
+ */
+async function throughDaemon(
+  ctx: Context,
+  target: string,
+  timeoutMs: number | undefined,
+  start: number,
+  signal: AbortSignal,
+): Promise<{ result: Result; outcome: WaitOutcome } | undefined> {
+  const file = readDaemonFile(ctx.home.dir);
+  if (!file || file.build !== currentBuild()) return undefined;
+  const pong = await pingPipe(file.pipe, {
+    connectMs: DAEMON_CONNECT_MS,
+    answerMs: DAEMON_PING_MS,
+    signal,
+  });
+  if (pong?.build !== file.build) return undefined;
+  const left = timeoutMs === undefined ? 0 : Math.max(1, timeoutMs - (Date.now() - start));
+  const token = envValue(ctx.io.env, RUN_TOKEN_ENV);
+  const reply = await rawCall(
+    file.pipe,
+    {
+      v: PIPE_INTERFACE,
+      type: 'wait',
+      target,
+      timeoutMs: left,
+      ...(token ? { token } : {}),
+      build: file.build,
+    },
+    {
+      connectMs: DAEMON_CONNECT_MS,
+      ...(timeoutMs === undefined ? {} : { answerMs: left + DAEMON_SLACK_MS }),
+      signal,
+    },
+  );
+  if (!reply.ok || reply.reply.type !== 'wait') return undefined;
+  const { kind, result, outcome } = reply.reply;
+  if ((kind !== 'task' && kind !== 'goal') || typeof outcome !== 'string' || !result) {
+    return undefined;
+  }
+  return {
+    result: { kind, result } as Result,
+    outcome: outcome as WaitOutcome,
+  };
+}
+
+/** True when `target` names a flow run and no task or goal (P42 point 4). */
+async function isFlowRun(ctx: Context, target: string): Promise<boolean> {
+  const end = target.trim().toLowerCase();
+  if (end.length < 6) return false;
+  const { withReadLedger } = await import('./read-ledger.js');
+  return withReadLedger(ctx, async (ledger) => {
+    const others =
+      (await ledger.idsEndingWith('tasks', end)).length +
+      (await ledger.idsEndingWith('goals', end)).length;
+    return others === 0 && (await ledger.flowRun(end)) !== undefined;
+  });
+}
+
+async function run(ctx: Context, target: string, options: WaitOptions): Promise<void> {
+  // A flow run (P42 point 4): until it ends, a step waits for you, or it is held.
+  if (await isFlowRun(ctx, target)) {
+    const { waitOnRun } = await import('./flow.js');
+    await waitOnRun(ctx, target, {
+      until: 'you',
+      strict: true,
+      ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+      ...(options.every === undefined ? {} : { every: options.every }),
+    });
+    return;
+  }
+  const timeoutMs =
+    options.timeout === undefined ? undefined : spanMs(options.timeout, '--timeout');
+  const every = options.every === undefined ? WAIT_EVERY_MS : spanMs(options.every, '--every');
+  const { file: lanes } = await readLanes(ctx.home.dir);
+  const settings = await ctx.settings();
+  const stop = new AbortController();
+  const unhook = ctx.io.signals?.(() => stop.abort());
+  const start = Date.now();
+  try {
+    // An agent session hears only its own questions, which the daemon's wait doesn't know (P46 point 3).
+    const me = await callerSession(ctx);
+    const subscribed =
+      me === undefined
+        ? await throughDaemon(ctx, target, timeoutMs, start, stop.signal)
+        : undefined;
+    const { result, outcome } =
+      subscribed ??
+      (await withLedger(
+        ctx,
+        async (ledger) => {
+          const which = await taskOrGoal(ledger, target);
+          const deps: ResultDeps = {
+            ledger,
+            home: ctx.home.dir,
+            lanes,
+            visible: await visibleFor(ledger, ctx.home.dir),
+            git: gitEnvOf({ home: ctx.home.dir, env: ctx.io.env, settings }),
+            defaultTools: settings.runs.tools,
+          };
+          const compute = (): Promise<Result> => resultOf(ledger, deps, which);
+          let seen = -1;
+          let computedAt = 0;
+          let said = '';
+          let current: Result | undefined;
+          for (;;) {
+            const end = await ledger.historyEnd();
+            if (end !== seen || Date.now() - computedAt >= RECHECK_MS || !current) {
+              seen = end;
+              computedAt = Date.now();
+              current = await compute();
+              if (me !== undefined) current = await forSession(ledger, me, current);
+              if (settled(current)) return { result: current, outcome: current.result.outcome };
+              const line = stateLine(current);
+              if (line !== said && !ctx.json) {
+                ctx.io.stderr(
+                  `waiting: ${line}${current.result.why ? ` (${current.result.why})` : ''}\n`,
+                );
+              }
+              said = line;
+            }
+            if (stop.signal.aborted) return { result: current, outcome: 'interrupted' as const };
+            const left = timeoutMs === undefined ? every : timeoutMs - (Date.now() - start);
+            if (left <= 0) return { result: current, outcome: 'timeout' as const };
+            await sleep(Math.min(every, left), stop.signal);
+          }
+        },
+        { snapshot: false },
+      ));
+    const waited = Date.now() - start;
+    ctx.io.stdout(
+      ctx.json
+        ? `${JSON.stringify(jsonOf(result, outcome, waited, options.full === true), null, 2)}\n`
+        : lines(result, outcome, waited)
+            .map((line) => `${line}\n`)
+            .join(''),
+    );
+    if (outcome === 'not-starting') {
+      const why = result.result.why ?? 'nothing will start it';
+      ctx.io.stderr(
+        `the work won't start: ${why}; start it with \`${COMMAND} daemon --detach\` (or lift the hold), then wait again\n`,
+      );
+    }
+    if (outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);
+    if (outcome !== 'done') throw new QuietExit(EXIT.failed);
+  } finally {
+    unhook?.();
+  }
+}
+
+export const waitCommand: CommandSpec = {
+  name: 'wait',
+  summary:
+    'wait until a task or goal is done or needs someone, then print its result (exits 0 when it ended done)',
+  needsHome: true,
+  // Without a time limit it may hold the console's command line for as long as the work takes.
+  terminal: (_args, options) =>
+    options.timeout === undefined
+      ? { kind: 'holds', hint: 'give --timeout, or follow the work with watch' }
+      : undefined,
+  configure(command) {
+    command
+      .argument(
+        '<task-goal-or-run>',
+        "a task's, goal's or flow run's id, or 6 or more of its last characters",
+      )
+      .option('--timeout <time>', 'stop waiting after this long: 90s, 5m, 2h (default: no limit)')
+      .option('--every <time>', `how often to look (default: ${WAIT_EVERY_MS / 1000}s)`)
+      .option('--full', 'with --json: everything, not the short result');
+  },
+  async run(ctx, args, options) {
+    await run(ctx, String(args[0]), options as WaitOptions);
+  },
+};

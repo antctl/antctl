@@ -1,0 +1,9 @@
+# The built-in `disk-cleanup` ability (FR-04.04, FR-06.08, ADR-0013 §8–9): a person holding it is
+# woken when the cleanup job can't remove a worktree in a project it works in. Copy this folder to
+# your colony's abilities/disk-cleanup/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "disk-cleanup"
+kind = "ability"
+version = "1.0.0"
+description = "Freeing disk the cleanup job couldn't: worktrees held open, budgets used up"
+{{command}} = ">=0.0.0"

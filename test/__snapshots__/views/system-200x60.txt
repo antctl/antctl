@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ Agents · Limits & access · Lessons(2) · Projects · Add-ons · Setup & health          [/]
+ >                                                                                                           │
+                                                                                                             │ ! no lane is ready: claude-code/haiku unchecked, codex/luna out-of-quota
+                                                                                                             │ to get one: install an agent tool and log in to it, then d runs the doctor and c checks
+                                                                                                             │ the lanes; a lane out of quota is ready when its pool resets
+                                                                                                             │
+                                                                                                             │ ── daemon ──────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ state       off
+                                                                                                             │ runtime     auto
+                                                                                                             │ lanes       0 of 2 ready
+                                                                                                             │ last check  none yet: c runs one
+                                                                                                             │
+                                                                                                             │ ── disk ────────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ work/ and browser temp  ················  not measured: no budget set
+                                                                                                             │
+                                                                                                             │ ── this colony ─────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ settings         antctl.toml · lanes.toml · credentials.toml · brief.md · front-doors/c…
+                                                                                                             │ browser profile  browser/main/ · logins are found when a task needs one · b opens it to…
+                                                                                                             │
+                                                                                                             │ ── spaces of this colony (1) ───────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │   space        lane               used  live
+                                                                                                             │ ▸ <path>       claude-code/haiku  now
+                                                                                                             │
+                                                                                                             │ ── colonies you've opened · ^O switches (1) ────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │   path                   opened
+                                                                                                             │   <path>                 2h      gone
+                                                                                                             │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │  [d] doctor    [c] check    [b] browser open    [D] stop daemon    [X] stop all
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS   5h  as of                                                                                          │
+ Codex                                                                                   out · back in 3h 0m │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  1 running                                                                                           │
+ ▸ id000001                                                                       claude/haiku  <1m working  │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · [/] sub-view · : command · / search · ^] main session                                                                                                       F4 all folders · F3 Home

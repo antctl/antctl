@@ -1,0 +1,9 @@
+# The built-in `tests-and-checks` ability (FR-04.04, ADR-0005). Its full text is ability.md beside this file.
+# Copy this folder to your colony's abilities/tests-and-checks/ to change it; deleting your copy brings this
+# one back.
+schema = 1
+name = "tests-and-checks"
+kind = "ability"
+version = "1.0.0"
+description = "Running a project's tests and checks, reading their logs, and reporting what they said"
+{{command}} = ">=0.0.0"

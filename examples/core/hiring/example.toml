@@ -1,0 +1,7 @@
+# B4: a hiring flow for the orchestrator. Copy files/procedures/hiring.md into the orchestrator's procedures/.
+schema = 1
+name = "hiring"
+kind = "flow"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "The orchestrator hires a person from a sample or from scratch, and records the hire"

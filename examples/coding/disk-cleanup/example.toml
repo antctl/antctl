@@ -1,0 +1,20 @@
+# B7: a disk cleanup process. The cleanup job itself has no model; this process steps in when the job
+# can't clean up by itself, and takes a look once a week. Copy it with:
+#   {{command}} create process disk-cleanup --report-to you --mode ongoing --messages --schedule "0 9 * * 1"
+#     --tier cheap --ability disk-cleanup --files <this folder>/files
+# then copy files/hooks/disk-watch/ into your colony's hooks/: the step tells the process when a
+# worktree can't be removed or a task waits for disk.
+schema = 1
+name = "disk-cleanup"
+kind = "process"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Frees disk the cleanup job couldn't: stuck worktrees, tasks waiting for disk, and a weekly look"
+parts = [{ kind = "hook", name = "disk-watch" }]
+
+[suggests]
+tier = "cheap"
+mode = "ongoing"
+messages = true
+schedule = "0 9 * * 1"
+abilities = ["disk-cleanup"]

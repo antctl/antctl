@@ -1,0 +1,14 @@
+# The built-in `computer-use` ability (FR-04.04, FR-05.08, ADR-0016 point 2): working websites like
+# a person, by their structure, with the browser's extra capabilities on (clicking at coordinates
+# on a screenshot, saving pages as PDF). It needs the `browser` ability. Copy this folder to your
+# folder's abilities/computer-use/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "computer-use"
+kind = "ability"
+version = "1.0.0"
+description = "Working websites like a person: reading, clicking and typing, with screenshots when needed"
+{{command}} = ">=0.0.0"
+
+[needs]
+abilities = ["browser"]
+browser_caps = ["vision", "pdf"]

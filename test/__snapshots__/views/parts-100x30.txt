@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox(2) 4Tools 5Hist 6More(2)
+ fake tool                                            │ ‹ Projects · Add-ons · Setup & health   [/]
+ ready for you                                        │ kind (k): [any] ability adapter check fron…
+ >                                                    │   kind         name                 state
+                                                      │ ▸ ability      browser              in use
+                                                      │   ability      channels             in use
+                                                      │   ability      computer-use         in use
+                                                      │   ability      credentials          in use
+                                                      │   ability      dependency-stores    in use
+                                                      │   ability      disk-cleanup         in use
+                                                      │   ability      front-doors          in use
+                                                      │   ability      learning             in use
+                                                      │   ability      other-vendor-review  in use
+                                                      │   ability      processes            in use
+                                                      │   ability      pull-requests        in use
+                                                      │   ability      setup-recipe         in use
+                                                      │   ability      tests-and-checks     in use
+ ──────────────────────────────────────────────────── │   ability      web-search           in use
+                                                      │   ability      worktrees            in use
+ LIMITS   5h  as of                                   │   adapter      antigravity          in use
+ Codex                            out · back in 3h 0m │   adapter      claude-code          in use
+                                                      │   adapter      codex                in use
+ ──────────────────────────────────────────────────── │
+                                                      │ ── Selected ───────────────────────────────
+ AGENTS  1 running                                    │
+ ▸ id000001                claude/haiku  <1m working  │  [h] file history
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter full text · [/] sub-view · : command · / search · ^] main session   F4 all folders · F3 Home

@@ -1,0 +1,20 @@
+# The built-in Antigravity CLI adapter (ADR-0017). Copy this folder to your colony's adapters/antigravity/ to
+# change it; deleting your copy brings this one back.
+schema = 1
+name = "antigravity"
+kind = "adapter"
+version = "1.0.0"
+description = "Antigravity CLI: finds the tool, its login and its models"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+
+[adapter]
+tool = "Antigravity CLI"
+# The repo instruction files the Antigravity CLI reads, from the git root down. No flag or setting
+# turns that off, so doctor says so and its runs get their text twice (ADR-0008 point 2).
+instruction_files = ["AGENTS.md", "GEMINI.md"]
+skips_instruction_files = false
+# Its own web tools (e.g. search_web, read_url_content) have no switch in `agy --help` 1.5.27, so
+# they stay on: doctor says so, and every run on its lanes counts as having read outside content
+# (ADR-0017, ADR-0018).
+skips_web_tools = false

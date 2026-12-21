@@ -1,0 +1,25 @@
+ MAIN SESSION · Report
+ fake screen
+
+ > hello
+ you said: hello
+ >
+
+
+
+
+
+
+
+
+
+
+
+ ────────────────────────────────────────────────────
+
+ LIMITS   5h  as of
+ fake      ?      -
+
+ ────────────────────────────────────────────────────
+
+ AGENTS  none running

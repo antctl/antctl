@@ -1,0 +1,13 @@
+# The built-in `web-search` ability (FR-04.04, ADR-0017, P08 point 0.5): the agent tool's own web
+# search and page reading, turned on only for agents given it. Every report or row a run with it
+# writes is `origin: external` (ADR-0018). Copy this folder to your colony's abilities/web-search/
+# to change it; deleting your copy brings this one back.
+schema = 1
+name = "web-search"
+kind = "ability"
+version = "1.0.0"
+description = "Searching the web and reading pages, for research"
+{{command}} = ">=0.0.0"
+
+[needs]
+web = true

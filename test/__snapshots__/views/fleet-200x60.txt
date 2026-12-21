@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ Fleet · Goals                                                                        [/]
+ >                                                                                                           │
+                                                                                                             │ ── agents (4) ──────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │   agent            task                           state    effort  cost today
+                                                                                                             │ ▸ ▾ ana     queen  id000001 form tests            running  low          $0.01
+                                                                                                             │   └ bo             id000002 fix email validation  queued
+                                                                                                             │     bo             id000002 fix email validation  queued
+                                                                                                             │     ⚙ tidy                                        ready
+                                                                                                             │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ kind        person · ready
+                                                                                                             │ goal        id000003 Beta landing page
+                                                                                                             │ assigner    you
+                                                                                                             │ live run    id000004 · claude-code/haiku · low
+                                                                                                             │ lanes       claude-code/haiku
+                                                                                                             │ open tasks  1
+                                                                                                             │ ── terminal · ana ──────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ its screen isn't kept on this machine: its latest output shows instead
+                                                                                                             │  [w] watch    [m] message    [h] handoff    [o] outputs    [p] pause    [r] resume
+                                                                                                             │  [s] stop task
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS   5h  as of                                                                                          │
+ Codex                                                                                   out · back in 3h 0m │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  1 running                                                                                           │
+ ▸ id000001                                                                       claude/haiku  <1m working  │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · [/] sub-view · : command · / search · ^] main session                                                                                                       F4 all folders · F3 Home

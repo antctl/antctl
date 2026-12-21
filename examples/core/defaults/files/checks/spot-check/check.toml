@@ -1,0 +1,14 @@
+# A process's skip_if that skips a firing while a path is unchanged since its last run, but lets one
+# run through after `after` skips in a row (7 by default): a spot-check after a long "all fine" streak.
+schema = 1
+name = "spot-check"
+kind = "check"
+version = "1.0.0"
+description = "Skips while a path is unchanged, but runs once after a long streak of skips"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+example = "core/defaults"
+example_version = "1.0.0"
+
+[check]
+args = ["path", "after"]

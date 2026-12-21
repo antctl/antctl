@@ -1,0 +1,15 @@
+# The built-in Claude Code adapter (ADR-0017). Copy this folder to your colony's adapters/claude-code/ to
+# change it; deleting your copy brings this one back.
+schema = 1
+name = "claude-code"
+kind = "adapter"
+version = "1.0.0"
+description = "Claude Code: finds the tool, its login and its models"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+
+[adapter]
+tool = "Claude Code"
+# The repo instruction files Claude Code reads; --setting-sources "" turns its own loading off, and
+# antctl loads them as project content (ADR-0008 point 2).
+instruction_files = ["CLAUDE.md"]

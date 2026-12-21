@@ -1,0 +1,11 @@
+# The built-in `cli` front door (FR-10.16): the terminal. What you type into `{{command}}` reaches
+# the ledger tagged `cli`. It has no code: the commands are the app's own.
+schema = 1
+name = "cli"
+kind = "front-door"
+version = "1.0.0"
+description = "The terminal: the {{command}} command"
+{{command}} = ">=0.0.0"
+
+[front-door]
+tag = "cli"

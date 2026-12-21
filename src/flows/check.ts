@@ -1,0 +1,666 @@
+// The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
+// and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
+import { COMMAND } from '../name.js';
+import type { ParsedFlow, ParsedStep } from './parse.js';
+import {
+  ACTOR_KEYS,
+  CMD_ANSWERS,
+  DEFAULT_ANSWERS,
+  ERROR_THEN_EXTRA,
+  FLOW_KEYS,
+  LOOP_MAX,
+  RESERVED_ANSWERS,
+  SPECIAL_TARGETS,
+  STEP_KEYS,
+  TOOL_LEVELS,
+  WORKER_ERROR_THEN_EXTRA,
+  keyDef,
+  type Finding,
+  type KeyDef,
+} from './schema.js';
+
+export type { Finding } from './schema.js';
+
+/** The names the checker looks actors up in. */
+export interface Known {
+  persons: string[];
+  processes: string[];
+  lanes: string[];
+}
+
+type Table = Record<string, unknown>;
+
+function isTable(value: unknown): value is Table {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isCount(value: unknown, min: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min;
+}
+
+/** The number of single-character edits that turn one text into the other. */
+export function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      row.push(
+        Math.min((previous[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (previous[j - 1] ?? 0) + cost),
+      );
+    }
+    previous = row;
+  }
+  return previous[b.length] ?? 0;
+}
+
+/** The candidate nearest to the word, when one is near enough to be a likely typo. */
+export function nearest(word: string, candidates: readonly string[]): string | undefined {
+  const limit = Math.max(2, Math.floor(word.length / 3));
+  let best: string | undefined;
+  let bestDistance = limit + 1;
+  for (const candidate of candidates) {
+    const distance = editDistance(word.toLowerCase(), candidate.toLowerCase());
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/** How many errors and warnings a check found. */
+export function summary(findings: readonly Finding[]): { errors: number; warnings: number } {
+  const errors = findings.filter((finding) => finding.level === 'error').length;
+  return { errors, warnings: findings.length - errors };
+}
+
+/** The problem with a key's value, in words, or undefined when it has the right shape. */
+type Validator = (value: unknown) => string | undefined;
+
+const nonEmpty: Validator = (value) =>
+  typeof value === 'string' && value !== '' ? undefined : 'a non-empty string';
+const text: Validator = (value) => (typeof value === 'string' ? undefined : 'a string');
+const strings: Validator = (value) => (isStrings(value) ? undefined : 'a list of strings');
+const table: Validator = (value) => (isTable(value) ? undefined : 'a table');
+
+/** The shape of `then`, `retries` and `after` in a timeout, loop or error key. */
+function thenShape(allowed: readonly string[]): Validator {
+  return (value) => {
+    if (!isTable(value)) return 'a table';
+    for (const [name, item] of Object.entries(value)) {
+      if (!allowed.includes(name)) return `a table with only ${allowed.join(', ')}`;
+      if (name === 'retries' && !isCount(item, 0)) return '`retries` as a whole number';
+      if (name === 'max' && !isCount(item, 1)) return '`max` as a whole number of 1 or more';
+      if ((name === 'after' || name === 'then') && typeof item !== 'string') {
+        return `\`${name}\` as a string`;
+      }
+    }
+    return undefined;
+  };
+}
+
+const FLOW_VALIDATORS: Record<string, Validator> = {
+  name: nonEmpty,
+  when: (value) =>
+    typeof value === 'string' || isTable(value) ? undefined : 'a string or a table',
+  driver: nonEmpty,
+  watchers: strings,
+  input: (value) =>
+    typeof value === 'string' || isTable(value) ? undefined : 'a string or a table',
+  caps: table,
+};
+
+const STEP_VALIDATORS: Record<string, Validator> = {
+  id: nonEmpty,
+  who: (value) => {
+    if (typeof value === 'string' && value !== '') return undefined;
+    if (isTable(value)) {
+      const extra = Object.keys(value).filter((name) => name !== 'pick' && name !== 'where');
+      if (extra.length > 0) return 'a string or `{ pick = [...], where = "..." }`';
+      if (!isStrings(value['pick']) || value['pick'].length === 0) {
+        return '`pick` as a non-empty list of actors';
+      }
+      if (value['where'] !== undefined && typeof value['where'] !== 'string') {
+        return '`where` as a string';
+      }
+      return undefined;
+    }
+    return 'a string or `{ pick = [...], where = "..." }`';
+  },
+  cmd: nonEmpty,
+  flow: nonEmpty,
+  does: text,
+  gets: strings,
+  gives: strings,
+  tools: (value) => {
+    if (isStrings(value)) return undefined;
+    if (typeof value !== 'string') return `one of ${TOOL_LEVELS.join(', ')} or a list of tools`;
+    return (TOOL_LEVELS as readonly string[]).includes(value)
+      ? undefined
+      : `one of ${TOOL_LEVELS.join(', ')} or a list of tools`;
+  },
+  base: nonEmpty,
+  answers: (value) =>
+    isStrings(value) && value.length > 0 ? undefined : 'a non-empty list of strings',
+  next: (value) => {
+    if (typeof value === 'string' || isStrings(value)) return undefined;
+    if (isTable(value) && Object.values(value).every((item) => typeof item === 'string')) {
+      return undefined;
+    }
+    return 'a step id, a table from answer to step id, or a list of step ids';
+  },
+  join: (value) =>
+    value === 'all' || value === 'any' || isCount(value, 1)
+      ? undefined
+      : '`all`, `any` or a number',
+  loop: thenShape(['max', 'then']),
+  fanout: table,
+  timeout: thenShape(['after', 'retries', 'then']),
+  on_error: thenShape(['after', 'retries', 'then']),
+  on_worker_error: thenShape(['after', 'retries', 'then']),
+  lane: nonEmpty,
+  cwd: nonEmpty,
+  exit: (value) => {
+    if (!isTable(value)) return 'a table from exit code to answer';
+    if (!Object.keys(value).every((name) => name === 'other' || /^\d+$/.test(name))) {
+      return 'a table with exit codes and `other` as keys';
+    }
+    return Object.values(value).every((item) => typeof item === 'string')
+      ? undefined
+      : 'answers as strings';
+  },
+  idempotent: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
+  resume: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
+  was: nonEmpty,
+};
+
+function typeFix(def: KeyDef): string {
+  return `write \`${def.name}\` as ${def.type}, e.g. \`${def.name} = ${def.example}\``;
+}
+
+/** Where a step's `next` goes: one answer's target, or all of one kind. */
+export interface Edge {
+  /** The answer it is for; none for a plain `next`. */
+  answer?: string;
+  to: string;
+}
+
+/** The checker's working state for one flow. */
+class Checker {
+  readonly findings: Finding[] = [];
+  /** The first step of each id. */
+  readonly byId = new Map<string, ParsedStep>();
+
+  constructor(
+    private readonly parsed: ParsedFlow,
+    private readonly known: Known,
+  ) {
+    for (const step of parsed.steps) if (!this.byId.has(step.id)) this.byId.set(step.id, step);
+  }
+
+  add(
+    level: Finding['level'],
+    step: ParsedStep | undefined,
+    key: string | undefined,
+    what: string,
+    fix: string,
+  ): void {
+    const line = this.parsed.lineOf(step === undefined ? 'flow' : step.index, key);
+    const finding: Finding = { level, what, fix };
+    if (line !== undefined) finding.line = line;
+    if (step !== undefined) finding.step = step.id;
+    if (key !== undefined) finding.key = key;
+    this.findings.push(finding);
+  }
+
+  error(step: ParsedStep | undefined, key: string | undefined, what: string, fix: string): void {
+    this.add('error', step, key, what, fix);
+  }
+
+  warn(step: ParsedStep | undefined, key: string | undefined, what: string, fix: string): void {
+    this.add('warning', step, key, what, fix);
+  }
+
+  /** Checks the keys of a table: known names, then each value's shape. */
+  keys(
+    step: ParsedStep | undefined,
+    values: Table,
+    defs: readonly KeyDef[],
+    validators: Record<string, Validator>,
+  ): void {
+    const where = step === undefined ? 'flow' : 'step';
+    for (const key of Object.keys(values)) {
+      if (keyDef(where, key) !== undefined) {
+        const problem = validators[key]?.(values[key]);
+        const def = keyDef(where, key);
+        if (problem !== undefined && def !== undefined) {
+          this.error(step, key, `\`${key}\` must be ${problem}`, typeFix(def));
+        }
+        continue;
+      }
+      const other = keyDef(where === 'flow' ? 'step' : 'flow', key);
+      const close = nearest(
+        key,
+        defs.map((def) => def.name),
+      );
+      if (other !== undefined) {
+        this.error(
+          step,
+          key,
+          `\`${key}\` is a ${other.where} key, not a ${where} key`,
+          where === 'step'
+            ? `move \`${key}\` above the first [[step]], or remove it`
+            : `move \`${key}\` into the step it belongs to, or remove it`,
+        );
+      } else if (close !== undefined) {
+        this.error(step, key, `unknown key \`${key}\``, `did you mean \`${close}\`? rename it`);
+      } else {
+        this.error(
+          step,
+          key,
+          `unknown key \`${key}\``,
+          `remove it; \`${COMMAND} flow schema\` lists the keys`,
+        );
+      }
+    }
+  }
+
+  /** Whether an actor name is a known person, process or lane. */
+  actorKnown(name: string): boolean {
+    const bare = name.startsWith('person:') ? name.slice('person:'.length) : name;
+    return (
+      this.known.persons.includes(bare) ||
+      this.known.processes.includes(bare) ||
+      this.known.lanes.includes(bare)
+    );
+  }
+
+  actor(step: ParsedStep | undefined, key: string, name: string): void {
+    if (name === 'you') return;
+    if (name.startsWith('session:')) {
+      if (name === 'session:') {
+        this.error(
+          step,
+          key,
+          '`session:` names no session',
+          'write `session:<id>`, e.g. `session:abc123`',
+        );
+      }
+      return;
+    }
+    if (this.actorKnown(name)) return;
+    const close = nearest(name, [
+      ...this.known.persons,
+      ...this.known.processes,
+      ...this.known.lanes,
+    ]);
+    this.warn(
+      step,
+      key,
+      `\`${name}\` is no known person, process or lane`,
+      close === undefined
+        ? `create it with \`${COMMAND} create person ${name}\`, or use a name from \`${COMMAND} lane list\``
+        : `did you mean \`${close}\`? otherwise create it with \`${COMMAND} create person ${name}\``,
+    );
+  }
+}
+
+export function answersOf(raw: Table): string[] {
+  const exit = raw['exit'];
+  const given = raw['answers'];
+  if (isStrings(given)) return given;
+  if (typeof raw['cmd'] === 'string') {
+    const extra = isTable(exit)
+      ? Object.values(exit).filter((item): item is string => typeof item === 'string')
+      : [];
+    return [...new Set([...CMD_ANSWERS, ...extra.filter((item) => item !== 'error')])];
+  }
+  return [...DEFAULT_ANSWERS];
+}
+
+/** The edges a step's `next` makes, with the implicit ones the default adds. */
+export function nextEdges(step: ParsedStep, ids: string[]): Edge[] {
+  const following = ids[step.index + 1] ?? 'end';
+  const next = step.raw['next'];
+  if (typeof next === 'string') return [{ to: next }];
+  if (isStrings(next)) return next.map((to) => ({ to }));
+  if (isTable(next)) {
+    const edges: Edge[] = [];
+    for (const [answer, to] of Object.entries(next))
+      if (typeof to === 'string') edges.push({ answer, to });
+    const mapped = new Set(Object.keys(next));
+    if (answersOf(step.raw).some((answer) => !mapped.has(answer))) edges.push({ to: following });
+    return edges;
+  }
+  return [{ to: following }];
+}
+
+/** The `then` targets of a step's loop, timeout and error keys. */
+function thenTargets(raw: Table): string[] {
+  const out: string[] = [];
+  for (const key of ['loop', 'timeout', 'on_error', 'on_worker_error']) {
+    const value = raw[key];
+    if (isTable(value) && typeof value['then'] === 'string') out.push(value['then']);
+  }
+  return out;
+}
+
+function checkThen(
+  c: Checker,
+  step: ParsedStep,
+  key: 'loop' | 'timeout' | 'on_error' | 'on_worker_error',
+  answers: string[],
+): void {
+  const value = step.raw[key];
+  if (!isTable(value) || typeof value['then'] !== 'string') return;
+  const then = value['then'];
+  const extra: readonly string[] =
+    key === 'on_error'
+      ? ERROR_THEN_EXTRA
+      : key === 'on_worker_error'
+        ? WORKER_ERROR_THEN_EXTRA
+        : [];
+  const allowed = [...c.byId.keys(), ...SPECIAL_TARGETS, ...answers, ...extra];
+  if (allowed.includes(then)) return;
+  const close = nearest(then, allowed);
+  const named = [...SPECIAL_TARGETS, ...extra].map((name) => `\`${name}\``).join(', ');
+  c.error(
+    step,
+    key,
+    `\`${key}.then\` names \`${then}\`, which is no step, answer or ${named}`,
+    close === undefined
+      ? `use a step id, one of this step's answers, or ${named}`
+      : `did you mean \`${close}\`? change \`then\` to it`,
+  );
+}
+
+/** Checks a parsed flow. Every finding has a fix; errors and warnings come in file order. */
+export function checkFlow(parsed: ParsedFlow, known: Known): Finding[] {
+  if (parsed.syntax !== undefined) return [parsed.syntax];
+  const c = new Checker(parsed, known);
+  const ids = parsed.steps.map((step) => step.id);
+
+  c.keys(undefined, parsed.flow, FLOW_KEYS, FLOW_VALIDATORS);
+  const watchers = parsed.flow['watchers'];
+  if (isStrings(watchers)) for (const name of watchers) c.actor(undefined, 'watchers', name);
+  if (parsed.steps.length === 0) {
+    c.error(
+      undefined,
+      undefined,
+      'the flow has no steps',
+      `add a step: \`[[step]]\` with \`who = "<lane>"\` and \`does = "<the brief>"\``,
+    );
+  }
+
+  const firstOf = new Map<string, ParsedStep>();
+  for (const step of parsed.steps) {
+    const earlier = firstOf.get(step.id);
+    if (earlier === undefined) {
+      firstOf.set(step.id, step);
+      continue;
+    }
+    const defaulted = earlier.idDefaulted ? ' (its default id)' : '';
+    c.error(
+      step,
+      step.idDefaulted ? undefined : 'id',
+      `step id \`${step.id}\` is used twice: already step ${earlier.index + 1}${defaulted}`,
+      `give this step its own \`id = "..."\``,
+    );
+  }
+
+  for (const step of parsed.steps) checkStep(c, step, ids);
+  checkReach(c, ids);
+  return c.findings;
+}
+
+function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
+  const raw = step.raw;
+  c.keys(step, raw, STEP_KEYS, STEP_VALIDATORS);
+
+  const isCmd = typeof raw['cmd'] === 'string';
+  const present = ACTOR_KEYS.filter((key) => raw[key] !== undefined);
+  if (present.length !== 1) {
+    c.error(
+      step,
+      present[1],
+      present.length === 0
+        ? 'the step has none of `who`, `cmd` and `flow`'
+        : `the step has ${present.map((key) => `\`${key}\``).join(' and ')}: only one is allowed`,
+      present.length === 0
+        ? 'add `who = "<lane or person>"`, `cmd = "<command>"` or `flow = "<flow>"`'
+        : `keep one of ${present.map((key) => `\`${key}\``).join(', ')} and remove the rest`,
+    );
+  }
+
+  const who = raw['who'];
+  if (typeof who === 'string' && who !== '') c.actor(step, 'who', who);
+  if (isTable(who) && isStrings(who['pick'])) {
+    c.warn(
+      step,
+      'who',
+      '`who = { pick }` is a sketch: the first engine does not run it',
+      'name one actor with `who = "<name>"` for now',
+    );
+    for (const name of who['pick']) c.actor(step, 'who', name);
+  }
+  if (typeof raw['flow'] === 'string') {
+    c.warn(
+      step,
+      'flow',
+      'sub-flows are a sketch: the first engine does not run them',
+      "inline the sub-flow's steps into this flow",
+    );
+  }
+  for (const key of ['fanout', 'join', 'on_worker_error'] as const) {
+    if (raw[key] !== undefined) {
+      c.warn(
+        step,
+        key,
+        `\`${key}\` is a sketch: the first engine does not run it`,
+        `remove \`${key}\`, or keep it for a later version`,
+      );
+    }
+  }
+  if (typeof raw['does'] === 'string' && /^\s*(SIDE|RETRY):/m.test(raw['does'])) {
+    c.warn(
+      step,
+      'does',
+      'the brief names a `SIDE` or `RETRY` line: both are sketches the first engine does not run',
+      'remove the line from the brief',
+    );
+  }
+  if (!isCmd) {
+    for (const key of ['cwd', 'exit', 'idempotent']) {
+      if (raw[key] !== undefined) {
+        c.warn(
+          step,
+          key,
+          `\`${key}\` only applies to a \`cmd\` step`,
+          `remove \`${key}\`, or make the step a \`cmd\` step`,
+        );
+      }
+    }
+  }
+  // Resume is about a model session, so a cmd, `you` or session step has none (P27 point 5).
+  if (
+    raw['resume'] !== undefined &&
+    (isCmd || who === 'you' || (typeof who === 'string' && who.startsWith('session:')))
+  ) {
+    c.warn(
+      step,
+      'resume',
+      '`resume` only applies to a step run by a lane, person or process',
+      'remove `resume`',
+    );
+  }
+  // `cmd` steps and `tools = "full"` aren't findings: `--dry-run` and `fleet apply` list them.
+
+  const answers = answersOf(raw);
+  const next = raw['next'];
+  const allowedAnswers = [...answers, ...RESERVED_ANSWERS];
+
+  if (typeof raw['answers'] === 'undefined' || isStrings(raw['answers'])) {
+    if (who === 'you' && isTable(next)) {
+      const given = Array.isArray(raw['answers']) ? raw['answers'] : [];
+      if (given.every((name) => name === 'done')) {
+        const keys = Object.keys(next).filter((name) => !RESERVED_ANSWERS.includes(name as never));
+        const list = keys.length === 0 ? '"yes", "no"' : keys.map((name) => `"${name}"`).join(', ');
+        c.error(
+          step,
+          'next',
+          'a `you` step maps `next` by answer but gives no answer beyond `done`',
+          `add \`answers = [${list}]\`, or make \`next\` a single step id`,
+        );
+      }
+    }
+  }
+
+  if (isTable(next)) {
+    for (const answer of Object.keys(next)) {
+      if (allowedAnswers.includes(answer)) continue;
+      const close = nearest(answer, allowedAnswers);
+      c.error(
+        step,
+        'next',
+        `\`next\` maps \`${answer}\`, which the step can't give (its answers: ${answers.join(', ')})`,
+        close === undefined
+          ? `add \`${answer}\` to \`answers\`, or remove it from \`next\``
+          : `did you mean \`${close}\`? otherwise add \`${answer}\` to \`answers\``,
+      );
+    }
+  }
+  if (isStrings(next) && next.length > 1) {
+    c.warn(
+      step,
+      'next',
+      'a list in `next` forks parallel branches, which is a sketch: the first engine does not run it',
+      'use a single step id for now',
+    );
+  }
+
+  const edges = nextEdges(step, ids);
+  // Only a written `next`: the default one always names a real step.
+  const explicit = next === undefined ? [] : edges;
+  for (const edge of explicit) {
+    if ((SPECIAL_TARGETS as readonly string[]).includes(edge.to)) continue;
+    if (edge.to === 'fail') {
+      c.error(
+        step,
+        'next',
+        '`fail` is an answer, never a `next` target',
+        'map the answer instead, e.g. `next = { fail = "<step>" }`, or send it to `end` or `escalate`',
+      );
+      continue;
+    }
+    if (c.byId.has(edge.to)) continue;
+    const close = nearest(edge.to, [...c.byId.keys(), ...SPECIAL_TARGETS]);
+    c.error(
+      step,
+      'next',
+      `\`next\` names \`${edge.to}\`, which is no step`,
+      close === undefined
+        ? `use a step id, \`end\` or \`escalate\``
+        : `did you mean \`${close}\`? change \`next\` to it`,
+    );
+  }
+
+  for (const key of ['loop', 'timeout', 'on_error', 'on_worker_error'] as const) {
+    checkThen(c, step, key, answers);
+  }
+
+  const back = explicit
+    .map((edge) => c.byId.get(edge.to))
+    .filter((target): target is ParsedStep => target !== undefined && target.index <= step.index);
+  if (back.length > 0 && raw['loop'] === undefined) {
+    const names = [...new Set(back.map((target) => target.id))].map((id) => `\`${id}\``).join(', ');
+    c.warn(
+      step,
+      'next',
+      `\`next\` goes back to ${names} with no \`loop\`, so the default \`loop_max\` of ${LOOP_MAX} applies`,
+      `add \`loop = { max = ${LOOP_MAX} }\` to set it yourself`,
+    );
+  }
+
+  checkGets(c, step);
+}
+
+function checkGets(c: Checker, step: ParsedStep): void {
+  const gets = step.raw['gets'];
+  if (!isStrings(gets)) return;
+  const givers = new Set<string>();
+  for (const other of c.byId.values()) {
+    const gives = other.raw['gives'];
+    if (isStrings(gives)) for (const name of gives) givers.add(name);
+  }
+  for (const item of gets) {
+    const at = item.indexOf('@');
+    if (at === -1) {
+      // `changes` is the run's diff (P27 point 6): no step gives it.
+      if (item === 'input' || item === 'side' || item === 'changes' || givers.has(item)) continue;
+      const close = nearest(item, [...givers, 'input', 'side', 'changes']);
+      c.warn(
+        step,
+        'gets',
+        `\`gets\` names \`${item}\`, which no step gives`,
+        close === undefined
+          ? `add \`gives = ["${item}"]\` to the step that writes it, or remove it from \`gets\``
+          : `did you mean \`${close}\`? otherwise add \`gives = ["${item}"]\` to the step that writes it`,
+      );
+      continue;
+    }
+    const name = item.slice(0, at);
+    const from = item.slice(at + 1);
+    const source = c.byId.get(from);
+    if (source === undefined) {
+      const close = nearest(from, [...c.byId.keys()]);
+      c.warn(
+        step,
+        'gets',
+        `\`gets\` names \`${item}\`, and no step has the id \`${from}\``,
+        close === undefined
+          ? 'use the id of the step that gives it'
+          : `did you mean \`${name}@${close}\`?`,
+      );
+      continue;
+    }
+    const gives = source.raw['gives'];
+    if (!isStrings(gives) || !gives.includes(name)) {
+      c.warn(
+        step,
+        'gets',
+        `\`gets\` names \`${item}\`, but step \`${from}\` doesn't give \`${name}\``,
+        `add \`gives = ["${name}"]\` to step \`${from}\`, or change \`gets\``,
+      );
+    }
+  }
+}
+
+function checkReach(c: Checker, ids: string[]): void {
+  const steps = [...c.byId.values()];
+  if (steps.length === 0) return;
+  const reached = new Set<string>();
+  const queue = [ids[0] ?? ''];
+  while (queue.length > 0) {
+    const id = queue.pop() ?? '';
+    if (reached.has(id)) continue;
+    const step = c.byId.get(id);
+    if (step === undefined) continue;
+    reached.add(id);
+    for (const edge of nextEdges(step, ids)) queue.push(edge.to);
+    for (const to of thenTargets(step.raw)) queue.push(to);
+  }
+  for (const step of steps) {
+    if (reached.has(step.id)) continue;
+    c.warn(
+      step,
+      undefined,
+      `no path reaches step \`${step.id}\` from the first step`,
+      `point a \`next\` at \`${step.id}\`, or remove the step`,
+    );
+  }
+}

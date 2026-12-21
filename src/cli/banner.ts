@@ -1,0 +1,66 @@
+// The banner (P42 point 4, P46 point 3): any command a session runs, from outside every run, prints
+// first on stderr what waits for the owner that went to this session and it wasn't told yet (a
+// question, a step for you, a held run), so the agent that reads the command sees it while stdout
+// stays clean. Only the questions routed to the calling session show; any open session of the
+// project may still `answer` one. The same call notes that the session was active (P46 point 1).
+// It is shown through pipes too, since an agent tool reads a command's output through them. Each
+// item shows once per session: that the session saw it is recorded (`session.told`, as `seen`),
+// which doesn't count as told in the terminal's sense (the owner may still not know). Not with
+// `--json`, not for the commands that list questions anyway, and off with `deliver_questions =
+// false`. Costs one ledger open for a session of an agent tool and nothing for any other caller.
+import { RUN_TOKEN_ENV } from '../name.js';
+import { envValue } from '../proc/env.js';
+import { foundSession, sessionAlive, touchActive } from '../sessions/outside.js';
+import type { Context } from './context.js';
+
+/** The commands that list the questions themselves, and the ledger's own upkeep, so they print no banner. */
+const OWN_LIST = new Set(['here', 'inbox', 'status', 'wait', 'ui', 'ledger', 'leave', 'join']);
+
+/** Prints the banner for a call of `command` (its top-level name) when it is due. Never throws. */
+export async function printBanner(ctx: Context, command: string): Promise<void> {
+  try {
+    if (ctx.ledger || command === 'ledger') return;
+    if (envValue(ctx.io.env, RUN_TOKEN_ENV)) return;
+    const found = foundSession(ctx.io.env, process.ppid);
+    if (found.tool === 'shell') return;
+    const banner = !ctx.json && !OWN_LIST.has(command) && (await ctx.settings()).deliverQuestions;
+    const { withLedger } = await import('./open.js');
+    const text = await withLedger(
+      ctx,
+      async (ledger) => {
+        const caller = ledger.verifiedCaller;
+        if (caller.kind !== 'local' || caller.desk !== undefined) return undefined;
+        const known = (await ledger.sessions({ live: true })).find(
+          (one) => one.key === found.key && sessionAlive(one),
+        );
+        // A left session is told nothing and isn't counted as active (P48 point 6).
+        if (!known || known.leftAt !== null) return undefined;
+        // Every call of a recorded session notes when it was last active (P46 point 1).
+        const session = await touchActive(ledger, known);
+        if (!banner) return undefined;
+        const { bannerText, waitingItems } = await import('../sessions/deliver.js');
+        const waiting = await waitingItems(ledger, { session: session.id, pin: true });
+        if (waiting.length === 0) return undefined;
+        const ids = waiting.map((one) => one.item.id);
+        const [told, seen] = await Promise.all([
+          ledger.toldRows(ids, 'delivered', session.id),
+          ledger.toldRows(ids, 'seen', session.id),
+        ]);
+        const fresh = waiting
+          .map((one) => one.item)
+          .filter((item) => !told.has(item.id) && !seen.has(item.id));
+        if (fresh.length === 0) return undefined;
+        await ledger.recordTold(
+          session.id,
+          fresh.map((item) => item.id),
+          'seen',
+        );
+        return bannerText(fresh);
+      },
+      { snapshot: false, quietAttribution: true },
+    );
+    if (text) ctx.io.stderr(text);
+  } catch {
+    // A banner that can't be made never fails the command.
+  }
+}

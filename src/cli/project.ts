@@ -1,0 +1,395 @@
+// `antctl project add <name> [path]`, `project set <name> --path <folder>`, `project remove <name>`,
+// `project list` and `project show <project>` (P05 phase 3, P12 point 0.7, P23 point 3; FR-15.19,
+// FR-15.20, FR-15.28, FR-15.06). `list` and `show` only read, so a console view may read them with
+// `--json` (ADR-0033 point 2): a project's path and whether its folder is there, merge rules (as last
+// read into its `project.toml`), setup recipe and worktrees, each worktree with whether it's there
+// and its size from the last disk measurement.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { addProject, removeProject, setProjectPath } from '../agents/project.js';
+import { projectDir } from '../agents/files.js';
+import { keptUse, sizeText } from '../disk/measure.js';
+import { nestDir } from '../home/home.js';
+import { folderWithin } from '../sync/proposals.js';
+import { AppError, UsageError } from '../errors.js';
+import type { Ledger, ProjectRow } from '../ledger/ledger.js';
+import { keptRules, rulesText, type MergeRules } from '../merge/rules.js';
+import { COMMAND } from '../name.js';
+import { commandLine, readRecipe, recipePath, type Recipe } from '../worktrees/recipe.js';
+import { worktreeDir } from '../worktrees/worktrees.js';
+import {
+  folderNote,
+  limitLine,
+  projectStatuses,
+  type FolderState,
+  type LimitStatus,
+} from './agents-status.js';
+import type { CommandSpec, Context } from './context.js';
+import { shortId } from './ids.js';
+import { redactionNotices, withLedger } from './open.js';
+import { withReadLedger } from './read-ledger.js';
+import { table } from './status.js';
+
+/** Refuses a project folder that is the nest or inside it, as for your colony. */
+function notInNest(ctx: Context, repo: string | undefined): void {
+  const folder = path.resolve(ctx.io.cwd, repo ?? '.');
+  const nest = nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd);
+  if (folderWithin(folder, nest)) {
+    throw new UsageError(
+      `${folder} is in ${nest}, where colonies live, so it can't be a project's folder`,
+      {
+        fix: "give the project's own folder, e.g. its repo",
+      },
+    );
+  }
+}
+
+const addCommand: CommandSpec = {
+  name: 'add',
+  summary: 'add a project: its folder in team/projects/, recorded in the ledger',
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<name>', 'its name: lowercase letters, digits and "-"')
+      .argument(
+        '[path]',
+        "the project's own folder, e.g. its repo (default: the folder you're in)",
+      );
+  },
+  async run(ctx, args) {
+    const name = String(args[0]);
+    const repo = typeof args[1] === 'string' ? args[1] : undefined;
+    notInNest(ctx, repo);
+    const added = await withLedger(ctx, (ledger) =>
+      addProject(ledger, ctx.home.dir, name, repo, ctx.io.cwd),
+    );
+    const lines = [
+      `added project ${name} (${added.project.path}), in ${added.dir}:`,
+      ...added.wrote.map((file) => `  wrote ${file}`),
+      ...added.folders.map((folder) => `  made ${folder}/`),
+      ...added.kept.map((file) => `  kept ${file}, which was there`),
+    ];
+    // Fields, not `lines`, with `--json` (P19 point 12).
+    ctx.io.stdout(
+      ctx.json
+        ? `${JSON.stringify({ name, path: added.project.path, dir: added.dir, wrote: added.wrote, madeFolders: added.folders, kept: added.kept }, null, 2)}\n`
+        : lines.map((line) => `${line}\n`).join(''),
+    );
+    for (const line of redactionNotices(added.recorded)) ctx.io.stderr(`${line}\n`);
+  },
+};
+
+const setCommand: CommandSpec = {
+  name: 'set',
+  summary: "change a project's own folder",
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<name>', "the project's name")
+      .requiredOption('--path <folder>', "the project's own folder")
+      .addHelpText('after', `\nExample:\n  ${COMMAND} project set acme --path ../acme`);
+  },
+  async run(ctx, args, options) {
+    const name = String(args[0]);
+    const folder = String((options as { path: string }).path);
+    notInNest(ctx, folder);
+    const changed = await withLedger(ctx, (ledger) =>
+      setProjectPath(ledger, ctx.home.dir, name, folder, ctx.io.cwd),
+    );
+    const worktrees = changed.worktrees.map((row) => row.path);
+    ctx.io.stdout(
+      ctx.json
+        ? `${JSON.stringify({ name, path: changed.project.path, worktrees }, null, 2)}\n`
+        : `project ${name} works in ${changed.project.path} now\n`,
+    );
+    if (worktrees.length > 0) {
+      ctx.io.stderr(
+        `warning: worktrees of ${name} still there belong to its old folder until cleaned: ${worktrees.join(', ')}\n`,
+      );
+    }
+    for (const line of redactionNotices(changed.recorded)) ctx.io.stderr(`${line}\n`);
+  },
+};
+
+const removeCommand: CommandSpec = {
+  name: 'remove',
+  summary: 'remove a project; its history, tasks and files in team/projects/ stay',
+  needsHome: true,
+  configure(command) {
+    command.argument('<name>', "the project's name");
+  },
+  async run(ctx, args) {
+    const name = String(args[0]);
+    await withLedger(ctx, (ledger) => removeProject(ledger, name));
+    ctx.io.stdout(
+      ctx.json
+        ? `${JSON.stringify({ name, removed: true }, null, 2)}\n`
+        : `removed project ${name}; its files in team/projects/${name}/ stay\n`,
+    );
+  },
+};
+
+/** One of a project's worktrees as `project show` gives it (FR-15.20). */
+export interface ProjectWorktree {
+  /** Its folder in yours, forward slashes: `work/<project>/t/<id8>` or `work/<project>/<person>`. */
+  path: string;
+  /** Where it is on disk. */
+  dir: string;
+  kind: 'task' | 'person';
+  agent: string | null;
+  /** The task it belongs to now (a full id). */
+  task: string | null;
+  branch: string;
+  base: string | null;
+  createdAt: string;
+  /** False when its folder is gone though the ledger still lists it. */
+  there: boolean;
+  /** Its size in bytes at the last disk measurement; null when it wasn't measured. */
+  bytes: number | null;
+}
+
+/** A project's setup recipe: none, one that parsed, or why it doesn't. */
+export type ProjectSetup =
+  null | { file: string; recipe: Recipe } | { file: string; problem: string };
+
+/** One project as `project show --json` gives it (FR-15.20). */
+export interface ProjectView {
+  name: string;
+  /** The project's own folder (e.g. its repo); null on an old ledger. */
+  path: string | null;
+  /** `ok`, `none` (no folder) or `missing` (its folder isn't there). */
+  pathState: FolderState;
+  /** Its folder in yours: `team/projects/<name>`. */
+  folder: string;
+  creator: string;
+  addedAt: string;
+  limits: LimitStatus[];
+  /** Its merge rules as last read into its `project.toml`; null before they were read. */
+  merge: MergeRules | null;
+  setup: ProjectSetup;
+  /** The worktrees still there, oldest first. */
+  worktrees: ProjectWorktree[];
+  /** Its worktrees' bytes at the last disk measurement (ADR-0013 §9), and when that was. */
+  disk: { bytes: number | null; measuredAt: string | null };
+}
+
+/** One project as `project list --json` gives it. */
+export interface ProjectListed {
+  name: string;
+  path: string | null;
+  /** `ok`, `none` (no folder) or `missing` (its folder isn't there). */
+  folder: FolderState;
+  creator: string;
+  addedAt: string;
+  worktrees: number;
+  /** When its merge rules were read; null before. */
+  mergeReadAt: string | null;
+  /** `ok`, `problem` (it doesn't parse) or `none`. */
+  setup: 'ok' | 'problem' | 'none';
+}
+
+function setupOf(read: Awaited<ReturnType<typeof readRecipe>>, project: string): ProjectSetup {
+  if (read === undefined) return null;
+  return 'problem' in read
+    ? { file: recipePath(project), problem: read.problem }
+    : { file: recipePath(project), recipe: read.recipe };
+}
+
+/** The project `name`, or an error pointing to the list. */
+async function knownProject(ledger: Ledger, name: string): Promise<ProjectRow> {
+  const project = await ledger.project(name);
+  if (!project) {
+    throw new AppError(`there's no project "${name}"`, {
+      fix: `see the projects with \`${COMMAND} project list\``,
+    });
+  }
+  return project;
+}
+
+/** `project show`'s view of one project. */
+async function projectView(ctx: Context, ledger: Ledger, name: string): Promise<ProjectView> {
+  const project = await knownProject(ledger, name);
+  const home = ctx.home.dir;
+  const status = (await projectStatuses(ctx, ledger)).find((one) => one.name === name);
+  const use = await keptUse(ledger);
+  const worktrees = (await ledger.worktrees())
+    .filter((row) => row.project === name && row.removedAt === null)
+    .map((row): ProjectWorktree => ({
+      path: row.path,
+      dir: worktreeDir(home, row.path),
+      kind: row.kind,
+      agent: row.agent,
+      task: row.task,
+      branch: row.branch,
+      base: row.base,
+      createdAt: row.createdAt,
+      there: existsSync(worktreeDir(home, row.path)),
+      bytes: use?.worktrees[row.path] ?? null,
+    }));
+  return {
+    name,
+    path: project.path,
+    pathState: status?.folder ?? 'none',
+    folder: projectDir(home, name),
+    creator: project.creator,
+    addedAt: project.addedAt,
+    limits: status?.limits ?? [],
+    merge: (await keptRules(home, name)) ?? null,
+    setup: setupOf(await readRecipe(home, name), name),
+    worktrees,
+    disk: {
+      bytes: use ? worktrees.reduce((sum, one) => sum + (one.bytes ?? 0), 0) : null,
+      measuredAt: use ? new Date(use.at).toISOString() : null,
+    },
+  };
+}
+
+/** A recipe in one line: its setup command and what else it holds. */
+function recipeLine(recipe: Recipe): string {
+  return [
+    recipe.setup ? `setup \`${commandLine(recipe.setup)}\`` : 'no setup command',
+    ...(recipe.deps?.length ? [`${recipe.deps.length} shared dependency store(s)`] : []),
+    ...(recipe.copy?.length ? [`${recipe.copy.length} file(s) copied in`] : []),
+    ...(recipe.build_output?.length ? [`build output ${recipe.build_output.join(', ')}`] : []),
+  ].join(', ');
+}
+
+/** `project show` as lines. */
+function viewLines(view: ProjectView): string[] {
+  const out = [
+    `project ${view.name}`,
+    `  path: ${view.path ?? 'none'}`,
+    ...(folderNote(view.name, view.pathState)
+      ? [`  ${folderNote(view.name, view.pathState)}`]
+      : []),
+    `  folder: ${view.folder}`,
+    `  added by ${view.creator}, ${view.addedAt.slice(0, 16).replace('T', ' ')}Z`,
+    `  limits: ${view.limits.map(limitLine).join('; ') || 'none'}`,
+  ];
+  if (view.merge) {
+    out.push(
+      ...rulesText(view.name, view.merge)
+        .split('\n')
+        .map((line) => `  ${line}`),
+    );
+  } else {
+    out.push(
+      `  merge rules: not read yet (read before its first merge, or by \`${COMMAND} merge rules ${view.name}\`)`,
+    );
+  }
+  const setup = view.setup;
+  if (setup === null) out.push('  setup recipe: none');
+  else if ('problem' in setup) {
+    out.push(`  setup recipe ${setup.file}: doesn't parse: ${setup.problem}`);
+  } else out.push(`  setup recipe ${setup.file}: ${recipeLine(setup.recipe)}`);
+  if (view.worktrees.length === 0) {
+    out.push('  worktrees: none');
+  } else {
+    out.push(
+      '  worktrees:',
+      ...table([
+        ['path', 'kind', 'agent', 'task', 'branch', 'size'],
+        ...view.worktrees.map((one) => [
+          one.path,
+          one.kind,
+          one.agent ?? '-',
+          one.task === null ? '-' : shortId(one.task),
+          one.branch,
+          one.there ? (one.bytes === null ? '-' : sizeText(one.bytes)) : 'gone',
+        ]),
+      ]).map((line) => `    ${line}`),
+    );
+  }
+  return out;
+}
+
+const listCommand: CommandSpec = {
+  name: 'list',
+  // Only reads: a console view may read from it (ADR-0033 point 2).
+  reads: true,
+  summary: 'list the projects: path, worktrees, merge rules and setup recipe',
+  needsHome: true,
+  configure(command) {
+    command.addHelpText('after', `\nExample:\n  ${COMMAND} project list --json`);
+  },
+  async run(ctx) {
+    const listed = await withReadLedger(ctx, async (ledger) => {
+      const worktrees = (await ledger.worktrees()).filter((row) => row.removedAt === null);
+      const out: ProjectListed[] = [];
+      const statuses = await projectStatuses(ctx, ledger);
+      for (const project of await ledger.projects()) {
+        const read = await readRecipe(ctx.home.dir, project.name);
+        out.push({
+          name: project.name,
+          path: project.path,
+          folder: statuses.find((one) => one.name === project.name)?.folder ?? 'none',
+          creator: project.creator,
+          addedAt: project.addedAt,
+          worktrees: worktrees.filter((row) => row.project === project.name).length,
+          mergeReadAt: (await keptRules(ctx.home.dir, project.name))?.read_at ?? null,
+          setup: read === undefined ? 'none' : 'problem' in read ? 'problem' : 'ok',
+        });
+      }
+      return out;
+    });
+    if (ctx.json) {
+      ctx.io.stdout(`${JSON.stringify({ projects: listed }, null, 2)}\n`);
+      return;
+    }
+    if (listed.length === 0) {
+      ctx.io.stdout(`no projects yet; \`${COMMAND} project add <name> [path]\` adds one\n`);
+      return;
+    }
+    const lines = table([
+      ['project', 'path', 'worktrees', 'merge rules', 'setup recipe'],
+      ...listed.map((one) => [
+        one.name,
+        one.path ?? '-',
+        String(one.worktrees),
+        one.mergeReadAt === null ? 'not read' : `read ${one.mergeReadAt.slice(0, 10)}`,
+        one.setup,
+      ]),
+    ]);
+    const notes = listed.flatMap((one) => {
+      const note = folderNote(one.name, one.folder);
+      return note ? [`${one.name}: ${note}`] : [];
+    });
+    ctx.io.stdout([...lines, ...notes].map((line) => `${line}\n`).join(''));
+  },
+};
+
+const showCommand: CommandSpec = {
+  name: 'show',
+  // Only reads: a console view may read from it (ADR-0033 point 2).
+  reads: true,
+  summary: 'show a project: its path, merge rules, setup recipe and worktrees',
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<project>', "the project's name, e.g. acme")
+      .addHelpText('after', `\nExample:\n  ${COMMAND} project show acme --json`);
+  },
+  async run(ctx, args) {
+    const view = await withReadLedger(ctx, (ledger) => projectView(ctx, ledger, String(args[0])));
+    ctx.io.stdout(
+      ctx.json
+        ? `${JSON.stringify(view, null, 2)}\n`
+        : viewLines(view)
+            .map((line) => `${line}\n`)
+            .join(''),
+    );
+  },
+};
+
+// `antctl project add|set|remove|list|show` (FR-15.19, FR-15.20, FR-15.28).
+export const projectCommand: CommandSpec = {
+  name: 'project',
+  summary: 'add, change, remove, list or show projects',
+  needsHome: true,
+  subcommands: [addCommand, setCommand, removeCommand, listCommand, showCommand],
+  run() {
+    throw new UsageError('say what to do', {
+      fix: `use \`${COMMAND} project add <name> [path]\`, \`project set <name> --path <folder>\`, \`project remove <name>\`, \`project list\` or \`project show <project>\``,
+    });
+  },
+};

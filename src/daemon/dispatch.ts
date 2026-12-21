@@ -1,0 +1,714 @@
+// The dispatcher (ADR-0027; FR-09.14–FR-09.18, FR-11.05, FR-13.09–FR-13.13, FR-13.18, FR-13.19,
+// FR-03.09, FR-03.11, FR-03.15; P06 points 0.15, 0.16 and 0.23): one pass over the ledger,
+// `dispatch(now)`, that starts the runs whose time has come through `start.ts`. The intents are rows
+// that exist already: a `queued` task with its lane and effort. A pass first queues the `blocked`
+// tasks whose time has come and makes `probing` each out pool whose reset has passed; then it goes
+// through the ready tasks (queued, no live run, every task they wait for `done`) and the ones
+// waiting for quota, in queue order: urgent, normal, low; within one, a task whose request was
+// answered first; then goals in turn, the one whose last start is oldest first; then the oldest
+// queued. Each gets the checks at the start in ADR-0027's order: the assignment's limits (a failure
+// is a `refused` run, once), `max_parallel` over the creation tree (stays queued), the lane picker
+// (none: `waiting-quota`, and an urgent task asks you which ready lane below its tier to use), the
+// `budget` of the lane's pool (`waiting-quota`, its assigner alerted), and no `stop --all` hold. At
+// most `start_rate` runs start in any 60 s, counting every run started in the ledger. Persons'
+// pending items are intents too (`wake.ts`): a group whose collection window has passed is a wake
+// run, first within its priority, started on the person's lane after its own checks.
+import { adapterSupports } from '../abilities/supports.js';
+import { parseAgentRef } from '../agents/names.js';
+import { loadAgents } from '../agents/load.js';
+import type { AgentRef, CreatorRef } from '../agents/names.js';
+import { assignmentProblems } from '../goals/assignment.js';
+import { linksOf } from '../goals/assign.js';
+import type { Effort } from '../lanes/effort.js';
+import {
+  pickLane,
+  pickRequestFor,
+  readPickFacts,
+  taskLanePicker,
+  type PickFacts,
+} from '../lanes/pick.js';
+import { flowOfAssigner, type RunRow, type TaskRow } from '../ledger/ledger.js';
+import { PRIORITIES, type Priority } from '../ledger/states.js';
+import { checkBudget, checkParallel } from '../limits/check.js';
+import { budgetInput, parallelInput } from '../limits/check-data.js';
+import { checkReset } from '../quota/pools.js';
+import {
+  refuseStart,
+  startTask,
+  toolOf,
+  startWake,
+  type StartDeps,
+  type StartOutcome,
+  type TaskStart,
+  type WakeStart,
+} from '../runs/start.js';
+import { worktreeKey, worktreeWait } from '../worktrees/worktrees.js';
+import { startCmd } from '../flows/cmd.js';
+import { cmdStepOf } from '../flows/run.js';
+import { copyWait, needsNewCopy } from '../browser/copies.js';
+import { gitEnvOf } from '../worktrees/git.js';
+import {
+  anyBudget,
+  diskWaits,
+  endDiskWait,
+  needsNewWorktree,
+  overBudget,
+  waitForDisk,
+  type DiskOver,
+} from '../disk/budget.js';
+import { cleanUpDisk } from '../disk/cleanup.js';
+import { diskUse } from '../disk/measure.js';
+import { scanWakes, wakeLane, wakePrompt, type WakeCandidate } from './wake.js';
+
+const MINUTE = 60_000;
+
+export interface DispatchDeps extends StartDeps {
+  /** The time now, in ms; for tests. */
+  clock?: () => number;
+  /**
+   * Starts a task's run and resolves once it has started (or was refused); `start.ts` by default.
+   * Its end is `done`.
+   */
+  start?: (input: TaskStart) => Promise<{ run: RunRow; done: Promise<unknown> }>;
+  /** Starts a person's wake run, the same way; `startWake` by default (P06 point 0.17). */
+  wake?: (input: WakeStart) => Promise<{ run: RunRow; done: Promise<unknown> }>;
+  /**
+   * Starts a flow's `cmd` step, the same way; `startCmd` by default (P26 point 7). A pass with no
+   * daemon never gets here: a `cmd` step stays queued until one runs.
+   */
+  cmd?: (input: TaskStart) => Promise<{ run: RunRow; done: Promise<unknown> }>;
+  /**
+   * Why no run can start in the runtime asked for now (a forced terminal manager that isn't
+   * running, P07 point 0.3): tasks stay `queued` and items pending, and nothing starts.
+   */
+  runtimeDown?: string;
+  /**
+   * The disk cleanup job, run once in a pass when a budget is used up (ADR-0013 §9); the full job
+   * by default, tests fake it.
+   */
+  cleanUp?: () => Promise<unknown>;
+}
+
+/** What one pass did, task by task. */
+export interface DispatchResult {
+  started: { task: string; run: string; lane: string; why: string }[];
+  refused: { task: string; why: string }[];
+  /** Tasks that went to `waiting-quota`, with why. */
+  waiting: { task: string; why: string }[];
+  /** Tasks that stay as they are this pass, with why (a slot, a probe, the start rate). */
+  held: { task: string; why: string }[];
+  /** Requests raised to you for urgent work with no lane left (FR-13.13). */
+  asked: string[];
+  /** Each started run's end. */
+  done: Promise<unknown>[];
+  /** Set when a `stop --all` hold keeps everything from starting (FR-11.27). */
+  hold?: string;
+  /** Set when the runtime asked for can't start runs now: everything waits (P07 point 0.3). */
+  runtimeWait?: string;
+  /** Wake runs started (FR-09.25), each with the items it took. */
+  woken: { person: string; goal: string | null; run: string; lane: string; items: string[] }[];
+  /** Persons' groups of items that wait this pass, with why. */
+  sleeping: { person: string; goal: string | null; why: string }[];
+  /** When a group of items still collecting is due (ms), so the daemon wakes for it. */
+  nextAt?: number;
+}
+
+const RANK: Record<Priority, number> = Object.fromEntries(
+  PRIORITIES.map((priority, at) => [priority, at]),
+) as Record<Priority, number>;
+
+/** A start through `start.ts` that resolves once its run has started; its end is `done`. */
+function resolvingAtStart<I extends { onStarted?: ((run: RunRow) => void) | undefined }>(
+  begin: (input: I) => Promise<StartOutcome>,
+) {
+  return (input: I): Promise<{ run: RunRow; done: Promise<unknown> }> =>
+    new Promise((resolve, reject) => {
+      let started: RunRow | undefined;
+      const done = begin({
+        ...input,
+        onStarted: (run) => {
+          started = run;
+          resolve({ run, done });
+        },
+      }).then(
+        (result) => {
+          if (!started) resolve({ run: result.run, done: Promise.resolve(result) });
+          return result;
+        },
+        (error: unknown) => {
+          if (!started) reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+}
+
+/** Starts a task's run through `start.ts`, resolving once it has started. */
+export function startThroughRunner(deps: StartDeps) {
+  return resolvingAtStart((input: TaskStart) => startTask(deps, input));
+}
+
+/** Starts a flow's `cmd` step through `flows/cmd.ts`, resolving once its run has started. */
+export function cmdThroughRunner(deps: StartDeps) {
+  return resolvingAtStart((input: TaskStart) => startCmd(deps, input));
+}
+
+/** Starts a person's wake run through `start.ts`, resolving once it has started. */
+export function wakeThroughRunner(deps: StartDeps) {
+  return resolvingAtStart((input: WakeStart) => startWake(deps, input));
+}
+
+/** One pass of the dispatcher (ADR-0027). */
+export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
+  const { ledger, settings } = deps;
+  const now = deps.clock?.() ?? Date.now();
+  const result: DispatchResult = {
+    started: [],
+    refused: [],
+    waiting: [],
+    held: [],
+    asked: [],
+    done: [],
+    woken: [],
+    sleeping: [],
+  };
+  const hold = await ledger.holdActive();
+  if (hold) {
+    result.hold = hold;
+    return result;
+  }
+  if (deps.runtimeDown !== undefined) {
+    result.runtimeWait = deps.runtimeDown;
+    return result;
+  }
+  // Blocked tasks whose time has come are queued first (FR-09.27).
+  await ledger.arriveTimes(new Date(now).toISOString());
+  // Each adapter's kinds of need, asked once a pass when something is to start: a lane that lacks
+  // one is never picked (FR-08.16).
+  let supports: Map<string, string[]> | undefined;
+  /** The pick facts now, with each adapter's kinds of need when `abilities` has any. */
+  const factsFor = async (abilities: readonly string[]): Promise<PickFacts> =>
+    readPickFacts(
+      ledger,
+      deps.home,
+      abilities.length > 0
+        ? (supports ??= await adapterSupports(deps.host, deps.loader))
+        : undefined,
+      now,
+    );
+  // An out pool whose reset has passed lets one run through (FR-13.18).
+  let facts = await readPickFacts(ledger, deps.home, undefined, now);
+  await probePools(deps, facts, now);
+  facts = await readPickFacts(ledger, deps.home, undefined, now);
+
+  let slots =
+    Math.max(1, Math.floor(settings.runs.startRate)) -
+    (await ledger.runsStartedSince(new Date(now - MINUTE).toISOString()));
+  // A run's end asks the lane picker after out-of-quota or an adapter failure (FR-13.10).
+  const start =
+    deps.start ?? startThroughRunner({ ...deps, pickLane: deps.pickLane ?? endPicker(deps) });
+  const lastStarts = await ledger.goalLastStarts();
+  const candidates = await readyTasks(deps);
+  // Persons' items whose window has passed: one wake run per (person, goal) (P06 point 0.17).
+  const wakes = await scanWakes({ ledger, settings }, now);
+  if (wakes.nextAt !== undefined) result.nextAt = wakes.nextAt;
+  for (const wake of wakes.ready) {
+    candidates.push({
+      wake,
+      priority: wake.priority,
+      answered: true,
+      goal: wake.goal?.id ?? null,
+      since: wake.oldest,
+      id: `${wake.person}|${wake.goal?.id ?? ''}`,
+    });
+  }
+  const wakeStart = deps.wake ?? wakeThroughRunner(deps);
+  const cmdStart = deps.cmd ?? cmdThroughRunner(deps);
+  const agents = await loadAgents({
+    home: deps.home,
+    lanes: facts.lanes,
+    registry: await ledger.agents(),
+    projects: new Set((await ledger.projects()).map((project) => project.name)),
+    loader: deps.loader,
+    // A person from before P17 with no project folder gets `everywhere = true` written.
+    ledger,
+  });
+
+  // A paused person or process gets no new run; its running one ends normally (FR-11.32).
+  const pauses = await ledger.pauses();
+  const pausedWhy = (ref: string): string | undefined => {
+    const pause = pauses.get(ref);
+    return pause ? `${ref} is paused by ${pause.by}` : undefined;
+  };
+  const processesStarted = new Set<string>();
+  /** The person worktrees a run started in this pass takes (P08 point 0.8). */
+  const worktreesTaken = new Set<string>();
+  /** Whether this pass ran the cleanup job for a budget already. */
+  const disk = { cleaned: false };
+  // A task that waited for disk and isn't queued any more waits no longer.
+  for (const id of await diskWaits(ledger)) {
+    if ((await ledger.task(id))?.state !== 'queued') await endDiskWait(ledger, id);
+  }
+  while (candidates.length > 0) {
+    // Queue order (point 0.15), worked out again after each start so goals take turns.
+    candidates.sort((a, b) => order(a, b, lastStarts));
+    const next = candidates.shift()!;
+    if (next.wake) {
+      const paused = pausedWhy(`person:${next.wake.person}`);
+      if (paused) {
+        result.sleeping.push({ person: next.wake.person, goal: next.goal, why: paused });
+        continue;
+      }
+      if (slots <= 0) {
+        result.sleeping.push({
+          person: next.wake.person,
+          goal: next.goal,
+          why: 'the start rate is used up for this minute',
+        });
+        continue;
+      }
+      const person = next.wake.person;
+      const waking = agents.find((one) => one.kind === 'person' && one.name === person);
+      facts = await factsFor(waking?.person?.abilities ?? []);
+      if (await wakeOne(deps, next.wake, { facts, agents, now, start: wakeStart, result })) {
+        slots--;
+        if (next.goal !== null) lastStarts.set(next.goal, new Date(now).toISOString());
+      }
+      continue;
+    }
+    const task = (await ledger.task(next.task!.id))!;
+    if (task.state !== 'queued' && task.state !== 'waiting-quota') continue;
+    const paused = task.owner === null ? undefined : pausedWhy(task.owner);
+    if (paused) {
+      result.held.push({ task: task.id, why: paused });
+      continue;
+    }
+    // A flow's `cmd` step (P26 point 7): the daemon runs it itself, so it's told apart here, before
+    // any lane, pool, quota or limit lookup. It works in the flow run's worktree or the project's
+    // folder, which must be free first.
+    if (await cmdStepOf(ledger, task)) {
+      const busyTree = await worktreeWait(ledger, task, worktreesTaken);
+      if (busyTree) {
+        result.held.push({ task: task.id, why: busyTree.why });
+        continue;
+      }
+      try {
+        const { run, done } = await cmdStart({ task, why: 'a cmd step: the daemon runs it' });
+        result.done.push(done.catch(() => undefined));
+        result.started.push({
+          task: task.id,
+          run: run.id,
+          lane: run.lane,
+          why: 'a cmd step: the daemon runs it',
+        });
+      } catch (error) {
+        result.held.push({
+          task: task.id,
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+      continue;
+    }
+    if (slots <= 0) {
+      result.held.push({ task: task.id, why: 'the start rate is used up for this minute' });
+      continue;
+    }
+    const owner = task.owner!;
+    if (owner.startsWith('process:') && processesStarted.has(owner)) {
+      result.held.push({ task: task.id, why: `another firing of ${owner} runs` });
+      continue;
+    }
+    const bare = owner.startsWith('bare:');
+    const effort: Effort = task.effort ?? settings.runs.effort;
+    // 2. The assignment's limits, again, since limits change.
+    const problems = await assignmentProblems(
+      { ledger, lanes: facts.lanes, agents, loader: deps.loader },
+      {
+        // A flow's entry has the engine for its assigner, which holds no limits: it is you here.
+        assigner: (flowOfAssigner(task.assigner) === undefined
+          ? task.assigner
+          : 'you') as CreatorRef,
+        chain: task.chain,
+        links: await linksOf(ledger, task),
+        laneByAssigner: await ledger.taskLanePicked(task.id),
+        owner,
+        lane: task.lane ?? '',
+        effort,
+        project: task.project,
+      },
+    );
+    if (problems.length > 0 && task.state === 'queued') {
+      const why = problems.map((problem) => problem.why).join('; ');
+      await refuseStart(deps, task, why);
+      result.refused.push({ task: task.id, why });
+      slots--;
+      continue;
+    }
+    // 3. A slot under `max_parallel` (bare lanes count against their assigner).
+    const counted = bare ? (parseAgentRef(task.assigner) ? task.assigner : undefined) : owner;
+    if (counted) {
+      const parallel = checkParallel(await parallelInput(ledger, counted, task.id));
+      if (!parallel.allowed) {
+        result.held.push({ task: task.id, why: parallel.why });
+        continue;
+      }
+    }
+    // Work handed on counts against the agent that handed it, as well as against the one doing it
+    // (P44 point 4); the tasks above this one, which wait on it, aren't counted.
+    const handedBy = parseAgentRef(task.assigner) ? task.assigner : undefined;
+    if (handedBy !== undefined && handedBy !== counted) {
+      const parallel = checkParallel(await parallelInput(ledger, handedBy, task.id, true));
+      if (!parallel.allowed) {
+        result.held.push({ task: task.id, why: parallel.why });
+        continue;
+      }
+    }
+    // A person's reused worktree, or one it takes over, free of another task's live run.
+    const busy = await worktreeWait(ledger, task, worktreesTaken);
+    if (busy) {
+      result.held.push({ task: task.id, why: busy.why });
+      continue;
+    }
+    // 4. A lane that can take the run: the task's, or a fallback.
+    const request = await pickRequestFor(
+      { ...deps, anyVendor: settings.runs.fallbackAnyVendor },
+      task,
+      { effort, low: next.priority === 'low' },
+    );
+    // Its browser copy free of a window, and a new one not made while the main profile is open.
+    const browser = await copyWait(
+      ledger,
+      deps.home,
+      task,
+      request.abilities,
+      request.abilityParts,
+    );
+    if (browser) {
+      result.held.push({ task: task.id, why: browser });
+      continue;
+    }
+    facts = await factsFor(request.abilities);
+    const picked = pickLane(facts, request);
+    if (picked.lane === null) {
+      if (picked.busy) {
+        result.held.push({ task: task.id, why: picked.why });
+        continue;
+      }
+      if (task.state === 'queued') {
+        await ledger.waitForQuota(task.id, picked.why, false, poolWait(facts, task));
+        result.waiting.push({ task: task.id, why: picked.why });
+        if (next.priority === 'urgent') {
+          const asked = await askForLane(deps, task, facts, effort);
+          if (asked) result.asked.push(asked);
+        }
+      }
+      continue;
+    }
+    // The pool's `budget` for the agent's whole tree (FR-13.19) and for the task's project
+    // (FR-03.24, P19 point 10).
+    if (counted || task.project || handedBy !== undefined) {
+      const input = await budgetInput(
+        ledger,
+        deps.home,
+        counted ?? 'you',
+        picked.lane,
+        now,
+        task.project ?? undefined,
+      );
+      let budget = input ? checkBudget(input) : ({ allowed: true } as const);
+      // The pool's `budget` of the agent that handed the task on counts it too (P44 point 4).
+      if (budget.allowed && handedBy !== undefined && handedBy !== counted) {
+        const above = await budgetInput(ledger, deps.home, handedBy, picked.lane, now);
+        if (above) budget = checkBudget(above);
+      }
+      if (!budget.allowed) {
+        if (task.state === 'queued') {
+          await ledger.waitForQuota(task.id, budget.why, true, {
+            pool: facts.lanes.lanes[picked.lane]?.pool ?? null,
+            window: budget.window ?? null,
+            budget: budget.on,
+          });
+          result.waiting.push({ task: task.id, why: budget.why });
+        }
+        continue;
+      }
+    }
+    // 5. A new worktree fits every disk budget that's set (ADR-0027 point 5, FR-06.08).
+    const full = await diskProblem(deps, task, counted, request.abilities, now, disk);
+    if (full) {
+      result.held.push({ task: task.id, why: `disk: ${full.why}` });
+      if (task.state === 'queued') await waitForDisk(ledger, task.id, full);
+      continue;
+    }
+    if (task.state === 'waiting-quota') await ledger.moveTask(task.id, 'queued', 'quota back');
+    const fresh = (await ledger.task(task.id))!;
+    await endDiskWait(ledger, task.id);
+    try {
+      const pool = facts.lanes.lanes[picked.lane]?.pool;
+      const { run, done } = await start({
+        task: fresh,
+        lane: picked.lane,
+        why: picked.why,
+        ...(picked.skipped.length > 0 ? { skipped: picked.skipped } : {}),
+        ...(picked.probe && pool ? { probe: pool } : {}),
+      });
+      result.done.push(done.catch(() => undefined));
+      if (owner.startsWith('process:')) processesStarted.add(owner);
+      const key = await worktreeKey(ledger, task);
+      if (key) worktreesTaken.add(key);
+      if (run.endReason === 'refused') {
+        result.refused.push({ task: task.id, why: 'refused at the start' });
+      } else {
+        result.started.push({ task: task.id, run: run.id, lane: picked.lane, why: picked.why });
+      }
+      slots--;
+      if (task.goal !== null) lastStarts.set(task.goal, new Date(now).toISOString());
+    } catch (error) {
+      // A pool's gate taken meanwhile, or a start that couldn't begin: the task waits.
+      result.held.push({
+        task: task.id,
+        why: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * What a task with no lane left waits for (FR-13.12, P10 point 0.9): its own lane's pool, with the
+ * window its tool reports used up (else the pool's highest) and the reset when it's out.
+ */
+function poolWait(facts: PickFacts, task: TaskRow): Record<string, unknown> {
+  const pool = facts.lanes.lanes[task.lane ?? '']?.pool;
+  if (pool === undefined) return {};
+  const state = facts.pools.get(pool);
+  const windows = facts.windows.get(pool) ?? [];
+  const window =
+    windows.find((one) => one.used >= 1) ?? [...windows].sort((a, b) => b.used - a.used)[0];
+  return {
+    pool,
+    ...(window ? { window: window.name } : {}),
+    ...(state?.state === 'out' && state.until !== null ? { until: state.until } : {}),
+  };
+}
+
+/**
+ * The disk budget a task's new worktree would go over (ADR-0013 §9), or undefined: none set, no new
+ * worktree needed, or room. Over one, the cleanup job runs first, once a pass.
+ */
+async function diskProblem(
+  deps: DispatchDeps,
+  task: TaskRow,
+  counted: string | undefined,
+  abilities: readonly string[],
+  now: number,
+  pass: { cleaned: boolean },
+): Promise<DiskOver | undefined> {
+  const { ledger, settings } = deps;
+  if (!(await anyBudget(ledger, settings, counted))) return undefined;
+  if (
+    !(await needsNewWorktree(ledger, deps.home, task, abilities)) &&
+    !(await needsNewCopy(
+      ledger,
+      deps.home,
+      task,
+      abilities,
+      await deps.loader.effective('ability', task.project ?? undefined),
+    ))
+  ) {
+    return undefined;
+  }
+  const over = await overBudget(
+    ledger,
+    settings,
+    counted,
+    await diskUse(ledger, deps.home, { now }),
+  );
+  if (!over || pass.cleaned) return over;
+  pass.cleaned = true;
+  await (
+    deps.cleanUp ??
+    (() =>
+      cleanUpDisk({ ledger, home: deps.home, git: gitEnvOf(deps), settings, now }, { full: true }))
+  )();
+  return overBudget(ledger, settings, counted, await diskUse(ledger, deps.home, { now }));
+}
+
+/** An intent the pass may start: a ready task, or a person's items to wake it for. */
+interface Candidate {
+  task?: TaskRow;
+  wake?: WakeCandidate;
+  priority: Priority;
+  /** A wake run, or a task a request of which was answered since its last run: they unblock others. */
+  answered: boolean;
+  goal: string | null;
+  /** When it became ready: the task's last change, or the wake's oldest item. */
+  since: string;
+  id: string;
+}
+
+/** Queue order (point 0.15). */
+function order(a: Candidate, b: Candidate, lastStarts: ReadonlyMap<string, string>): number {
+  const last = (one: Candidate): string => lastStarts.get(one.goal ?? '') ?? '';
+  return (
+    RANK[a.priority] - RANK[b.priority] ||
+    Number(b.answered) - Number(a.answered) ||
+    last(a).localeCompare(last(b)) ||
+    a.since.localeCompare(b.since) ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+/**
+ * Starts one wake run when its checks pass (ADR-0027): the person ready and under its
+ * `max_parallel`, a lane, the pool's `budget`. True when it started.
+ */
+async function wakeOne(
+  deps: DispatchDeps,
+  wake: WakeCandidate,
+  pass: {
+    facts: PickFacts;
+    agents: Awaited<ReturnType<typeof loadAgents>>;
+    now: number;
+    start: (input: WakeStart) => Promise<{ run: RunRow; done: Promise<unknown> }>;
+    result: DispatchResult;
+  },
+): Promise<boolean> {
+  const goal = wake.goal?.id ?? null;
+  const checked = await wakeLane(deps, wake, pass.facts, pass.agents, pass.now);
+  if ('held' in checked) {
+    pass.result.sleeping.push({ person: wake.person, goal, why: checked.held });
+    return false;
+  }
+  try {
+    const { run, done } = await pass.start({
+      person: wake.person,
+      goal,
+      prompt: await wakePrompt(deps.ledger, wake, deps.settings),
+      items: wake.items.map((item) => item.id),
+      lane: checked.lane,
+      why: checked.why,
+    });
+    pass.result.done.push(done.catch(() => undefined));
+    pass.result.woken.push({
+      person: wake.person,
+      goal,
+      run: run.id,
+      lane: checked.lane,
+      items: wake.items.map((item) => item.id),
+    });
+    return true;
+  } catch (error) {
+    pass.result.sleeping.push({
+      person: wake.person,
+      goal,
+      why: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+/**
+ * The tasks a pass may start (ADR-0027 point 1): a goal's task, `queued` or `waiting-quota`, with
+ * no live run, every task it waits for `done`, its goal open.
+ */
+async function readyTasks(deps: DispatchDeps): Promise<Candidate[]> {
+  const { ledger } = deps;
+  const live = await ledger.runningRuns();
+  const running = new Set(live.map((run) => run.task));
+  // A process's firings run one at a time (FR-01.08).
+  const busy = new Set(
+    live.map((run) => run.agent).filter((agent) => agent?.startsWith('process:')),
+  );
+  const out: Candidate[] = [];
+  const goals = new Map<string, Priority | null>();
+  for (const task of await ledger.tasksIn(['queued', 'waiting-quota'])) {
+    if (task.goal === null || task.owner === null || running.has(task.id)) continue;
+    if (busy.has(task.owner as AgentRef)) continue;
+    if (!goals.has(task.goal)) {
+      const goal = await ledger.goal(task.goal);
+      goals.set(
+        task.goal,
+        goal && goal.state !== 'cancelled' && goal.state !== 'done' ? goal.priority : null,
+      );
+    }
+    const priority = goals.get(task.goal);
+    if (!priority) continue;
+    let waiting = false;
+    for (const other of task.waitsFor) {
+      if ((await ledger.task(other))?.state !== 'done') waiting = true;
+    }
+    if (waiting) continue;
+    out.push({
+      task,
+      priority,
+      answered: (await ledger.answersFor(task.id)).length > 0,
+      goal: task.goal,
+      since: task.updatedAt,
+      id: task.id,
+    });
+  }
+  return out;
+}
+
+/**
+ * Checks each out pool whose reset time has passed (FR-13.18, ADR-0030 point 6): through its tool's
+ * own quota report where the adapter has one, else it's `probing` at once. A pool still out waits
+ * for its next back-off step, so the check runs at those steps only, never every pass.
+ */
+async function probePools(deps: DispatchDeps, facts: PickFacts, now: number): Promise<void> {
+  for (const pool of facts.pools.values()) {
+    if (pool.state !== 'out' || pool.until === null || Date.parse(pool.until) > now) continue;
+    const lanes = Object.entries(facts.lanes.lanes).filter(([, lane]) => lane.pool === pool.pool);
+    let tool: Exclude<Awaited<ReturnType<typeof toolOf>>, string> | undefined;
+    for (const [, lane] of lanes) {
+      // A tool that can't be found or asked makes no check: the pool's next run is its probe.
+      const found = await toolOf(deps, lane).catch(() => 'no tool');
+      if (typeof found !== 'string') {
+        tool = found;
+        break;
+      }
+    }
+    await checkReset(
+      { ...deps, clock: () => now },
+      { name: lanes[0]?.[0] ?? '', pool: pool.pool },
+      pool,
+      tool,
+    );
+  }
+}
+
+/**
+ * Asks you about an urgent task with no lane left (FR-13.13, point 0.23): the ready lanes below
+ * its tier it could use. `decide <id> wait` keeps it waiting; `decide <id> use <lane>` queues it
+ * on that lane, still within every other check.
+ */
+async function askForLane(
+  deps: DispatchDeps,
+  task: TaskRow,
+  facts: PickFacts,
+  effort: Effort,
+): Promise<string | undefined> {
+  const own = facts.lanes.lanes[task.lane ?? ''];
+  const TIER = { cheap: 0, mid: 1, strong: 2, unconfirmed: -1 } as const;
+  const below = Object.entries(facts.lanes.lanes)
+    .filter(([, lane]) => lane.tier !== 'unconfirmed' && own && TIER[lane.tier] < TIER[own.tier])
+    .map(([name]) => name);
+  const request = await pickRequestFor(
+    { ...deps, anyVendor: deps.settings.runs.fallbackAnyVendor },
+    task,
+    { effort, low: false },
+  );
+  const usable = below.filter(
+    (name) => pickLane(facts, { ...request, lane: name, fallbacks: [name] }).lane === name,
+  );
+  return deps.ledger.askForLane(task.id, usable);
+}
+
+/** The lane picker for a run's end, for runs the dispatcher starts (FR-13.10). */
+export function endPicker(deps: StartDeps): StartDeps['pickLane'] {
+  return taskLanePicker({
+    ...deps,
+    effort: deps.settings.runs.effort,
+    anyVendor: deps.settings.runs.fallbackAnyVendor,
+  });
+}

@@ -1,0 +1,13 @@
+# B3: a sample researcher. Copy it with:
+#   {{command}} create person researcher --lane <a mid lane> --ability web-search --files <this folder>/files
+schema = 1
+name = "researcher"
+kind = "person"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Finds and compares options, and writes a short doc with a source for each claim"
+
+[suggests]
+tier = "mid"
+fallback_tiers = ["strong"]
+abilities = ["web-search"]

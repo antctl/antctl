@@ -1,0 +1,10 @@
+# B7: merging, with nobody merging their own pull request. Copy files/rules.md into the rules of the
+# projects (team/projects/<project>/rules.md) or persons it fits, and give the reviewer, not the
+# coder, the `pull-requests` ability: the harness refuses `merge` to anyone without it.
+# files/knowledge/host-identity.md says how to give agents their own identity on the remote host.
+schema = 1
+name = "merging"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Nobody merges their own pull request, a starting rule for who may merge, and an agent identity on the host"

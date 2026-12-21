@@ -1,0 +1,17 @@
+# Every night at 2: run the project's check, and have a cheap step read the log.
+name = "nightly-check"
+when = { schedule = "0 2 * * *" }
+
+[[step]]
+id = "check"
+cmd = "pnpm test"
+gives = ["check-log"]
+
+[[step]]
+id = "read-log"
+who = "claude-code/haiku"
+does = "Read the check log. Answer ok when everything passed; otherwise answer problems and name each failure in one line."
+gets = ["check-log"]
+tools = "none"
+answers = ["ok", "problems"]
+next = { ok = "end", problems = "escalate" }

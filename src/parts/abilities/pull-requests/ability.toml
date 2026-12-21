@@ -1,0 +1,13 @@
+# The built-in `pull-requests` ability (FR-04.04, FR-06.11–FR-06.14, ADR-0014, ADR-0026): opening
+# pull requests for a task's branch, handing them in, and merging the exact commit handed in with
+# `{{command}} merge`. Copy this folder to your colony's abilities/pull-requests/ to change it;
+# deleting your copy brings this one back.
+schema = 1
+name = "pull-requests"
+kind = "ability"
+version = "1.0.0"
+description = "Opening pull requests, handing them in, and merging the exact commit handed in"
+{{command}} = ">=0.0.0"
+
+[needs]
+programs = ["git", "gh"]

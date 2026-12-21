@@ -1,0 +1,8 @@
+node_modules/
+dist/
+trials/
+pnpm-lock.yaml
+*.md
+test/fixtures/adapters/
+test/fixtures/runs/
+scripts/bench/results/

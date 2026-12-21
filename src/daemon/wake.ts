@@ -1,0 +1,233 @@
+// Waking persons for their events (ADR-0023 §6, ADR-0026, ADR-0027; FR-09.25, FR-10.15, FR-11.14,
+// FR-11.15; P06 points 0.9, 0.10, 0.17): every pending inbox item of a person is an intent. Items go
+// in groups, one per (person, goal) and one per person for items outside any goal; a group is woken
+// once its oldest item is `[daemon] wake_window_seconds` old, in one wake run, and never while a
+// wake run of the same pair is live or another holds the goal's claim, so items arriving meanwhile
+// wait for the next one, while wake runs for different goals run side by side. An item written by
+// a run of its own recipient never wakes it: it's settled at once. An item handed out
+// `[messages] delivery_attempts` times without being handled is `failed`, and its sender is told.
+// Items for you wait in your inbox; a process's items are its firings (P06 phase 11); an item that
+// goes with a task's run waits for that run.
+import { parseAgentRef } from '../agents/names.js';
+import type { AgentInfo } from '../agents/load.js';
+import { howToAnswer, itemText } from '../cli/inbox.js';
+import { shortId } from '../cli/ids.js';
+import type { Effort } from '../lanes/effort.js';
+import { pickLane, type PickFacts, type Picked } from '../lanes/pick.js';
+import type { GoalRow, InboxItem, Ledger } from '../ledger/ledger.js';
+import { PRIORITIES, isFinalTask, type Priority } from '../ledger/states.js';
+import { checkBudget, checkParallel } from '../limits/check.js';
+import { budgetInput, heldLimits, parallelInput } from '../limits/check-data.js';
+import type { PartsLoader } from '../mods/loader.js';
+import { COMMAND } from '../name.js';
+import type { Settings } from '../settings/settings.js';
+
+/** A group of a person's items to wake it for. */
+export interface WakeCandidate {
+  person: string;
+  /** The goal the items are about; none for items outside any goal. */
+  goal: GoalRow | null;
+  items: InboxItem[];
+  priority: Priority;
+  /** When the oldest item came. */
+  oldest: string;
+}
+
+/** What a scan of the pending items found and did. */
+export interface WakeScan {
+  /** Groups whose window has passed, with no wake run of theirs live. */
+  ready: WakeCandidate[];
+  /** When the next group's window passes, if one is still collecting (ms). */
+  nextAt?: number;
+  /** Items failed after too many deliveries. */
+  failed: string[];
+  /** Items settled at once: their own recipient's run wrote them. */
+  settled: string[];
+}
+
+/** Groups the pending items of persons and finds those to wake now (P06 point 0.17). */
+export async function scanWakes(
+  deps: { ledger: Ledger; settings: Settings },
+  now: number,
+): Promise<WakeScan> {
+  const { ledger, settings } = deps;
+  const scan: WakeScan = { ready: [], failed: [], settled: [] };
+  const agents = new Map<string, string | null>();
+  const agentOf = async (run: string): Promise<string | null> => {
+    if (!agents.has(run)) agents.set(run, (await ledger.run(run))?.agent ?? null);
+    return agents.get(run)!;
+  };
+  const groups = new Map<string, InboxItem[]>();
+  for (const item of await ledger.pendingItems()) {
+    // Handed out too often without being handled (FR-10.15).
+    if (item.attempts >= settings.messages.deliveryAttempts) {
+      await ledger.failItem(
+        item,
+        `item ${shortId(item.id)} for ${item.recipient} was handed out ${item.attempts} times and never handled`,
+      );
+      scan.failed.push(item.id);
+      continue;
+    }
+    // Going to a run: it takes it itself (P33 point 3), before the check below, so a message from
+    // one of a person's runs to another of its runs isn't settled before the target takes it.
+    if (item.route !== null && (await ledger.itemGoesWithRun(item.id))) continue;
+    // Written by a run of its own recipient: never wakes it.
+    if (item.byRun !== null && (await agentOf(item.byRun)) === item.recipient) {
+      scan.settled.push(item.id);
+      continue;
+    }
+    if (item.route === 'task' || parseAgentRef(item.recipient)?.kind !== 'person') continue;
+    const key = `${item.recipient}|${item.goal ?? ''}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  await ledger.consumeItems(scan.settled);
+
+  // A live wake run's pair waits; one whose goal isn't recorded yet holds all its person's.
+  const live = await ledger.liveWakes();
+  const busy = (recipient: string, goal: string | null): boolean =>
+    live.some((wake) => wake.agent === recipient && (!wake.known || wake.goal === goal));
+  for (const items of groups.values()) {
+    const first = items[0]!;
+    const goalId = first.goal;
+    if (busy(first.recipient, goalId)) continue;
+    // Another holds the goal's claim (a dead holder's is freed before each pass).
+    if (goalId !== null && (await ledger.lease(`goal:${goalId}`))) continue;
+    const oldest = items.reduce(
+      (at, item) => (item.createdAt < at ? item.createdAt : at),
+      first.createdAt,
+    );
+    const due = Date.parse(oldest) + settings.daemon.wakeWindowMs;
+    if (due > now) {
+      scan.nextAt = Math.min(scan.nextAt ?? due, due);
+      continue;
+    }
+    const goal = goalId === null ? null : ((await ledger.goal(goalId)) ?? null);
+    const priority =
+      goal?.priority ??
+      PRIORITIES.find((one) => items.some((item) => item.priority === one)) ??
+      'normal';
+    scan.ready.push({
+      person: parseAgentRef(first.recipient)!.name,
+      goal,
+      items,
+      priority,
+      oldest,
+    });
+  }
+  return scan;
+}
+
+/** How to act on an item in a wake run: `howToAnswer`, without dismissing (handled at the end). */
+function howToAct(item: InboxItem): string {
+  return howToAnswer(item)
+    .replace(/, then \S+ inbox dismiss \S+$/, '')
+    .replace(/^\S+ inbox dismiss \S+$/, 'nothing; note it');
+}
+
+/**
+ * The wake run's prompt (P06 point 0.17): the goal, each item with how to act on it, and, for a
+ * goal's planner once none of its tasks is open, how to close it or plan more.
+ */
+export async function wakePrompt(
+  ledger: Ledger,
+  wake: WakeCandidate,
+  rules?: Pick<Settings, 'runs' | 'scorecard'>,
+): Promise<string> {
+  const lines = [
+    `You were woken for ${wake.items.length === 1 ? 'an item' : `${wake.items.length} items`} in your inbox${wake.goal ? ` about goal ${shortId(wake.goal.id)}` : ''}.`,
+    'Handle each one below, then end your turn. They count as handled when this turn ends; you hand in',
+    `no report. A request you raise (\`${COMMAND} request …\`) ends your turn, and its answer wakes you again.`,
+    '',
+  ];
+  if (wake.goal) {
+    const goal = wake.goal;
+    lines.push(
+      '## The goal',
+      '',
+      `${shortId(goal.id)}: ${goal.text}`,
+      `It is ${goal.state}, priority ${goal.priority}, planned by ${goal.planner}${goal.project ? `, in project ${goal.project}` : ''}.`,
+      '',
+    );
+    const tasks = await ledger.tasks({ goal: goal.id });
+    const open = tasks.filter((task) => !isFinalTask(task.state));
+    const planning =
+      goal.planner === `person:${wake.person}` &&
+      goal.state !== 'done' &&
+      goal.state !== 'cancelled';
+    if (planning && tasks.length > 0 && open.length === 0) {
+      lines.push(
+        `Every task of this goal is final. Close it with \`${COMMAND} goal ${shortId(goal.id)} done\`, or plan more with \`${COMMAND} plan ${shortId(goal.id)} --file <plan.toml>\`.`,
+        '',
+      );
+    } else if (planning && tasks.length === 0) {
+      // A new goal it plans (FR-09.22): no task yet.
+      lines.push(
+        `You plan this goal and it has no plan yet. Write one with \`${COMMAND} plan ${shortId(goal.id)} --file <plan.toml>\`.`,
+        '',
+      );
+    }
+  }
+  lines.push('## Your items', '');
+  for (const item of wake.items) {
+    lines.push(
+      `- ${item.kind} (${item.priority}) from ${item.sender}${item.kind === 'message' && item.byRun ? ` (run ${shortId(item.byRun)})` : ''}${item.task ? `, task ${shortId(item.task)}` : ''}, item ${shortId(item.id)}: ${await itemText(ledger, item, rules)}`,
+      `  To act on it: ${howToAct(item)}`,
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** What starting a person's wake run needs checked, beside the start rate and the hold. */
+export interface WakeCheckDeps {
+  ledger: Ledger;
+  home: string;
+  loader: PartsLoader;
+  settings: Settings;
+}
+
+/**
+ * The checks at a wake run's start (ADR-0027): the person is ready, under its `max_parallel`, a
+ * lane can take the run (its `default_lane`, or its first fallback that passes), and the pool's
+ * `budget` holds. The lane with why, or why it waits.
+ */
+export async function wakeLane(
+  deps: WakeCheckDeps,
+  wake: WakeCandidate,
+  facts: PickFacts,
+  agents: readonly AgentInfo[],
+  now: number,
+): Promise<{ lane: string; why: string; probe: boolean } | { held: string }> {
+  const { ledger } = deps;
+  const ref = `person:${wake.person}`;
+  const info = agents.find((one) => one.kind === 'person' && one.name === wake.person);
+  if (!info?.person || info.state !== 'ready') return { held: `${ref} isn't a ready person` };
+  const parallel = checkParallel(await parallelInput(ledger, ref));
+  if (!parallel.allowed) return { held: parallel.why };
+  const effort: Effort = deps.settings.runs.effort;
+  const project = wake.goal?.project ?? undefined;
+  const abilities = info.person.abilities;
+  const picked: Picked = pickLane(facts, {
+    lane: info.person.default_lane,
+    effort,
+    low: wake.priority === 'low',
+    fallbacks: info.person.fallback_lanes,
+    anyVendor: info.person.fallback_any_vendor ?? deps.settings.runs.fallbackAnyVendor,
+    assignee: await heldLimits(ledger, ref),
+    assigner: [],
+    project: project ? await heldLimits(ledger, `project:${project}`) : [],
+    abilities,
+    abilityParts:
+      abilities.length > 0 ? await deps.loader.effective('ability', project) : new Map(),
+  });
+  if (picked.lane === null) return { held: picked.why };
+  const budget = await budgetInput(ledger, deps.home, ref, picked.lane, now);
+  if (budget) {
+    const verdict = checkBudget(budget);
+    if (!verdict.allowed) return { held: verdict.why };
+  }
+  return {
+    lane: picked.lane,
+    why: picked.lane === info.person.default_lane ? `${wake.person}'s default lane` : picked.why,
+    probe: picked.probe === true,
+  };
+}

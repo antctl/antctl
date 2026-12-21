@@ -1,0 +1,9 @@
+# The built-in `learning` ability (FR-04.04, ADR-0005; P09 point 0.10). Its full text is ability.md
+# beside this file. Copy this folder to your colony's abilities/learning/ to change it; deleting your
+# copy brings this one back.
+schema = 1
+name = "learning"
+kind = "ability"
+version = "1.0.0"
+description = "Writing lessons for your next runs, proposing them for everyone, and reviewing them"
+{{command}} = ">=0.0.0"

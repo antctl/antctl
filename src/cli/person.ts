@@ -1,0 +1,239 @@
+// `antctl person add-project|remove-project <name> <project>` and `antctl person everywhere <name>
+// on|off` (DESIGN A2 "A person belongs to its project", A9; P17): which projects a person works in.
+// `antctl person show|set <name>` (FR-14.22, P39): a person read back, or changed by command.
+import { currentPart } from '../agents/change-part.js';
+import {
+  addPersonProject,
+  removePersonProject,
+  setPersonEverywhere,
+  type PersonChange,
+} from '../agents/person-projects.js';
+import { ruleItems } from '../agents/rules-text.js';
+import { UsageError } from '../errors.js';
+import { formatTomlValue, type TomlEditValue } from '../files/toml-edit.js';
+import { holds } from '../grants/grants.js';
+import type { Ledger } from '../ledger/ledger.js';
+import { COMMAND } from '../name.js';
+import type { CommandSpec, Context } from './context.js';
+import { collect } from './create.js';
+import { redactionNotices, withLedger } from './open.js';
+import { runPartChange } from './part-change.js';
+import { withReadLedger } from './read-ledger.js';
+import { asFileText, textOptions } from './text-option.js';
+
+/** Runs one change and prints what it did. */
+async function change(
+  ctx: Context,
+  fn: (ledger: Ledger) => Promise<PersonChange>,
+  done: string,
+): Promise<void> {
+  const result = await withLedger(ctx, fn, { record: true, poke: true });
+  if (ctx.json) {
+    ctx.io.stdout(
+      `${JSON.stringify({
+        person: result.person,
+        projects: result.projects,
+        everywhere: result.everywhere,
+        changed: result.changed,
+        ...(result.already ? { already: result.already } : {}),
+      })}\n`,
+    );
+    return;
+  }
+  const where = result.everywhere
+    ? `every project${result.projects.length > 0 ? ` (its own: ${result.projects.join(', ')})` : ''}`
+    : result.projects.join(', ');
+  const lines = [
+    result.already ?? done,
+    `${result.person} works in ${where}`,
+    ...result.changed.map((file) => `  changed ${file}`),
+  ];
+  ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+  for (const line of redactionNotices(result.recorded)) ctx.io.stderr(`${line}\n`);
+}
+
+const addProjectCommand: CommandSpec = {
+  name: 'add-project',
+  summary: 'hire a person into one more project',
+  needsHome: true,
+  configure(command) {
+    command.argument('<name>', 'the person').argument('<project>', 'the project');
+  },
+  async run(ctx, args) {
+    const [name, project] = [String(args[0]), String(args[1])];
+    await change(
+      ctx,
+      (ledger) => addPersonProject(ledger, ctx.home.dir, name, project),
+      `${name} now works in ${project}`,
+    );
+  },
+};
+
+const removeProjectCommand: CommandSpec = {
+  name: 'remove-project',
+  summary: 'take a person out of a project (its files there stay in file history)',
+  needsHome: true,
+  configure(command) {
+    command.argument('<name>', 'the person').argument('<project>', 'the project');
+  },
+  async run(ctx, args) {
+    const [name, project] = [String(args[0]), String(args[1])];
+    await change(
+      ctx,
+      (ledger) => removePersonProject(ledger, ctx.home.dir, name, project),
+      `${name} no longer works in ${project}`,
+    );
+  },
+};
+
+const everywhereCommand: CommandSpec = {
+  name: 'everywhere',
+  summary: 'let a person work in every project, or only in its own',
+  needsHome: true,
+  configure(command) {
+    command.argument('<name>', 'the person').argument('<on|off>', 'on or off');
+  },
+  async run(ctx, args) {
+    const name = String(args[0]);
+    const said = String(args[1]).toLowerCase();
+    if (said !== 'on' && said !== 'off') {
+      throw new UsageError(`"${String(args[1])}" isn't on or off`);
+    }
+    await change(
+      ctx,
+      (ledger) => setPersonEverywhere(ledger, ctx.home.dir, name, said === 'on'),
+      said === 'on' ? `${name} now works everywhere` : `${name} now works only in its projects`,
+    );
+  },
+};
+
+/** A block of text indented under its title, or `title: (none)`. */
+export function textBlock(title: string, text: string | undefined): string[] {
+  if (text === undefined || text.trim() === '') return [`${title}: (none)`];
+  const lines = text.replace(/\r\n/g, '\n').trimEnd().split('\n');
+  return [`${title}:`, ...lines.map((line) => (line === '' ? '' : `  ${line}`))];
+}
+
+/** A limits table as `key = value` items. */
+export function limitsText(limits: Readonly<Record<string, unknown>> | undefined): string {
+  const entries = Object.entries(limits ?? {});
+  if (entries.length === 0) return 'none';
+  return entries
+    .map(([key, value]) => `${key} = ${formatTomlValue(value as TomlEditValue)}`)
+    .join(', ');
+}
+
+const showCommand: CommandSpec = {
+  name: 'show',
+  summary: 'show a person: its lane, abilities, projects, limits, grants, person.md and rules',
+  needsHome: true,
+  reads: true,
+  configure(command) {
+    command.argument('<name>', 'the person');
+  },
+  async run(ctx, args) {
+    const name = String(args[0]);
+    const { part, grants } = await withReadLedger(ctx, async (ledger) => {
+      const found = await currentPart(ctx.home.dir, ledger, 'person', name);
+      const row = (await ledger.agent(name))!;
+      return { part: found, grants: (await holds(ledger, row.ref)).own };
+    });
+    const p = part.value;
+    const rules = ruleItems(p.rules ?? '');
+    if (ctx.json) {
+      const held = grants.map((one) => ({ kind: one.kind, name: one.name }));
+      ctx.io.stdout(`${JSON.stringify({ ...p, ruleList: rules, grants: held })}\n`);
+      return;
+    }
+    const where =
+      p.everywhere === true ? 'every project' : (p.projects ?? []).join(', ') || 'no project';
+    const lines = [
+      `person ${name}`,
+      `  lane: ${p.lane}`,
+      `  fallbacks: ${(p.fallbacks ?? []).join(', ') || 'none'}`,
+      `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
+      `  tools: ${p.tools ?? '(the default)'}`,
+      `  works in: ${where}`,
+      `  limits: ${limitsText(p.limits)}`,
+      `  grants: ${grants.map((one) => `${one.kind} ${one.name}`).join(', ') || 'none'}`,
+      ...textBlock('person.md', p.text),
+      ...(rules.length === 0
+        ? ['rules: (none)']
+        : ['rules:', ...rules.map((rule, at) => `  ${at + 1}. ${rule}`)]),
+      `change it with \`${COMMAND} person set ${name} …\` or \`${COMMAND} rule add|rm ${name} …\``,
+    ];
+    ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+  },
+};
+
+const setCommand: CommandSpec = {
+  name: 'set',
+  summary: "change a person's lane, fallbacks, abilities, tools, person.md or rules",
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<name>', 'the person')
+      .option('--lane <lane>', 'its usual model, e.g. claude-code/sonnet')
+      .option(
+        '--fallback <lane>',
+        'a model to fall back on, in order (repeatable; replaces the list)',
+        collect,
+      )
+      .option('--no-fallbacks', 'no fallbacks')
+      .option('--ability <name>', 'an ability it has (repeatable; replaces the list)', collect)
+      .option('--no-abilities', 'no abilities')
+      .option('--tools <level>', 'the tool level of its runs: none, read, edit, shell or full')
+      .option('--about <text>', 'what it is and does, its whole person.md; - reads stdin')
+      .option(
+        '--rules <text>',
+        `its whole rules.md; - reads stdin (one rule at a time: \`${COMMAND} rule add\`)`,
+      );
+  },
+  async run(ctx, args, options) {
+    const name = String(args[0]);
+    const texts = await textOptions(ctx, options, { about: '--about', rules: '--rules' });
+    const fallbacks = options.fallback as string[] | undefined;
+    const abilities = options.ability as string[] | undefined;
+    const asked =
+      typeof options.lane === 'string' ||
+      fallbacks !== undefined ||
+      options.fallbacks === false ||
+      abilities !== undefined ||
+      options.abilities === false ||
+      typeof options.tools === 'string' ||
+      Object.keys(texts).length > 0;
+    if (!asked) {
+      throw new UsageError('say what to change', {
+        fix: `e.g. \`${COMMAND} person set ${name} --lane claude-code/haiku\`; \`${COMMAND} person set --help\` lists the options`,
+      });
+    }
+    await runPartChange(ctx, 'person', name, `person set ${name}`, (p) => {
+      if (typeof options.lane === 'string') p.lane = options.lane;
+      if (fallbacks !== undefined) p.fallbacks = fallbacks;
+      else if (options.fallbacks === false) p.fallbacks = [];
+      if (abilities !== undefined) p.abilities = abilities;
+      else if (options.abilities === false) p.abilities = [];
+      if (typeof options.tools === 'string') p.tools = options.tools as typeof p.tools;
+      if (texts.about !== undefined) p.text = asFileText(texts.about);
+      if (texts.rules !== undefined) p.rules = asFileText(texts.rules);
+    });
+  },
+};
+
+export const personCommand: CommandSpec = {
+  name: 'person',
+  summary: 'show or change a person, and which projects it works in',
+  needsHome: true,
+  subcommands: [
+    showCommand,
+    setCommand,
+    addProjectCommand,
+    removeProjectCommand,
+    everywhereCommand,
+  ],
+  run() {
+    throw new UsageError('say what to do', {
+      fix: `use \`${COMMAND} person show|set <name>\`, \`${COMMAND} person add-project|remove-project <name> <project>\` or \`${COMMAND} person everywhere <name> on|off\``,
+    });
+  },
+};

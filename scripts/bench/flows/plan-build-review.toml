@@ -1,0 +1,47 @@
+# The smoke benchmark's flow (P26 point 15): plan, build, a cheap sanity check, review.
+# Same lanes as the benchmark's shell loop. The check is `pnpm typecheck`: the task's acceptance
+# tests live outside the worktree and are not available to the flow.
+name = "plan-build-review"
+
+# The harness fills in {{ROOT}} (this checkout) when it creates the flow: the other setups' worktrees
+# get node_modules linked the same way before they start.
+[[step]]
+id = "deps"
+cmd = 'node "{{ROOT}}/scripts/bench/link-modules.mjs" "{{ROOT}}"'
+idempotent = true
+next = { pass = "plan", fail = "end" }
+
+[[step]]
+id = "plan"
+who = "claude-code/opus"
+does = "Plan the change: the files to touch, the steps, and how to tell it works."
+gets = ["input"]
+gives = ["plan"]
+tools = "read"
+
+[[step]]
+id = "build"
+who = "claude-code/sonnet"
+does = "Build the change as planned. If a review or a failed check is given, fix what it names first."
+gets = ["plan", "review", "typecheck"]
+gives = ["work"]
+tools = "edit"
+
+[[step]]
+id = "test"
+cmd = "pnpm typecheck"
+gives = ["typecheck"]
+exit = { 0 = "pass", 1 = "fail", other = "fail" }
+next = { pass = "review", fail = "build" }
+loop = { max = 2, then = "review" }
+
+[[step]]
+id = "review"
+who = "claude-code/opus"
+does = "Review the changes against the plan. Answer pass when it does what the plan says; otherwise answer fail and name what to fix."
+gets = ["plan", "changes", "typecheck"]
+gives = ["review"]
+tools = "read"
+answers = ["pass", "fail"]
+next = { pass = "end", fail = "build" }
+loop = { max = 2, then = "end" }

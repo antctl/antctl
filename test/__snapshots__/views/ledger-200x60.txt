@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ ────────────────────────────────────────────────────────────────────────────────────────
+ >                                                                                                           │
+                                                                                                             │ origin (f): [any] you local outside agent core external
+                                                                                                             │ kind (t): [any] agent app file goal grant inbox lane lesson limit person process projec…
+                                                                                                             │    #  time   actor         what
+                                                                                                             │ ▸ 67  hh:mm  core          lane codex/luna · state out-of-quota
+                                                                                                             │   66  hh:mm  core          pool codex-plan · state out
+                                                                                                             │   65  hh:mm  core          run id000001
+                                                                                                             │   64  hh:mm  core          run id000001 running → ended (finished)
+                                                                                                             │   63  hh:mm  core          run id000001 new → running (started)
+                                                                                                             │   62  hh:mm  core          kind desk · lane claude-code/haiku · run id000001 · test
+                                                                                                             │   61  hh:mm  outside       changed persons/ana/rules.md
+                                                                                                             │   60  hh:mm  local         agent bo · copy waits for the brand
+                                                                                                             │   59  hh:mm  local         changed persons/ana/person.toml
+                                                                                                             │   58  hh:mm  local         name github.com · agent ana · kind site
+                                                                                                             │   57  hh:mm  local         changed persons/ana/person.toml
+                                                                                                             │   56  hh:mm  local         max_effort · high
+                                                                                                             │   55  hh:mm  run:id000002  person ana · to you · task id000003 · run id000002 · reques…
+                                                                                                             │   54  hh:mm  core          to you · kind request · request id000004
+                                                                                                             │   53  hh:mm  core          ana proposes lesson id000005 (persons/ana/memory/yyyy-mm-dd…
+                                                                                                             │   52  hh:mm  run:id000002  created persons/ana/memory/yyyy-mm-dd-cents-not-floats.md
+                                                                                                             │   51  hh:mm  run:id000002  Cents not floats · person ana · task id000003 · run id000002
+                                                                                                             │   50  hh:mm  local         changed persons/ana/person.toml
+                                                                                                             │   49  hh:mm  local         proposals_to · you
+                                                                                                             │   48  hh:mm  run:id000002  created persons/ana/projects/shop/memory/yyyy-mm-dd-staging…
+                                                                                                             │   47  hh:mm  run:id000002  Staging tip · person ana · task id000003 · run id000002
+                                                                                                             │   46  hh:mm  core          to you · kind request · task id000003 · run id000002 · goal…
+                                                                                                             │   45  hh:mm  run:id000002  Allow one real signup on staging? · to you · task id000003 …
+                                                                                                             │   44  hh:mm  run:id000002  task id000006 new → queued (created)
+                                                                                                             │   43  hh:mm  run:id000002  task id000006
+                                                                                                             │   42  hh:mm  run:id000002  fix email validation · lane claude-code/haiku · task xxxxxx…
+                                                                                                             │   41  hh:mm  core          agent ana · task id000003 · run id000002
+                                                                                                             │   40  hh:mm  core          run id000002 new → running (started)
+                                                                                                             │   39  hh:mm  core          agent ana · kind task · lane claude-code/haiku · task xxxxx…
+                                                                                                             │   38  hh:mm  core          task id000003 queued → running (run started)
+                                                                                                             │   37  hh:mm  local         task id000003 new → queued (created)
+                                                                                                             │   36  hh:mm  local         task id000003
+                                                                                                             │
+                                                                                                             │ ── integrity ───────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ ↓ 2 below · PgUp PgDn or wheel
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+ LIMITS   5h  as of                                                                                          │
+ Codex                                                                                   out · back in 3h 0m │ lane    codex/luna
+                                                                                                             │ quota   out
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │ reason  quota.threshold of pool codex-plan
+                                                                                                             │ state   out-of-quota
+ AGENTS  1 running                                                                                           │ until   hh:mm      
+ ▸ id000003                                                                       claude/haiku  <1m working  │  [h] file history    [u] undo this change    [v] verify    [s] snapshot
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · : command · / search · ^] main session                                                                                                                      F4 all folders · F3 Home

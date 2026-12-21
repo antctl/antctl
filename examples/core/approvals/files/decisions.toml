@@ -1,0 +1,20 @@
+# Who decides what. The orchestrator reads it before raising a request to you, and adds a line when
+# one of your answers shows a rule ("you decide this kind yourself from now on"). Edit it freely.
+
+# Decisions you always keep for yourself, whatever the orchestrator learns.
+always_mine = [
+  "spending money",
+  "deleting anything outside work/",
+  "giving a credential or a site's login",
+  "loosening a limit",
+  "merging to the main branch of a project you named",
+]
+
+# Who decides each kind of question: "you" or "orchestrator".
+[decides]
+lane = "orchestrator"
+effort = "orchestrator"
+retry = "orchestrator"
+hire = "orchestrator"
+plan-change = "orchestrator"
+scope-change = "you"

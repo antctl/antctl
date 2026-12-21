@@ -1,0 +1,11 @@
+# The variable that points each tool at a shared store (ADR-0013 §5). A project's setup.toml can name
+# a tool below in [[deps]] without its store_env. Add a tool, or change one, in your copy.
+[stores]
+pnpm = "npm_config_store_dir"
+npm = "npm_config_cache"
+yarn = "YARN_CACHE_FOLDER"
+pip = "PIP_CACHE_DIR"
+uv = "UV_CACHE_DIR"
+go = "GOMODCACHE"
+gradle = "GRADLE_USER_HOME"
+cargo = "CARGO_HOME"

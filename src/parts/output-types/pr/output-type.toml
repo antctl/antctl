@@ -1,0 +1,13 @@
+# The built-in `pr` output type (FR-10.09, FR-10.10, ADR-0025). Copy this folder to your colony's
+# output-types/pr/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "pr"
+kind = "output-type"
+version = "1.0.0"
+description = "A pull request, which waits for its outcome: merged or closed"
+{{command}} = ">=0.0.0"
+
+[output-type]
+value = "url"
+outcome = true
+example = "pr https://github.com/owner/repo/pull/7"

@@ -1,0 +1,13 @@
+# The built-in `url` output type (FR-10.09, FR-10.10, ADR-0025). Copy this folder to your colony's
+# output-types/url/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "url"
+kind = "output-type"
+version = "1.0.0"
+description = "A link to something the run made or found"
+{{command}} = ">=0.0.0"
+
+[output-type]
+value = "url"
+outcome = false
+example = "url https://example.com/page"

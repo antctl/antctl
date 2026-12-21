@@ -1,0 +1,15 @@
+# B7, B3: a sample reviewer, on another vendor's lane than the code it reviews. Copy it with:
+#   {{command}} create person reviewer --lane <a strong lane of another vendor> --fallback <a mid lane>
+#     --ability other-vendor-review --ability pull-requests --ability worktrees --files <this folder>/files
+# With `coding/merging`, it's the one that merges, and never what it wrote itself.
+schema = 1
+name = "reviewer"
+kind = "person"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Reviews a change on another vendor's model, gives a verdict per commit, and merges what it approved"
+
+[suggests]
+tier = "strong"
+fallback_tiers = ["mid"]
+abilities = ["other-vendor-review", "pull-requests", "worktrees"]

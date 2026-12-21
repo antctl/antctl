@@ -1,0 +1,30 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                          [^K]  [?]  [q]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ MAIN SESSION · Haiku                                 │ 1Home 2Work 3Inbox 4Tools 5Hist 6More
+ fake tool                                            │ OUTPUT · antctl ledger --help · exit 0
+ ready for you                                        │ Usage: antctl ledger [options] [command]
+ >                                                    │
+                                                      │ list history rows; show, list and feed give
+                                                      │ its views
+                                                      │
+                                                      │ Options:
+                                                      │   --type <type>            only rows of
+                                                      │   this event type, e.g. goal.created
+                                                      │   --actor <actor>          only rows by
+                                                      │   this actor, e.g. local
+                                                      │   --since <time>           only rows from
+                                                      │   this time on: a date or time, or 30m,
+                                                      │ 2h, 7d
+                                                      │   --limit <n>              show at most the
+                                                      │   latest n rows (default: "100")
+ ──────────────────────────────────────────────────── │   -h, --help               show help
+                                                      │
+ LIMITS  as of                                        │ Global Options:
+ no plan limits known yet                             │   -V, --version            print the
+                                                      │   version
+ ──────────────────────────────────────────────────── │   --colony <name or path>  use this colony:
+                                                      │   a name in the nest or a folder
+ AGENTS  none running                                 │ lines 1–22 of 61 · ↑ ↓ PgUp PgDn scroll · …
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ✓ antctl ledger --help · Usage: antctl ledger [options] [command]  ^R all of it
+ ↑ ↓ PgUp PgDn Home End scroll · Esc or ^R closes

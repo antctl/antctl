@@ -1,0 +1,9 @@
+# The built-in `processes` ability (FR-04.04, ADR-0005). Its full text is ability.md beside this file.
+# Copy this folder to your colony's abilities/processes/ to change it; deleting your copy brings this
+# one back.
+schema = 1
+name = "processes"
+kind = "ability"
+version = "1.0.0"
+description = "Creating and running jobs with a trigger, once or ongoing"
+{{command}} = ">=0.0.0"

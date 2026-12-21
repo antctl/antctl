@@ -1,0 +1,16 @@
+# Tells the disk-cleanup process when the cleanup job couldn't remove a worktree, or a task waits for
+# disk: one message per event, and a message to a process fires it.
+schema = 1
+name = "disk-watch"
+kind = "hook"
+version = "1.0.0"
+description = "Messages the disk-cleanup process on disk.stuck and task.disk-wait"
+{{command}} = ">=0.0.0"
+entry = "index.js"
+example = "coding/disk-cleanup"
+example_version = "1.0.0"
+
+[hook]
+events = ["disk.stuck", "task.disk-wait"]
+# The process to tell.
+to = "process:disk-cleanup"

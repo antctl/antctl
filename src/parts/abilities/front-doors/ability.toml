@@ -1,0 +1,10 @@
+# The built-in `front-doors` ability (FR-04.04, ADR-0005). Its full text is ability.md beside this file.
+# Copy this folder to your colony's abilities/front-doors/ to change it; deleting your copy brings this
+# one back.
+schema = 1
+name = "front-doors"
+kind = "ability"
+version = "1.6.0"
+description = "How a run reaches {{product}}: the {{command}} command in its shell; and how the main session gives jobs to it"
+{{command}} = ">=0.0.0"
+adds = [{ kind = "front-door", name = "cli" }]

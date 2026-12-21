@@ -1,0 +1,60 @@
+ ◆ antctl · shop (colony main)  ○ fleet off                                                                                                                               [^K] Menu  [?] Help  [q] Quit
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ MAIN SESSION · Haiku                                                                                        │ 1 Home  2 Work  3 Inbox(2)  4 Tools  5 History  6 More(2)
+ fake tool                                                                                                   │
+ ready for you                                                                                               │ ────────────────────────────────────────────────────────────────────────────────────────
+ >                                                                                                           │
+                                                                                                             │      kind     from  age  what
+                                                                                                             │ ▸ ?  request  core  now  ana proposes lesson id000001 (persons/ana/memory/yyyy-mm-dd…
+                                                                                                             │   ?  request  ana   now  Allow one real signup on staging?
+                                                                                                             │   i  report   ana   now  done: wrote it (task id000002 is done (report))
+                                                                                                             │
+                                                                                                             │ ── Selected ────────────────────────────────────────────────────────────────────────────
+                                                                                                             │
+                                                                                                             │ ana proposes lesson id000001 (persons/ana/memory/yyyy-mm-dd-cents-not-floats.md) for
+                                                                                                             │ everyone. Read it, then answer share (it moves into team/knowledge/), keep (it stays
+                                                                                                             │ ana's) or drop (it's deleted; file history keeps it):.
+                                                                                                             │ kind      request
+                                                                                                             │ from      core
+                                                                                                             │ priority  normal
+                                                                                                             │  [a] answer    [o] browser for the task    [w] watch the asker    [x] dismiss
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ LIMITS   5h  as of                                                                                          │
+ Codex                                                                                   out · back in 3h 0m │
+                                                                                                             │
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+                                                                                                             │
+ AGENTS  1 running                                                                                           │
+ ▸ id000003                                                                       claude/haiku  <1m working  │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter full text · : command · / search · ^] main session                                                                                                                      F4 all folders · F3 Home

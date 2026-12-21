@@ -1,0 +1,18 @@
+# B1: the orchestrator's caretaker. Copy it with:
+#   {{command}} create process caretaker --report-to you --mode ongoing --messages --tier cheap
+#     --as orchestrator --files <this folder>/files
+# then copy files/hooks/caretaker-watch/ into your colony's hooks/: the step tells the process when a
+# pool crosses its threshold or is freed. Write your two lanes into its process.md.
+schema = 1
+name = "caretaker"
+kind = "process"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Runs as the orchestrator: hands it to a backup lane near its quota, and back after the reset"
+parts = [{ kind = "hook", name = "caretaker-watch" }]
+
+[suggests]
+tier = "cheap"
+mode = "ongoing"
+messages = true
+as_person = "orchestrator"

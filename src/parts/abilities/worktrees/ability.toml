@@ -1,0 +1,17 @@
+# The built-in `worktrees` ability (FR-04.04, FR-06.01–FR-06.05, ADR-0013): a task in a project whose
+# path is a git repository works in its own worktree, made by the harness at the run's start, never
+# in your checkout. It brings the `commit` output type. Copy this folder to your colony's
+# abilities/worktrees/ to change it; deleting your copy brings this one back.
+schema = 1
+name = "worktrees"
+kind = "ability"
+version = "1.0.0"
+description = "Working in a git worktree of the project, on your task's own branch"
+{{command}} = ">=0.0.0"
+
+[[adds]]
+kind = "output-type"
+name = "commit"
+
+[needs]
+programs = ["git"]

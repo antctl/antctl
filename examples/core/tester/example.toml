@@ -1,0 +1,14 @@
+# B3: a sample tester. Copy it with:
+#   {{command}} create person tester --lane <a cheap lane> --ability tests-and-checks --ability worktrees
+#     --files <this folder>/files
+schema = 1
+name = "tester"
+kind = "person"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Runs a change's tests and checks, and reports what failed with how to see it"
+
+[suggests]
+tier = "cheap"
+fallback_tiers = ["mid"]
+abilities = ["tests-and-checks", "worktrees"]

@@ -1,0 +1,16 @@
+# B5: catches an agent changing settings behind the harness's back. Copy it with:
+#   {{command}} create process settings-watch --report-to you --mode ongoing --messages --tier cheap
+#     --files <this folder>/files
+# then copy files/hooks/settings-watch-step/ into your colony's hooks/.
+schema = 1
+name = "settings-watch"
+kind = "process"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Looks into each readable settings copy that differs from the ledger, and tells you what changed and who"
+parts = [{ kind = "hook", name = "settings-watch-step" }]
+
+[suggests]
+tier = "cheap"
+mode = "ongoing"
+messages = true

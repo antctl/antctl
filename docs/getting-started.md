@@ -1,0 +1,89 @@
+# Getting started
+
+## Install
+
+You need Node 24 or newer.
+
+```sh
+npm i -g antctl
+```
+
+## Agent tools
+
+antctl runs your jobs on agent tools you install and log in to yourself. It supports Claude Code, Codex, Antigravity CLI and OpenCode. Install at least one and log in the way that tool says.
+
+## Check the machine
+
+```sh
+antctl doctor
+```
+
+`doctor` shows which tools are installed and logged in, and which models each one offers. It enables the models that are ready and says how to fix the rest. You can run it any time. `antctl doctor --verbose` also shows notes you can't act on.
+
+The first antctl command on a machine sets up your own folder, `~/.antctl`, with settings at their defaults and an empty ledger. It does not change your projects.
+
+To use only cheap models:
+
+```sh
+antctl lane cap all cheap
+```
+
+## Open the UI
+
+```sh
+antctl
+```
+
+Open it in a terminal window of its own, such as a second PowerShell window, next to the agent session you work in. See [The UI](the-ui.md).
+
+## Your first job
+
+In an agent session, ask in plain words. The session hands work to antctl when you ask for that. You can also give a job from a terminal:
+
+```sh
+antctl assign "sum up notes.md in SUMMARY.md"
+```
+
+The job runs in the background. The command prints an id.
+
+To pick the model yourself:
+
+```sh
+antctl assign --bare --lane claude-code/haiku --task "list the TODOs"
+```
+
+`antctl status --lanes` lists the models on this machine.
+
+## Watching it
+
+- Open the UI with `antctl`. Pick an agent in the tree to see its terminal.
+- `antctl status` lists what is running, what is done and what needs you.
+- `antctl wait <id>` waits until the task is done or needs someone, then prints its result. It exits 0 when the task ended done.
+- `antctl diff <id>` shows what a task changed.
+
+## Answering a question
+
+An agent that needs a decision asks. The question goes to the agent session that started the work. The UI shows it as `waits for you`, with the session to answer in. You answer in that session.
+
+From a terminal:
+
+```sh
+antctl inbox
+antctl answer <id> "yes, go on"
+```
+
+`antctl here` shows what waits for the session you are in.
+
+## When the work ends
+
+A finished task may wait for your decision. `antctl task <id> accept` takes it. `retry`, `fail` and `drop` do the other things. To merge what a task handed in, use `antctl merge`.
+
+## The background helper
+
+The first `antctl assign` starts the background helper. To start it yourself, so it keeps running when you close the terminal:
+
+```sh
+antctl daemon --detach
+```
+
+`antctl daemon stop` stops it. The runs it started end interrupted.

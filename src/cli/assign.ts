@@ -1,0 +1,829 @@
+// `antctl assign` (FR-09.06–FR-09.08, FR-09.17, FR-09.20, FR-09.30, FR-11.34, FR-15.27; P06
+// points 0.4, 0.5 and 0.7):
+//   assign <person> --task "…" [--done-when "…"] [brief options]   in a one-off goal of its own
+//   assign <person> (--goal <id> | --part-of <task>) --task "…" …   in a goal, or part of a task
+//   assign --bare --lane <lane> --task "…" … [--ability <a>] [--credential <c>]
+//   assign <reviewer> (--goal | --part-of) … --reviews <task> [--lane]   a review (ADR-0015)
+//   assign <person> --task <id> [--lane] [--effort]   moves a task that isn't running
+//   assign "<job>"   the first argument names no person and there's no --task: it's the job's text,
+//                    a one-off goal on the cheapest allowed lane at low effort (P19 point 3)
+// `--task` naming an existing task (by its id or the end of it) moves that task; any other text is
+// a new task's. A new task with no `--goal` or `--part-of` gets a one-off goal named after it, in
+// the project `--project` names, else the one whose folder holds the current folder (none when no
+// project's folder holds it); the goal is done when its task is final. The caller is the assigner;
+// refusals exit 3 and are recorded. With no daemon running it says the task waits for one.
+import { setupPath } from '../files/setup-path.js';
+import path from 'node:path';
+import { loadAgents } from '../agents/load.js';
+import { assignmentProblems } from '../goals/assignment.js';
+import { briefFileInput, type BriefInput } from '../briefs/render.js';
+import { TOOL_LEVELS, type Base } from '../adapters/contract.js';
+import { AppError, UsageError } from '../errors.js';
+import {
+  BASE_CHOICES,
+  baseFileText,
+  toolLevelOf,
+  trimNotes,
+  trimOf,
+  wantedOf,
+  type Asked,
+} from '../runs/slim.js';
+import { readTextFile } from '../files/text.js';
+import { assignTask, moveTask, type AssignDeps, type Assignee } from '../goals/assign.js';
+import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
+import type { GoalRow, Ledger, TaskRow } from '../ledger/ledger.js';
+import { COMMAND, NO_AUTO_DAEMON_ENV } from '../name.js';
+import { hasVersionControl, projectFolder } from '../history/project.js';
+import { daemonAlive } from '../daemon/alive.js';
+import { parseAgentRef } from '../agents/names.js';
+import { firstJobLines, toolsInWords } from '../agents/reach.js';
+import { daemonStartedLine } from '../daemon/idle.js';
+import { isCapped } from '../lanes/caps.js';
+import { readPickFacts } from '../lanes/pick.js';
+import { runDirs } from '../runs/folder.js';
+import { taskHints } from '../scorecard/scorecard.js';
+import { projectName } from '../agents/create.js';
+import { addProject } from '../agents/project.js';
+import { nestDir } from '../home/home.js';
+import { folderWithin, projectOfFolder } from '../sync/proposals.js';
+import { WORKTREE_CHOICES, choiceOf, worktreeDir } from '../worktrees/worktrees.js';
+import { loadEnv } from './agents-status.js';
+import { callingSession } from './session.js';
+import { openUiNow, uiToOpen, type UiOpen } from '../ui/auto-open.js';
+import type { CommandSpec, Context } from './context.js';
+import { resolveId, shortId } from './ids.js';
+import { withLedger } from './open.js';
+
+interface AssignOptions {
+  bare?: boolean;
+  goal?: string;
+  partOf?: string;
+  project?: string;
+  task?: string;
+  doneWhen?: string;
+  inputs?: string;
+  outputs?: string;
+  part: string[];
+  briefFile?: string;
+  why?: string;
+  lane?: string;
+  effort?: string;
+  kind?: string;
+  waitsFor: string[];
+  quietMinutes?: string;
+  ability: string[];
+  credential: string[];
+  worktree?: string;
+  reviews?: string;
+  fallback?: boolean;
+  tools?: string;
+  base?: string;
+}
+
+/**
+ * `--tools` and `--base` (P22) as the task keeps them: a level, and `slim`, `full` or a file. A file
+ * is resolved from the current folder to an absolute path and checked readable now, since the
+ * daemon runs elsewhere.
+ */
+function toolsAndBase(ctx: Context, options: AssignOptions): Asked {
+  const asked: Asked = {};
+  if (options.tools !== undefined) asked.tools = toolLevelOf(options.tools);
+  if (options.base !== undefined) {
+    if ((BASE_CHOICES as readonly string[]).includes(options.base)) {
+      asked.base = options.base as Base;
+    } else {
+      const file = setupPath(ctx, options.base, `${COMMAND} assign --base`);
+      const text = baseFileText(file);
+      if (typeof text !== 'string') {
+        throw new UsageError(
+          `--base "${options.base}" is neither ${BASE_CHOICES.join(' nor ')} nor a file`,
+          {
+            fix: `use ${BASE_CHOICES.join(', ')} or the path of a readable text file (${text.problem})`,
+          },
+        );
+      }
+      asked.base = 'file';
+      asked.baseFile = file;
+    }
+  }
+  return asked;
+}
+
+/**
+ * Lines for a lane whose tool can't do what the task asked (P22): a warning, never a refusal. The
+ * `run.started` row's `honoured` is the record, since the daemon may pick another lane.
+ */
+async function trimWarnings(
+  ctx: Context,
+  assign: AssignDeps,
+  task: TaskRow,
+  asked: Asked,
+): Promise<string[]> {
+  const lane = task.lane === null ? undefined : assign.lanes.lanes[task.lane];
+  if (!lane) return [];
+  const person = assign.agents.find((one) => one.ref === task.owner)?.person?.tools;
+  const wanted = wantedOf(asked, person, assign.settings.runs.tools);
+  if (wanted.tools === 'full' && wanted.base === 'full') return [];
+  const resolution = await assign.loader.resolve('adapter', lane.tool);
+  if (!resolution) return [];
+  const { withHost } = await import('./host.js');
+  const trim = await withHost(ctx, (host) => trimOf(host, resolution.part), assign.settings);
+  return trimNotes(lane.tool, wanted, trim);
+}
+
+const collect = (value: string, previous: string[]): string[] => [...previous, value];
+
+/** How `antctl assign` starts the daemon's work when none runs (FR-11.34). */
+export const START_DAEMON = `${COMMAND} daemon --detach`;
+
+/** `--brief-file`'s text: stdin for `-`, else a file from the colony or a temporary folder (FR-14.20). */
+async function briefText(ctx: Context, file: string): Promise<string> {
+  if (file !== '-') return readTextFile(setupPath(ctx, file, `${COMMAND} assign --brief-file`));
+  if (!ctx.io.readAll) throw new UsageError("this command can't read stdin here");
+  return ctx.io.readAll();
+}
+
+/** The brief's parts from `--brief-file`, then the options, which win. */
+async function briefOf(ctx: Context, options: AssignOptions): Promise<BriefInput> {
+  const input: BriefInput = options.briefFile
+    ? briefFileInput(await briefText(ctx, options.briefFile))
+    : {};
+  for (const part of options.part) {
+    const at = part.indexOf('=');
+    if (at <= 0) {
+      throw new UsageError(`--part "${part}" isn't "<name>=<text>"`, {
+        fix: 'e.g. --part "Repo notes=use pnpm"',
+      });
+    }
+    input[part.slice(0, at).trim()] = part.slice(at + 1);
+  }
+  const named: Record<string, string | undefined> = {
+    task: options.task,
+    done_when: options.doneWhen,
+    inputs: options.inputs,
+    outputs: options.outputs,
+  };
+  for (const [key, text] of Object.entries(named)) if (text !== undefined) input[key] = text;
+  return input;
+}
+
+/**
+ * A one-off task's brief (FR-09.30): its Done when, when none is given, is that what its Task asks
+ * is done, so `assign --task "…"` alone is a whole brief.
+ */
+export const ONE_OFF_DONE_WHEN =
+  'What the Task asks for is done, and your report says how you checked it.';
+
+function oneOffBrief(brief: BriefInput, oneOff: boolean): BriefInput {
+  return oneOff && brief.done_when === undefined
+    ? { ...brief, done_when: ONE_OFF_DONE_WHEN }
+    : brief;
+}
+
+/** The sentence that says when a one-time job is done, finished either way (P30 point 3). */
+function doneWhenText(options: AssignOptions): string {
+  const given = options.doneWhen?.trim();
+  if (given) return `done when ${given.replace(/[.\s]+$/, '')}`;
+  return options.briefFile
+    ? "done when its brief's Done when part is met"
+    : "done when the agent reports it's done";
+}
+
+function effortOf(text: string | undefined): Effort | undefined {
+  if (text === undefined) return undefined;
+  if (!isEffort(text)) {
+    throw new UsageError(`"${text}" isn't an effort`, { fix: `use one of ${EFFORTS.join(', ')}` });
+  }
+  return text;
+}
+
+/**
+ * Who has the task, in plain words (P30 point 3): a person's name, or "no person" for a task given
+ * to a model directly.
+ */
+function whoText(task: TaskRow): string {
+  if (task.owner === null) return 'no one';
+  if (task.owner.startsWith('person:')) return task.owner.slice('person:'.length);
+  return task.owner.startsWith('bare:') ? 'no person' : task.owner;
+}
+
+/**
+ * The task's lines, with the scorecard's effort hint for it when there is one (P10 point 0.11). The
+ * short id is the only id a screen shows (P30 point 3); the long one is `--json`'s `id`.
+ */
+function taskLines(task: TaskRow, hints: readonly string[]): string[] {
+  const who = whoText(task);
+  const model = `the model ${task.lane ?? 'to be picked'}${task.effort ? ` at ${task.effort} effort` : ''}`;
+  return [
+    `task ${shortId(task.id)}: ${task.state}`,
+    `  ${who === 'no person' ? `${model} (no person)` : `${who}, on ${model}`}, given by ${task.assigner}`,
+    ...hints.map((hint) => `  hint: ${hint}`),
+  ];
+}
+
+async function deps(ctx: Context, ledger: Ledger): Promise<AssignDeps> {
+  const env = await loadEnv(ctx, ledger);
+  return {
+    ledger,
+    home: ctx.home.dir,
+    lanes: env.lanes,
+    agents: await loadAgents(env),
+    loader: env.loader,
+    settings: await ctx.settings(),
+  };
+}
+
+/** `--worktree`, with `on:<task>` naming the task by a short id too. */
+async function worktreeOption(ledger: Ledger, text: string): Promise<string> {
+  return text.startsWith('on:') ? `on:${await resolveId(ledger, 'task', text.slice(3))}` : text;
+}
+
+/** The task `text` names by its id or the end of it, when it names exactly one (FR-09.30). */
+async function namedTask(ledger: Ledger, text: string): Promise<string | undefined> {
+  const end = text.trim().toLowerCase();
+  if (!/^[0-9a-f-]{6,}$/.test(end)) return undefined;
+  const ids = await ledger.idsEndingWith('tasks', end);
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
+/**
+ * Refuses a task for project `name` when the project has no folder or its folder isn't there: its
+ * run would have nowhere to work (P23 point 3).
+ */
+async function needsFolder(ledger: Ledger, name: string | null | undefined): Promise<void> {
+  if (!name || (await projectFolder(ledger, name)) !== undefined) return;
+  const project = await ledger.project(name);
+  if (!project) return;
+  throw new AppError(
+    project.path === null
+      ? `project ${name} has no folder`
+      : `project ${name}'s folder ${project.path} isn't there`,
+    { fix: `\`${COMMAND} project set ${name} --path <folder>\`` },
+  );
+}
+
+/**
+ * The project of a one-off goal (FR-09.30, R06 B2): `--project`, else the calling run's task's,
+ * else the one whose folder holds the current folder; when no project holds the current folder
+ * (and it isn't inside the colony or nest), adds it as a project so tasks never run in an empty
+ * run folder.
+ */
+export async function oneOffProject(
+  ctx: Context,
+  ledger: Ledger,
+  named: string | undefined,
+): Promise<string | null> {
+  if (named !== undefined) {
+    if (!(await ledger.project(named))) {
+      throw new UsageError(`there's no project ${named}`, {
+        fix: `\`${COMMAND} project add ${named} <folder>\` adds it`,
+      });
+    }
+    await needsFolder(ledger, named);
+    return named;
+  }
+  const caller = ledger.verifiedCaller;
+  if (caller.kind === 'run' && caller.task !== null) {
+    const project = (await ledger.task(caller.task))?.project;
+    if (project) {
+      await needsFolder(ledger, project);
+      return project;
+    }
+  }
+  const folder = path.resolve(ctx.io.cwd);
+  const projects = await ledger.projects();
+  const found = projectOfFolder(projects, folder);
+  if (found !== undefined) {
+    await needsFolder(ledger, found);
+    return found;
+  }
+  const nest = nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd);
+  if (folderWithin(folder, ctx.home.dir) || folderWithin(folder, nest)) return null;
+  const name = projectName(folder, new Set(projects.map((one) => one.name)));
+  await addProject(ledger, ctx.home.dir, name, folder, ctx.io.cwd);
+  return name;
+}
+
+/** True when `text` names a person: `ana` or `person:ana` (P19 point 3). */
+function isPerson(agents: AssignDeps['agents'], text: string): boolean {
+  const ref = parseAgentRef(text);
+  return agents.some((one) =>
+    ref
+      ? one.kind === ref.kind && one.name === ref.name
+      : one.kind === 'person' && one.name === text,
+  );
+}
+
+/**
+ * The project a plain job would be in, looked up without adding anything: `--project`, else the
+ * calling run's task's, else the one whose folder holds the current folder (see `oneOffProject`).
+ */
+async function projectToBe(
+  ctx: Context,
+  ledger: Ledger,
+  named: string | undefined,
+): Promise<string | null> {
+  if (named !== undefined) return named;
+  const caller = ledger.verifiedCaller;
+  if (caller.kind === 'run' && caller.task !== null) {
+    const project = (await ledger.task(caller.task))?.project;
+    if (project) return project;
+  }
+  return projectOfFolder(await ledger.projects(), path.resolve(ctx.io.cwd)) ?? null;
+}
+
+/**
+ * The lane a plain job runs on (P19 point 3, point 13): the first lane, cheap tier before mid before
+ * strong, that no cap closes and that passes the checks an assignment gets (the caller's and the
+ * project's allowed lanes and vendors); a ready one first. A disabled or paused lane is never taken,
+ * and when none can run the job is refused with the fix.
+ */
+async function cheapestLane(
+  ctx: Context,
+  ledger: Ledger,
+  assign: AssignDeps,
+  options: { project: string | undefined; effort: Effort },
+): Promise<string> {
+  const facts = await readPickFacts(ledger, ctx.home.dir);
+  const order = ['cheap', 'mid', 'strong', 'unconfirmed'];
+  const project = await projectToBe(ctx, ledger, options.project);
+  const assigner = ledger.callerRef() ?? 'you';
+  const open: string[] = [];
+  const refused: string[] = [];
+  const byTier = Object.entries(facts.lanes.lanes)
+    .filter(([name]) => !isCapped(facts.lanes, name))
+    .filter(([name]) => {
+      const state = facts.states.get(name)?.state;
+      return state === undefined || state === 'ready';
+    })
+    .sort(([, a], [, b]) => order.indexOf(a.tier) - order.indexOf(b.tier));
+  for (const [name] of byTier) {
+    const problems = await assignmentProblems(assign, {
+      assigner,
+      chain: [],
+      links: [],
+      owner: `bare:${name}`,
+      lane: name,
+      effort: options.effort,
+      project,
+    });
+    if (problems.length === 0) open.push(name);
+    else refused.push(`${name}: ${problems[0]!.why}`);
+  }
+  const found = open.find((name) => facts.states.get(name)?.state === 'ready') ?? open[0];
+  if (found === undefined) {
+    const why = refused.length > 0 ? `${refused.join('; ')}; ` : '';
+    throw new AppError('no model can take the job', {
+      fix: `${why}\`${COMMAND} doctor\` shows which agent tools are ready`,
+    });
+  }
+  return found;
+}
+
+/**
+ * Where a new task will work (P19 point 6): its project's folder itself (a copy of it only when its
+ * worktree choice is set), else a scratch folder of its own. Once the task's copy exists, its folder (P30 point 3).
+ */
+async function workDirOf(
+  ledger: Ledger,
+  home: string,
+  task: TaskRow,
+): Promise<{ dir: string; how: string }> {
+  if (task.project === null) {
+    return { dir: runDirs(home, task.id).work, how: 'a scratch folder of its own, no project' };
+  }
+  const made = await ledger.worktreeOf(task.id);
+  if (made) return { dir: worktreeDir(home, made.path), how: 'its own copy of your folder' };
+  const dir = (await ledger.project(task.project))?.path ?? '';
+  return {
+    dir,
+    how:
+      hasVersionControl(dir) && (await choiceOf(ledger, task.id)) !== undefined
+        ? 'your folder; it gets a separate copy of it when it starts'
+        : 'the folder itself',
+  };
+}
+
+/** `workDir` and `workHow` of a result. */
+async function workPlace(
+  ledger: Ledger,
+  home: string,
+  task: TaskRow,
+): Promise<{ workDir: string; workHow: string }> {
+  const { dir, how } = await workDirOf(ledger, home, task);
+  return { workDir: dir, workHow: how };
+}
+
+/** What `assign` did, as `--json` prints it (FR-15.27, FR-11.34). */
+interface AssignResult {
+  task: TaskRow;
+  /** The task's goal; `oneOff` when this call made it (FR-09.30). */
+  goal: {
+    id: string;
+    state: string;
+    project: string | null;
+    text: string;
+    oneOff: boolean;
+  } | null;
+  /** True when this call moved an existing task instead of giving a new one. */
+  moved: boolean;
+  daemon: { running: boolean; start?: string };
+  /** Where the task works (P19 point 6), with how. */
+  workDir: string;
+  workHow: string;
+  notes: string[];
+  hints: string[];
+  review?: string[];
+  /** What the task's agent may touch, in plain words (P30 point 5). */
+  canDo?: string;
+}
+
+function goalOf(goal: GoalRow | undefined, oneOff: boolean): AssignResult['goal'] {
+  return goal
+    ? {
+        id: goal.id,
+        state: goal.state,
+        project: goal.project,
+        text: goal.text,
+        oneOff,
+      }
+    : null;
+}
+
+/** True while a daemon serves this colony (FR-11.34). */
+async function daemonRunning(ctx: Context, ledger: Ledger): Promise<boolean> {
+  return (await daemonAlive(ctx.home.dir, ledger)).alive;
+}
+
+async function run(
+  ctx: Context,
+  person: string | undefined,
+  options: AssignOptions,
+): Promise<void> {
+  if (options.bare && person !== undefined) {
+    throw new UsageError('a task goes to a person or straight to a model, not both', {
+      fix: `\`${COMMAND} assign <person> …\` or \`${COMMAND} assign --bare --lane <lane> …\``,
+    });
+  }
+  // `assign "<job>"` (P19 point 3): with no `--task`, `--goal` or `--part-of`, a first argument that
+  // names no person is the job's text. Decided below, once the people are known.
+  const mayBeJob =
+    !options.bare &&
+    person !== undefined &&
+    options.task === undefined &&
+    options.goal === undefined &&
+    options.partOf === undefined;
+  if (!options.bare && person === undefined) {
+    throw new UsageError('say who gets the task', {
+      fix: `\`${COMMAND} assign <person> …\`, or \`--bare --lane <lane>\``,
+    });
+  }
+  if (options.goal !== undefined && options.partOf !== undefined) {
+    throw new UsageError('give the goal or the task it is part of, not both', {
+      fix: 'use --goal <id> or --part-of <task>',
+    });
+  }
+  if (options.project !== undefined && (options.goal ?? options.partOf) !== undefined) {
+    throw new UsageError(
+      "--project is for a one-time job: a task in a goal is in its goal's project",
+      {
+        fix: 'leave --project out, or --goal and --part-of',
+      },
+    );
+  }
+  let to: Assignee = options.bare ? { bare: true } : { person: person! };
+  let effort = effortOf(options.effort);
+  /** True when the first argument turned out to be the job's text. */
+  let plainJob = false;
+  const asked = toolsAndBase(ctx, options);
+  let quietMinutes: number | undefined;
+  if (options.quietMinutes !== undefined) {
+    quietMinutes = Number(options.quietMinutes);
+    if (!Number.isFinite(quietMinutes) || quietMinutes <= 0) {
+      throw new UsageError('--quiet-minutes is a number of minutes more than 0');
+    }
+  }
+  const inGoal = options.goal !== undefined || options.partOf !== undefined;
+  const needsTask = (): never => {
+    throw new UsageError('say what the task is', {
+      fix: `give --task "<what to do>" (in a goal: --goal <id> or --part-of <task>; to move a task: --task <its id>)`,
+    });
+  };
+  if (!inGoal && options.task === undefined && !mayBeJob) needsTask();
+  const notes: string[] = [];
+  // The folder to open the UI for, when this session starts work and no UI is open for its project (P46 point 5).
+  let uiFolder: UiOpen | undefined;
+  const result = await withLedger(
+    ctx,
+    async (ledger): Promise<AssignResult> => {
+      const assign = await deps(ctx, ledger);
+      // A job in words and `--task` together: the words aren't a person (P30 point 3).
+      if (
+        !options.bare &&
+        person !== undefined &&
+        options.task !== undefined &&
+        /\s/.test(person.trim()) &&
+        !isPerson(assign.agents, person)
+      ) {
+        throw new UsageError("a job in words and --task can't be used together", {
+          fix: `give the job as plain text (\`${COMMAND} assign "<job>"\`), or name a person with --task (\`${COMMAND} assign <person> --task "<job>"\`)`,
+        });
+      }
+      if (mayBeJob) {
+        if (isPerson(assign.agents, person!)) needsTask();
+        // One word close to a person's name is a typo of it, not a job.
+        if (!/\s/.test(person!.trim())) {
+          const { nearest, editDistance } = await import('../flows/check.js');
+          const persons = assign.agents
+            .filter((one) => one.kind === 'person')
+            .map((one) => one.name);
+          // A short word is a typo of a name only one edit away (`fix` is not `max`).
+          const near = nearest(
+            person!,
+            person!.length <= 5
+              ? persons.filter((one) => editDistance(person!.toLowerCase(), one.toLowerCase()) <= 1)
+              : persons,
+          );
+          if (near !== undefined) {
+            throw new UsageError(`there's no person "${person!}"`, {
+              fix: `did you mean ${near}? (\`${COMMAND} assign ${near} --task "<what to do>"\`; a job in plain words is a sentence)`,
+            });
+          }
+        }
+        // The job's text: the cheapest allowed lane, low effort, unless given (P19 point 3).
+        plainJob = true;
+        effort ??= 'low';
+        const lane =
+          options.lane ??
+          (await cheapestLane(ctx, ledger, assign, { project: options.project, effort }));
+        options = { ...options, task: person!, lane };
+        to = { bare: true };
+        notes.push(
+          `"${person!}" names no person, so it's the job itself: given to the model ${lane} at ${effort} effort`,
+        );
+      }
+      // `--task` naming an existing task moves it (FR-09.08); other text is a new task's (FR-09.30).
+      const moving = inGoal || plainJob ? undefined : await namedTask(ledger, options.task!);
+      if (moving !== undefined) {
+        const briefOptions = [options.doneWhen, options.inputs, options.outputs, options.briefFile];
+        if (
+          briefOptions.some((one) => one !== undefined) ||
+          options.part.length > 0 ||
+          options.kind !== undefined ||
+          options.waitsFor.length > 0 ||
+          options.worktree !== undefined ||
+          options.reviews !== undefined ||
+          options.project !== undefined ||
+          options.fallback === true ||
+          options.tools !== undefined ||
+          options.base !== undefined ||
+          quietMinutes !== undefined
+        ) {
+          throw new UsageError(
+            `--task ${options.task!} names task ${shortId(moving)}, and a move changes only its owner, lane and effort`,
+            { fix: 'for a new task, give its text, or --goal <id> or --part-of <task>' },
+          );
+        }
+        const task = await moveTask(assign, moving, {
+          to,
+          lane: options.lane,
+          effort,
+          why: options.why,
+        });
+        return {
+          task,
+          goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), false),
+          moved: true,
+          daemon: { running: await daemonRunning(ctx, ledger) },
+          ...(await workPlace(ledger, ctx.home.dir, task)),
+          notes,
+          hints: await taskHints(ledger, [task], assign.lanes, assign.settings),
+        };
+      }
+      if (options.bare && options.lane === undefined) {
+        throw new UsageError('a task given to a model directly needs the model', {
+          fix: 'give --lane <lane>',
+        });
+      }
+      // A task in a goal, or part of a task, is in that goal's or task's project.
+      if (options.goal !== undefined) {
+        const goal = await ledger.goal(await resolveId(ledger, 'goal', options.goal));
+        await needsFolder(ledger, goal?.project);
+      } else if (options.partOf !== undefined) {
+        const parent = await ledger.task(await resolveId(ledger, 'task', options.partOf));
+        await needsFolder(ledger, parent?.project);
+      }
+      const reviewLines: string[] = [];
+      const waitsFor: string[] = [];
+      for (const wait of options.waitsFor) waitsFor.push(await resolveId(ledger, 'task', wait));
+      // From outside every run, the task belongs to the calling session (P38 point 2, P46 point 1).
+      const noted = await callingSession(ctx, ledger, { join: true });
+      const task = await assignTask(assign, {
+        to,
+        ...(noted ? { session: noted.session.id } : {}),
+        ...(options.goal === undefined
+          ? {}
+          : { goal: await resolveId(ledger, 'goal', options.goal) }),
+        ...(options.partOf === undefined
+          ? {}
+          : { partOf: await resolveId(ledger, 'task', options.partOf) }),
+        ...(inGoal
+          ? {}
+          : { oneOff: { project: await oneOffProject(ctx, ledger, options.project) } }),
+        lane: options.lane,
+        effort,
+        kind: options.kind,
+        brief: oneOffBrief(await briefOf(ctx, options), !inGoal),
+        waitsFor,
+        quietMinutes,
+        ...(options.fallback === true ? { anyVendor: true } : {}),
+        ...(asked.tools === undefined ? {} : { tools: asked.tools }),
+        ...(asked.base === undefined ? {} : { base: asked.base }),
+        ...(asked.baseFile === undefined ? {} : { baseFile: asked.baseFile }),
+        ...(options.ability.length > 0 ? { abilities: options.ability } : {}),
+        ...(options.credential.length > 0 ? { credentials: options.credential } : {}),
+        ...(options.worktree === undefined
+          ? {}
+          : { worktree: await worktreeOption(ledger, options.worktree) }),
+        ...(options.reviews === undefined
+          ? {}
+          : {
+              reviews: await resolveId(ledger, 'task', options.reviews),
+              onReviewLanes: (lines: string[]) => reviewLines.push(...lines),
+            }),
+        onNote: (line: string) => notes.push(line),
+        why: options.why,
+      });
+      uiFolder = await uiToOpen(ctx, ledger, noted?.session, task);
+      // The tool can't do what was asked (P22): said now, from the lane known now.
+      notes.push(...(await trimWarnings(ctx, assign, task, asked)));
+      // The first job in a folder says what agents can reach, once, naming its tool (P30 point 5): the
+      // project's folder, else the folder you gave it from (each job without a project has its own
+      // scratch folder, which would say it every time).
+      const projectRow = task.project === null ? undefined : await ledger.project(task.project);
+      notes.push(
+        ...(await firstJobLines(ledger, {
+          folder: projectRow?.path ?? ctx.io.cwd,
+          tool: assign.lanes.lanes[task.lane ?? '']?.tool,
+          project: task.project ?? undefined,
+        })),
+      );
+      const personTools = assign.agents.find((one) => one.ref === task.owner)?.person?.tools;
+      const canDo = toolsInWords(wantedOf(asked, personTools, assign.settings.runs.tools).tools);
+      const running = await daemonRunning(ctx, ledger);
+      return {
+        task,
+        goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), !inGoal),
+        moved: false,
+        daemon: running ? { running } : { running, start: START_DAEMON },
+        ...(await workPlace(ledger, ctx.home.dir, task)),
+        notes,
+        hints: await taskHints(ledger, [task], assign.lanes, assign.settings),
+        ...(reviewLines.length > 0 ? { review: reviewLines } : {}),
+        canDo,
+      };
+    },
+    { record: true, poke: true },
+  );
+  // Opening the UI never fails or slows `assign` (P38 point 7).
+  if (uiFolder !== undefined) await openUiNow(ctx, uiFolder);
+  // Work only the daemon starts waits without one (FR-11.34), so `assign` starts it as the console
+  // does (P19 point 13): through the io's hook, which tests leave unset, unless it's turned off.
+  const queued = result.task.state === 'queued' || result.task.state === 'blocked';
+  if (!result.daemon.running && queued && ctx.io.startDaemon && !ctx.io.env[NO_AUTO_DAEMON_ENV]) {
+    try {
+      await ctx.io.startDaemon(ctx);
+      result.daemon = { running: true };
+      notes.push(daemonStartedLine((await ctx.settings()).daemon.idleStopMinutes));
+    } catch (error) {
+      notes.push(
+        `couldn't start the background helper: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (!result.daemon.running && queued) {
+    notes.push(
+      `the background helper isn't running, so task ${shortId(result.task.id)} is waiting and won't start until it does: start it with \`${START_DAEMON}\``,
+    );
+  }
+  if (ctx.json) {
+    // The summary first (FR-15.27), then the whole task, goal and notes.
+    // One spelling per field, camelCase (P30 point 7); the long id is only here, as `id` with
+    // `shortId` (P30 point 3).
+    const summary = {
+      id: result.task.id,
+      shortId: shortId(result.task.id),
+      goalId: result.task.goal,
+      oneOffGoal: result.goal?.oneOff === true,
+      lane: result.task.lane,
+      effort: result.task.effort,
+      state: result.task.state,
+      daemonRunning: result.daemon.running,
+      workDir: result.workDir,
+    };
+    ctx.io.stdout(`${JSON.stringify({ ...summary, ...result }, null, 2)}\n`);
+    return;
+  }
+  for (const line of notes) ctx.io.stderr(`note: ${line}\n`);
+  const lines = [
+    ...taskLines(result.task, result.hints),
+    `  works in: ${result.workDir} (${result.workHow})`,
+    ...(result.goal?.oneOff
+      ? [
+          `  a one-time job ${result.goal.project ? `in your project "${result.goal.project}"` : 'outside any project'}: ${doneWhenText(options)}`,
+        ]
+      : []),
+    ...(result.canDo === undefined ? [] : [`  the agent ${result.canDo}`]),
+    ...(result.review ?? []),
+    `next: ${COMMAND} wait ${shortId(result.task.id)}`,
+  ];
+  ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+}
+
+/**
+ * `assign --help`'s examples and the models' names (P30 point 3): a job in plain words, a person
+ * and a model. A model is named `<tool>/<model>`; the ones on this machine are in `status --lanes`.
+ */
+const ASSIGN_EXAMPLES = [
+  '',
+  'Examples:',
+  `  ${COMMAND} assign "sum up notes.md in SUMMARY.md"    a job in plain words`,
+  `  ${COMMAND} assign ana --task "fix the login bug"      give it to a person`,
+  `  ${COMMAND} assign --bare --lane claude-code/haiku --task "list the TODOs"    give it to a model`,
+  '',
+  'Models are named <tool>/<model>, for example claude-code/haiku, claude-code/sonnet or',
+  `claude-code/opus; \`${COMMAND} status --lanes\` lists the ones on this machine.`,
+  `Then \`${COMMAND} wait <id>\` waits for the result.`,
+].join('\n');
+
+export const assignCommand: CommandSpec = {
+  name: 'assign',
+  summary: 'give a job to an agent: in plain words, to a person or to a model; or move a task',
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('[person-or-job]', 'the person who gets it, or the job itself in plain words')
+      .option('--bare', 'give it to a model directly, with no person (needs --lane)')
+      .option('--goal <id>', 'the goal the new task is in (none: a one-time job of its own)')
+      .option('--part-of <task>', 'the task (your own) the new task is part of; its goal')
+      .option(
+        '--project <name>',
+        "a one-time job's project (default: the project whose folder holds this one)",
+      )
+      .option('--task <text>', "the brief's Task; a task's id instead moves that task")
+      .option('--done-when <text>', "the brief's Done when")
+      .option('--inputs <text>', "the brief's Inputs")
+      .option('--outputs <text>', "the brief's Outputs")
+      .option('--part <name=text>', 'another part of the brief (repeatable)', collect, [])
+      .option(
+        '--brief-file <md>',
+        "the brief's parts under the template's ## headings; - reads stdin",
+      )
+      .option('--why <text>', 'why, recorded with the assignment')
+      .option(
+        '--lane <model>',
+        "the model, e.g. claude-code/haiku (a person's usual model unless given)",
+      )
+      .option('--effort <level>', `the effort (${EFFORTS.join(', ')})`)
+      .option(
+        '--tools <level>',
+        `the tools the run gets (${TOOL_LEVELS.join(', ')}; default: its person's, else full)`,
+      )
+      .option(
+        '--base <which>',
+        "its base prompt: slim (the default below full), full (the tool's own) or a text file that replaces the slim one",
+      )
+      .option('--fallback', "let it move to another company's models when its own run out")
+      .option('--kind <label>', 'a short label for the task')
+      .option('--waits-for <task>', 'a task it waits for (repeatable)', collect, [])
+      .option('--quiet-minutes <n>', 'minutes without action before its assigner is told')
+      .option(
+        '--ability <name>',
+        'an ability for a task given to a model directly (repeatable)',
+        collect,
+        [],
+      )
+      .option(
+        '--worktree <which>',
+        `a separate copy of your folder to work in instead: ${WORKTREE_CHOICES} (by default it works in the project's folder itself)`,
+      )
+      .option(
+        '--reviews <task>',
+        "the task it reviews: its model is picked from the review's list (another company's first)",
+      )
+      .option(
+        '--credential <name>',
+        'a credential for a task given to a model directly, one you hold (repeatable)',
+        collect,
+        [],
+      )
+      .addHelpText('after', ASSIGN_EXAMPLES);
+  },
+  async run(ctx, args, options) {
+    await run(
+      ctx,
+      args[0] === undefined ? undefined : String(args[0]),
+      options as unknown as AssignOptions,
+    );
+  },
+};

@@ -1,0 +1,19 @@
+# The analyzer (DESIGN A8, FR-14.11): a process that reads what {{product}} has recorded, finds work
+# that keeps coming back, and proposes persons, processes and setups for it. It only proposes: it
+# creates nothing until you answer its request. `{{command}} analyze` copies it into your colony the
+# first time, as `processes/analyzer/`, and runs your copy from then on; `--ongoing` leaves it running
+# each evening, skipped with no run while nothing new happened.
+schema = 1
+name = "analyzer"
+kind = "process"
+version = "1.3.1"
+{{command}} = ">=0.0.0"
+description = "Finds work that keeps coming back in the ledger, or in a folder's history on `{{command}} sync`, and proposes persons, processes and setups for it"
+
+[suggests]
+tier = "mid"
+mode = "once"
+messages = true
+report_to = "you"
+schedule = "0 20 * * *"
+skip_if = "no-new-events"

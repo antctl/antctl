@@ -1,0 +1,13 @@
+# B2, B3: a person that shapes an idea with you. Copy it with:
+#   {{command}} create person interviewer --lane <a mid lane> --files <this folder>/files
+schema = 1
+name = "interviewer"
+kind = "person"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Shapes an idea one short question at a time, and challenges a big plan before work starts"
+
+[suggests]
+tier = "mid"
+fallback_tiers = ["strong"]
+abilities = []

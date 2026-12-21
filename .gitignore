@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.tgz
+*.stackdump
+test/.speed/
+
+# Local only: agent instructions and private trial notes
+AGENTS.md
+CLAUDE.md
+trials/
+scripts/bench/results/
