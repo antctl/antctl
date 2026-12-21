@@ -30,7 +30,6 @@ import { shortId } from './ids.js';
 import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';
 import { toolsRunInWords } from '../agents/reach.js';
-import { toolName } from '../runs/slim.js';
 import { readTextFile } from '../files/text.js';
 import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
 
@@ -351,7 +350,7 @@ async function canDoOf(deps: ResultDeps, task: TaskRow, runs: RunRow[]): Promise
   const used = last ? await deps.ledger.runTools(last.id) : undefined;
   if (!last || !used || used.honoured) return toolsRunInWords(asked, asked);
   const tool = deps.lanes.lanes[last.lane]?.tool;
-  const name = tool === undefined ? 'its tool' : toolName(tool);
+  const name = tool === undefined ? 'its tool' : (await import('../runs/slim.js')).toolName(tool);
   return toolsRunInWords(asked, 'full', `${name} can't limit its tools`);
 }
 

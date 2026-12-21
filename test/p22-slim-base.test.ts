@@ -94,8 +94,8 @@ describe('trim() per adapter (P22, ADR-0017)', () => {
     });
   });
 
-  it('OpenCode trims nothing', () => {
-    expect(v.parse(TrimSchema, opencode.trim())).toEqual({ base: false, tools: 'none' });
+  it('OpenCode trims its tools exactly, not its base (P50)', () => {
+    expect(v.parse(TrimSchema, opencode.trim())).toEqual({ base: false, tools: 'exact' });
   });
 
   it('Antigravity trims its base and tools exactly, but not its base at `full`', () => {
@@ -258,10 +258,18 @@ describe("Codex's tool levels and base (P22 per-tool table)", () => {
 // OpenCode
 // ---------------------------------------------------------------------------------------------
 
-describe("OpenCode ignores tool levels and base (P22: it can't trim)", () => {
-  it('gives the same command whatever level and base are asked', () => {
-    const plain = opencode.startCommand(RUN);
+describe('OpenCode takes tool levels through its permission block, never a base (P50)', () => {
+  const denied = (level: (typeof TOOL_LEVELS)[number] | undefined): string[] => {
+    const turn = opencode.startCommand(level === undefined ? RUN : { ...RUN, tools: level });
+    const config = JSON.parse(turn.files![0]!.content) as { permission: Record<string, string> };
+    return Object.keys(config.permission)
+      .filter((key) => config.permission[key] === 'deny' && !/^web/.test(key))
+      .sort();
+  };
+
+  it('gives the same command whatever base is asked, and denies actions by level', () => {
     for (const level of TOOL_LEVELS) {
+      const plain = opencode.startCommand({ ...RUN, tools: level });
       for (const base of ['slim', 'full'] as const) {
         const turn = opencode.startCommand({ ...RUN, tools: level, base, baseText: SLIM });
         expect(turn.args, `${level}/${base}`).toEqual(plain.args);
@@ -270,9 +278,17 @@ describe("OpenCode ignores tool levels and base (P22: it can't trim)", () => {
       }
     }
     // Its base is its own with the context as `instructions`; the slim text is never delivered.
+    const plain = opencode.startCommand(RUN);
     const config = JSON.parse(plain.files![0]!.content) as { instructions: string[] };
     expect(config.instructions).toEqual([RUN.context]);
     expect(JSON.stringify(opencode.startCommand(slim({ tools: 'none' })))).not.toContain(SLIM);
+    // The level denies `bash` below shell, `edit` below edit, and the read tools at none.
+    expect(denied(undefined)).toEqual([]);
+    expect(denied('full')).toEqual([]);
+    expect(denied('shell')).toEqual([]);
+    expect(denied('edit')).toEqual(['bash']);
+    expect(denied('read')).toEqual(['bash', 'edit']);
+    expect(denied('none')).toEqual(['bash', 'edit', 'glob', 'grep', 'list', 'read']);
   });
 });
 
@@ -472,8 +488,8 @@ describe('the defaults, levels and what the tool honours (P22 "Settled by this p
 
   it("says what a tool can't do, one line each, and nothing when it can", () => {
     const wanted = { tools: 'none' as const, base: 'slim' as const };
-    expect(trimNotes('opencode', wanted, { base: false, tools: 'none' })).toEqual([
-      "OpenCode can't trim its base or tools; this task runs with all of them",
+    expect(trimNotes('opencode', wanted, { base: false, tools: 'exact' })).toEqual([
+      "OpenCode can't trim its base; this task runs with its own base",
     ]);
     expect(trimNotes('claude-code', wanted, { base: true, tools: 'exact' })).toEqual([]);
     expect(trimNotes('mytool', wanted, { base: false, tools: 'exact' })).toEqual([
@@ -561,8 +577,10 @@ describe('a tool that can\'t trim says so on assign and in run.started (P22 "hon
     const { home, ledger } = await withFake(false);
     const made = await cli(home, ['assign', ...BARE, '--tools', 'none']);
     expect(made.code, made.stderr).toBe(0);
-    // The adapter has no trim(): nothing can be trimmed. One line, never a refusal.
-    expect(made.stderr).toMatch(/can't trim its base or tools; this task runs with all of them/);
+    // The adapter has no trim(): nothing can be trimmed. Notes, never a refusal.
+    expect(made.stderr).toMatch(/can't trim its base; this task runs with its own base/);
+    // Its tools are worded where the level is said (P50): the level used, and what was asked.
+    expect(made.stdout).toMatch(/asked: none; .*can't limit its tools/);
     const id = await longTaskId(home, made.stdout);
     const created = (await ledger.history({ type: WORK_EVENTS.taskCreated })).find(
       (row) => (row.body as { task?: string }).task === id,

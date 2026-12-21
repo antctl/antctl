@@ -155,6 +155,7 @@ describe('who started whom, questions up the tree and the whole-branch stop (P38
         'history',
         'nodes',
         'now',
+        'project',
         'questions',
         'roots',
         'session',

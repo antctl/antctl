@@ -556,7 +556,7 @@ describe("when the pseudo-terminal can't load (ADR-0032 point 4)", () => {
         check: 'terminals',
         level: 'warning',
         message: expect.stringMatching(
-          /terminal host can't load: no binary for this machine \(a test\).*shows an agent's log instead of its terminal/,
+          /terminal host off: no binary for this machine \(a test\).*shows an agent's log instead of its terminal/,
         ),
       }),
     ]);

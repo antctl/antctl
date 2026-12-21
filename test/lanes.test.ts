@@ -258,7 +258,7 @@ describe('antctl lane pause|resume and status (FR-08.08)', () => {
       'daemon: not running; work waits in the ledger until `antctl daemon` starts it',
       'lane                              state      tier  vendor     pool         can_trim    why',
       'claude-code/sonnet                paused     mid   anthropic  claude-plan  base+tools  paused by you',
-      'opencode/anthropic/claude-sonnet  unchecked  mid   anthropic  openrouter   none        doctor has not looked yet',
+      'opencode/anthropic/claude-sonnet  unchecked  mid   anthropic  openrouter   tools       doctor has not looked yet',
       '2 lane(s): 1 paused, 1 unchecked',
       // A lane's strengths, guessed until the scorecard corrects them (P10 phase 6).
       'opencode/anthropic/claude-sonnet strengths: coding',
