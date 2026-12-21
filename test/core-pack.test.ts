@@ -182,9 +182,18 @@ describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
             one.lane,
           ]);
           const sessions = readdirSync(f.sessions);
-          throw new Error(`${error.message}
-runs: ${JSON.stringify(runs)}
-sessions: ${sessions.join(', ')}`);
+          const logs = readdirSync(f.home, { recursive: true, encoding: 'utf8' })
+            .filter((one) => one.endsWith('full.jsonl'))
+            .map((one) => readFileSync(path.join(f.home, one), 'utf8').slice(-4000));
+          throw new Error(
+            [
+              error.message,
+              `runs: ${JSON.stringify(runs)}`,
+              `sessions: ${sessions.join(', ')}`,
+              'logs:',
+              ...logs,
+            ].join('\n'),
+          );
         },
       );
       const [version] = await f.ledger.planVersions(goal);
