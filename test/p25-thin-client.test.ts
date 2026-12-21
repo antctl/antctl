@@ -866,20 +866,21 @@ describe('wait through the daemon (P25 point 5)', () => {
     const waiting = bin([
       'wait',
       task.id.slice(-8),
-      // Not more often: a poll between the daemon's stop and the lease taken below would see no
-      // daemon and end the wait as not-starting.
       '--every',
-      '2s',
+      '300ms',
       '--timeout',
       '120s',
       '--colony',
       home,
     ]);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
+    // The client loses its daemon, but the colony still has one (this process keeps its lease), so
+    // the task can still start and `wait` doesn't end as `not-starting` (P19 point 12). The lease
+    // stays through the stop: released and taken again, a poll in between would see no daemon.
+    const release = ledger.releaseLease.bind(ledger);
+    ledger.releaseLease = async (name, options) =>
+      name === LEASES.daemon ? true : release(name, options);
     await stop();
-    // The client loses its daemon, but the colony still has one (this process holds its lease), so
-    // the task can still start and `wait` doesn't end as `not-starting` (P19 point 12).
-    await ledger.takeLease(LEASES.daemon);
     await endTask(ledger, task.id);
     const out = await Promise.race([
       waiting,

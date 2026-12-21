@@ -4,10 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach } from 'vitest';
+import { ENV_PREFIX } from '../src/name.js';
 import { isAlive, startTimes, type ProcessId } from '../src/proc/start-time.js';
 
 export const REPO_DIR = fileURLToPath(new URL('..', import.meta.url));
 export const BIN = path.join(REPO_DIR, 'dist', 'bin.js');
+
+/** How much a test's own time limits stretch on a slower machine, as vitest.config.ts's do. */
+export const TIMEOUT_SCALE = Number(process.env[`${ENV_PREFIX}TEST_TIMEOUT_SCALE`]) || 1;
 
 const made: string[] = [];
 afterEach(() => {

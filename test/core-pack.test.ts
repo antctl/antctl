@@ -19,11 +19,11 @@ import { ModHost } from '../src/host/client.js';
 import type { Ledger } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { kindOfFolder } from '../src/mods/kinds.js';
-import { COMMAND, ENV_PREFIX } from '../src/name.js';
+import { COMMAND } from '../src/name.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
 import { addGoal, core, liveRun, ok } from './goal-helpers.js';
-import { tempDir } from './helpers.js';
+import { tempDir, TIMEOUT_SCALE } from './helpers.js';
 import { describePackLints, packExamples } from './pack-lints.js';
 import { folder } from './work-helpers.js';
 
@@ -117,13 +117,10 @@ async function daemon(f: Fleet): Promise<Daemon> {
   return running;
 }
 
-/** Stretched like the test time limits on a slower machine (vitest.config.ts). */
-const SCALE = Number(process.env[`${ENV_PREFIX}TEST_TIMEOUT_SCALE`]) || 1;
-
 async function until(
   what: string,
   test: () => Promise<boolean>,
-  ms = 60_000 * SCALE,
+  ms = 60_000 * TIMEOUT_SCALE,
 ): Promise<void> {
   const end = Date.now() + ms;
   while (!(await test())) {
@@ -201,7 +198,7 @@ describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
       expect(task).toMatchObject({ owner: 'person:researcher', goal });
       expect(version!.by).toBe('person:orchestrator');
     },
-    120_000 * SCALE,
+    120_000 * TIMEOUT_SCALE,
   );
 
   it(
@@ -264,7 +261,7 @@ describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
       );
       expect(handoffs.length).toBeGreaterThanOrEqual(2);
     },
-    120_000 * SCALE,
+    120_000 * TIMEOUT_SCALE,
   );
 
   it("the rich inbox's step adds the ledger's evidence to a request raised to you (FR-16.18)", async () => {
