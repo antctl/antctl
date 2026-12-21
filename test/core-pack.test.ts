@@ -173,7 +173,20 @@ describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
         },
       ]);
       await daemon(f);
-      await until('the plan', async () => (await f.ledger.planVersions(goal)).length > 0);
+      await until('the plan', async () => (await f.ledger.planVersions(goal)).length > 0).catch(
+        async (error: Error) => {
+          // What happened instead, for a failure on a machine you can't look at (CI).
+          const runs = (await f.ledger.allRuns()).map((one) => [
+            one.state,
+            one.endReason,
+            one.lane,
+          ]);
+          const sessions = readdirSync(f.sessions);
+          throw new Error(`${error.message}
+runs: ${JSON.stringify(runs)}
+sessions: ${sessions.join(', ')}`);
+        },
+      );
       const [version] = await f.ledger.planVersions(goal);
       const task = await f.ledger.task(Object.values(version!.tasks)[0]!);
       expect(task).toMatchObject({ owner: 'person:researcher', goal });

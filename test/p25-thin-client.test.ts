@@ -866,8 +866,10 @@ describe('wait through the daemon (P25 point 5)', () => {
     const waiting = bin([
       'wait',
       task.id.slice(-8),
+      // Not more often: a poll between the daemon's stop and the lease taken below would see no
+      // daemon and end the wait as not-starting.
       '--every',
-      '300ms',
+      '2s',
       '--timeout',
       '120s',
       '--colony',
