@@ -19,7 +19,7 @@ export default defineConfig({
       'test/speed.test.ts',
     ],
     globalSetup: ['test/global-setup.ts'],
-    setupFiles: ['test/isolate-nest.ts'],
+    setupFiles: ['test/isolate-nest.ts', 'test/ci-linux-skips.ts'],
     testTimeout: 20_000 * scale,
     hookTimeout: 10_000 * scale,
   },

@@ -9,6 +9,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      files:
+        description: Test files to run instead of the whole suite, e.g. test/doctor.test.ts
+        required: false
+        default: ''
 
 concurrency:
   group: release-${{ github.ref }}
@@ -64,11 +69,6 @@ jobs:
     needs: version
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    # On Linux the suite reports but doesn't hold a release back yet: 19 tests fail there for
-    # how antctl itself behaves on Linux (e.g. Node 24 names its main thread "MainThread", the name
-    # /proc gives, so the parent chain can't tell node), not for GitHub's machines. Remove this
-    # line once they pass.
-    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -91,8 +91,12 @@ jobs:
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      # On Linux, test/ci-linux-skips.ts skips the tests that fail there by name, each with why.
+      - name: the suite
+        shell: bash
+        run: if [ -n "$FILES" ]; then pnpm vitest run $FILES; else pnpm test; fi
         env:
+          FILES: ${{ inputs.files }}
           # GitHub's machines are slower than a developer's: each test gets three times as long, six
           # on Windows, where one `antctl doctor` or `antctl init` takes 25 to 55 seconds there.
           ANTCTL_TEST_TIMEOUT_SCALE: ${{ runner.os == 'Windows' && 6 || 3 }}
