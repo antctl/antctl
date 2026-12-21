@@ -55,10 +55,13 @@ try {
       process.exitCode = await dispatchMain(args);
     }
     // A newer antctl on npm, told once a day from the file the daemon keeps (P53); never throws.
-    // Its own catch: a module missing here must not run the command again.
+    // Its own catch: a module missing here must not run the command again. Checked here first so
+    // a piped or `--json` run loads none of it.
     try {
-      const { printUpdateNotice } = await import('./update/notice.js');
-      await printUpdateNotice(args);
+      if (process.stderr.isTTY === true && !args.includes('--json')) {
+        const { printUpdateNotice } = await import('./update/notice.js');
+        await printUpdateNotice(args);
+      }
     } catch {
       // No line then.
     }

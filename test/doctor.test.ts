@@ -258,6 +258,7 @@ describe('doctor on your colony and the ledger', () => {
     const findings = await doctor(await initialized());
     expect(levels(findings)).toEqual([
       'node ok',
+      'version ok',
       'folder ok',
       'location ok',
       'ledger ok',
@@ -266,7 +267,7 @@ describe('doctor on your colony and the ledger', () => {
       'brief ok',
       'disk ok',
     ]);
-    expect(findings[3]?.message).toMatch(
+    expect(findings[4]?.message).toMatch(
       new RegExp(`^ledger schema ${APP}, 4 rows, checksum chain verified in full`),
     );
   });
@@ -281,6 +282,7 @@ describe('doctor on your colony and the ledger', () => {
     });
     expect(levels(await doctor(home, { forInit: true }))).toEqual([
       'node ok',
+      'version ok',
       'folder ok',
       'location ok',
       'ledger ok',
@@ -438,6 +440,7 @@ describe('antctl doctor', () => {
     const findings = JSON.parse(stdout) as Finding[];
     expect(findings.map((f) => f.check)).toEqual([
       'node',
+      'version',
       'folder',
       'location',
       'disk',
