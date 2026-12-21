@@ -10,8 +10,11 @@ import { readFile } from 'node:fs/promises';
  */
 export const START_TIME_TOLERANCE_MS = 2_000;
 
-/** How long an OS query may take before it counts as failed. */
-const QUERY_TIMEOUT_MS = 15_000;
+/**
+ * How long an OS query may take before it counts as failed. Generous: on a loaded Windows machine
+ * one Windows PowerShell process query can take over 15 s, and a failed one fails the command.
+ */
+const QUERY_TIMEOUT_MS = 60_000;
 
 let ownStart: number | undefined;
 
