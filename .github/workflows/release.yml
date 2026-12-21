@@ -1,0 +1,130 @@
+name: Release
+
+# Pushing a tag vX.Y.Z publishes that version: the checks and the test suite run, then the package
+# goes to npm (trusted publishing, with provenance; no token) and a GitHub Release is created.
+# Running it by hand (workflow_dispatch) is a dry run: everything runs, the publish is
+# `npm publish --dry-run` under a throwaway version, and no release is created.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: version matches the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: package.json version is the tag without its v
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "package.json: $version"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "Not a tag ($GITHUB_REF_NAME): nothing to compare."
+            exit 0
+          fi
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $version (expected v$version)."
+            exit 1
+          fi
+
+  checks:
+    name: checks (${{ matrix.os }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm check:licenses
+      - run: pnpm check:native
+
+  tests:
+    name: tests (${{ matrix.os }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  publish:
+    name: publish to npm
+    needs: [checks, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: npm new enough for trusted publishing (11.5.1 or later)
+        shell: bash
+        run: |
+          if [ "$(printf '%s\n' 11.5.1 "$(npm -v)" | sort -V | head -1)" != 11.5.1 ]; then
+            npm install -g npm@11
+          fi
+          npm -v
+      - run: pnpm install --frozen-lockfile
+      - name: publish
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: npm publish --provenance --access public
+      - name: publish (dry run, under a throwaway version)
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npm version "$version-dryrun.$GITHUB_RUN_NUMBER" --no-git-tag-version
+          npm publish --provenance --access public --dry-run
+
+  release:
+    name: GitHub Release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: create the release, marked Latest
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag
+          --title "$GITHUB_REF_NAME" --generate-notes --latest
+      - name: create the release (dry run)
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        run: echo "Dry run, so no release (a tag would run gh release create $GITHUB_REF_NAME --generate-notes --latest)."
