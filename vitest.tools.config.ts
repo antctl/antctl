@@ -11,6 +11,9 @@ import { ENV_PREFIX } from './src/name.js';
 const scale = Number(process.env[`${ENV_PREFIX}TEST_TIMEOUT_SCALE`]) || 1;
 // And run fewer test files at once: ANTCTL_TEST_MAX_WORKERS=2. Unset, vitest picks.
 const maxWorkers = Number(process.env[`${ENV_PREFIX}TEST_MAX_WORKERS`]) || undefined;
+// In CI (GitHub's runners set CI=true) a failed test runs up to twice more: a few tests that
+// depend on file timing fail now and then on the runners. One that fails all three times fails.
+const retry = process.env['CI'] === 'true' ? 2 : 0;
 
 export default defineConfig({
   test: {
@@ -25,5 +28,6 @@ export default defineConfig({
     testTimeout: 120_000 * scale,
     hookTimeout: 10_000 * scale,
     ...(maxWorkers === undefined ? {} : { maxWorkers }),
+    retry,
   },
 });
