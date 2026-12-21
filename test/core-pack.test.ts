@@ -19,7 +19,7 @@ import { ModHost } from '../src/host/client.js';
 import type { Ledger } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { kindOfFolder } from '../src/mods/kinds.js';
-import { COMMAND } from '../src/name.js';
+import { COMMAND, ENV_PREFIX } from '../src/name.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
 import { addGoal, core, liveRun, ok } from './goal-helpers.js';
@@ -113,7 +113,14 @@ async function daemon(f: Fleet): Promise<Daemon> {
   return running;
 }
 
-async function until(what: string, test: () => Promise<boolean>, ms = 60_000): Promise<void> {
+/** Stretched like the test time limits on a slower machine (vitest.config.ts). */
+const SCALE = Number(process.env[`${ENV_PREFIX}TEST_TIMEOUT_SCALE`]) || 1;
+
+async function until(
+  what: string,
+  test: () => Promise<boolean>,
+  ms = 60_000 * SCALE,
+): Promise<void> {
   const end = Date.now() + ms;
   while (!(await test())) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);

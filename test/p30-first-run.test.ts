@@ -110,7 +110,10 @@ describe('doctor in a fresh folder sets it up (FR-15.31, P30 point 4)', () => {
       expect(existsSync(mainColony(result.homedir))).toBe(true);
       const everything = `${result.stdout}\n${result.stderr}`;
       expect(everything).not.toMatch(/no colony/i);
-      expect(everything).not.toMatch(/run `?antctl init/i);
+      // On a machine with no agent tool (CI), init has no lanes to add and doctor says so; that line
+      // isn't about the colony.
+      const aboutColony = everything.replace(/^warning {2}no lanes in lanes\.toml.*$/m, '');
+      expect(aboutColony).not.toMatch(/run `?antctl init/i);
       expect(result.stdout).toMatch(/^ok {7}colony .*main, writable$/m);
       expect(result.stdout).not.toMatch(/^(problem|error)\b/m);
       expect(result.stderr).toContain('welcome to antctl');
