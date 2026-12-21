@@ -1,4 +1,9 @@
 import { configDefaults, defineConfig } from 'vitest/config';
+import { ENV_PREFIX } from './src/name.js';
+
+// A slower machine (CI) can stretch every test's time limit: ANTCTL_TEST_TIMEOUT_SCALE=3 gives each
+// three times as long. Unset, it's 1.
+const scale = Number(process.env[`${ENV_PREFIX}TEST_TIMEOUT_SCALE`]) || 1;
 
 // The real agent tools are slow to start and heavy on the CPU, so the tests that run them go in a
 // second pass of their own (vitest.tools.config.ts) instead of beside the timing-sensitive ones; so
@@ -15,6 +20,7 @@ export default defineConfig({
     ],
     globalSetup: ['test/global-setup.ts'],
     setupFiles: ['test/isolate-nest.ts'],
-    testTimeout: 20_000,
+    testTimeout: 20_000 * scale,
+    hookTimeout: 10_000 * scale,
   },
 });

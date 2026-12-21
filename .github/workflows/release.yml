@@ -75,8 +75,20 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # The Windows runner's TEMP is a short 8.3 name (C:\Users\RUNNER~1\...) that git and Node's
+      # realpath spell out in full, so a test folder made there doesn't match itself; RUNNER_TEMP is
+      # a full path.
+      - name: a full temp path on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+        env:
+          # GitHub's machines are slower than a developer's: each test gets three times as long.
+          ANTCTL_TEST_TIMEOUT_SCALE: 3
 
   publish:
     name: publish to npm

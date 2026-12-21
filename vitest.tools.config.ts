@@ -1,9 +1,15 @@
 import { defineConfig } from 'vitest/config';
+import { ENV_PREFIX } from './src/name.js';
 
 // The second pass of `pnpm test`: the tests that run the real agent tools, alone. They use the
 // dist/ the first pass built. Each skips a tool that isn't installed, and they run only on Windows.
 // The timing tests (the ledger's, and the advisory speed.test.ts) and installing the packed package
 // run here too, with the machine to itself.
+
+// A slower machine (CI) can stretch every test's time limit: ANTCTL_TEST_TIMEOUT_SCALE=3 gives each
+// three times as long. Unset, it's 1.
+const scale = Number(process.env[`${ENV_PREFIX}TEST_TIMEOUT_SCALE`]) || 1;
+
 export default defineConfig({
   test: {
     include: [
@@ -14,6 +20,7 @@ export default defineConfig({
     ],
     globalSetup: ['test/hide-herdr.ts'],
     setupFiles: ['test/isolate-nest.ts'],
-    testTimeout: 120_000,
+    testTimeout: 120_000 * scale,
+    hookTimeout: 10_000 * scale,
   },
 });
