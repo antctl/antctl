@@ -66,4 +66,4 @@ The UI does not take answers. A question shows as `waits for you` with the sessi
 
 `antctl here` lists what runs in a folder and what waits for each open session. `antctl leave` takes the current session out of antctl without closing it; its open questions go to another session. `antctl join` brings it back.
 
-The UI may also open by itself when a session starts work and no UI is open for the project. The setting `ui_auto_open` turns this off.
+The UI also opens by itself, once, when an agent session starts work in a folder and no UI is open for it: in a new PowerShell window on Windows, in Terminal on macOS, and in the desktop's terminal on Linux (skipped when none is found). To turn this off, set `ui_auto_open = false` in `~/.antctl/colonies/main/antctl.toml`.

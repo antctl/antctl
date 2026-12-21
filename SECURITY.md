@@ -4,7 +4,7 @@
 
 Please report vulnerabilities privately to **security@antctl.com**. Do not open a public issue for them.
 
-Say what you found, how to reproduce it, and which version of antctl and which agent tool and OS you used. We will reply, work on a fix, and tell you when it is out.
+Say what you found, how to reproduce it, and which version of antctl and which agent tool and OS you used. We will look into every report and reply.
 
 ## What is in scope
 
@@ -23,4 +23,4 @@ Run antctl on work and on machines you would let an agent tool work on. Give an 
 
 ## Supported versions
 
-Only the latest release gets fixes.
+antctl is at 0.x: fixes go into the next release, and older versions get none.

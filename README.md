@@ -17,7 +17,7 @@ antctl has no chat of its own. Your agent session is where you ask, and the antc
 
 - Node 24 or newer.
 - At least one agent tool installed and logged in: Claude Code, Codex, Antigravity CLI or OpenCode.
-- Windows is the main platform. Linux works (it is checked on Node 24 and 26 in Docker). macOS is untested.
+- Windows is the main platform. Linux works (it is checked on Node 24 and 26 in Docker). macOS has support in the code but is not tested yet; reports are welcome.
 
 ## Install
 
