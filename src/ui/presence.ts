@@ -1,12 +1,25 @@
 // Which UIs are open, and which work the UI was already opened for (P38 point 7). Both are small
 // files in the colony's `ui/` folder: `open-<key>.json` while a UI is open for a folder (removed as
-// it closes; a left-over one whose process is gone counts for nothing), and `opened-<key>.json`,
+// it closes, and touched every minute until then: a left-over one counts for nothing, also when its
+// process number has gone to another program since), and `opened-<key>.json`,
 // the marker `assign` leaves when it opened the UI for a folder's main session, so a UI the person
 // closed is not opened again for the same work.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { folderWithin, pidAlive } from '../sessions/outside.js';
+
+/** How often an open UI touches its note, and how old a note may be and still count. */
+const TOUCH_MS = 60_000;
+const FRESH_MS = 3 * TOUCH_MS;
 
 const dirOf = (home: string): string => path.join(home, 'ui');
 
@@ -40,7 +53,17 @@ export function noteUiOpen(home: string, folder: string): () => void {
   } catch {
     // A UI that can't note itself still works; assign may open a second one.
   }
+  const touch = setInterval(() => {
+    try {
+      const now = new Date();
+      utimesSync(file, now, now);
+    } catch {
+      // Without its note this UI only looks closed.
+    }
+  }, TOUCH_MS);
+  touch.unref();
   return () => {
+    clearInterval(touch);
     try {
       rmSync(file, { force: true });
     } catch {
@@ -80,9 +103,18 @@ function uiOpenWhere(home: string, fits: (folder: string) => boolean): boolean {
       }
       continue;
     }
+    if (!touchedLately(file)) continue;
     if (fits(at)) return true;
   }
   return false;
+}
+
+function touchedLately(file: string): boolean {
+  try {
+    return Date.now() - statSync(file).mtimeMs < FRESH_MS;
+  } catch {
+    return false;
+  }
 }
 
 /** The main session the UI was last opened for in `folder`, and when. */
