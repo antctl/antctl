@@ -379,6 +379,45 @@ function checkThen(
   );
 }
 
+/** Warns of the flow keys that do nothing yet; a value of the wrong shape has its error already. */
+function checkNotRun(c: Checker, flow: Table): void {
+  const given = (key: string): boolean =>
+    flow[key] !== undefined && FLOW_VALIDATORS[key]?.(flow[key]) === undefined;
+  if (given('when')) {
+    c.warn(
+      undefined,
+      'when',
+      "`when` isn't run yet: nothing starts this flow by itself",
+      `remove \`when\` and start it by hand: \`${COMMAND} flow start <name>\``,
+    );
+  }
+  if (given('watchers')) {
+    c.warn(
+      undefined,
+      'watchers',
+      "`watchers` isn't run yet: nobody is woken by this flow",
+      'remove `watchers`',
+    );
+  }
+  if (given('caps')) {
+    c.warn(
+      undefined,
+      'caps',
+      "`caps` isn't run yet: nothing limits this flow run",
+      'remove `caps`',
+    );
+  }
+  const driver = flow['driver'];
+  if (typeof driver === 'string' && driver !== '' && driver !== 'harness') {
+    c.warn(
+      undefined,
+      'driver',
+      `\`driver\` = "${driver}" isn't run yet: only "harness" moves a flow`,
+      'remove `driver`, or set it to "harness"',
+    );
+  }
+}
+
 /** Checks a parsed flow. Every finding has a fix; errors and warnings come in file order. */
 export function checkFlow(parsed: ParsedFlow, known: Known): Finding[] {
   if (parsed.syntax !== undefined) return [parsed.syntax];
@@ -388,6 +427,9 @@ export function checkFlow(parsed: ParsedFlow, known: Known): Finding[] {
   c.keys(undefined, parsed.flow, FLOW_KEYS, FLOW_VALIDATORS);
   const watchers = parsed.flow['watchers'];
   if (isStrings(watchers)) for (const name of watchers) c.actor(undefined, 'watchers', name);
+  checkNotRun(c, parsed.flow);
+  // Only the flow's own keys are checked so far: put their findings in file order.
+  c.findings.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   if (parsed.steps.length === 0) {
     c.error(
       undefined,

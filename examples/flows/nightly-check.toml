@@ -1,6 +1,5 @@
-# Every night at 2: run the project's check, and have a cheap step read the log.
+# Runs the project's check and has a cheap step read the log; you start it by hand with `antctl flow start nightly-check`.
 name = "nightly-check"
-when = { schedule = "0 2 * * *" }
 
 [[step]]
 id = "check"

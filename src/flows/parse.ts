@@ -93,6 +93,12 @@ export function scanFlowLines(source: string, options: ScanOptions = {}): LineSo
         where = 'other';
       } else {
         where = 'other';
+        // A flow key written as a table (`[caps]`, `[flow.caps]`) is on its header's line.
+        if (inFlow) {
+          const own = flowTable === undefined ? name : name.slice(flowTable.length + 1);
+          const key = bareKey(own.split('.')[0]?.trim() ?? '');
+          if (!flowKeys.has(key)) flowKeys.set(key, number);
+        }
       }
       continue;
     }

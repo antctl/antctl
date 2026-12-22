@@ -2,6 +2,8 @@
 
 A flow is a set of steps. Each step says who does it. A flow can ask you for a decision along the way. antctl runs it in the background and records each step.
 
+A flow starts when you or an agent starts it. A schedule in its file (`when`) isn't run yet, and `antctl flow check` warns about it.
+
 Flows are files. antctl comes with examples (for instance `summary`, `nightly-check` and `plan-build-review`).
 
 ```sh

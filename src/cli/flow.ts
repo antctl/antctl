@@ -12,7 +12,7 @@ import { readTextFile } from '../files/text.js';
 import { checkFlow, summary, type Known } from '../flows/check.js';
 import { costReader, laneCosts, stepCosts } from '../flows/costs.js';
 import { dryRun, dryRunLines } from '../flows/dry-run.js';
-import { explainFlow, explainLines, inlineValue } from '../flows/explain.js';
+import { explainFlow, explainLines } from '../flows/explain.js';
 import {
   FLOWS_FOLDER,
   countsText,
@@ -181,7 +181,7 @@ const listCommand: CommandSpec = {
       lines.push(`  none yet; \`${COMMAND} create flow <name> -f <file>\` saves one`);
     }
     for (const flow of mine) {
-      const starts = flow.when === undefined ? 'by hand' : `when ${inlineValue(flow.when)}`;
+      const starts = flow.when === undefined ? 'by hand' : "by hand; its `when` isn't run yet";
       lines.push(
         `  ${flow.name}: ${flow.steps} step${flow.steps === 1 ? '' : 's'}, ${countsText(flow)}; starts ${starts}`,
       );

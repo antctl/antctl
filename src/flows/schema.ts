@@ -46,15 +46,16 @@ export const FLOW_KEYS: readonly KeyDef[] = [
     type: 'string | table',
     default: 'none: started by hand',
     meaning:
-      'What starts the flow, e.g. a task kind or a schedule; it creates the process that starts it.',
+      'What starts the flow, e.g. a task kind or a schedule; nothing runs it today, so you start the flow by hand.',
     example: '{ task_kind = "A" }',
+    sketch: true,
   },
   {
     name: 'driver',
     where: 'flow',
     type: 'string',
     default: '"harness"',
-    meaning: 'Who moves the flow from step to step.',
+    meaning: 'Who moves the flow from step to step; only "harness" runs today.',
     example: '"harness"',
   },
   {
@@ -64,6 +65,7 @@ export const FLOW_KEYS: readonly KeyDef[] = [
     default: 'none',
     meaning: 'Persons or processes woken by the flow, as a rule would.',
     example: '["night-watch"]',
+    sketch: true,
   },
   {
     name: 'input',
@@ -80,6 +82,7 @@ export const FLOW_KEYS: readonly KeyDef[] = [
     default: 'none unless set',
     meaning: 'Limits on the whole flow run.',
     example: '{ cost = 5 }',
+    sketch: true,
   },
 ];
 

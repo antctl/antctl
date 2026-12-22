@@ -263,6 +263,9 @@ function routeText(step: ExplainedStep): string {
     .join('; ');
 }
 
+/** Ends the line of a key the file sets and nothing runs. */
+const NOT_RUN = ' (not run yet)';
+
 /** The explanation as text lines, one block per step. */
 export function explainLines(explained: Explained): string[] {
   const lines: string[] = [];
@@ -270,12 +273,15 @@ export function explainLines(explained: Explained): string[] {
   lines.push(
     explained.when === undefined
       ? '  starts: by hand'
-      : `  starts: when ${inlineValue(explained.when)}`,
+      : "  starts: by hand; its `when` isn't run yet",
   );
-  lines.push(`  driver: ${mark(explained.driver.value, explained.driver.default)}`);
-  if (explained.watchers.length > 0) lines.push(`  watchers: ${explained.watchers.join(', ')}`);
+  const driver = mark(explained.driver.value, explained.driver.default);
+  lines.push(`  driver: ${driver}${explained.driver.value === 'harness' ? '' : NOT_RUN}`);
+  if (explained.watchers.length > 0) {
+    lines.push(`  watchers: ${explained.watchers.join(', ')}${NOT_RUN}`);
+  }
   if (explained.input !== undefined) lines.push(`  input: ${inlineValue(explained.input)}`);
-  if (explained.caps !== undefined) lines.push(`  caps: ${inlineValue(explained.caps)}`);
+  if (explained.caps !== undefined) lines.push(`  caps: ${inlineValue(explained.caps)}${NOT_RUN}`);
   if (explained.steps.length === 0) lines.push('  no steps');
   explained.steps.forEach((step, index) => {
     lines.push('');
