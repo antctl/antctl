@@ -2,20 +2,12 @@
 // A row's body reads as `key=value` pairs on its one line (R05 m6), long text cut short and nested
 // values summed up; `--json` gives the rows whole.
 import type { HistoryRow } from '../ledger/ledger.js';
+import { localTime } from '../ui/ago.js';
 
-const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
+export { localTime };
 
 /** How long a text value may be on a row's line before it's cut. */
 const MAX_TEXT = 60;
-
-/** Local time for people; the ledger keeps UTC (ADR-0006). */
-export function localTime(iso: string): string {
-  const d = new Date(iso);
-  return (
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
-    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-  );
-}
 
 /** One value of a body, short: text on one line and cut, a list or an object summed up. */
 function valueText(value: unknown): string {

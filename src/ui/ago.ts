@@ -9,3 +9,14 @@ export function agoText(iso: string | null, now: string): string {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
 }
+
+const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
+
+/** Local time for people; the ledger keeps UTC (ADR-0006). */
+export function localTime(iso: string): string {
+  const d = new Date(iso);
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  );
+}

@@ -11,7 +11,7 @@ import { lanesWithoutTier, unreachedPlans } from '../lanes/tier.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND, SETTINGS_FILE } from '../name.js';
-import { budgetHolds, budgetNotes, budgetsSet } from '../quota/estimate.js';
+import { budgetsSet } from '../limits/limits.js';
 import type { Finding } from './doctor.js';
 
 /** Models named in one finding before the rest are counted. */
@@ -66,6 +66,7 @@ export async function checkPlans(ledger: Ledger, home: string): Promise<Finding[
   }
   const budgets = await budgetsSet(ledger);
   if (budgets.length > 0) {
+    const { budgetHolds, budgetNotes } = await import('../quota/estimate.js');
     const holds = await budgetHolds(ledger, lanes);
     for (const budget of budgets) {
       for (const note of budgetNotes(budget.value, holds, false)) {

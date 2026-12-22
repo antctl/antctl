@@ -5,7 +5,7 @@ import { daemonAlive } from '../daemon/alive.js';
 import { homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { snapshotFiles } from '../ledger/backups.js';
 import { COMMAND } from '../name.js';
-import { agoText } from '../ui/ago.js';
+import { agoText, localTime } from '../ui/ago.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import type { CommandSpec, Context } from './context.js';
@@ -13,7 +13,7 @@ import type { TaskFilters } from './goals-status.js';
 import { resolveId, shortId } from './ids.js';
 import { inboxCounts } from './inbox.js';
 import { withReadLedger } from './read-ledger.js';
-import { localTime } from './rows.js';
+
 import { fromText, holdText, parentTask, treeRows } from './task-tree.js';
 
 // `status` only reads (P20 phase 2): it opens the ledger with `withReadLedger` and ends no leftover
@@ -381,9 +381,10 @@ function planLines(pools: readonly PoolStatus[], now = Date.now()): string[] {
 
 /** One line per budget that a plan can't be held to yet (FR-13.19); none when no budget is set. */
 async function budgetGapLines(ledger: Ledger, lanes: LanesFile): Promise<string[]> {
-  const { budgetHolds, budgetNotes, budgetsSet } = await import('../quota/estimate.js');
+  const { budgetsSet } = await import('../limits/limits.js');
   const budgets = await budgetsSet(ledger);
   if (budgets.length === 0) return [];
+  const { budgetHolds, budgetNotes } = await import('../quota/estimate.js');
   const holds = await budgetHolds(ledger, lanes);
   return budgets.flatMap((budget) =>
     budgetNotes(budget.value, holds, false).map((note) => `  ${budget.on}: ${note}`),

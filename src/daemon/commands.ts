@@ -58,6 +58,8 @@ export interface CommandDeps {
   ledger: Ledger;
   settings: () => Promise<Settings>;
   log: (line: string) => void;
+  /** Called with each command served, by name. */
+  served?: (name: string) => void;
   /** This build's id; `currentBuild()` by default. For tests. */
   build?: string;
   /** The log threshold, ms; for tests. */
@@ -243,6 +245,7 @@ export class CommandRunner {
       }
       return fallback(refused.why);
     }
+    this.deps.served?.(name);
     return { v: PIPE_INTERFACE, ok: true, type: 'command', stdout, stderr, exitCode: code };
   }
 

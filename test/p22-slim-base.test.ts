@@ -734,8 +734,9 @@ describe('stats --tokens splits tokens into input, cached and output (P22 token 
     // Tokens are behind --full; the default is money per model (P30 point 5).
     const text = await ok(home, ['stats', '--tokens', '--full']);
     expect(text).toMatch(/\binput\b.*\bcached\b.*\boutput\b/);
+    // The tokens people read: input 1,000 + output 300, without cache reads (FR-13.22). The split:
     // input 1,000 + 200 cache writes; cached 5,000; output 300 + 50.
-    expect(text).toMatch(/claude-code\/haiku\s+1\s+1\.6k\s+6,550\s+-\s+1,200\s+5,000\s+350\b/);
+    expect(text).toMatch(/claude-code\/haiku\s+1\s+1\.3k\s+1,300\s+-\s+1,200\s+5,000\s+350\b/);
     const json = JSON.parse(await ok(home, ['stats', '--tokens', '--full', '--json'])) as {
       lanes: { key: string; input: number; cached: number; output: number; reported: number }[];
     };

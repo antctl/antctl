@@ -67,6 +67,10 @@ export interface TriggerState {
   answers?: RequestAnswer[];
 }
 
+/** The built-in triggers that read the projects' repositories (`host-triggers.ts`). */
+export const REPOS_TRIGGER = 'repos';
+export const PULLS_TRIGGER = 'pull-requests';
+
 const cursorOf = (key: string): string => `trigger:${key}`;
 
 /** A trigger's kept bookkeeping (a built-in one's too), or a fresh one. */

@@ -39,10 +39,14 @@ import {
   type HostDeps,
   type ProjectRepo,
 } from '../host-api/requests.js';
-import { backoff, keepTrigger, keptTrigger, type TriggerState } from './triggers.js';
-
-export const REPOS_TRIGGER = 'repos';
-export const PULLS_TRIGGER = 'pull-requests';
+import {
+  PULLS_TRIGGER,
+  REPOS_TRIGGER,
+  backoff,
+  keepTrigger,
+  keptTrigger,
+  type TriggerState,
+} from './triggers.js';
 
 /** At most this many `repo.commit` events per branch and poll; the rest are skipped. */
 export const MAX_COMMITS = 20;

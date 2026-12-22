@@ -21,7 +21,6 @@ import {
 import { writeLanesHeld } from '../lanes/upkeep.js';
 import { LEASES, QUOTA_EVENTS, type HistoryRow, type Ledger } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
-import { largestRun } from './estimate.js';
 import {
   MIN_DELTA,
   SOLVE_OVER,
@@ -81,6 +80,11 @@ function reportsOf(row: HistoryRow, window: string): Report | undefined {
     };
   }
   return undefined;
+}
+
+/** The pool's largest single run; loaded only where a size is set or checked, since `status` loads this. */
+async function largestRun(ledger: Ledger, lanes: LanesFile, pool: string): Promise<number> {
+  return (await import('./estimate.js')).largestRun(ledger, lanes, pool);
 }
 
 /**

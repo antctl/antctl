@@ -6,7 +6,6 @@ import { parseAgentRef } from '../agents/names.js';
 import { holds } from '../grants/grants.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger, TaskRow } from '../ledger/ledger.js';
-import { sizeEstimates } from '../quota/estimate.js';
 import { readPoolViews } from '../quota/windows.js';
 import {
   type BudgetCheck,
@@ -147,7 +146,7 @@ export async function budgetInput(
   // A window with no size is held to its estimate (FR-13.19), worked out only for a budget.
   const estimates =
     counts || projectLimits.some((limit) => limit.key === 'budget')
-      ? await sizeEstimates(ledger, file, pool)
+      ? await (await import('../quota/estimate.js')).sizeEstimates(ledger, file, pool)
       : new Map<string, number>();
   const windows: BudgetWindow[] = view.windows
     .filter((window) => window.start !== null)

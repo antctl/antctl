@@ -181,7 +181,7 @@ describe('the examples folder and manifests (FR-16.01–FR-16.03, ADR-0031)', ()
       homedir: tempDir(),
       examplesDir: missing,
     };
-    expect(await main(['here', '--colony', home], io)).toBe(0);
+    expect(await main(['here', '--full', '--colony', home], io)).toBe(0);
     expect(stdout).toContain('No examples are installed with this app.');
     stdout = '';
     expect(await main(['doctor', '--colony', home], io)).toBe(0);

@@ -111,7 +111,7 @@ describe('antctl sync (FR-14.13)', () => {
 
   it("is named in the main session's start-up context, with its hint", async () => {
     const home = await fleet(['ana']);
-    const text = await ok(home, ['here']);
+    const text = await ok(home, ['here', '--full']);
     expect(text).toMatch(/`antctl sync[^`]*`/);
     expect(text).toContain('hint');
   });

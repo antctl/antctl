@@ -19,6 +19,7 @@ import { backOffMs, resetTime } from '../src/quota/pools.js';
 import { runTask, type RunnerDeps } from '../src/runs/runner.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, quotaFile } from './fake-adapter.js';
+import { localTime } from '../src/ui/ago.js';
 import { cli, folder } from './work-helpers.js';
 
 const SETTINGS: Settings = {
@@ -310,8 +311,10 @@ describe('`antctl status` and rebuilding (FR-13.04)', () => {
       windows: await ledger.poolWindows(),
     };
     const status = await cli(home, ['status', '--lanes']);
-    expect(status.stdout).toMatch(
-      /^fake-plan +out until 2030-01-01 00:00Z +five_hour 25% \(resets 2030-01-01 05:00Z\)$/m,
+    // Times on your own clock, whatever the machine's zone.
+    const own = (iso: string): string => localTime(iso).slice(0, 16);
+    expect(status.stdout.split('\n').map((line) => line.replace(/ {2,}/g, '  '))).toContain(
+      `fake-plan  out until ${own('2030-01-01T00:00:00Z')}  five_hour 25% (resets ${own('2030-01-01T05:00:00Z')})`,
     );
     const json = JSON.parse((await cli(home, ['status', '--full', '--json'])).stdout) as {
       pools: unknown[];

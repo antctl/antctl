@@ -117,7 +117,7 @@ describe('one id: the short one on screens, id and shortId in --json (FR-15.33, 
     // Each row starts with its own id and has the time it was given.
     const ids = rows.map((row) => row.split(/\s+/)[0]);
     expect(new Set(ids).size).toBe(2);
-    for (const row of rows) expect(row).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z/);
+    for (const row of rows) expect(row).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?!Z)/);
     const listing = await said(home, ['status', '--state', 'queued']);
     for (const short of shorts) expect(listing).toContain(short);
   });

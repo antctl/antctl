@@ -150,3 +150,16 @@ export function bothAgents(
 export function values(limits: ReadonlyMap<string, LimitEntry>): Map<string, LimitValue> {
   return new Map([...limits].map(([key, entry]) => [key, entry.value]));
 }
+
+/** Every `budget` set on a person, process or project now. */
+export async function budgetsSet(ledger: Ledger): Promise<{ on: string; value: LimitValue }[]> {
+  const targets = [
+    ...(await ledger.agents()).filter((one) => one.retiredAt === null).map((one) => one.ref),
+    ...(await ledger.projects()).map((one) => `project:${one.name}`),
+  ];
+  const limits = await limitsOf(ledger, targets);
+  return targets.flatMap((on) => {
+    const entry = limits.get(on)?.get('budget');
+    return entry ? [{ on, value: entry.value }] : [];
+  });
+}

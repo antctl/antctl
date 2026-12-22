@@ -273,6 +273,9 @@ export class Daemon {
       ledger: deps.ledger,
       settings: () => (this.settings ? Promise.resolve(this.settings) : deps.settings()),
       log: deps.log,
+      served: (name) => {
+        if (name === 'status') this.statusAsked = true;
+      },
     });
     this.runtimes = deps.runtimes ?? new Runtimes({ env: deps.env });
     this.native = terminals.state.on ? new NativeRuntime({ terminals, env: deps.env }) : NATIVE;
@@ -881,6 +884,12 @@ export class Daemon {
     return anyUiOpen(home);
   }
 
+  /**
+   * True after `status` was shown: someone looks at the limits, so the next pass checks the stale
+   * ones, by the ways that need no model only (FR-13.24).
+   */
+  private statusAsked = false;
+
   /** Starts the limit checks (P32) unless they're going; what they did is told in the log. */
   private checkLimits(settings: Settings, now: number): void {
     if (this.checkingLimits || this.stopping) return;
@@ -895,14 +904,17 @@ export class Daemon {
         }
       }
       // Only when it matters (FR-13.24): something may use the limits, or someone looks at them.
-      if (!(await this.limitsMatter())) return;
+      const asked = this.statusAsked;
+      this.statusAsked = false;
+      const matter = await this.limitsMatter();
+      if (!matter && !asked) return;
       // A check turn costs a sliver of the limit, so it never runs while `stop --all` holds the fleet.
       const held = (await ledger.hold()) !== undefined;
       const start = this.startDeps(settings);
       const done = await refreshLimits(
         { ...start, clock: () => now },
         {
-          ...(held
+          ...(held || !matter
             ? {}
             : { turn: (pick) => runCheckTurn({ ...start, signal: this.abort.signal }, pick) }),
         },

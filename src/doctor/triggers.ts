@@ -1,7 +1,6 @@
 // Doctor's line on a built-in trigger that keeps failing (FR-11.29): the one place it's told while no
 // open task or process depends on it, since nothing then waits on you. Read only.
-import { PULLS_TRIGGER, REPOS_TRIGGER } from '../daemon/host-triggers.js';
-import { keptTrigger } from '../daemon/triggers.js';
+import { PULLS_TRIGGER, REPOS_TRIGGER, keptTrigger } from '../daemon/triggers.js';
 import type { Ledger } from '../ledger/ledger.js';
 import type { Finding } from './doctor.js';
 

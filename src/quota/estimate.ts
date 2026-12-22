@@ -8,7 +8,6 @@ import { cacheReadWeight, type LanesFile } from '../lanes/lanes-file.js';
 import { QUOTA_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { weightedAmount } from '../limits/check.js';
 import { budgetShare, type LimitValue } from '../limits/keys.js';
-import { limitsOf } from '../limits/limits.js';
 import { pairWindows } from './windows.js';
 
 /** How many of a pool's latest observations an estimate looks at. */
@@ -114,19 +113,6 @@ export async function budgetHolds(
 /** True when a budget holds on some window of the plan. */
 export function canHold(hold: BudgetHold): boolean {
   return hold.sized.length + hold.estimated.length > 0;
-}
-
-/** Every `budget` set on a person, process or project now. */
-export async function budgetsSet(ledger: Ledger): Promise<{ on: string; value: LimitValue }[]> {
-  const targets = [
-    ...(await ledger.agents()).filter((one) => one.retiredAt === null).map((one) => one.ref),
-    ...(await ledger.projects()).map((one) => `project:${one.name}`),
-  ];
-  const limits = await limitsOf(ledger, targets);
-  return targets.flatMap((on) => {
-    const entry = limits.get(on)?.get('budget');
-    return entry ? [{ on, value: entry.value }] : [];
-  });
 }
 
 /**

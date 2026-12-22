@@ -217,9 +217,7 @@ describe('strengths corrected from the scorecard (FR-13.16, ADR-0030 point 11)',
     ).toEqual([]);
     // status shows which were learned, and when.
     const status = await ok(home, ['status', '--lanes']);
-    expect(status).toMatch(
-      /codex\/luna strengths: refactor \(learned \d{4}-\d\d-\d\d \d\d:\d\dZ\)/,
-    );
+    expect(status).toMatch(/codex\/luna strengths: refactor \(learned \d{4}-\d\d-\d\d \d\d:\d\d\)/);
     expect(status).toContain('claude-code/haiku strengths: reasoning\n');
     const json = JSON.parse(await ok(home, ['status', '--full', '--json'])) as {
       lanes: { lane: string; strengths: { kind: string; learned: string | null }[] }[];

@@ -672,6 +672,9 @@ describe('a real daemon: reads give the same output with and without it (P25 "Ch
 
   it('answers each representative read as the command itself does, as a client process and on its pipe', async () => {
     const { home } = await withDaemon();
+    // With no daemon to see, the first status checks the stale limits and says what failed; it's
+    // done once here, so the reads below differ in nothing but who answers.
+    await withoutDaemonFile(home, () => bin(['status', '--colony', home]));
     for (const argv of READS) {
       const own = await withoutDaemonFile(home, () => bin([...argv, '--colony', home]));
       const thin = await bin([...argv, '--colony', home]);
@@ -689,6 +692,7 @@ describe('a real daemon: reads give the same output with and without it (P25 "Ch
 
   it('is fresh right after a write by another process, through the daemon', async () => {
     const { home } = await withDaemon();
+    await withoutDaemonFile(home, () => bin(['status', '--colony', home]));
     expect((await bin(['project', 'list', '--colony', home])).stdout).not.toContain('shop');
     // The write is another process, run locally in the ledger's own transaction (never over the pipe).
     const wrote = await withoutDaemonFile(home, () =>
