@@ -121,6 +121,8 @@ export const answerCommand: CommandSpec = {
       .option('--why <text>', 'why, recorded with the answer');
   },
   async run(ctx, args, options) {
+    // An answer to a flow's `you` step moves its flow run on: the step after it needs its lane.
+    (await import('../flows/run.js')).installFlowLaneResolver(ctx.home.dir);
     await run(ctx, String(args[0]), typeof args[1] === 'string' ? args[1] : undefined, {
       up: options.up === true,
       why: typeof options.why === 'string' ? options.why : undefined,
