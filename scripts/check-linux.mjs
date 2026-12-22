@@ -37,7 +37,9 @@ for (const line of lines) {
   console.log(`\n=== Node ${line} (Linux)`);
   const result = spawnSync(
     'docker',
-    ['run', '--rm', '-v', `${root}:/src:ro`, `node:${line}`, 'sh', '-c', inside],
+    // `--init`: a first process that clears away ended ones, as a real machine has; without it a
+    // process that was stopped still looks alive.
+    ['run', '--rm', '--init', '-v', `${root}:/src:ro`, `node:${line}`, 'sh', '-c', inside],
     { stdio: 'inherit' },
   );
   if (result.status !== 0) {

@@ -75,8 +75,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # In CI, test/ci-linux-skips.ts skips the tests that fail on Linux by name, each with why, and
-      # vitest.tools.config.ts leaves out real-tools.test.ts (no agent tools on GitHub's machines).
+      # In CI, vitest.tools.config.ts leaves out real-tools.test.ts (no agent tools on GitHub's
+      # machines); nothing else is skipped.
       - name: the suite
         shell: bash
         run: if [ -n "$FILES" ]; then pnpm vitest run $FILES; else pnpm test; fi

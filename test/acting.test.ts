@@ -251,6 +251,29 @@ describe('the parent chain (P05 point 0.2)', () => {
     expect((await processChain(34, deps, findPs)).map((p) => p.pid)).toEqual([34, 33, 31, 30]);
   });
 
+  it('names a Linux program by its command line when the system gives its main thread', async () => {
+    const files: Record<string, string> = {
+      '/proc/stat': 'cpu 1\nbtime 1000\n',
+      '/proc/30/stat': '30 (MainThread) S 20 30 30 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 300 0',
+      '/proc/30/cmdline': 'node\0/usr/bin/codex\0exec\0',
+      '/proc/20/stat': '20 (claude) S 10 20 20 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 200 0',
+      '/proc/10/stat': '10 (MainThread) S 0 10 10 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 100 0',
+    };
+    const deps: ProcDeps = {
+      platform: 'linux',
+      run: async () => '',
+      readFile: async (file) => files[file] ?? Promise.reject(new Error(`no ${file}`)),
+      probe: () => undefined,
+    };
+    const chain = await processChain(30, deps);
+    expect(chain.map((one) => [one.pid, one.name, one.script])).toEqual([
+      [30, 'node', 'codex'],
+      [20, 'claude', undefined],
+      // Its command line can't be read: what the system said.
+      [10, 'MainThread', undefined],
+    ]);
+  });
+
   it("reads this process's own chain on this machine", async () => {
     const chain = await processChain(process.pid);
     expect(chain[0]?.pid).toBe(process.pid);
@@ -535,6 +558,7 @@ describe('the typed confirmation (FR-03.07, ADR-0009 §8, P05 point 0.4)', () =>
     await ledger.recordProcess(run, 1, agent);
     const you = await openLedger(ledgerFile(home), { caller: localCaller() });
     open.push({ ledger: you });
+    const claude = process.platform === 'win32' ? 'Claude.exe' : 'claude';
     const cases: [Io, RegExp][] = [
       [terminal('KMPT', { isTerminal: false }).io, /aren't both a terminal/],
       [
@@ -545,9 +569,20 @@ describe('the typed confirmation (FR-03.07, ADR-0009 §8, P05 point 0.4)', () =>
       ],
       [
         terminal('KMPT', {
-          processChain: async () => [at(100, 70, 2000, 'node.exe'), at(70, 1, 1000, 'Claude.exe')],
+          // Named as this machine's system would.
+          processChain: async () => [at(100, 70, 2000, 'node'), at(70, 1, 1000, claude)],
         }).io,
-        /runs under Claude.exe \(pid 70\), an agent tool/,
+        new RegExp(`runs under ${claude} \\(pid 70\\), an agent tool`),
+      ],
+      [
+        terminal('KMPT', {
+          // A tool that is a script: its runtime's name, and the script's.
+          processChain: async () => [
+            at(100, 70, 2000, 'node'),
+            { ...at(70, 1, 1000, 'node'), script: 'claude' },
+          ],
+        }).io,
+        /an agent tool/,
       ],
       [terminal('KMPX').io, /the code didn't match/],
       [terminal(undefined).io, /no code was typed within 60 s/],

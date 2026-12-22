@@ -9,6 +9,9 @@ import {
   type Encoding,
 } from '../src/credentials/store.js';
 
+/** How this machine's store keeps a value when nothing says otherwise, as `knownCredentials` reads it. */
+const OWN_ENCODING: Encoding = process.platform === 'win32' ? 'utf16le' : 'utf8';
+
 /** A store in memory, holding each value as its bytes, counting its calls. */
 export class FakeStore implements CredentialStore {
   readonly kind = 'windows' as const;
@@ -17,7 +20,7 @@ export class FakeStore implements CredentialStore {
   reads: CredentialRequest[][] = [];
 
   /** A store holding `values` by name, each in `encoding`. */
-  static holding(values: Record<string, string>, encoding: Encoding = 'utf16le'): FakeStore {
+  static holding(values: Record<string, string>, encoding: Encoding = OWN_ENCODING): FakeStore {
     const store = new FakeStore();
     for (const [name, value] of Object.entries(values)) {
       store.bytes.set(targetName(name), encodeValue(value, encoding));

@@ -48,7 +48,12 @@ async function harness(home: string): Promise<Ledger> {
 function settings(startRate = 20): Settings {
   return {
     ...DEFAULT_SETTINGS,
-    runs: { ...DEFAULT_SETTINGS.runs, toolStartRate: startRate, turnTimeoutMs: 10_000, startTimeoutMs: 5_000 },
+    runs: {
+      ...DEFAULT_SETTINGS.runs,
+      toolStartRate: startRate,
+      turnTimeoutMs: 10_000,
+      startTimeoutMs: 5_000,
+    },
   };
 }
 

@@ -10,11 +10,17 @@ export function killTree(pid: number, options: { group?: boolean } = {}): Promis
       );
       return;
     }
-    try {
-      process.kill(options.group ? -pid : pid, 'SIGKILL');
-    } catch {
-      // Already gone.
-    }
+    const kill = (target: number): boolean => {
+      try {
+        process.kill(target, 'SIGKILL');
+        return true;
+      } catch {
+        // No such process or group.
+        return false;
+      }
+    };
+    // One that leads no group (e.g. started by a shell in its own terminal) is ended itself.
+    if (!options.group || !kill(-pid)) kill(pid);
     resolve();
   });
 }

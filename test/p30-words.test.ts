@@ -84,7 +84,10 @@ describe('one id: the short one on screens, id and shortId in --json (FR-15.33, 
       ['assign', 'a job in plain words'],
     ]) {
       // A folder's path is a real path, so a scratch folder named by the id may carry it: prose only.
-      const text = (await said(f.home, argv)).replace(/[A-Za-z]:\\[^\s)]*/g, '');
+      const text = (await said(f.home, argv)).replace(
+        /[A-Za-z]:\\[^\s)]*|(?<=^|\s)\/[^\s)]*/gm,
+        '',
+      );
       expect(text, argv.join(' ')).not.toMatch(LONG_ID);
       expect(text, argv.join(' ')).not.toContain(f.task);
     }

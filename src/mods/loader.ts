@@ -107,7 +107,9 @@ function partFolders(dir: string): string[] {
       .filter((name) => holdsFile(path.join(dir, name)))
       .sort();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    // Not there, or under a file where a folder should be (doctor's to say): no parts either way.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return [];
     throw error;
   }
 }

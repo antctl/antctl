@@ -1,7 +1,8 @@
 // A process's chain of parents without native modules (ADR-0023 §4, ADR-0009 §7–8, P05 point 0.2):
 // each parent with its pid, start time and program name, so a call without a run token can be
 // matched to a run's agent process, and the typed confirmation can tell an agent tool above it.
-// Windows: one CIM query of every process; Linux: `/proc/<pid>/stat` per parent; macOS: one `ps` of
+// Windows: one CIM query of every process; Linux: `/proc/<pid>/stat` per parent, and its `cmdline`
+// where the name there is only its main thread's; macOS: one `ps` of
 // every process. The walk ends at a parent that started after its child: its pid was reused, so it
 // isn't the real parent.
 //
@@ -15,6 +16,21 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { parseLinuxBootTime, realDeps, seedStartTimes, type ProcDeps } from './start-time.js';
 
+/** What a runtime names its main thread; Linux then gives that as the program's name (Node 24). */
+const MAIN_THREAD = 'MainThread';
+
+/**
+ * Linux: the program's name, and the script it runs, from `/proc/<pid>/cmdline` (its arguments, each
+ * ended by a NUL). Undefined when it says nothing.
+ */
+export function parseLinuxCommand(cmdline: string): { name: string; script?: string } | undefined {
+  const [program, first] = cmdline.split('\0');
+  const name = path.posix.basename((program ?? '').trim());
+  if (name === '') return undefined;
+  const script = first && !first.startsWith('-') ? path.posix.basename(first) : '';
+  return script === '' ? { name } : { name, script };
+}
+
 /** One process in a chain. */
 export interface ProcessInfo {
   pid: number;
@@ -26,6 +42,8 @@ export interface ProcessInfo {
   name: string;
   /** The program's file, where the OS tells it (Windows). */
   path?: string;
+  /** The file name of the script a runtime runs, e.g. `codex` for `node /usr/bin/codex` (Linux). */
+  script?: string;
 }
 
 /** The longest chain walked; a real one is a dozen at most. */
@@ -221,7 +239,10 @@ export async function processChain(
       const bootSeconds = parseLinuxBootTime(await deps.readFile('/proc/stat'));
       return walk(pid, async (id) => {
         const text = await deps.readFile(`/proc/${id}/stat`).catch(() => undefined);
-        return text === undefined ? undefined : parseLinuxProc(id, text, bootSeconds);
+        const info = text === undefined ? undefined : parseLinuxProc(id, text, bootSeconds);
+        if (info?.name !== MAIN_THREAD) return info;
+        const cmdline = await deps.readFile(`/proc/${id}/cmdline`).catch(() => '');
+        return { ...info, ...parseLinuxCommand(cmdline) };
       });
     }
   }

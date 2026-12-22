@@ -128,8 +128,10 @@ export async function confirmByTyping(deps: ConfirmDeps, request: ConfirmRequest
   const inside = await runAround(ledger, chain);
   if (inside) return refuse(`it runs inside run ${inside}'s process tree`);
   const tools = new Set(deps.toolPrograms.map((name) => programName(name)));
-  const tool = chain.find((parent) => tools.has(programName(parent.name)));
-  if (tool) return refuse(`it runs under ${tool.name} (pid ${tool.pid}), an agent tool`);
+  const tool = chain.find((parent) =>
+    [parent.name, parent.script].some((name) => name !== undefined && tools.has(programName(name))),
+  );
+  if (tool) return refuse(`it runs under ${tool.script ?? tool.name} (pid ${tool.pid}), an agent tool`);
   const code = (deps.code ?? confirmationCode)();
   const timeoutMs = deps.timeoutMs ?? CONFIRM_TIMEOUT_MS;
   io.stdout(
