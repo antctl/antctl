@@ -2,8 +2,8 @@
 // FR-08.19): the check task on one lane per agent tool, its cheapest testable lane as its adapter
 // picks it, or on the lanes asked for, without the daemon. Each test is a task of kind `check`
 // assigned by whoever ran the command, on its one lane, at `low` effort unless asked otherwise. The
-// tests run side by side, at most `start_rate` starts a minute, each to its end whatever another
-// does. Each task is final right after its run (`done`, or given up as `failed`); its sessions then
+// tests run side by side, at most `tool_start_rate` starts a minute on each tool, each to its end
+// whatever another does. Each task is final right after its run (`done`, or given up as `failed`); its sessions then
 // leave the tool and its folder goes. A passing test turns back on the tool's lanes an adapter
 // failure paused. Stopped (Ctrl+C), no new test starts and each run ends `interrupted`.
 import { DetectPlanSchema, TestModelSchema } from '../adapters/contract.js';
@@ -135,7 +135,7 @@ async function notTestable(
   }
 }
 
-/** Waits so that at most `rate` tests start in any minute (`start_rate`). */
+/** Waits so that at most `rate` tests of one tool start in any minute (`tool_start_rate`). */
 function pacer(
   rate: number,
   clock: () => number,
@@ -422,12 +422,20 @@ export async function runChecks(
   }
 
   options.onPlan?.(picks.map((pick) => pick.name));
-  const paced = pacer(
-    deps.settings.runs.startRate,
-    clock,
-    deps.sleep ?? stoppableSleep(deps),
-    deps.signal,
-  );
+  const pacers = new Map<string, () => Promise<void>>();
+  const paced = (tool: string): Promise<void> => {
+    let own = pacers.get(tool);
+    if (!own) {
+      own = pacer(
+        deps.settings.runs.toolStartRate,
+        clock,
+        deps.sleep ?? stoppableSleep(deps),
+        deps.signal,
+      );
+      pacers.set(tool, own);
+    }
+    return own();
+  };
   const effort = options.effort ?? CHECK_EFFORT;
   // Every test runs to its end whatever another does: a throw is that lane's own failed line,
   // and never stops the others or the harness under them (FR-04.17).
@@ -437,7 +445,7 @@ export async function runChecks(
         report({ tool: pick.lane.tool, lane: pick.name, result: 'skipped', why: deps.runtimeDown });
         return;
       }
-      await paced();
+      await paced(pick.lane.tool);
       if (deps.signal?.aborted) {
         report({
           tool: pick.lane.tool,

@@ -5,9 +5,10 @@
 // the tool allows it (the adapter's `quotaCheck`: its own usage report, or its own session records);
 // `status` does the same with no daemon, at most once per interval. A tool that tells only in a
 // turn gets one one-word turn on its cheapest lane when its report is older than
-// `[quota] turn_check_minutes`, only through `turn`, which only the daemon gives. Each check is a
-// `quota.report` row, found or not, so the next waits its interval; a failed one is told in the
-// results, never raised, and the shown age keeps growing.
+// `[quota] turn_check_minutes`, only through `turn`, which only the daemon gives. Each check that
+// says something new is a `quota.report` row, found or not, and one that doesn't moves the time of
+// the last, so the next waits its interval; a failed one is told in the results, never raised, and
+// the shown age keeps growing.
 import { TestModelSchema, type ReportedWindow } from '../adapters/contract.js';
 import { HostCallError, callChecked } from '../host/client.js';
 import { readLanes, type Lane, type LimitWindow } from '../lanes/lanes-file.js';
@@ -157,6 +158,12 @@ export async function refreshLimits(
         triedAt = Math.max(triedAt ?? -Infinity, at);
         if (body.via === 'turn') turnTriedAt = Math.max(turnTriedAt ?? -Infinity, at);
         if (body.told === false) told = false;
+      }
+      for (const via of ['report', 'turn'] as const) {
+        const at = timeOf(await ledger.limitCheckRepeatedAt(pool, via));
+        if (at === undefined) continue;
+        triedAt = Math.max(triedAt ?? -Infinity, at);
+        if (via === 'turn') turnTriedAt = Math.max(turnTriedAt ?? -Infinity, at);
       }
       if ((reported.get(pool) ?? []).length > 0) silent = false;
     }

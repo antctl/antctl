@@ -10,6 +10,7 @@ import { weightedAmount } from '../limits/check.js';
 import {
   DEFAULT_SPARE_THRESHOLD,
   PERIODS,
+  cacheReadWeight,
   readLanes,
   type LanesFile,
   type LimitWindow,
@@ -267,6 +268,7 @@ export async function readPoolViews(
     const config = lanes.pools[pool];
     const reports = reported.get(pool) ?? [];
     const since = usageSince(config, reports, now);
+    const cached = cacheReadWeight(lanes, pool);
     const usage = (await ledger.usageIn(pool, new Date(since).toISOString())).map(
       (row): PoolUsage => ({
         lane: row.lane,
@@ -274,7 +276,7 @@ export async function readPoolViews(
         task: row.task,
         project: row.project,
         at: Date.parse(row.at),
-        amount: weightedAmount(row, lanes.lanes[row.lane]?.weight ?? 1),
+        amount: weightedAmount(row, lanes.lanes[row.lane]?.weight ?? 1, cached),
       }),
     );
     out.set(pool, { ...poolView({ pool, config, reports, usage, now }), usage });

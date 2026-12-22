@@ -3,12 +3,12 @@
 // share of the plan's limit the runs took (their weighted usage against the pool's window, the
 // shortest window whose size is known); without that, the tokens. Tokens always ride along for
 // the details. Read from the run's usage rows, so a run that hasn't ended yet costs nothing yet.
-import type { LanesFile } from '../lanes/lanes-file.js';
+import { cacheReadWeight, type LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger, UsageRow } from '../ledger/ledger.js';
 import { weightedAmount } from '../limits/check.js';
 import { readPoolViews, type WindowState } from '../quota/windows.js';
 import { amount, currencyOf, planShareLine, splitOf, type Money } from './cost.js';
-import { tokensPhrase, usageTokens } from './tokens.js';
+import { tokenCount, tokensPhrase, usageTokens } from './tokens.js';
 
 /** A share of one pool window's limit. */
 export interface PlanShare {
@@ -46,7 +46,7 @@ export interface Cost {
   count: number;
   /** The tools' own money figures, rounded to cents. */
   money: Money[];
-  /** Tokens the tools reported. */
+  /** Tokens the tools reported, counted as `count` is. */
   tokens: number;
   /** Tokens antctl estimated where the tool reported none. */
   estimated: number;
@@ -84,7 +84,10 @@ export function weeklyText(weekly: WeeklyLimit): string {
     : `weekly limit ${shareText(weekly.used)} used`;
 }
 
-/** The tokens behind a cost: `120 new, 4,000 cached, 300 output`; empty when none are named. */
+/**
+ * The tokens behind a cost: `420 tokens: 120 new, 300 output; 4,000 more read again from a cache`;
+ * empty when none are named.
+ */
 export function tokenDetail(cost: Pick<Cost, 'tokens' | 'estimated' | 'split'>): string {
   const total = cost.tokens + cost.estimated;
   if (total <= 0) return '';
@@ -92,10 +95,11 @@ export function tokenDetail(cost: Pick<Cost, 'tokens' | 'estimated' | 'split'>):
   if (named <= 0) return `${amount(total)} tokens`;
   const parts = [
     ...(cost.split.input > 0 ? [`${amount(cost.split.input)} new`] : []),
-    ...(cost.split.cached > 0 ? [`${amount(cost.split.cached)} cached`] : []),
     ...(cost.split.output > 0 ? [`${amount(cost.split.output)} output`] : []),
   ];
-  return `${amount(total)} tokens: ${parts.join(', ')}${cost.tokens === 0 ? ' (estimated)' : ''}`;
+  const again =
+    cost.split.cached > 0 ? `; ${amount(cost.split.cached)} more read again from a cache` : '';
+  return `${amount(total)} tokens: ${parts.join(', ')}${cost.tokens === 0 ? ' (estimated)' : ''}${again}`;
 }
 
 /** A share as a percentage: `2%`, `<1%`. */
@@ -119,8 +123,6 @@ export function planShare(cost: Pick<Cost, 'weekly'>): string {
  */
 export function costPhrase(cost: Omit<Cost, 'text'>): string {
   if (cost.count > 0) return tokensPhrase(cost.count);
-  // A tool that names no input or output: what it did report.
-  if (cost.tokens > 0) return tokensPhrase(cost.tokens);
   if (cost.estimated > 0) return `about ${tokensPhrase(cost.estimated)} (estimated)`;
   if (cost.runsOnly > 0) return `${cost.runsOnly} run${cost.runsOnly === 1 ? '' : 's'}, no count`;
   return NO_COST.text;
@@ -148,15 +150,19 @@ export async function costOf(
   for (const row of rows) {
     const lane = lanes.lanes[row.lane];
     if (row.unit === 'runs') runsOnly += row.amounts.runs ?? 1;
-    else if (row.source === 'reported') tokens += weightedAmount(row, 1);
-    else estimated += weightedAmount(row, 1);
+    else if (row.source === 'reported') tokens += tokenCount(row.amounts);
+    else estimated += tokenCount(row.amounts);
     if (row.unit !== 'runs') {
       for (const [name, value] of Object.entries(row.amounts)) {
         const part = splitOf(name);
         if (part !== undefined && Number.isFinite(value)) split[part] += value;
       }
     }
-    weighted.set(row.pool, (weighted.get(row.pool) ?? 0) + weightedAmount(row, lane?.weight ?? 1));
+    weighted.set(
+      row.pool,
+      (weighted.get(row.pool) ?? 0) +
+        weightedAmount(row, lane?.weight ?? 1, cacheReadWeight(lanes, row.pool)),
+    );
     for (const [name, value] of Object.entries(row.amounts)) {
       const currency = currencyOf(name);
       if (currency === undefined || !Number.isFinite(value)) continue;

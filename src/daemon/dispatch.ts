@@ -10,7 +10,7 @@
 // is a `refused` run, once), `max_parallel` over the creation tree (stays queued), the lane picker
 // (none: `waiting-quota`, and an urgent task asks you which ready lane below its tier to use), the
 // `budget` of the lane's pool (`waiting-quota`, its assigner alerted), and no `stop --all` hold. At
-// most `start_rate` runs start in any 60 s, counting every run started in the ledger. Persons'
+// most `tool_start_rate` runs start on one agent tool in any 60 s (`start-rate.ts`). Persons'
 // pending items are intents too (`wake.ts`): a group whose collection window has passed is a wake
 // run, first within its priority, started on the person's lane after its own checks.
 import { adapterSupports } from '../abilities/supports.js';
@@ -58,9 +58,8 @@ import {
 } from '../disk/budget.js';
 import { cleanUpDisk } from '../disk/cleanup.js';
 import { diskUse } from '../disk/measure.js';
+import { StartRate } from './start-rate.js';
 import { scanWakes, wakeLane, wakePrompt, type WakeCandidate } from './wake.js';
-
-const MINUTE = 60_000;
 
 export interface DispatchDeps extends StartDeps {
   /** The time now, in ms; for tests. */
@@ -109,7 +108,7 @@ export interface DispatchResult {
   woken: { person: string; goal: string | null; run: string; lane: string; items: string[] }[];
   /** Persons' groups of items that wait this pass, with why. */
   sleeping: { person: string; goal: string | null; why: string }[];
-  /** When a group of items still collecting is due (ms), so the daemon wakes for it. */
+  /** When a group of items still collecting, or work held by the start rate, is due (ms). */
   nextAt?: number;
 }
 
@@ -200,9 +199,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   await probePools(deps, facts, now);
   facts = await readPickFacts(ledger, deps.home, undefined, now);
 
-  let slots =
-    Math.max(1, Math.floor(settings.runs.startRate)) -
-    (await ledger.runsStartedSince(new Date(now - MINUTE).toISOString()));
+  // How many runs may start on each agent tool now (FR-11.05).
+  const rate = await StartRate.read(ledger, facts.lanes, settings.runs.toolStartRate, now);
+  const wakeAt = (at: number): void => {
+    result.nextAt = result.nextAt === undefined ? at : Math.min(result.nextAt, at);
+  };
   // A run's end asks the lane picker after out-of-quota or an adapter failure (FR-13.10).
   const start =
     deps.start ?? startThroughRunner({ ...deps, pickLane: deps.pickLane ?? endPicker(deps) });
@@ -258,19 +259,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         result.sleeping.push({ person: next.wake.person, goal: next.goal, why: paused });
         continue;
       }
-      if (slots <= 0) {
-        result.sleeping.push({
-          person: next.wake.person,
-          goal: next.goal,
-          why: 'the start rate is used up for this minute',
-        });
-        continue;
-      }
       const person = next.wake.person;
       const waking = agents.find((one) => one.kind === 'person' && one.name === person);
       facts = await factsFor(waking?.person?.abilities ?? []);
-      if (await wakeOne(deps, next.wake, { facts, agents, now, start: wakeStart, result })) {
-        slots--;
+      const pass = { facts, agents, now, start: wakeStart, result, rate, wakeAt };
+      if (await wakeOne(deps, next.wake, pass)) {
         if (next.goal !== null) lastStarts.set(next.goal, new Date(now).toISOString());
       }
       continue;
@@ -308,10 +301,6 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       }
       continue;
     }
-    if (slots <= 0) {
-      result.held.push({ task: task.id, why: 'the start rate is used up for this minute' });
-      continue;
-    }
     const owner = task.owner!;
     if (owner.startsWith('process:') && processesStarted.has(owner)) {
       result.held.push({ task: task.id, why: `another firing of ${owner} runs` });
@@ -340,7 +329,6 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       const why = problems.map((problem) => problem.why).join('; ');
       await refuseStart(deps, task, why);
       result.refused.push({ task: task.id, why });
-      slots--;
       continue;
     }
     // 3. A slot under `max_parallel` (bare lanes count against their assigner).
@@ -403,6 +391,13 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       }
       continue;
     }
+    // The tool's start rate (FR-11.05): the task waits its turn on that lane, never on another's.
+    const full = rate.full(picked.lane);
+    if (full) {
+      result.held.push({ task: task.id, why: full.why });
+      wakeAt(full.until);
+      continue;
+    }
     // The pool's `budget` for the agent's whole tree (FR-13.19) and for the task's project
     // (FR-03.24, P19 point 10).
     if (counted || task.project || handedBy !== undefined) {
@@ -433,10 +428,10 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       }
     }
     // 5. A new worktree fits every disk budget that's set (ADR-0027 point 5, FR-06.08).
-    const full = await diskProblem(deps, task, counted, request.abilities, now, disk);
-    if (full) {
-      result.held.push({ task: task.id, why: `disk: ${full.why}` });
-      if (task.state === 'queued') await waitForDisk(ledger, task.id, full);
+    const noRoom = await diskProblem(deps, task, counted, request.abilities, now, disk);
+    if (noRoom) {
+      result.held.push({ task: task.id, why: `disk: ${noRoom.why}` });
+      if (task.state === 'queued') await waitForDisk(ledger, task.id, noRoom);
       continue;
     }
     if (task.state === 'waiting-quota') await ledger.moveTask(task.id, 'queued', 'quota back');
@@ -458,9 +453,9 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       if (run.endReason === 'refused') {
         result.refused.push({ task: task.id, why: 'refused at the start' });
       } else {
+        rate.take(picked.lane);
         result.started.push({ task: task.id, run: run.id, lane: picked.lane, why: picked.why });
       }
-      slots--;
       if (task.goal !== null) lastStarts.set(task.goal, new Date(now).toISOString());
     } catch (error) {
       // A pool's gate taken meanwhile, or a start that couldn't begin: the task waits.
@@ -571,12 +566,20 @@ async function wakeOne(
     now: number;
     start: (input: WakeStart) => Promise<{ run: RunRow; done: Promise<unknown> }>;
     result: DispatchResult;
+    rate: StartRate;
+    wakeAt: (at: number) => void;
   },
 ): Promise<boolean> {
   const goal = wake.goal?.id ?? null;
   const checked = await wakeLane(deps, wake, pass.facts, pass.agents, pass.now);
   if ('held' in checked) {
     pass.result.sleeping.push({ person: wake.person, goal, why: checked.held });
+    return false;
+  }
+  const full = pass.rate.full(checked.lane);
+  if (full) {
+    pass.result.sleeping.push({ person: wake.person, goal, why: full.why });
+    pass.wakeAt(full.until);
     return false;
   }
   try {
@@ -589,6 +592,7 @@ async function wakeOne(
       why: checked.why,
     });
     pass.result.done.push(done.catch(() => undefined));
+    pass.rate.take(checked.lane);
     pass.result.woken.push({
       person: wake.person,
       goal,

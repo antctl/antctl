@@ -3,13 +3,27 @@
 // every number huge. Money stays in the ledger for limits.
 import type { UsageRow } from '../ledger/ledger.js';
 
-/** The tokens in a usage row's amounts: `input + output + cache_write`. */
+/** The amounts counted, as the adapters name them. */
+const COUNTED = ['input', 'output', 'cache_write'] as const;
+
+/** True for an amount of tokens read again from a cache, whatever its tool calls it. */
+export function isCacheRead(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.includes('cache') && /read|hit|cached/.test(lower) && !/creat|writ|cost/.test(lower);
+}
+
+/**
+ * The tokens in a usage row's amounts: `input + output + cache_write`; for a tool that names none
+ * of these, whatever tokens it did report, cache reads left out.
+ */
 export function tokenCount(amounts: Readonly<Record<string, number>>): number {
-  const part = (name: string): number => {
-    const value = amounts[name];
-    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-  };
-  return part('input') + part('output') + part('cache_write');
+  const named = COUNTED.some((name) => amounts[name] !== undefined);
+  let count = 0;
+  for (const [name, value] of Object.entries(amounts)) {
+    if (!Number.isFinite(value) || name.includes('cost') || isCacheRead(name)) continue;
+    if (!named || (COUNTED as readonly string[]).includes(name)) count += value;
+  }
+  return count;
 }
 
 /** The tokens of usage rows; a row counted in runs only has none. */

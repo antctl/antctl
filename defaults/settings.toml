@@ -48,8 +48,9 @@ effort = "medium"
 # tool's own tools; each lower level gives fewer, and a lower level also starts the run on {{product}}'s short base
 # prompt instead of the tool's own. A person's `tools` in its person.toml and `{{command}} assign --tools` win over it.
 tools = "full"
-# New runs started per minute at most, so a burst of work doesn't hit a vendor all at once.
-start_rate = 3
+# New runs started per minute at most on each agent tool, so a burst of work doesn't hit a vendor all at once. For ten
+# minutes after a tool says it gets too many requests, it starts at most 3 a minute.
+tool_start_rate = 10
 # Times a run is asked again for a valid report before it counts as stuck.
 report_redos = 1
 # Minutes a turn may run before it's stopped with everything it started (some tools retry a limit forever).
@@ -83,8 +84,8 @@ base_environment = [
 # waits the next, the last one repeating. Where the tool can't report its quota without a model call, the pool's next
 # run is the check.
 reset_check_minutes = [5, 15, 30, 60]
-# While the fleet is on, each ready agent tool's limits are checked again when its latest report is older than this many
-# minutes: with no model call where the tool allows it (its own usage report, or its own session records, yours
+# While the fleet is on and work is queued or running, or a UI is open, each ready agent tool's limits are checked again
+# when its latest report is older than this many minutes: with no model call where the tool allows it (its own usage report, or its own session records, yours
 # outside {{product}} included), and `{{command}} status` does the same when no daemon runs.
 refresh_minutes = 5
 # A tool that tells its limits only in a turn gets one one-word check turn on its cheapest lane when its latest report

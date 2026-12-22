@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CHECK_EFFORT } from '../lanes/effort.js';
+import { LIMIT_CHECK_WHY } from '../ledger/ledger.js';
 import { allowedEnvironment } from '../proc/env.js';
 import { cleanUpTask } from '../runs/cleanup.js';
 import { runTask, type RunnerDeps, type RunOutcome } from '../runs/runner.js';
@@ -49,7 +50,7 @@ export async function runCheckTurn(deps: RunnerDeps, pick: TurnPick): Promise<Tu
         },
         part: pick.part,
         program: pick.program,
-        why: 'limit check',
+        why: LIMIT_CHECK_WHY,
         effort: CHECK_EFFORT,
         prompt: CHECK_TURN_PROMPT,
         context: CHECK_TURN_CONTEXT,

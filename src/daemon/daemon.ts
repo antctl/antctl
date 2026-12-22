@@ -75,6 +75,8 @@ import { answerRequest, type HostDeps } from '../host-api/requests.js';
 import { pollHostTriggers } from './host-triggers.js';
 import { serveMerge } from '../merge/serve.js';
 import { runCheckTurn } from '../quota/check-turn.js';
+import { anyUiOpen } from '../ui/presence.js';
+import { dropWrongSizes } from '../quota/observe.js';
 import { refreshLimits } from '../quota/refresh.js';
 import { checkThresholds } from '../quota/windows.js';
 import { changeLine, dailyStrengths } from '../scorecard/strengths.js';
@@ -868,11 +870,32 @@ export class Daemon {
       });
   }
 
+  /** Whether this daemon looked for wrongly learned window sizes yet: once is enough. */
+  private sizesChecked = false;
+
+  /** True while work is queued, waits for quota or runs, or a UI is open (FR-13.24). */
+  private async limitsMatter(): Promise<boolean> {
+    const { ledger, home } = this.deps;
+    if ((await ledger.runningRuns()).length > 0) return true;
+    if ((await ledger.tasksIn(['queued', 'waiting-quota', 'running'])).length > 0) return true;
+    return anyUiOpen(home);
+  }
+
   /** Starts the limit checks (P32) unless they're going; what they did is told in the log. */
   private checkLimits(settings: Settings, now: number): void {
     if (this.checkingLimits || this.stopping) return;
-    const { ledger, log } = this.deps;
+    const { ledger, home, log } = this.deps;
     const run = async (): Promise<void> => {
+      if (!this.sizesChecked) {
+        this.sizesChecked = true;
+        for (const one of await dropWrongSizes({ ledger, home, settings })) {
+          log(
+            `took back the learned size of ${one.pool}'s ${one.window} window: ${one.size} is less than one run used (${one.largest})`,
+          );
+        }
+      }
+      // Only when it matters (FR-13.24): something may use the limits, or someone looks at them.
+      if (!(await this.limitsMatter())) return;
       // A check turn costs a sliver of the limit, so it never runs while `stop --all` holds the fleet.
       const held = (await ledger.hold()) !== undefined;
       const start = this.startDeps(settings);

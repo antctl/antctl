@@ -3,6 +3,7 @@ import { AppError, UsageError } from '../errors.js';
 import { capWords, isToolCap, setToolCap, toolCaps, TOOL_CAPS } from '../lanes/caps.js';
 import { readLanes, type Lane } from '../lanes/lanes-file.js';
 import { resolveLane } from '../lanes/resolve.js';
+import { SET_TIERS, isSetTier, setLaneTier } from '../lanes/tier.js';
 import { upkeepLanes } from '../lanes/upkeep.js';
 import { COMMAND } from '../name.js';
 import { coreCaller } from './caller.js';
@@ -288,12 +289,52 @@ const capCommand: CommandSpec = {
   },
 };
 
+// `antctl lane tier <lane> strong|mid|cheap` (FR-08.06): which work a model may get by itself.
+const tierCommand: CommandSpec = {
+  name: 'tier',
+  summary: `set a model's tier: ${SET_TIERS.join(', ')}`,
+  needsHome: true,
+  configure(command) {
+    command
+      .argument('<lane>', 'a model, e.g. antigravity/gemini-4-hydrogen')
+      .argument(
+        '<tier>',
+        'cheap or mid: it may get work nobody named a model for; strong: only when someone names it',
+      );
+  },
+  async run(ctx, args) {
+    const tier = String(args[1]);
+    if (!isSetTier(tier)) {
+      throw new UsageError(`"${tier}" isn't a tier`, { fix: `use ${SET_TIERS.join(', ')}` });
+    }
+    const { file } = await readLanes(ctx.home.dir);
+    const lane = resolveLane(file.lanes, String(args[0]));
+    const change = await withLedger(ctx, (ledger) => setLaneTier(ledger, ctx.home.dir, lane, tier));
+    for (const line of redactionNotices(change.recorded)) ctx.io.stderr(`${line}\n`);
+    if (ctx.json) {
+      const { previous, capped } = change;
+      ctx.io.stdout(`${JSON.stringify({ lane, tier, previous, capped }, null, 2)}\n`);
+      return;
+    }
+    const was =
+      change.previous === tier
+        ? `${lane} is ${tier} already`
+        : `${lane} is ${tier} now (was ${change.previous === 'unconfirmed' ? 'without a tier' : change.previous})`;
+    const means = change.capped
+      ? `it gets no work: above its tool's cap (\`${COMMAND} lane cap ${file.lanes[lane]!.tool} all\` lifts it)`
+      : tier === 'strong'
+        ? 'it gets work only when someone names it'
+        : 'it may get work nobody named a model for';
+    ctx.io.stdout(`${was}: ${means}\n`);
+  },
+};
+
 // `antctl lane pause|resume|toggle <lane or tool>` (P03 phase 3; FR-08.08): recorded in the ledger with who did it.
 export const laneCommand: CommandSpec = {
   name: 'lane',
   summary: `pause or resume a model, or all of a tool's; \`lane cap all cheap\` uses only cheap models`,
   needsHome: true,
-  subcommands: [pauseCommand, resumeCommand, toggleCommand, capCommand],
+  subcommands: [pauseCommand, resumeCommand, toggleCommand, tierCommand, capCommand],
   run() {
     throw new UsageError('say what to do with the model', {
       fix: `use \`${COMMAND} lane pause <lane>\` or \`${COMMAND} lane resume <lane>\``,

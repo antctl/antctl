@@ -74,7 +74,7 @@ These options work on every command:
 | `doctor`                        | Check this machine and your agent tools.                                                                          |
 | `init`                          | Set antctl up, or add what is missing. Your first command does it.                                                |
 | `check`                         | Run a tiny test task on each agent tool's cheapest model.                                                         |
-| `lane`                          | Pause or resume a model or a tool. `lane cap all cheap` uses only cheap models.                                   |
+| `lane`                          | Pause or resume a model or a tool. `lane tier` sets a model's tier. `lane cap all cheap` uses only cheap models.  |
 | `limit`                         | Set or remove a limit on a person, process or project.                                                            |
 | `grant`, `revoke`, `credential` | Give an agent a credential, a site or a person to run as; take it back; store a value in your OS credential store. |
 | `mods`                          | List modifications.                                                                                               |

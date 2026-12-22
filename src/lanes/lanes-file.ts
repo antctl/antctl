@@ -23,6 +23,12 @@ export type Period = (typeof PERIODS)[number];
 /** The spare-quota threshold of a pool that doesn't set one, in percent (ADR-0030). */
 export const DEFAULT_SPARE_THRESHOLD = 70;
 
+/**
+ * How much a token read again from a cache counts against a pool that doesn't say (ADR-0030 point
+ * 3): a tenth of a new one, about what it costs a plan.
+ */
+export const DEFAULT_CACHE_READ_WEIGHT = 0.1;
+
 const text = v.pipe(v.string(), v.minLength(1, "can't be empty"));
 
 const LaneSchema = v.object({
@@ -56,6 +62,8 @@ const PoolSchema = v.object({
     v.pipe(v.number(), v.minValue(0), v.maxValue(100, 'is a percentage, 0 to 100')),
     DEFAULT_SPARE_THRESHOLD,
   ),
+  /** What a token read from a cache counts against the pool; `DEFAULT_CACHE_READ_WEIGHT` if unset. */
+  cache_read_weight: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1, 'is 0 to 1'))),
   windows: v.optional(v.array(WindowSchema), []),
 });
 
@@ -90,6 +98,11 @@ export type Lane = v.InferOutput<typeof LaneSchema>;
 export type LimitWindow = v.InferOutput<typeof WindowSchema>;
 export type Pool = v.InferOutput<typeof PoolSchema>;
 export type LanesFile = v.InferOutput<typeof LanesFileSchema>;
+
+/** What a token read from a cache counts against `pool`. */
+export function cacheReadWeight(lanes: LanesFile, pool: string): number {
+  return lanes.pools[pool]?.cache_read_weight ?? DEFAULT_CACHE_READ_WEIGHT;
+}
 
 export function lanesPath(home: string): string {
   return path.join(home, LANES_FILE);
@@ -131,6 +144,9 @@ function tableKey(name: string): string {
 export function poolText(name: string, pool: Pool): string {
   const key = tableKey(name);
   const lines = [`[pools.${key}]`, `spare_threshold = ${pool.spare_threshold}`];
+  if (pool.cache_read_weight !== undefined) {
+    lines.push(`cache_read_weight = ${pool.cache_read_weight}`);
+  }
   for (const window of pool.windows) {
     lines.push('', `[[pools.${key}.windows]]`);
     if (window.name !== undefined) lines.push(`name = ${formatTomlValue(window.name)}`);

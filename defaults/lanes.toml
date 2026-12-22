@@ -15,4 +15,5 @@
 # strengths = ["coding", "review"]  # what it's good at: first guesses, corrected by the scorecard
 #
 # Each pool also holds its limit windows (rolling 5 hours, daily, weekly, each with what counts as 100%) and its
-# spare-quota threshold (70% by default), learned and correctable here.
+# spare-quota threshold (70% by default), learned and correctable here. Tokens read again from a cache count a tenth
+# against a pool; `cache_read_weight = 0.1` in its table changes that.

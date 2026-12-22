@@ -9,7 +9,7 @@
 import { EFFORTS, effortUsed, type Effort } from '../lanes/effort.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger, ScoreFact, TaskRow } from '../ledger/ledger.js';
-import { weightedAmount } from '../limits/check.js';
+import { usageTokens } from './tokens.js';
 import type { Settings } from '../settings/settings.js';
 
 /** What a scorecard can be grouped by (`antctl stats --by`). */
@@ -62,21 +62,16 @@ export interface ScoreGroup {
   interrupted: number;
   /** Its tasks' turns' time, in ms. */
   ms: number;
-  /** Its tasks' usage, each run's tokens times its lane's weight (FR-13.07). */
+  /** Its tasks' tokens, as every place a person reads counts them (FR-13.22). */
   quota: number;
   /** Tasks you rated. */
   rated: number;
 }
 
 /**
- * The scorecard of `facts` grouped by `by` (every combination that occurs), sorted by its key;
- * `weight` gives a lane's weight in its pool.
+ * The scorecard of `facts` grouped by `by` (every combination that occurs), sorted by its key.
  */
-export function scorecard(
-  facts: readonly ScoreFact[],
-  by: readonly Grouping[],
-  weight: (lane: string) => number = () => 1,
-): ScoreGroup[] {
+export function scorecard(facts: readonly ScoreFact[], by: readonly Grouping[]): ScoreGroup[] {
   const groups = new Map<string, ScoreGroup>();
   for (const fact of facts) {
     const values = by.map((one) => valueOf(fact, one));
@@ -108,7 +103,7 @@ export function scorecard(
     group.stuck += fact.stuck;
     group.interrupted += fact.interrupted;
     group.ms += fact.ms;
-    for (const usage of fact.usage) group.quota += weightedAmount(usage, weight(usage.lane));
+    group.quota += usageTokens(fact.usage);
   }
   for (const group of groups.values()) group.passRate = group.passed / group.tasks;
   return [...groups.entries()]

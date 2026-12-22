@@ -6,6 +6,7 @@ import { parseAgentRef } from '../agents/names.js';
 import { holds } from '../grants/grants.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger, TaskRow } from '../ledger/ledger.js';
+import { sizeEstimates } from '../quota/estimate.js';
 import { readPoolViews } from '../quota/windows.js';
 import {
   type BudgetCheck,
@@ -139,12 +140,23 @@ export async function budgetInput(
   const pool = file.lanes[lane]?.pool;
   if (pool === undefined) return undefined;
   const view = (await readPoolViews(ledger, file, now, [pool])).get(pool)!;
-  const windows: BudgetWindow[] = view.windows
-    .filter((window) => window.start !== null)
-    .map((window) => ({ name: window.name, start: window.start!, size: window.size }));
   const tree = await treeInput(ledger, ref);
   // Each run's assigners, so work handed on counts against whoever handed it (P44 point 4).
   const counts = tree.limits.some((limit) => limit.key === 'budget');
+  const projectLimits = project === undefined ? [] : await heldLimits(ledger, `project:${project}`);
+  // A window with no size is held to its estimate (FR-13.19), worked out only for a budget.
+  const estimates =
+    counts || projectLimits.some((limit) => limit.key === 'budget')
+      ? await sizeEstimates(ledger, file, pool)
+      : new Map<string, number>();
+  const windows: BudgetWindow[] = view.windows
+    .filter((window) => window.start !== null)
+    .map((window) => ({
+      name: window.name,
+      start: window.start!,
+      size: window.size ?? estimates.get(window.name),
+      ...(window.size === undefined ? { estimated: true } : {}),
+    }));
   const linksOf = new Map<string, string[]>();
   const usage = [];
   for (const one of view.usage) {
@@ -167,6 +179,5 @@ export async function budgetInput(
     });
   }
   if (project === undefined) return { ...tree, pool, windows, usage };
-  const limits = await heldLimits(ledger, `project:${project}`);
-  return { ...tree, pool, windows, usage, project: { name: project, limits } };
+  return { ...tree, pool, windows, usage, project: { name: project, limits: projectLimits } };
 }
