@@ -274,6 +274,12 @@ describe('changes no run accounts for (FR-12.11)', () => {
 });
 
 /**
+ * An agent's process that isn't above the test's own calls. With this process's pid instead, a call
+ * made here is rightly the run's when the process is as young as the turn (on a fast machine).
+ */
+const NO_PROCESS = 2 ** 30;
+
+/**
  * A wake run of ana's with its first turn going since `since`, and a ledger opened as a call from
  * inside it (its token), as an `antctl` command the agent runs mid-turn opens one.
  */
@@ -281,6 +287,7 @@ async function turnGoing(
   ledger: Ledger,
   home: string,
   since = Date.now(),
+  pid = process.pid,
 ): Promise<{ run: string; asRun: Ledger }> {
   const started = await ledger.startRun({
     kind: 'wake',
@@ -289,7 +296,7 @@ async function turnGoing(
     effort: 'low',
     agent: 'person:ana',
   });
-  await ledger.recordProcess(started.id, 1, { pid: process.pid, startedAt: since });
+  await ledger.recordProcess(started.id, 1, { pid, startedAt: since });
   const identity: RunIdentity = {
     run: started.id,
     task: null,
@@ -364,7 +371,7 @@ describe('changes found mid-turn (P12 phase 11; FR-12.10, FR-12.11, FR-04.21; AD
     const ledger = await core(home);
     try {
       await recordFolder(ledger, home);
-      const { asRun } = await turnGoing(ledger, home, Date.now() - 1000);
+      const { asRun } = await turnGoing(ledger, home, Date.now() - 1000, NO_PROCESS);
       try {
         // Made through antctl from outside every run, while ana's turn goes on.
         expect((await cli(home, ['project', 'add', 'web', tempDir()])).code).toBe(0);
