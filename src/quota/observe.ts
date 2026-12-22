@@ -4,13 +4,15 @@
 // paired with the window's report at the end of its last observation (or its first one): once the
 // share has moved by 2 points, the pair is an observation with the tokens each lane used between the
 // two. A limit error on a window the tool doesn't report is one too: the window reached 100% with
-// the usage in its span. A write edits only its own line of lanes.toml, under the file-history
+// the usage in its span. One limit error never sets a size, and a size below the pool's largest
+// single run is never believed. A write edits only its own line of lanes.toml, under the file-history
 // lease, as the harness, with a `quota.learned` row; a value you set by hand is never overwritten.
 import { AppError } from '../errors.js';
-import { setTomlValue } from '../files/toml-edit.js';
+import { removeTomlValue, setTomlValue } from '../files/toml-edit.js';
 import { weightedAmount } from '../limits/check.js';
 import {
   appendBlocks,
+  cacheReadWeight,
   readLanes,
   type LanesFile,
   type LimitWindow,
@@ -19,9 +21,11 @@ import {
 import { writeLanesHeld } from '../lanes/upkeep.js';
 import { LEASES, QUOTA_EVENTS, type HistoryRow, type Ledger } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
+import { largestRun } from './estimate.js';
 import {
   MIN_DELTA,
   SOLVE_OVER,
+  agree,
   isOutlier,
   periodCovering,
   periodFromResets,
@@ -79,18 +83,22 @@ function reportsOf(row: HistoryRow, window: string): Report | undefined {
   return undefined;
 }
 
-/** Tokens per lane recorded on `pool` after `from` up to `to` (ms), unweighted. */
+/**
+ * Tokens per lane recorded on `pool` after `from` up to `to` (ms), before the lanes' weights, the
+ * ones read from a cache times `cached`.
+ */
 async function tokensBetween(
   ledger: Ledger,
   pool: string,
   from: number,
   to: number,
+  cached: number,
 ): Promise<Record<string, number>> {
   const tokens: Record<string, number> = {};
   for (const row of await ledger.usageIn(pool, new Date(from).toISOString())) {
     const at = Date.parse(row.at);
     if (at <= from || at > to) continue;
-    tokens[row.lane] = (tokens[row.lane] ?? 0) + weightedAmount(row, 1);
+    tokens[row.lane] = (tokens[row.lane] ?? 0) + weightedAmount(row, 1, cached);
   }
   return tokens;
 }
@@ -113,6 +121,11 @@ function currentOf(lanes: LanesFile, pool: string): Current {
   return { sizes, weights };
 }
 
+/** True when a row's tokens were counted as they are now: others can't be solved together with it. */
+function countedAs(row: HistoryRow, cached: number): boolean {
+  return (row.body as { cache_read_weight?: unknown }).cache_read_weight === cached;
+}
+
 /** The observation rows of `pool`, its latest `SOLVE_OVER`, oldest first. */
 function asObservation(row: HistoryRow): Observation & { id: string } {
   const body = row.body as { window: string; delta: number; tokens: Record<string, number> };
@@ -127,9 +140,12 @@ async function observe(
   observation: Observation & { kind: 'report' | 'limit'; from?: unknown; to?: unknown },
 ): Promise<void> {
   const current = currentOf(lanes, pool);
+  const cached = cacheReadWeight(lanes, pool);
   const earlier = (
     await deps.ledger.poolRows(pool, [QUOTA_EVENTS.observation], { limit: SOLVE_OVER - 1 })
-  ).map(asObservation);
+  )
+    .filter((row) => countedAs(row, cached))
+    .map(asObservation);
   const all = [...earlier, { id: 'new', ...observation }];
   const outliers = all.filter((one) => isOutlier(one, current)).map((one) => one.id);
   const solution = solve(
@@ -147,6 +163,7 @@ async function observe(
       ...(observation.to === undefined ? {} : { to: observation.to }),
       delta: round(observation.delta, 4),
       tokens: observation.tokens,
+      cache_read_weight: cached,
       ...(solution ? { solution } : {}),
       // Left out of the solve: spoilt by outside use (P10 point 0.3).
       ...(outliers.includes('new') ? { left_out: true } : {}),
@@ -194,7 +211,8 @@ async function observeReports(deps: LearnDeps, lanes: LanesFile, pool: string): 
         continue;
       }
       if (delta < MIN_DELTA) continue;
-      const tokens = await tokensBetween(ledger, pool, anchor.at, report.at);
+      const cached = cacheReadWeight(lanes, pool);
+      const tokens = await tokensBetween(ledger, pool, anchor.at, report.at, cached);
       await observe(deps, lanes, pool, {
         kind: 'report',
         window: window.name,
@@ -218,7 +236,8 @@ async function lastWritten(
 ): Promise<number | string | undefined> {
   const rows = await ledger.poolRows(pool, [QUOTA_EVENTS.learned]);
   const row = rows.findLast((one) => (one.body as { key?: string }).key === key);
-  if (row) return (row.body as { value: number | string }).value;
+  // (`null`: one it wrote and took back, `dropWrongSizes`.)
+  if (row) return (row.body as { value: number | string | null }).value ?? undefined;
   return key.startsWith('weight:') ? 1 : undefined;
 }
 
@@ -234,15 +253,14 @@ interface Edit {
 }
 
 /**
- * What the latest solutions settle, the windows and periods the reports fill in, and a default
- * window's first size from its first limit error (P10 points 0.4, 0.5 and 0.7). Values you set by
+ * What the latest solutions settle, the windows and periods the reports fill in, and a window's
+ * first size once its last limit errors agree on it (P10 points 0.4, 0.5 and 0.7). Values you set by
  * hand are left out, and listed.
  */
 async function edits(
   deps: LearnDeps,
   lanes: LanesFile,
   pool: string,
-  firstSize?: { window: string; size: number },
 ): Promise<{ edits: Edit[]; yours: Learned['yours'] }> {
   const { ledger, settings } = deps;
   const out: Edit[] = [];
@@ -302,10 +320,34 @@ async function edits(
     }
   }
   // Sizes and weights the last solutions agree on.
-  const solutions = (
-    await ledger.poolRows(pool, [QUOTA_EVENTS.observation], { limit: settings.quota.learnAfter })
-  ).map((row) => (row.body as { solution?: Solution }).solution);
+  const cached = cacheReadWeight(lanes, pool);
+  const observed = (await ledger.poolRows(pool, [QUOTA_EVENTS.observation])).filter((row) =>
+    countedAs(row, cached),
+  );
+  const solutions = observed
+    .slice(-settings.quota.learnAfter)
+    .map((row) => (row.body as { solution?: Solution }).solution);
   const tolerance = settings.quota.learnTolerance;
+  const weights = currentOf(lanes, pool).weights;
+  /** The size `window`'s last limit errors agree on: each filled it with the usage in its span. */
+  const fromLimits = (window: string): number | undefined => {
+    const sizes = observed
+      .filter((row) => {
+        const body = row.body as { kind?: string; window?: string };
+        return body.kind === 'limit' && body.window === window;
+      })
+      .slice(-settings.quota.learnAfter)
+      .map((row) =>
+        Object.entries(asObservation(row).tokens).reduce(
+          (sum, [lane, tokens]) => sum + tokens * (weights[lane] ?? 1),
+          0,
+        ),
+      );
+    if (sizes.length < Math.max(2, settings.quota.learnAfter)) return undefined;
+    return agree(sizes, tolerance) ? Math.round(sizes.at(-1)!) : undefined;
+  };
+  // A window holds at least the pool's largest run: a smaller size is a wrong one.
+  let largest: number | undefined;
   const consider = async (
     key: Key,
     now: number | undefined,
@@ -326,15 +368,17 @@ async function edits(
     if (pair.index === null || !pair.config) continue;
     const key: Key = `size:${pair.name}`;
     const now = pair.config.quota_estimate;
-    const first = firstSize?.window === pair.name && now === undefined ? firstSize.size : undefined;
     const value =
-      first ??
+      (now === undefined ? fromLimits(pair.name) : undefined) ??
       settled(
         solutions.map((one) => one?.sizes[pair.name]),
         now,
         settings.quota.learnAfter,
         tolerance,
       );
+    if (value !== undefined && value < (largest ??= await largestRun(ledger, lanes, pool))) {
+      continue;
+    }
     await consider(key, now, value, windowPath(pair.index, 'quota_estimate'), {
       window: pair.name,
     });
@@ -433,8 +477,8 @@ export async function learnFromReports(deps: LearnDeps, pool: string): Promise<L
  * Learns from a limit error on `pool` (ADR-0030 point 4, P10 point 0.7): when the tool reports no
  * window used up, its reset places it in the pool's windows the tool doesn't report (the shortest
  * at least as long as the wait), or, with none at all, adds a default window of the period the
- * wait implies. The window reached 100% with the usage in its span: an observation, and a default
- * window's first size when it had none.
+ * wait implies. The window reached 100% with the usage in its span: an observation, and, once the
+ * last ones agree, the window's first size.
  */
 export async function learnFromLimit(
   deps: LearnDeps,
@@ -474,7 +518,7 @@ export async function learnFromLimit(
     if (!window) return { written: [], yours: [] };
     const length = PERIOD_MS[window.period];
     const start = wait === undefined ? now - length : reset - length;
-    const tokens = await tokensBetween(deps.ledger, pool, start, now);
+    const tokens = await tokensBetween(deps.ledger, pool, start, now, cacheReadWeight(lanes, pool));
     await observe(deps, lanes, pool, {
       kind: 'limit',
       window: window.name,
@@ -506,22 +550,57 @@ export async function learnFromLimit(
         window: window.name,
       });
     }
-    const current = currentOf(usedLanes, pool);
-    let size = 0;
-    for (const [lane, amount] of Object.entries(tokens))
-      size += amount * (current.weights[lane] ?? 1);
-    const found = await edits(
-      deps,
-      usedLanes,
-      pool,
-      size > 0 ? { window: window.name, size: Math.round(size) } : undefined,
-    );
+    const found = await edits(deps, usedLanes, pool);
     return {
       written: await write(deps, pool, [...first, ...found.edits], usedText),
       yours: found.yours,
     };
   });
   return result ?? { written: [], yours: [] };
+}
+
+/**
+ * Takes back each window size antctl wrote that is smaller than its pool's largest single run, which
+ * a window can't be (ADR-0030 point 4), with a `quota.learned` row that says so. A size you set by
+ * hand stays. Returns what it removed.
+ */
+export async function dropWrongSizes(
+  deps: LearnDeps,
+): Promise<{ pool: string; window: string; size: number; largest: number }[]> {
+  const result = await underLease(deps, async (lanes, text) => {
+    const dropped: { pool: string; window: string; size: number; largest: number }[] = [];
+    let next = text;
+    for (const [pool, config] of Object.entries(lanes.pools)) {
+      for (const pair of pairWindows(config.windows, [])) {
+        const size = pair.config?.quota_estimate;
+        if (size === undefined || pair.index === null) continue;
+        if ((await lastWritten(deps.ledger, pool, `size:${pair.name}`)) !== size) continue;
+        const largest = await largestRun(deps.ledger, lanes, pool);
+        if (size >= largest) continue;
+        const path = ['pools', pool, 'windows', pair.index, 'quota_estimate'];
+        next = removeTomlValue(next, path, 'lanes.toml');
+        dropped.push({ pool, window: pair.name, size, largest: Math.round(largest) });
+      }
+    }
+    if (dropped.length === 0) return dropped;
+    await writeLanesHeld(deps.ledger, deps.home, next);
+    for (const one of dropped) {
+      await deps.ledger.append({
+        type: QUOTA_EVENTS.learned,
+        body: {
+          pool: one.pool,
+          window: one.window,
+          key: `size:${one.window}`,
+          value: null,
+          previous: one.size,
+          observations: [],
+          why: `one run alone used ${one.largest}, more than that`,
+        },
+      });
+    }
+    return dropped;
+  });
+  return result ?? [];
 }
 
 /** What learning disagrees with in lanes.toml: values you set that it would set otherwise. */

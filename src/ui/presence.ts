@@ -49,8 +49,18 @@ export function noteUiOpen(home: string, folder: string): () => void {
   };
 }
 
+/** Whether a UI is open for any folder. */
+export function anyUiOpen(home: string): boolean {
+  return uiOpenWhere(home, () => true);
+}
+
 /** Whether a UI is open for `folder` (or for a folder holding it or inside it). */
 export function uiOpenFor(home: string, folder: string): boolean {
+  return uiOpenWhere(home, (at) => folderWithin(at, folder) || folderWithin(folder, at));
+}
+
+/** Whether a UI is open for a folder `fits` takes; notes of UIs that are gone are cleared. */
+function uiOpenWhere(home: string, fits: (folder: string) => boolean): boolean {
   let names: string[];
   try {
     names = readdirSync(dirOf(home)).filter((name) => name.startsWith('open-'));
@@ -70,7 +80,7 @@ export function uiOpenFor(home: string, folder: string): boolean {
       }
       continue;
     }
-    if (folderWithin(at, folder) || folderWithin(folder, at)) return true;
+    if (fits(at)) return true;
   }
   return false;
 }

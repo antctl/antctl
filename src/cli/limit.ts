@@ -1,6 +1,11 @@
 import { declareLoadedKeys } from '../abilities/load.js';
 import { UsageError } from '../errors.js';
-import { changeLimit, type LimitChanged, type LimitRequest } from '../limits/change.js';
+import {
+  changeLimit,
+  limitFromText,
+  type LimitChanged,
+  type LimitRequest,
+} from '../limits/change.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { resolveLane } from '../lanes/resolve.js';
 import { COMMAND } from '../name.js';
@@ -8,6 +13,7 @@ import { confirmChange } from './confirm.js';
 import { plainValue } from './create.js';
 import type { CommandSpec, Context } from './context.js';
 import { guardedLoader, redactionNotices, withLedger } from './open.js';
+import { withReadLedger } from './read-ledger.js';
 import { toolProgramNames } from './tools.js';
 
 /** `allowed_lanes` items as full lane names: a short form that names one lane alone is spelled out (P50). */
@@ -65,6 +71,14 @@ async function run(ctx: Context, asked: LimitRequest): Promise<void> {
     `${request.value === undefined ? 'removed' : 'set'} ${what} (row #${changed.rows[0]!.seq})`,
     ...changed.cascaded.map((ref) => `  and on ${ref}, which it created`),
   ];
+  // A budget says at once where it can't hold (FR-13.19).
+  if (request.key === 'budget' && request.value !== undefined) {
+    const { budgetHolds, budgetNotes } = await import('../quota/estimate.js');
+    const { file } = await readLanes(ctx.home.dir);
+    const holds = await withReadLedger(ctx, (ledger) => budgetHolds(ledger, file));
+    const value = limitFromText('budget', request.value);
+    lines.push(...budgetNotes(value, holds).map((note) => `  ${note}`));
+  }
   ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
   for (const line of redactionNotices(changed.recorded)) ctx.io.stderr(`${line}\n`);
 }

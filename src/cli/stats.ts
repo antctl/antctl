@@ -33,6 +33,7 @@ import {
   type Grouping,
   type ScoreGroup,
 } from '../scorecard/scorecard.js';
+import { tokensText } from '../scorecard/tokens.js';
 import type { Settings } from '../settings/settings.js';
 import type { CommandSpec, Context } from './context.js';
 import { sinceTime } from './since.js';
@@ -177,7 +178,7 @@ function scoreLines(groups: readonly ScoreGroup[], by: readonly Grouping[]): str
     'stuck',
     'interrupted',
     'time',
-    'quota',
+    'tokens',
   ];
   return table([
     header,
@@ -192,7 +193,7 @@ function scoreLines(groups: readonly ScoreGroup[], by: readonly Grouping[]): str
       String(group.stuck),
       String(group.interrupted),
       duration(group.ms),
-      amount(group.quota),
+      group.quota > 0 ? tokensText(group.quota) : '-',
     ]),
   ]);
 }
@@ -251,7 +252,7 @@ async function poolCosts(
       if (typeof body.key !== 'string') continue;
       latest.set(body.key, {
         key: body.key,
-        value: body.value,
+        value: body.value ?? null,
         previous: body.previous ?? null,
         at: row.at,
         observations: Array.isArray(body.observations) ? body.observations.length : 0,
@@ -281,6 +282,12 @@ function poolLines(pools: readonly PoolCost[]): string[] {
     lines.push('', `pool ${pool.pool}:`);
     for (const window of pool.windows) lines.push(`  ${window.line}`);
     for (const one of pool.learned) {
+      if (one.value === null) {
+        lines.push(
+          `  took back ${keyText(one.key)}: ${String(one.previous)} was too small (${localTime(one.at)})`,
+        );
+        continue;
+      }
       lines.push(
         `  learned ${keyText(one.key)}: ${String(one.value)} (${localTime(one.at)}, from ${one.observations} observation${one.observations === 1 ? '' : 's'}${one.previous === null ? '' : `; was ${String(one.previous)}`})`,
       );
@@ -402,9 +409,8 @@ async function run(ctx: Context, options: StatsOptions): Promise<void> {
       goal: options.goal === undefined ? undefined : await resolveId(ledger, 'goal', options.goal),
     };
     if (tokens) return cost(ctx, ledger, since, filters, options.full === true);
-    const { file: lanes } = await readLanes(ctx.home.dir);
     const facts = (await ledger.scoreFacts({ since })).filter((fact) => keepFact(fact, filters));
-    const groups = scorecard(facts, by, (lane) => lanes.lanes[lane]?.weight ?? 1);
+    const groups = scorecard(facts, by);
     const sizes = await contextSizes(ledger, settings, filters);
     return {
       lines: [

@@ -674,11 +674,17 @@ async function run(
       // project's folder, else the folder you gave it from (each job without a project has its own
       // scratch folder, which would say it every time).
       const projectRow = task.project === null ? undefined : await ledger.project(task.project);
+      const jobLane = assign.lanes.lanes[task.lane ?? ''];
       notes.push(
         ...(await firstJobLines(ledger, {
           folder: projectRow?.path ?? ctx.io.cwd,
-          tool: assign.lanes.lanes[task.lane ?? '']?.tool,
+          tool: jobLane?.tool,
           project: task.project ?? undefined,
+          budgetHolds: async () => {
+            if (!jobLane) return false;
+            const { budgetHolds, canHold } = await import('../quota/estimate.js');
+            return (await budgetHolds(ledger, assign.lanes, [jobLane.pool])).some(canHold);
+          },
         })),
       );
       const canDo = trimmed.canDo;

@@ -5,7 +5,9 @@ import { daemonAlive } from '../daemon/alive.js';
 import { homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { snapshotFiles } from '../ledger/backups.js';
 import { COMMAND } from '../name.js';
+import { agoText } from '../ui/ago.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
+import type { LanesFile } from '../lanes/lanes-file.js';
 import type { CommandSpec, Context } from './context.js';
 import type { TaskFilters } from './goals-status.js';
 import { resolveId, shortId } from './ids.js';
@@ -341,11 +343,14 @@ function plainWindowName(name: string): string {
   return named[name] ?? name.replace(/_/g, ' ');
 }
 
+/** A report older than this says how old it is. */
+const OLD_REPORT_MS = 60 * 60_000;
+
 /**
  * The plans' shares for the everyday view (P30 point 3): one line per plan, in the plan's own
  * terms ("your claude-plan: 5 hours 25% used"), never next to a task as if it used them.
  */
-function planLines(pools: readonly PoolStatus[]): string[] {
+function planLines(pools: readonly PoolStatus[], now = Date.now()): string[] {
   const shown = pools.filter((pool) => pool.windows.some((window) => window.known));
   if (shown.length === 0) return [];
   return [
@@ -365,9 +370,26 @@ function planLines(pools: readonly PoolStatus[]): string[] {
           : pool.state === 'probing'
             ? '; checking whether it is back'
             : '';
-      return `  ${pool.pool}: ${parts.join(', ')}${out || low}`;
+      // A report from a while ago says so: the share may have moved since.
+      const age = pool.reportedAt === null ? 0 : now - Date.parse(pool.reportedAt);
+      const told =
+        age >= OLD_REPORT_MS
+          ? ` (last reported ${agoText(pool.reportedAt, new Date(now).toISOString())})`
+          : '';
+      return `  ${pool.pool}: ${parts.join(', ')}${out || low}${told}`;
     }),
   ];
+}
+
+/** One line per budget that a plan can't be held to yet (FR-13.19); none when no budget is set. */
+async function budgetGapLines(ledger: Ledger, lanes: LanesFile): Promise<string[]> {
+  const { budgetHolds, budgetNotes, budgetsSet } = await import('../quota/estimate.js');
+  const budgets = await budgetsSet(ledger);
+  if (budgets.length === 0) return [];
+  const holds = await budgetHolds(ledger, lanes);
+  return budgets.flatMap((budget) =>
+    budgetNotes(budget.value, holds, false).map((note) => `  ${budget.on}: ${note}`),
+  );
 }
 
 /**
@@ -744,6 +766,7 @@ export const statusCommand: CommandSpec = {
       needsYou,
       since,
       limitChanges,
+      budgetGaps,
     } = await withReadLedger(ctx, async (ledger) => {
       const visible = await visibleFor(ledger, ctx.home.dir);
       const daemon = await daemonStatus(ctx.home.dir, ledger);
@@ -923,6 +946,7 @@ export const statusCommand: CommandSpec = {
         since: await sinceSummaryLines(ledger, visible, { daemonUp: daemon.running }),
         // Limits given through a session that acts for you (P44 point 1).
         limitChanges: await limitsThroughSessions(ledger),
+        budgetGaps: await budgetGapLines(ledger, file),
       };
     });
     if (ctx.json && options.full !== true && options.lanes !== true) {
@@ -1003,6 +1027,7 @@ export const statusCommand: CommandSpec = {
     out.push(...projectLines(projects));
     out.push(...toolSummaryLines(lanes, pools));
     out.push(...planLines(pools));
+    out.push(...budgetGaps);
     out.push(...spaceLines(spaces));
     out.push(...hidden);
     if (lanes.length > 0) {

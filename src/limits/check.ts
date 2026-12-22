@@ -11,6 +11,7 @@ import {
   type Effort,
 } from '../lanes/effort.js';
 import type { UsageRow } from '../ledger/ledger.js';
+import { isCacheRead } from '../scorecard/tokens.js';
 import { budgetShare, laneCovers, limitText, type LimitValue } from './keys.js';
 import { setterText, type Setter } from './rules.js';
 
@@ -262,6 +263,8 @@ export interface BudgetWindow {
   start: number;
   /** What counts as 100% of it, in weighted units; a window without one isn't checked. */
   size?: number | undefined;
+  /** The size is only an estimate, never more than the real one (ADR-0030 point 4). */
+  estimated?: boolean | undefined;
 }
 
 /** One run's usage on the pool, weighted by its lane (ADR-0030 point 3). */
@@ -276,16 +279,27 @@ export interface CountedUsage {
 }
 
 /**
- * A run's usage in weighted units (ADR-0030 point 3): its tokens (every amount but a cost) times
- * its lane's weight; a run counted in runs is one run, times the weight.
+ * A run's usage in weighted units (ADR-0030 point 3), for quota only: its tokens (every amount but a
+ * cost, the ones read from a cache times `cacheRead`) times its lane's weight; a run counted in runs
+ * is one run, times the weight. What a person reads is `tokenCount` instead.
  */
-export function weightedAmount(usage: Pick<UsageRow, 'unit' | 'amounts'>, weight: number): number {
+export function weightedAmount(
+  usage: Pick<UsageRow, 'unit' | 'amounts'>,
+  weight: number,
+  cacheRead: number,
+): number {
   if (usage.unit === 'runs') return (usage.amounts.runs ?? 1) * weight;
   let tokens = 0;
   for (const [name, value] of Object.entries(usage.amounts)) {
-    if (!name.includes('cost') && Number.isFinite(value)) tokens += value;
+    if (name.includes('cost') || !Number.isFinite(value)) continue;
+    tokens += isCacheRead(name) ? value * cacheRead : value;
   }
   return tokens * weight;
+}
+
+/** Says so when a window's size is an estimate. */
+function estimatedText(window: BudgetWindow): string {
+  return window.estimated === true ? ' (by an estimated size)' : '';
 }
 
 export interface BudgetCheck extends TreeInput {
@@ -302,7 +316,7 @@ export interface BudgetCheck extends TreeInput {
  * Each `budget` has room in every window of the pool (FR-03.09, FR-03.15, FR-13.19, ADR-0030 point
  * 9): the limit's whole creation tree, wake runs included, has used less than its share of the
  * window's size in its span; so has the task's project's `budget` (FR-03.24, P19 point 10), over
- * the runs of its tasks. A window with no size yet isn't checked. Your own use of the tool
+ * the runs of its tasks. A window with no size and no estimate isn't checked. Your own use of the tool
  * outside antctl is in no usage row, so it never counts. Otherwise the task waits in
  * `waiting-quota` and its assigner is told.
  */
@@ -323,7 +337,7 @@ export function checkBudget(input: BudgetCheck): Verdict {
           ...refuse(
             limit,
             'waiting-quota',
-            `its creation tree has used ${Math.round(percent)}% of pool ${input.pool}'s ${window.name} window`,
+            `its creation tree has used ${Math.round(percent)}% of pool ${input.pool}'s ${window.name} window${estimatedText(window)}`,
           ),
           window: window.name,
         };
@@ -346,7 +360,7 @@ export function checkBudget(input: BudgetCheck): Verdict {
           ...refuse(
             limit,
             'waiting-quota',
-            `the runs of project ${input.project!.name}'s tasks have used ${Math.round(percent)}% of pool ${input.pool}'s ${window.name} window`,
+            `the runs of project ${input.project!.name}'s tasks have used ${Math.round(percent)}% of pool ${input.pool}'s ${window.name} window${estimatedText(window)}`,
           ),
           window: window.name,
         };

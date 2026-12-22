@@ -96,13 +96,15 @@ export interface FirstJobInput {
   tool?: string | undefined;
   /** The project's name, for the budget line; `<project>` when it has none. */
   project?: string | undefined;
+  /** Whether the plan the job runs on can be held to a budget (FR-13.19): without, none is offered. */
+  budgetHolds: () => Promise<boolean>;
 }
 
 /**
  * The lines the first job in a project folder prints, and none for a later one (P30 point 5, F4):
  * what agents can reach, naming the tool this job runs on; then, as opt-ins, lowering the tools
- * level and a budget. Called by `assign` once per job; it records the folder as told. `status`
- * never calls it.
+ * level and, where the job's plan can hold one, a budget. Called by `assign` once per job; it records
+ * the folder as told. `status` never calls it.
  */
 export async function firstJobLines(
   ledger: Pick<Ledger, 'firstTime'>,
@@ -111,9 +113,12 @@ export async function firstJobLines(
   if (!(await firstTime(ledger, folderKey(input.folder)))) return [];
   const tool = input.tool === undefined ? undefined : TOOL_NAMES[input.tool];
   const project = input.project ?? '<project>';
+  const cap = (await input.budgetHolds())
+    ? `; to cap what a project spends: \`${COMMAND} limit set ${project} budget <percent>\``
+    : '';
   return [
     `${REACH_LINE}${tool ? ` (this job runs on ${tool})` : ''}`,
     `  ${reachSuggestion(input.tool)}`,
-    `  to give a job less: add --tools read, edit or shell; to cap what a project spends: \`${COMMAND} limit set ${project} budget <percent>\``,
+    `  to give a job less: add --tools read, edit or shell${cap}`,
   ];
 }

@@ -6,11 +6,11 @@
 // another's. A wake run counts toward the goal of the events it handled; a desk run under "desk".
 import type { AgentRef } from '../agents/names.js';
 import type { RunKind } from '../cli/caller.js';
-import type { LanesFile } from '../lanes/lanes-file.js';
+import { cacheReadWeight, type LanesFile } from '../lanes/lanes-file.js';
 import type { UsageRow } from '../ledger/ledger.js';
 import { weightedAmount } from '../limits/check.js';
 import { NONE } from './scorecard.js';
-import { tokensText } from './tokens.js';
+import { isCacheRead, tokenCount, tokensText } from './tokens.js';
 
 /** One run's usage as the cost view reads it. */
 export type CostEntry = UsageRow & {
@@ -35,13 +35,15 @@ export interface Money {
 export interface CostGroup {
   key: string;
   runs: number;
-  /** Tokens the agent tool reported. */
+  /** Its runs' tokens as people read them (FR-13.22): `reported` and `estimated` together. */
+  count: number;
+  /** Tokens the agent tool reported, counted the same way. */
   reported: number;
   /** Tokens antctl estimated: shown as estimates. */
   estimated: number;
   /** Runs with no token count, each counted as one run. */
   counted: number;
-  /** Usage as its pool counts it: tokens (or runs) times the lane's weight. */
+  /** Usage as its pool counts it, cache reads at a fraction, times the lane's weight. */
   weighted: number;
   /**
    * The tokens split (P22), where the usage amounts name them: input and cache writes, cache reads,
@@ -57,9 +59,7 @@ export interface CostGroup {
 export function splitOf(name: string): 'input' | 'cached' | 'output' | undefined {
   const lower = name.toLowerCase();
   if (lower.includes('cost')) return undefined;
-  if (lower.includes('cache') || lower.includes('cached')) {
-    return /read|hit|cached/.test(lower) && !/creat|writ/.test(lower) ? 'cached' : 'input';
-  }
+  if (lower.includes('cache')) return isCacheRead(name) ? 'cached' : 'input';
   if (/output|think|reason/.test(lower)) return 'output';
   if (lower.includes('input')) return 'input';
   return undefined;
@@ -111,6 +111,7 @@ export function costGroups(
       group = {
         key,
         runs: 0,
+        count: 0,
         reported: 0,
         estimated: 0,
         counted: 0,
@@ -126,11 +127,12 @@ export function costGroups(
     group.runs++;
     if (entry.unit === 'runs') group.counted += entry.amounts.runs ?? 1;
     else {
-      const tokens = weightedAmount(entry, 1);
+      const tokens = tokenCount(entry.amounts);
+      group.count += tokens;
       if (entry.source === 'reported') group.reported += tokens;
       else group.estimated += tokens;
     }
-    group.weighted += weightedAmount(entry, lane?.weight ?? 1);
+    group.weighted += weightedAmount(entry, lane?.weight ?? 1, cacheReadWeight(lanes, entry.pool));
     if (entry.unit !== 'runs') {
       for (const [name, value] of Object.entries(entry.amounts)) {
         const part = splitOf(name);
@@ -229,7 +231,7 @@ export function tokensPerModel(groups: readonly CostGroup[]): string[][] {
     const model = modelOf(group.key);
     const row = rows.get(model) ?? { runs: 0, tokens: 0 };
     row.runs += group.runs;
-    row.tokens += group.input + group.output;
+    row.tokens += group.count;
     rows.set(model, row);
   }
   return [...rows].map(([model, row]) => [
@@ -250,11 +252,10 @@ export function amount(value: number): string {
  */
 export function costCells(group: CostGroup): string[] {
   const split = (tokens: number): string => (tokens > 0 ? amount(tokens) : '-');
-  const count = group.input + group.output;
   return [
     group.key,
     String(group.runs),
-    count > 0 ? tokensText(count) : '-',
+    group.count > 0 ? tokensText(group.count) : '-',
     group.reported > 0 ? amount(group.reported) : '-',
     group.estimated > 0 ? `~${amount(group.estimated)} (estimate)` : '-',
     split(group.input),

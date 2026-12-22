@@ -722,6 +722,30 @@ export interface RequestRow {
 
 const PRIORITY_RANK = "CASE priority WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
 
+/** The cursors of limit checks that said nothing new: `limits:<pool>:<via>` (ADR-0030 point 13). */
+const LIMITS_CURSOR = 'limits:';
+
+/** Two reset times this close are one: a tool works it out from now, so it moves by a little. */
+const SAME_RESET_MS = 2 * 60_000;
+
+/**
+ * True when a reported window says what is stored: the same share, period and reset. While nothing
+ * of a window is used its reset is only "a period from now", which says nothing new.
+ */
+function sameWindowReport(now: PoolWindowRow, window: Record<string, unknown>): boolean {
+  if (window.used !== now.used) return false;
+  if ((window.period ?? null) !== now.period || (window.minutes ?? null) !== now.minutes) {
+    return false;
+  }
+  if (now.used === 0) return true;
+  const resets = typeof window.resetsAt === 'string' ? window.resetsAt : null;
+  if (resets === null || now.resetsAt === null) return resets === now.resetsAt;
+  return Math.abs(Date.parse(resets) - Date.parse(now.resetsAt)) <= SAME_RESET_MS;
+}
+
+/** The `why` of a limit check's one-word turn (ADR-0030 point 13), which tells it from other runs. */
+export const LIMIT_CHECK_WHY = 'limit check';
+
 /** The event types of usage and quota pools (ADR-0030). */
 export const QUOTA_EVENTS = {
   /** One per run: its lane, pool, effort used, amounts and the window shares reported. */
@@ -1501,6 +1525,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'solution',
     'outliers',
     'left_out',
+    'cache_read_weight',
   ],
   [QUOTA_EVENTS.learned]: ['pool', 'lane', 'window', 'key', 'value', 'previous', 'observations'],
   [QUOTA_EVENTS.report]: ['pool', 'tool', 'via', 'windows', 'failed', 'told'],
@@ -3898,7 +3923,8 @@ export class Ledger {
    * Records a check of a tool's limits made on its own (P32, ADR-0030 point 13): the window shares
    * it reported on `pool`, which replace the pool's windows of those names, and when it was made,
    * so the next check waits its interval whether this one found windows or not. `failed` says why
-   * it found none; `told: false` says a turn check found the tool tells none in a turn.
+   * it found none; `told: false` says a turn check found the tool tells none in a turn. One that
+   * says nothing new writes no row (it returns none): only the report's time moves, in a cursor.
    */
   async reportWindows(report: {
     pool: string;
@@ -3907,8 +3933,9 @@ export class Ledger {
     windows: readonly Record<string, unknown>[];
     failed?: string;
     told?: boolean;
-  }): Promise<HistoryRow> {
+  }): Promise<HistoryRow | undefined> {
     this.guardRun('record a limit check');
+    const cursor = `${LIMITS_CURSOR}${report.pool}:${report.via}`;
     const prepared = this.prepareEvent(
       {
         type: QUOTA_EVENTS.report,
@@ -3924,10 +3951,55 @@ export class Ledger {
       false,
     );
     return this.db.write(`report limits of pool ${report.pool}`, () => {
+      if (this.nothingNew(report)) {
+        const at = new Date().toISOString();
+        this.db
+          .prepare(
+            `INSERT INTO cursors (name, position, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT (name) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at`,
+          )
+          .run(cursor, JSON.stringify({ at, windows: report.windows }), at);
+        return undefined;
+      }
       const row = this.insertRow(prepared);
       this.replayQuota(row);
       return row;
     });
+  }
+
+  /**
+   * True when a limit check says what the last one of its kind said, and the pool's windows still
+   * stand as it reports them. Inside a write.
+   */
+  private nothingNew(report: {
+    pool: string;
+    via: string;
+    windows: readonly Record<string, unknown>[];
+    failed?: string;
+    told?: boolean;
+  }): boolean {
+    const raw = this.db
+      .prepare(
+        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.pool') = ?
+           AND json_extract(body, '$.via') = ? ORDER BY at DESC, seq DESC LIMIT 1`,
+      )
+      .get(QUOTA_EVENTS.report, report.pool, report.via);
+    if (!raw) return false;
+    const last = JSON.parse(String(raw.body)) as Record<string, unknown>;
+    if (last.failed !== report.failed || last.told !== report.told) return false;
+    const before = Array.isArray(last.windows) ? last.windows : [];
+    if (before.length !== report.windows.length) return false;
+    const stored = this.poolWindowsNow().get(report.pool) ?? [];
+    return report.windows.every((window) => {
+      const now = stored.find((one) => one.name === window.name);
+      return now !== undefined && sameWindowReport(now, window);
+    });
+  }
+
+  /** When a limit check of `via` that said nothing new was last made on `pool`, if one was. */
+  async limitCheckRepeatedAt(pool: string, via: 'report' | 'turn'): Promise<string | undefined> {
+    const position = await this.cursor(`${LIMITS_CURSOR}${pool}:${via}`);
+    return position === undefined ? undefined : (JSON.parse(position) as { at: string }).at;
   }
 
   /** Every pool's quota state, by pool name; a pool that never ran out has none. */
@@ -3994,6 +4066,10 @@ export class Ledger {
 
   /** The windows each pool's agent tool last reported, by pool, each pool's by name. */
   async poolWindows(): Promise<Map<string, PoolWindowRow[]>> {
+    return this.poolWindowsNow();
+  }
+
+  private poolWindowsNow(): Map<string, PoolWindowRow[]> {
     const pools = new Map<string, PoolWindowRow[]>();
     for (const raw of this.db.prepare('SELECT * FROM pool_windows ORDER BY pool, name').all()) {
       const row: PoolWindowRow = {
@@ -4006,6 +4082,22 @@ export class Ledger {
         at: String(raw.at),
       };
       pools.set(row.pool, [...(pools.get(row.pool) ?? []), row]);
+    }
+    // A later check that said the same: the report is as fresh as that check.
+    for (const raw of this.db
+      .prepare('SELECT name, position FROM cursors WHERE substr(name, 1, ?) = ?')
+      .all(LIMITS_CURSOR.length, LIMITS_CURSOR)) {
+      const name = String(raw.name).slice(LIMITS_CURSOR.length);
+      const repeat = JSON.parse(String(raw.position)) as {
+        at: string;
+        windows: Record<string, unknown>[];
+      };
+      for (const row of pools.get(name.slice(0, name.lastIndexOf(':'))) ?? []) {
+        const window = repeat.windows.find((one) => one.name === row.name);
+        if (!window || repeat.at <= row.at) continue;
+        row.at = repeat.at;
+        row.resetsAt = typeof window.resetsAt === 'string' ? window.resetsAt : null;
+      }
     }
     return pools;
   }
@@ -4023,10 +4115,18 @@ export class Ledger {
   async usageIn(
     pool: string,
     since: string,
-  ): Promise<(UsageRow & { agent: AgentRef | null; project: string | null })[]> {
+  ): Promise<
+    (UsageRow & {
+      agent: AgentRef | null;
+      project: string | null;
+      /** When its run started; its usage is recorded at the run's end. */
+      startedAt: string | null;
+    })[]
+  > {
     return this.db
       .prepare(
-        `SELECT usage.*, runs.agent AS run_agent, tasks.project AS task_project
+        `SELECT usage.*, runs.agent AS run_agent, runs.started_at AS run_started,
+           tasks.project AS task_project
          FROM usage LEFT JOIN runs ON runs.id = usage.run
          LEFT JOIN tasks ON tasks.id = usage.task
          WHERE usage.pool = ? AND usage.at >= ? ORDER BY usage.at, usage.run`,
@@ -4034,6 +4134,7 @@ export class Ledger {
       .all(pool, since)
       .map((raw) => ({
         ...toUsage(raw),
+        startedAt: typeof raw.run_started === 'string' ? raw.run_started : null,
         agent: isAgentRef(raw.run_agent) ? raw.run_agent : null,
         project: typeof raw.task_project === 'string' ? raw.task_project : null,
       }));
@@ -6011,10 +6112,34 @@ export class Ledger {
       .map(toTask);
   }
 
-  /** Runs of any kind started at or after `since` (ISO-8601), from any process (FR-11.05). */
-  async runsStartedSince(since: string): Promise<number> {
-    const raw = this.db.prepare('SELECT count(*) AS n FROM runs WHERE started_at >= ?').get(since);
-    return Number(raw?.n ?? 0);
+  /**
+   * The runs started at or after `since` (ISO-8601) from any process, oldest first, that count
+   * toward their agent tool's start rate (FR-11.05): not a flow's `cmd` step, a limit check or a
+   * run refused at its start.
+   */
+  async runStartsSince(since: string): Promise<{ lane: string; at: string }[]> {
+    return this.db
+      .prepare(
+        `SELECT r.lane, r.started_at AS at FROM runs r LEFT JOIN history h ON h.id = r.history_id
+         WHERE r.started_at >= ? AND r.kind <> 'command' AND coalesce(r.end_reason, '') <> 'refused'
+           AND coalesce(json_extract(h.body, '$.why'), '') <> ?
+         ORDER BY r.started_at`,
+      )
+      .all(since, LIMIT_CHECK_WHY)
+      .map((raw) => ({ lane: String(raw.lane), at: String(raw.at) }));
+  }
+
+  /** Why each run that ended at or after `since` without finishing its work ended, with its lane. */
+  async runFailuresSince(since: string): Promise<{ lane: string; why: string }[]> {
+    return this.db
+      .prepare(
+        `SELECT r.lane, json_extract(h.body, '$.why') AS why
+         FROM history h JOIN runs r ON r.id = json_extract(h.body, '$.run')
+         WHERE h.type = ? AND h.at >= ? AND r.end_reason NOT IN ('report', 'finished')
+           AND json_extract(h.body, '$.why') IS NOT NULL`,
+      )
+      .all(WORK_EVENTS.runEnded, since)
+      .map((raw) => ({ lane: String(raw.lane), why: String(raw.why) }));
   }
 
   /** Each goal's last run start (ADR-0027's queue order: goals take turns). */

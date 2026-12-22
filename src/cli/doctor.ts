@@ -10,6 +10,7 @@ import { checkTerminals } from '../doctor/terminals.js';
 import { checkGit, realGitDeps } from '../doctor/git.js';
 import { checkBrowser } from '../doctor/browser.js';
 import { checkStores } from '../doctor/stores.js';
+import { checkPlans } from '../doctor/plans.js';
 import { checkKnowledge } from '../doctor/knowledge.js';
 import {
   openCredentialStore,
@@ -319,6 +320,7 @@ async function laneFindings(
             }`,
           },
     );
+    findings.push(...(await checkPlans(ledger, ctx.home.dir)));
     return findings;
   } finally {
     await ledger.close();

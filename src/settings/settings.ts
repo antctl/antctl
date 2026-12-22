@@ -53,8 +53,8 @@ export interface Settings {
     tools: ToolLevel;
     /** Variables every agent process gets from yours (ADR-0012); names not set are skipped. */
     baseEnvironment: readonly string[];
-    /** New runs started per minute at most (ADR-0019). */
-    startRate: number;
+    /** New runs started per minute at most on each agent tool (FR-11.05, ADR-0027). */
+    toolStartRate: number;
     /** Times a run is asked again for a valid report before it counts as stuck (ADR-0025). */
     reportRedos: number;
     /** A turn's time limit (ADR-0020). */
@@ -250,7 +250,7 @@ export const DEFAULT_SETTINGS: Settings = {
       NEST_ENV,
     ],
     tools: 'full',
-    startRate: 3,
+    toolStartRate: 10,
     reportRedos: 1,
     turnTimeoutMs: 60 * 60_000,
     checkTurnTimeoutMs: 180_000,
@@ -347,7 +347,7 @@ export const SettingsFileSchema = v.object({
       effort: v.optional(v.picklist(EFFORTS, `must be one of ${EFFORTS.join(', ')}`)),
       tools: v.optional(v.picklist(TOOL_LEVELS, `must be one of ${TOOL_LEVELS.join(', ')}`)),
       base_environment: v.optional(v.array(v.string())),
-      start_rate: v.optional(positive),
+      tool_start_rate: v.optional(positive),
       report_redos: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0, "can't be negative"))),
       turn_minutes: v.optional(positive),
       check_turn_seconds: v.optional(positive),
@@ -456,7 +456,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       effort: file.runs?.effort ?? defaults.runs.effort,
       tools: file.runs?.tools ?? defaults.runs.tools,
       baseEnvironment: file.runs?.base_environment ?? defaults.runs.baseEnvironment,
-      startRate: file.runs?.start_rate ?? defaults.runs.startRate,
+      toolStartRate: file.runs?.tool_start_rate ?? defaults.runs.toolStartRate,
       reportRedos: file.runs?.report_redos ?? defaults.runs.reportRedos,
       turnTimeoutMs:
         file.runs?.turn_minutes === undefined
