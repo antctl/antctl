@@ -440,6 +440,21 @@ who = "${LANE}"
     expect(again.code).not.toBe(0);
   });
 
+  it("answered with `antctl answer`, the next step runs on its person's own model", async () => {
+    const home = await fleet(['dana']);
+    const ledger = await harness(home);
+    const { run, entry } = await startFlow(ledger, YOU.replace(`who = "${LANE}"`, 'who = "dana"'));
+    const asked = (await ledger.requests({ state: 'open' })).filter((one) => one.goal === run.goal);
+    expect(asked).toHaveLength(1);
+
+    const good = await cli(home, ['answer', asked[0]!.id, 'yes']);
+    expect(good.code, good.stderr).toBe(0);
+    const next = await openEntry(ledger, run.id);
+    expect(next.task).not.toBe(entry.task);
+    expect((await ledger.task(next.task))!.lane).toBe(LANE);
+    expect((await ledger.flowRun(run.id))!.state).not.toBe('held');
+  });
+
   it('`flow wait --until you` returns at once while the run waits for you', async () => {
     const home = await fleet([]);
     const ledger = await harness(home);

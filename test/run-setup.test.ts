@@ -160,6 +160,33 @@ describe('only antctl’s setup (FR-08.15)', () => {
     expect(instructionFilesAbove(path.join(elsewhere, 'src'), home)).toEqual([]);
   });
 
+  it('refuses nothing above a repo that is outside your home folder, at its own root too', () => {
+    const home = tempDir();
+    const above = tempDir();
+    const repo = path.join(above, 'repo');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    writeFileSync(path.join(above, 'AGENTS.md'), 'not yours');
+    expect(instructionFilesAbove(repo, home)).toEqual([]);
+  });
+
+  it('finds the file above a repo in your home folder, from its root', () => {
+    const home = tempDir();
+    const repo = path.join(home, 'projects', 'repo');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    writeFileSync(path.join(home, 'projects', 'AGENTS.md'), 'do this');
+    expect(instructionFilesAbove(repo, home)).toEqual([path.join(home, 'projects', 'AGENTS.md')]);
+  });
+
+  it("takes the outer repo's own file as no refusal for a repo nested in it", () => {
+    const home = tempDir();
+    const outer = path.join(home, 'outer');
+    const inner = path.join(outer, 'inner');
+    mkdirSync(path.join(outer, '.git'), { recursive: true });
+    mkdirSync(path.join(inner, '.git'), { recursive: true });
+    writeFileSync(path.join(outer, 'AGENTS.md'), "the outer repo's");
+    expect(instructionFilesAbove(inner, home)).toEqual([]);
+  });
+
   it("records your tool files' hashes and points out a change since the last run", async () => {
     const home = await folder();
     const user = tempDir();

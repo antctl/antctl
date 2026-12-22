@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { runCaller } from '../src/cli/caller.js';
 import { tokenCount, tokensPhrase, tokensText } from '../src/scorecard/tokens.js';
 import type { TreeData, TreeNode, TreeRoot } from '../src/tree/build.js';
-import { below, herdrStateOf, rowsOf, stopScope } from '../src/ui/model.js';
+import { below, herdrStateOf, lookOf, rowsOf, secondLine, stopScope } from '../src/ui/model.js';
+import { treeLines } from '../src/ui/tree-lines.js';
 import { assign, fleet, liveRun, ok, withCore } from './goal-helpers.js';
 
 describe('tokens, never money (P38 point 9)', () => {
@@ -131,6 +132,126 @@ describe('the UI model (P38 point 6)', () => {
     expect(herdrStateOf(asked)).toBe('blocked');
     // A question for you is not blocked while a session of the project is open.
     expect(herdrStateOf({ ...asked, roots: [ROOT] })).not.toBe('blocked');
+  });
+});
+
+describe('how ended agents and steps read in the tree', () => {
+  const flowInfo = (answer: string | null = null): TreeNode['flow'] => ({
+    run: 'run',
+    name: 'ship',
+    step: 'check',
+    pass: 1,
+    n: 1,
+    seq: 1,
+    actor: null,
+    answer,
+    command: null,
+    output: null,
+    outputFile: null,
+    branch: null,
+    waitingFor: null,
+    answers: null,
+    question: null,
+    summary: null,
+    input: null,
+  });
+  const step = (id: string, state: TreeNode['state'], answer: string | null = null): TreeNode =>
+    node(id, 'run', { kind: 'flow-step', state, flow: flowInfo(answer) });
+  const textOf = (tree: TreeData, id: string): string => {
+    const row = rowsOf(tree, new Set()).find((r) => r.id === id)!;
+    return lookOf(tree, row).text;
+  };
+  const secondOf = (extra: Partial<TreeNode>): string => {
+    const tree = data([node('a', null, extra)]);
+    return secondLine(
+      tree,
+      rowsOf(tree, new Set()).find((r) => r.id === 'a')!,
+    );
+  };
+
+  it('says how an agent ended, and nothing of the kind while it works', () => {
+    const tree = data([
+      node('a', null, { state: 'done' }),
+      node('b', null, { state: 'failed' }),
+      node('c', null, { state: 'stopped' }),
+      node('d', null, { state: 'done', blocked: true }),
+      node('e', null),
+    ]);
+    expect(['a', 'b', 'c', 'd', 'e'].map((id) => textOf(tree, id))).toEqual([
+      '→ done',
+      '→ failed',
+      '→ stopped',
+      '→ blocked',
+      '',
+    ]);
+  });
+
+  it('shows a step by its answer, else by error or stopped, and a flow run by neither', () => {
+    const tree = data([
+      node('run', null, { kind: 'flow-run', state: 'done', flow: flowInfo() }),
+      step('s1', 'done', 'pass'),
+      step('s2', 'failed'),
+      step('s3', 'stopped'),
+    ]);
+    expect(['run', 's1', 's2', 's3'].map((id) => textOf(tree, id))).toEqual([
+      '',
+      '→ pass',
+      '→ error',
+      '→ stopped',
+    ]);
+  });
+
+  it('gives why it failed, and what is to decide, on the second line', () => {
+    const failure = 'the command exited with 1';
+    const failed = secondOf({ state: 'failed', failure });
+    expect(failed).toContain(failure);
+    expect(failed).not.toContain('to decide');
+    const open = secondOf({ state: 'failed', failure, toDecide: true });
+    expect(open).toContain(`to decide · ${failure}`);
+    expect(secondOf({ state: 'done', toDecide: true })).toContain('to decide');
+    expect(secondOf({ state: 'done' })).not.toContain('to decide');
+  });
+
+  const drawn = (tree: TreeData, width: number): string[] => {
+    const lines = treeLines(tree, rowsOf(tree, new Set()), '', width, 100, 0).map((line) =>
+      line.map((seg) => seg.t).join(''),
+    );
+    for (const line of lines) expect([...line].length, line).toBeLessThanOrEqual(width);
+    return lines;
+  };
+
+  it('draws an agent with its short id and its title without the leading goal', () => {
+    const id = 'task-0000abcd1234';
+    const short = data([node(id, null, { agent: 'ana', title: 'GOAL: fix it' })]);
+    const wide = drawn(short, 120).find((line) => line.includes('ana'))!;
+    expect(wide).toContain('ana abcd1234  fix it');
+    expect(wide).not.toMatch(/goal:/i);
+
+    const title = 'rewrite the whole of the settings reader so it says which line is wrong';
+    const long = data([node(id, null, { agent: 'ana', title })]);
+    const lines = drawn(long, 60);
+    const at = lines.findIndex((line) => line.includes('ana'));
+    expect(lines[at]).toContain('rewrite');
+    expect(lines[at]).not.toContain('abcd1234');
+    expect(lines[at + 1]).toContain('abcd1234');
+  });
+
+  it('colours a bad end red and a good one green', () => {
+    const tree = data([
+      node('run', null, { kind: 'flow-run', flow: flowInfo() }),
+      step('s1', 'done', 'pass'),
+      step('s2', 'failed'),
+      node('a', null, { state: 'done' }),
+      node('b', null, { state: 'done', blocked: true }),
+    ]);
+    const segs = treeLines(tree, rowsOf(tree, new Set()), '', 120, 100, 0).flat();
+    const tones = (answer: string): unknown[] =>
+      segs.filter((seg) => seg.t.trim() === answer).map((seg) => seg.tone);
+    expect(tones('→ error')).toEqual(['bad']);
+    expect(tones('→ blocked')).toEqual(['bad']);
+    expect(tones('→ pass')).toEqual(['ok']);
+    expect(tones('→ done')).toEqual(['ok']);
+    drawn(tree, 120);
   });
 });
 

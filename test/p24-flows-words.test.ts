@@ -381,6 +381,134 @@ describe('warnings never fail a check (P24 point 4)', () => {
   });
 });
 
+/** A flow of one step with `keys` as the flow's own lines, from line 2 on. */
+const withKeys = (...keys: string[]): string =>
+  ['name = "a"', ...keys, '', '[[step]]', 'who = "ana"', ''].join('\n');
+
+const NOT_RUN = {
+  when: {
+    what: "`when` isn't run yet: nothing starts this flow by itself",
+    fix: 'remove `when` and start it by hand: `antctl flow start <name>`',
+  },
+  watchers: {
+    what: "`watchers` isn't run yet: nobody is woken by this flow",
+    fix: 'remove `watchers`',
+  },
+  caps: { what: "`caps` isn't run yet: nothing limits this flow run", fix: 'remove `caps`' },
+  driver: {
+    what: '`driver` = "other" isn\'t run yet: only "harness" moves a flow',
+    fix: 'remove `driver`, or set it to "harness"',
+  },
+} as const;
+
+const notRun = (key: keyof typeof NOT_RUN, line: number) => ({
+  level: 'warning',
+  key,
+  line,
+  ...NOT_RUN[key],
+});
+
+describe("flow keys that aren't run yet are warned about", () => {
+  it.each([
+    ['when', 'when = "nightly"'],
+    ['when', 'when = { task_kind = "A" }'],
+    ['watchers', 'watchers = ["ana"]'],
+    ['caps', 'caps = { cost = 5 }'],
+    ['driver', 'driver = "other"'],
+  ] as const)('`%s` written as %s gives one warning on its own line', (key, written) => {
+    const findings = check(withKeys('input = "x"', written));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject(notRun(key, 3));
+  });
+
+  it('`[caps]` written as a table header warns at the line of the header', () => {
+    const findings = check(
+      'name = "a"\ninput = "x"\n\n[caps]\ncost = 5\n\n[[step]]\nwho = "ana"\n',
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject(notRun('caps', 4));
+  });
+
+  it('says nothing about `driver = "harness"`', () => {
+    expect(check(withKeys('driver = "harness"'))).toEqual([]);
+  });
+
+  it.each([
+    ['when', 'when = 3'],
+    ['watchers', 'watchers = 3'],
+    ['caps', 'caps = 3'],
+    ['driver', 'driver = 3'],
+  ])('a `%s` of the wrong shape is an error and not also a warning', (key, written) => {
+    const findings = check(withKeys('input = "x"', written));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ level: 'error', key, line: 3 });
+    expect(findings[0]!.what).not.toContain("isn't run yet");
+  });
+
+  it('gives several of them in line order', () => {
+    const findings = check(
+      withKeys('driver = "other"', 'caps = { cost = 5 }', 'watchers = ["ana"]', 'when = "x"'),
+    );
+    expect(findings).toHaveLength(4);
+    expect(findings).toMatchObject([
+      notRun('driver', 2),
+      notRun('caps', 3),
+      notRun('watchers', 4),
+      notRun('when', 5),
+    ]);
+  });
+});
+
+const UNRUN = [
+  'name = "unrun"',
+  'when = { task_kind = "A" }',
+  'driver = "other"',
+  'watchers = ["ana"]',
+  'caps = { cost = 5 }',
+  '',
+  '[[step]]',
+  'id = "think"',
+  'who = "claude-code/haiku"',
+  'does = "Think."',
+  '',
+].join('\n');
+
+describe("a saved flow with keys that aren't run yet", () => {
+  it('is said so by `flow list` and `flow explain`, keeps its values and still starts dry', async () => {
+    const home = await colony();
+    const saved = await withStdin(home, ['create', 'flow', 'unrun', '-f', '-'], UNRUN);
+    expect(saved.code, saved.stderr).toBe(0);
+
+    const listed = await ok(home, ['flow', 'list']);
+    expect(listed).toMatch(/^ {2}unrun: 1 step, .*; starts by hand; its `when` isn't run yet$/m);
+
+    const lines = (await ok(home, ['flow', 'explain', 'unrun'])).split('\n');
+    expect(lines).toContain("  starts: by hand; its `when` isn't run yet");
+    expect(lines).toContain('  driver: other (not run yet)');
+    expect(lines).toContain('  watchers: ana (not run yet)');
+    expect(lines).toContain('  caps: { cost = 5 } (not run yet)');
+
+    const json = JSON.parse(await ok(home, ['flow', 'explain', 'unrun', '--json'])) as unknown;
+    expect(json).toMatchObject({
+      when: { task_kind: 'A' },
+      watchers: ['ana'],
+      caps: { cost: 5 },
+    });
+
+    const dry = await cli(home, ['flow', 'start', 'unrun', '--dry-run']);
+    expect(dry.code, dry.stdout + dry.stderr).toBe(0);
+  });
+
+  it('leaves an ordinary flow explained with no "not run yet"', async () => {
+    const home = await colony();
+    await withStdin(home, ['create', 'flow', 'small', '-f', '-'], NIGHTLY);
+    const text = await ok(home, ['flow', 'explain', 'small']);
+    expect(text).toContain('  starts: by hand\n');
+    expect(text).not.toContain('not run yet');
+    expect(text).not.toContain("isn't run yet");
+  });
+});
+
 describe('flow check on the command line (P24 point 4)', () => {
   it('prints each finding with its line and fix, and exits non-zero only for an error', async () => {
     const home = await colony();
@@ -610,6 +738,27 @@ describe('flow schema lists the key table (P24 point 2)', () => {
     for (const key of ['who', 'cmd', 'flow', 'next', 'loop', 'on_error', 'timeout']) {
       expect(json.step.map((one) => one.name)).toContain(key);
     }
+  });
+
+  it('marks `when`, `watchers` and `caps` of the flow keys as sketches, and not `driver`', async () => {
+    const home = await colony();
+    const text = await ok(home, ['flow', 'schema']);
+    const flowPart = text.slice(0, text.indexOf('Step keys'));
+    const marked = [...flowPart.matchAll(/^ {2}(\S+) \(sketch\)/gm)].map((one) => one[1]);
+    expect(marked).toEqual(['when', 'watchers', 'caps']);
+    expect(flowPart).toMatch(/^ {2}driver {2}/m);
+
+    const json = JSON.parse(await ok(home, ['flow', 'schema', '--json'])) as ReturnType<
+      typeof schemaJson
+    >;
+    expect(json.flow.filter((key) => key.sketch === true).map((key) => key.name)).toEqual([
+      'when',
+      'watchers',
+      'caps',
+    ]);
+    const driver = json.flow.find((key) => key.name === 'driver')!;
+    expect(driver.sketch).toBeUndefined();
+    expect(driver.meaning).toContain('only "harness" runs today');
   });
 
   it('checks that the parser accepts every step key in the table', () => {

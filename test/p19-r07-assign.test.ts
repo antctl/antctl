@@ -2,6 +2,7 @@
 // (FR-09.33), the "Start here" lines of `--help` that run as written (FR-09.33, FR-15.30), the line on
 // what agents can reach (FR-07.14: first run, the first assign, the main session's header, doctor), and
 // `assign` starting the daemon through the io's hook (FR-09.33, FR-11.08).
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { REACH_LINE } from '../src/agents/reach.js';
@@ -367,5 +368,98 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     // Notes show only with --verbose (P30 point 4).
     expect(await ok(home, ['doctor'])).not.toContain('agents act as you');
     expect(await ok(home, ['doctor', '--verbose'])).toContain('agents act as you');
+  });
+});
+
+describe("a process isn't given tasks", () => {
+  /** A colony with one person, a task of theirs in a goal, and the process `name`. */
+  async function withProcess(name: string, args: string[]) {
+    const home = await fleet(['ana']);
+    const files = path.join(tempDir(), 'files');
+    mkdirSync(files, { recursive: true });
+    writeFileSync(path.join(files, 'process.md'), 'Tidy the inbox.\n');
+    await ok(home, [
+      ...['create', 'process', name, '--report-to', 'you', '--files', files],
+      ...['--mode', 'ongoing', '--lane', 'claude-code/haiku', ...args],
+    ]);
+    const existing = await assigned(home, ['ana', '--task', 'tidy up']);
+    return { home, task: existing.id, goal: existing.task.goal };
+  }
+
+  const snapshot = (home: string, task: string) =>
+    withCore(home, async (ledger) => {
+      const one = (await ledger.task(task))!;
+      return {
+        tasks: (await ledger.tasks()).length,
+        goals: (await ledger.goals()).length,
+        owner: one.owner,
+        state: one.state,
+        lane: one.lane,
+      };
+    });
+
+  /** Every way of giving `name` a task, each refused with `what` and changing nothing. */
+  async function refusesEveryForm(
+    { home, task, goal }: Awaited<ReturnType<typeof withProcess>>,
+    name: string,
+    what: string,
+    check: (stderr: string) => void,
+  ): Promise<void> {
+    const before = await snapshot(home, task);
+    expect(before).toMatchObject({ tasks: 1, goals: 1, owner: 'person:ana', state: 'queued' });
+    for (const to of [name, `process:${name}`]) {
+      const forms = [
+        ...[[], ['--goal', goal], ['--part-of', task]].flatMap((where) => [
+          where,
+          [...where, '--task', 'sweep the floor'],
+        ]),
+        // An existing task's id moves that task, here to another lane too.
+        ['--task', task, '--lane', 'codex/luna'],
+      ];
+      for (const form of forms) {
+        const argv = ['assign', to, ...form];
+        const refused = await cli(home, argv);
+        expect(refused.code, `${argv.join(' ')}: ${refused.stderr}`).toBe(2);
+        expect(refused.stderr, argv.join(' ')).toContain(what);
+        check(refused.stderr);
+        expect(await snapshot(home, task), argv.join(' ')).toEqual(before);
+      }
+    }
+  }
+
+  it('says that a message gives a process that takes messages its job', async () => {
+    const made = await withProcess('triage', ['--messages']);
+    await refusesEveryForm(
+      made,
+      'triage',
+      "triage is a process, and a process isn't given tasks",
+      (stderr) => {
+        expect(stderr).toContain('`antctl message triage "<job>"` gives it the job');
+        expect(stderr).not.toContain('antctl fire');
+      },
+    );
+  });
+
+  it('says that firing runs a process that takes no messages', async () => {
+    const made = await withProcess('sweep', ['--schedule', '0 * * * *']);
+    await refusesEveryForm(
+      made,
+      'sweep',
+      "sweep is a process, and a process isn't given tasks",
+      (stderr) => {
+        expect(stderr).toContain('`antctl fire sweep` runs it');
+        expect(stderr).not.toContain('antctl message');
+      },
+    );
+  });
+
+  it('says that a retired process is retired, and offers neither a message nor a firing', async () => {
+    const made = await withProcess('old', ['--messages']);
+    await ok(made.home, ['retire', 'process', 'old']);
+    await refusesEveryForm(made, 'old', 'old is a process, and it is retired', (stderr) => {
+      expect(stderr).toContain('give the job to a person or a model');
+      expect(stderr).not.toContain('antctl message');
+      expect(stderr).not.toContain('antctl fire');
+    });
   });
 });
