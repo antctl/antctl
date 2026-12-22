@@ -1,10 +1,15 @@
 // `antctl process show|set <name>` (FR-14.24, P39): a process read back, or changed by command, so
 // nobody writes a file for it. A change goes through the fleet's checks, rights and recording.
+// `show` also lists what a run of it loads and what it opens on demand, in its own project or the
+// one `--project` names.
 import { currentPart } from '../agents/change-part.js';
+import { GLOBAL_SCOPE } from '../agents/files.js';
+import { assertProject, fixedLane, shownRules, shownRulesLines } from '../context/show.js';
 import { UsageError } from '../errors.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec } from './context.js';
 import { collect } from './create.js';
+import { guardedLoader } from './open.js';
 import { runPartChange } from './part-change.js';
 import { limitsText, textBlock } from './person.js';
 import { withReadLedger } from './read-ledger.js';
@@ -12,20 +17,36 @@ import { asFileText, textOptions } from './text-option.js';
 
 const showCommand: CommandSpec = {
   name: 'show',
-  summary: 'show a process: who it reports to, when it runs, its lane and its process.md',
+  summary:
+    'show a process: who it reports to, when it runs, its lane, its process.md and what reaches it',
   needsHome: true,
   reads: true,
   configure(command) {
-    command.argument('<name>', 'the process');
+    command
+      .argument('<name>', 'the process')
+      .option('--project <name>', "list what a run in this project gets, not in the process's own");
   },
-  async run(ctx, args) {
+  async run(ctx, args, options) {
     const name = String(args[0]);
-    const part = await withReadLedger(ctx, (ledger) =>
-      currentPart(ctx.home.dir, ledger, 'process', name),
-    );
+    const asked = options.project as string | undefined;
+    const { part, shown } = await withReadLedger(ctx, async (ledger) => {
+      if (asked !== undefined) await assertProject(ledger, asked);
+      const found = await currentPart(ctx.home.dir, ledger, 'process', name);
+      const { scope, lane, abilities } = found.value;
+      const own = scope === GLOBAL_SCOPE ? undefined : scope;
+      const rules = await shownRules(
+        ledger,
+        guardedLoader(ctx, ledger),
+        ctx.home.dir,
+        { kind: 'process', name, abilities: abilities ?? [] },
+        asked ?? own,
+        await fixedLane(ctx.home.dir, lane),
+      );
+      return { part: found, shown: rules };
+    });
     const p = part.value;
     if (ctx.json) {
-      ctx.io.stdout(`${JSON.stringify(p)}\n`);
+      ctx.io.stdout(`${JSON.stringify({ ...p, context: shown })}\n`);
       return;
     }
     const when = [
@@ -44,6 +65,7 @@ const showCommand: CommandSpec = {
       ...(p.skipIf !== undefined ? [`  skips a firing when: ${p.skipIf}`] : []),
       `  limits: ${limitsText(p.limits)}`,
       ...textBlock('process.md', p.text),
+      ...shownRulesLines(shown),
       `change it with \`${COMMAND} process set ${name} …\``,
     ];
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));

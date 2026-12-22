@@ -1,8 +1,10 @@
 // The start-up context (ADR-0008 points 1–3 and 8; FR-01.09–FR-01.11, FR-01.14, FR-02.01,
-// FR-02.09, FR-15.06; P05 point 0.16): one Markdown text built from the five layers, most general
-// first, with the precedence statement first and each loaded file's layer, author class and date,
-// the same on every agent tool, and the abilities' short index before the brief (FR-04.02, P08
-// point 0.3). A lesson is labelled with its header's title, status, date and project, and one from
+// FR-02.09, FR-15.06; P05 point 0.16): one Markdown text built from the rules for everyone
+// (layer 0) and the five layers, most general first, with the precedence statement first and each
+// loaded file's layer, author class and date, the same on every agent tool, and the abilities'
+// short index before the brief (FR-04.02, P08 point 0.3). Every kind of agent gets the rules for
+// everyone and its project's rules, the repo's own files included; the other layers are a
+// person's. A lesson is labelled with its header's title, status, date and project, and one from
 // outside content is quoted (P09 point 0.8); a header that doesn't parse loads as plain text. It
 // returns the files it loaded, with their hashes, for a resume to see what changed, and its size.
 // Nothing here calls a model.
@@ -20,6 +22,7 @@ import { currentLimits } from '../limits/limits.js';
 import type { PartsLoader, Resolution } from '../mods/loader.js';
 import { instructionFilesOf } from '../mods/manifest.js';
 import { PRODUCT_NAME } from '../name.js';
+import type { RepoPlace } from './repo.js';
 
 /** Whose context it is. */
 export type ContextAgent =
@@ -29,14 +32,17 @@ export interface ContextRequest {
   /** Your colony. */
   home: string;
   agent: ContextAgent;
-  /** The task's project; none loads layers 1, 2 and 5. */
+  /** The task's project; none leaves out layers 3 and 4. */
   project?: string;
   /** The brief (layer 5). */
   brief: string;
-  /** The run's lane, and its vendor, for the project filter (FR-02.09). */
-  lane: { name: string; vendor: string };
-  /** The repo the run works in: its root and the run's working folder inside it. */
-  repo?: { root: string; work: string };
+  /**
+   * The run's lane, and its vendor, for the project filter (FR-02.09); without one nothing is
+   * hidden. A run always passes it.
+   */
+  lane?: { name: string; vendor: string };
+  /** Where the run's repo files are (`repo.ts`). */
+  repo?: RepoPlace;
   /**
    * The repo instruction file names every loaded adapter declares (`declaredInstructionFiles`), so
    * the context is the same on every lane.
@@ -47,12 +53,15 @@ export interface ContextRequest {
    * index after layer 4 (FR-04.02, P08 point 0.3); none for a bare lane.
    */
   abilities?: { parts: ReadonlyMap<string, Resolution>; own: readonly string[] };
+  /** False records nothing, so a command that only reads can build a context. */
+  record?: false;
 }
 
 /** Who a loaded file's text counts as (FR-01.11): yours, learned, or the repo's own. */
 export type AuthorClass = 'yours' | 'learned' | 'repo';
 
 export const LAYERS = {
+  0: 'rules for everyone',
   1: 'the person',
   2: 'team knowledge',
   3: 'the project',
@@ -68,6 +77,8 @@ export interface LoadedFile {
   /** From your colony (forward slashes), or from the repo's root for the repo's own files. */
   path: string;
   from: 'folder' | 'repo';
+  /** A repo file's real path. */
+  abs?: string;
   /** sha256 of its text. */
   hash: string;
   author: AuthorClass;
@@ -105,10 +116,15 @@ export const CHARS_PER_TOKEN = 4;
 
 /** The precedence statement (FR-01.11, DESIGN A2 "Precedence"), given first. */
 export const PRECEDENCE = [
-  'When these files disagree:',
-  '- the project wins on how the work itself is done (for code: tests, branches, style);',
-  '- the person wins on how they work (how strict a review is, their report style);',
-  "- a person's per-project files win over their defaults;",
+  'When these files disagree, the first of these wins:',
+  "1. the job (the brief, and a process's own process.md);",
+  "2. the person's files for this project;",
+  "3. the project's rules, the repo's own instruction files included;",
+  "4. the person's own files;",
+  '5. the rules for everyone.',
+  '',
+  'Beside that order:',
+  '- a rule for everyone that starts with "always:" is never overridden;',
   "- your owner's own text always wins over anything learned;",
   '- between two learned lessons, the newer one wins.',
   '',
@@ -152,6 +168,10 @@ function readText(file: string): { text: string } | { why: string } {
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
+/** A layer's own `rules.md`: everyone's, a person's, a project's, a person's in a project. */
+const RULES_FILE =
+  /^(team|persons\/[^/]+|team\/projects\/[^/]+|persons\/[^/]+\/projects\/[^/]+)\/rules\.md$/;
+
 /** Every file under `dir` (relative to `base`, forward slashes), by path; dot-files are skipped. */
 function filesUnder(base: string, dir: string): string[] {
   const out: string[] = [];
@@ -186,13 +206,16 @@ function frontMatterProject(text: string, file: string): string | undefined {
 
 const dateOf = (iso: string): string => iso.slice(0, 10);
 
-/** Builds the start-up context (ADR-0008). Records your colony first, so authors are current. */
+/**
+ * Builds the start-up context (ADR-0008). Records your colony first, so authors are current, unless
+ * the request says not to.
+ */
 export async function buildContext(
   ledger: Ledger,
   request: ContextRequest,
 ): Promise<StartupContext> {
   const { home } = request;
-  await recordFolder(ledger, home);
+  if (request.record !== false) await recordFolder(ledger, home);
   const files: LoadedFile[] = [];
   const flows: StartupContext['flows'] = [];
   const leftOut: LeftOut[] = [];
@@ -221,10 +244,12 @@ export async function buildContext(
         leftOut.push({ layer, path: file, why: read.why });
         continue;
       }
+      // Rules that say nothing aren't a file to show.
+      if (RULES_FILE.test(file) && read.text.trim() === '') continue;
       const author = await ledger.fileAuthor(file);
       const parsed = parseLesson(read.text, file);
       const project = frontMatterProject(read.text, file) ?? author?.project ?? tagged;
-      if (project !== undefined) {
+      if (project !== undefined && request.lane) {
         const vendorsAllowed = await allowed(project);
         if (vendorsAllowed && !vendorsAllowed.includes(request.lane.vendor)) {
           leftOut.push({
@@ -271,7 +296,52 @@ export async function buildContext(
     }
   };
 
-  // Whose layers 1 and 4 load: a person's own, or the person a process runs as (FR-01.09).
+  /** Loads the repo's instruction files into layer 3. */
+  const loadRepoFiles = (repo: RepoPlace, parts: string[]): void => {
+    const found = repoInstructionFiles(repo, request.instructionFiles).map((file) => {
+      const read = readText(file.abs);
+      return { ...file, read, imports: 'text' in read ? importsOnly(read.text) : undefined };
+    });
+    // Looked at over the whole walk: a file may come before the one it imports.
+    const whole = found.filter((file) => 'text' in file.read && !file.imports);
+    for (const file of found) {
+      const { read } = file;
+      if ('why' in read) {
+        leftOut.push({ layer: 3, path: file.path, why: read.why });
+        continue;
+      }
+      const folder = path.posix.dirname(file.path);
+      const repeats = file.imports?.every(
+        (target) =>
+          !path.isAbsolute(target) &&
+          whole.some((one) => sameName(one.path, path.posix.join(folder, target))),
+      );
+      if (repeats) {
+        const why = 'it only imports files that are loaded already';
+        leftOut.push({ layer: 3, path: file.path, why });
+        continue;
+      }
+      const hash = sha256(read.text);
+      if (files.some((one) => one.from === 'repo' && one.hash === hash)) {
+        leftOut.push({ layer: 3, path: file.path, why: 'the same text is loaded already' });
+        continue;
+      }
+      const entry: LoadedFile = {
+        layer: 3,
+        path: file.path,
+        from: 'repo',
+        abs: file.abs,
+        hash,
+        author: 'repo',
+        date: statSync(file.abs).mtime.toISOString(),
+        chars: read.text.length,
+      };
+      files.push(entry);
+      parts.push(renderFile(entry, read.text));
+    }
+  };
+
+  // Whose layers 1, 2 and 4 load: a person's own, or the person a process runs as (FR-01.09).
   let person: string | undefined;
   let processName: string | undefined;
   if (request.agent.kind === 'person') person = request.agent.name;
@@ -283,7 +353,7 @@ export async function buildContext(
 
   const who =
     request.agent.kind === 'bare'
-      ? 'You work on a bare lane: you have only the brief.'
+      ? 'You do one job, given to you directly.'
       : processName !== undefined
         ? `You are the process ${processName}${person ? `, running as the person ${person}` : ''}.`
         : `You are the person ${person}.`;
@@ -292,85 +362,66 @@ export async function buildContext(
   );
   sections.push(`## Which layer wins\n\n${PRECEDENCE}`);
 
-  if (request.agent.kind !== 'bare') {
-    if (person !== undefined) {
-      // Layer 1: person.md and rules.md first, then knowledge/ and memory/ by path (stable first).
-      const root = `persons/${person}`;
-      const parts: string[] = [];
-      const own = [`${root}/person.md`, `${root}/rules.md`].filter((file) => isFile(home, file));
-      const knowledge = filesUnder(home, path.join(home, root, 'knowledge'));
-      const memory = filesUnder(home, path.join(home, root, 'memory'));
-      await loadFolderFiles(1, [...own, ...knowledge, ...memory], parts);
-      // Procedures in procedures/, and an older colony's flows/ folder too.
-      for (const folder of ['procedures', 'flows']) {
-        for (const file of filesUnder(home, path.join(home, root, folder))) {
-          const read = readText(path.join(home, ...file.split('/')));
-          const firstLine =
-            'text' in read ? (read.text.split('\n').find((line) => line.trim() !== '') ?? '') : '';
-          flows.push({ path: file, firstLine: firstLine.trim() });
-        }
-      }
-      if (flows.length > 0) {
-        parts.push(
-          [
-            '### Procedures',
-            '',
-            'Read a procedure when you follow it:',
-            ...flows.map((flow) => `- ${flow.path}: ${flow.firstLine}`),
-          ].join('\n'),
-        );
-      }
-      sections.push(layerSection(1, person, parts));
-    }
+  // Layer 0: the rules for everyone, for every kind of agent; left out when there are none.
+  const zero: string[] = [];
+  const everyone = 'team/rules.md';
+  await loadFolderFiles(0, isFile(home, everyone) ? [everyone] : [], zero);
+  if (zero.length > 0) sections.push(layerSection(0, undefined, zero));
 
-    if (person !== undefined || processName === undefined) {
-      // Layer 2: team knowledge.
-      const parts: string[] = [];
-      await loadFolderFiles(2, filesUnder(home, path.join(home, 'team', 'knowledge')), parts);
-      sections.push(layerSection(2, undefined, parts));
+  if (person !== undefined) {
+    // Layer 1: person.md and rules.md first, then knowledge/ and memory/ by path (stable first).
+    const root = `persons/${person}`;
+    const parts: string[] = [];
+    const own = [`${root}/person.md`, `${root}/rules.md`].filter((file) => isFile(home, file));
+    const knowledge = filesUnder(home, path.join(home, root, 'knowledge'));
+    const memory = filesUnder(home, path.join(home, root, 'memory'));
+    await loadFolderFiles(1, [...own, ...knowledge, ...memory], parts);
+    // Procedures in procedures/, and an older colony's flows/ folder too.
+    for (const folder of ['procedures', 'flows']) {
+      for (const file of filesUnder(home, path.join(home, root, folder))) {
+        const read = readText(path.join(home, ...file.split('/')));
+        const firstLine =
+          'text' in read ? (read.text.split('\n').find((line) => line.trim() !== '') ?? '') : '';
+        flows.push({ path: file, firstLine: firstLine.trim() });
+      }
     }
-
-    if (request.project !== undefined && person !== undefined) {
-      const project = request.project;
-      // Layer 3: the project's rules.md and knowledge/, then the repo's own instruction files.
-      const root = `team/projects/${project}`;
-      const parts: string[] = [];
-      await loadFolderFiles(
-        3,
+    if (flows.length > 0) {
+      parts.push(
         [
-          ...(isFile(home, `${root}/rules.md`) ? [`${root}/rules.md`] : []),
-          ...filesUnder(home, path.join(home, root, 'knowledge')),
-        ],
-        parts,
-        project,
+          '### Procedures',
+          '',
+          'Read a procedure when you follow it:',
+          ...flows.map((flow) => `- ${flow.path}: ${flow.firstLine}`),
+        ].join('\n'),
       );
-      if (request.repo) {
-        for (const file of repoInstructionFiles(request.repo, request.instructionFiles)) {
-          const read = readText(file.abs);
-          if ('why' in read) {
-            leftOut.push({ layer: 3, path: file.path, why: read.why });
-            continue;
-          }
-          const hash = sha256(read.text);
-          if (files.some((one) => one.from === 'repo' && one.hash === hash)) {
-            leftOut.push({ layer: 3, path: file.path, why: 'the same text is loaded already' });
-            continue;
-          }
-          const entry: LoadedFile = {
-            layer: 3,
-            path: file.path,
-            from: 'repo',
-            hash,
-            author: 'repo',
-            date: statSync(file.abs).mtime.toISOString(),
-            chars: read.text.length,
-          };
-          files.push(entry);
-          parts.push(renderFile(entry, read.text));
-        }
-      }
-      sections.push(layerSection(3, project, parts));
+    }
+    sections.push(layerSection(1, person, parts));
 
+    // Layer 2: team knowledge.
+    const two: string[] = [];
+    await loadFolderFiles(2, filesUnder(home, path.join(home, 'team', 'knowledge')), two);
+    sections.push(layerSection(2, undefined, two));
+  }
+
+  if (request.project !== undefined) {
+    const project = request.project;
+    // Layer 3: the project's rules.md, its knowledge/ for a person, then the repo's own
+    // instruction files.
+    const root = `team/projects/${project}`;
+    const parts: string[] = [];
+    await loadFolderFiles(
+      3,
+      [
+        ...(isFile(home, `${root}/rules.md`) ? [`${root}/rules.md`] : []),
+        ...(person === undefined ? [] : filesUnder(home, path.join(home, root, 'knowledge'))),
+      ],
+      parts,
+      project,
+    );
+    if (request.repo) loadRepoFiles(request.repo, parts);
+    sections.push(layerSection(3, project, parts));
+
+    if (person !== undefined) {
       // Layer 4: the person in the project, rules.md first.
       const mine = `persons/${person}/projects/${project}`;
       const all = filesUnder(home, path.join(home, mine));
@@ -479,36 +530,52 @@ const sameName = (a: string, b: string): boolean =>
   process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 /**
+ * The paths a file imports, when every non-blank line of it is an `@<path>` import (relative to its
+ * own folder); undefined when it says anything else, or nothing.
+ */
+function importsOnly(text: string): string[] | undefined {
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  if (lines.length === 0 || !lines.every((line) => /^@\S/.test(line))) return undefined;
+  return lines.map((line) => line.slice(1));
+}
+
+/** The file called `name` in `dir`, if it's there. */
+function fileIn(dir: string, name: string): string | undefined {
+  try {
+    const found = readdirSync(dir).find((entry) => sameName(entry, name));
+    if (found === undefined) return undefined;
+    const abs = path.join(dir, found);
+    return statSync(abs).isFile() ? abs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The repo's instruction files named `names`, from its root down to the working folder (ADR-0008
- * point 2), each folder's in `names` order.
+ * point 2), each folder's in `names` order. A file a folder lacks is taken from the same folder
+ * under `fallbackRoot`; its path is from the root it was found under.
  */
 export function repoInstructionFiles(
-  repo: { root: string; work: string },
+  repo: RepoPlace,
   names: readonly string[],
 ): { path: string; abs: string }[] {
   const root = path.resolve(repo.root);
   const relative = path.relative(root, path.resolve(repo.work));
   const steps = relative === '' || relative.startsWith('..') ? [] : relative.split(path.sep);
+  const roots = [root, ...(repo.fallbackRoot ? [path.resolve(repo.fallbackRoot)] : [])];
   const out: { path: string; abs: string }[] = [];
-  let dir = root;
   for (let i = 0; i <= steps.length; i += 1) {
-    if (i > 0) dir = path.join(dir, steps[i - 1]!);
-    let entries: string[];
-    try {
-      entries = readdirSync(dir);
-    } catch {
-      continue;
-    }
     for (const name of names) {
-      const found = entries.find((entry) => sameName(entry, name));
-      if (found === undefined) continue;
-      const abs = path.join(dir, found);
-      try {
-        if (!statSync(abs).isFile()) continue;
-      } catch {
-        continue;
+      for (const base of roots) {
+        const abs = fileIn(path.join(base, ...steps.slice(0, i)), name);
+        if (abs === undefined) continue;
+        out.push({ abs, path: path.relative(base, abs).split(path.sep).join('/') });
+        break;
       }
-      out.push({ abs, path: path.relative(root, abs).split(path.sep).join('/') });
     }
   }
   return out;

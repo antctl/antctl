@@ -5,10 +5,10 @@
 // its prompt, and its lane and effort come with why. The limit checks run again at the start, since
 // limits change: a start they refuse is a run that ends `refused` before the tool starts, and the
 // task goes to its assigner with the reason, once. A run on the same lane as the task's last one
-// resumes that session when the brief, `person.md` and `rules.md` are unchanged, with every other
-// file that changed passed in; otherwise it starts fresh with a summary of the earlier runs, built
-// from the ledger. Answers to the task's requests and messages for it go in too, and a message that
-// comes while the run is live is its next turn.
+// resumes that session when the brief, `person.md` and every `rules.md` are unchanged, with every
+// other file that changed, the repo's included, passed in; otherwise it starts fresh with a summary
+// of the earlier runs, built from the ledger. Answers to the task's requests and messages for it go
+// in too, and a message that comes while the run is live is its next turn.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,6 +33,7 @@ import {
   type LoadedFile,
   type StartupContext,
 } from '../context/build.js';
+import { repoOfFolder, repoOfWorktree } from '../context/repo.js';
 import { AppError } from '../errors.js';
 import { assignmentProblems } from '../goals/assignment.js';
 import { linksOf } from '../goals/assign.js';
@@ -405,24 +406,30 @@ function keptOf(body: Record<string, unknown> | undefined): KeptFile[] {
 }
 
 /**
- * The files of `now` that are new or changed since `before` (FR-09.09); undefined when the brief,
- * `person.md` or `rules.md` changed, so the run starts fresh (P06 point 0.22).
+ * The files of `now` that are new or changed since `before` (FR-09.09); undefined when the run
+ * starts fresh (P06 point 0.22): the brief changed, or one of these is new, gone or different:
+ * everyone's or the project's `rules.md`, the person's `person.md` or `rules.md`, their
+ * `rules.md` in the project.
  */
 export function changedSince(
   before: Record<string, unknown> | undefined,
   now: { files: readonly LoadedFile[]; briefHash: string },
   person: string | undefined,
+  project: string | undefined,
 ): LoadedFile[] | undefined {
   if (!before || before.brief_hash !== now.briefHash) return undefined;
   const old = new Map(keptOf(before).map((file) => [`${file.from}:${file.path}`, file.hash]));
+  const fixed = ['team/rules.md'];
+  if (project !== undefined) fixed.push(`team/projects/${project}/rules.md`);
   if (person !== undefined) {
     const root = `${AGENT_FOLDERS.person}/${person}`;
-    for (const name of ['person.md', 'rules.md']) {
-      const file = `${root}/${name}`;
-      const was = old.get(`folder:${file}`);
-      const is = now.files.find((one) => one.from === 'folder' && one.path === file)?.hash;
-      if (was !== is) return undefined;
-    }
+    fixed.push(`${root}/person.md`, `${root}/rules.md`);
+    if (project !== undefined) fixed.push(`${root}/projects/${project}/rules.md`);
+  }
+  for (const file of fixed) {
+    const was = old.get(`folder:${file}`);
+    const is = now.files.find((one) => one.from === 'folder' && one.path === file)?.hash;
+    if (was !== is) return undefined;
   }
   return now.files.filter((file) => old.get(`${file.from}:${file.path}`) !== file.hash);
 }
@@ -442,7 +449,7 @@ export function removedSince(
 /** A loaded file as it is now, labelled as the context labels it (P09 point 0.8). */
 function fileText(home: string, file: LoadedFile): string {
   try {
-    const text = readFileSync(path.join(home, ...file.path.split('/')), 'utf8');
+    const text = readFileSync(file.abs ?? path.join(home, ...file.path.split('/')), 'utf8');
     return renderFile(file, text.replace(/\r\n/g, '\n'), true);
   } catch {
     return `### ${file.path} (layer ${file.layer})\n\n(it could not be read)`;
@@ -718,12 +725,18 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         ]
       : [...(made?.lines ?? []), ...madeLines];
   const serversStop = recipe && 'recipe' in recipe ? recipe.recipe.servers?.stop : undefined;
+  const repo = worktree
+    ? repoOfWorktree(worktree)
+    : inFolder
+      ? repoOfFolder(inFolder.folder)
+      : undefined;
   const context = await buildContext(ledger, {
     home: deps.home,
     agent: contextAgent(agent),
     ...(project === undefined ? {} : { project }),
     brief,
     lane: { name: laneName, vendor: lane!.vendor },
+    ...(repo ? { repo } : {}),
     instructionFiles: await declaredInstructionFiles(deps.loader),
     abilities: { parts: await deps.loader.effective('ability', project), own: runAbilities },
   });
@@ -743,6 +756,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       before,
       { files: context.files, briefHash },
       await personOf(deps, agent),
+      project,
     );
     if (changed) {
       // Dropped, shared or promoted lessons no longer apply; a moved one is new at its new path.
@@ -1339,9 +1353,11 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
     ? await writeGoalDigest(ledger, deps.home, goal, new Visible(ledger, lane.vendor.toLowerCase()))
     : undefined;
   const prompt = digest ? `${input.prompt.trimEnd()}\n\n${digest}` : input.prompt;
+  const folder = goal ? await projectFolder(ledger, goal.project) : undefined;
   const context = await buildContext(ledger, {
     home: deps.home,
     agent: { kind: 'person', name: input.person },
+    ...(folder === undefined ? {} : { repo: repoOfFolder(folder) }),
     ...(goal?.project ? { project: goal.project } : {}),
     brief: prompt,
     lane: { name: laneName, vendor: lane.vendor },

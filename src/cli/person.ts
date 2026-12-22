@@ -1,6 +1,7 @@
 // `antctl person add-project|remove-project <name> <project>` and `antctl person everywhere <name>
 // on|off` (DESIGN A2 "A person belongs to its project", A9; P17): which projects a person works in.
 // `antctl person show|set <name>` (FR-14.22, P39): a person read back, or changed by command.
+// With `--project`, `show` also lists what a run there loads and what it opens on demand.
 import { currentPart } from '../agents/change-part.js';
 import {
   addPersonProject,
@@ -9,6 +10,7 @@ import {
   type PersonChange,
 } from '../agents/person-projects.js';
 import { ruleItems } from '../agents/rules-text.js';
+import { assertProject, fixedLane, shownRules, shownRulesLines } from '../context/show.js';
 import { UsageError } from '../errors.js';
 import { formatTomlValue, type TomlEditValue } from '../files/toml-edit.js';
 import { holds } from '../grants/grants.js';
@@ -16,7 +18,7 @@ import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
 import { collect } from './create.js';
-import { redactionNotices, withLedger } from './open.js';
+import { guardedLoader, redactionNotices, withLedger } from './open.js';
 import { runPartChange } from './part-change.js';
 import { withReadLedger } from './read-ledger.js';
 import { asFileText, textOptions } from './text-option.js';
@@ -125,24 +127,40 @@ export function limitsText(limits: Readonly<Record<string, unknown>> | undefined
 
 const showCommand: CommandSpec = {
   name: 'show',
-  summary: 'show a person: its lane, abilities, projects, limits, grants, person.md and rules',
+  summary:
+    'show a person: its lane, abilities, projects, limits, grants, person.md and rules, and what reaches it in a project',
   needsHome: true,
   reads: true,
   configure(command) {
-    command.argument('<name>', 'the person');
+    command
+      .argument('<name>', 'the person')
+      .option('--project <name>', 'also list the files and abilities a run in this project gets');
   },
-  async run(ctx, args) {
+  async run(ctx, args, options) {
     const name = String(args[0]);
-    const { part, grants } = await withReadLedger(ctx, async (ledger) => {
+    const project = options.project as string | undefined;
+    const { part, grants, shown } = await withReadLedger(ctx, async (ledger) => {
+      if (project !== undefined) await assertProject(ledger, project);
       const found = await currentPart(ctx.home.dir, ledger, 'person', name);
       const row = (await ledger.agent(name))!;
-      return { part: found, grants: (await holds(ledger, row.ref)).own };
+      const own = (await holds(ledger, row.ref)).own;
+      if (project === undefined) return { part: found, grants: own };
+      const rules = await shownRules(
+        ledger,
+        guardedLoader(ctx, ledger),
+        ctx.home.dir,
+        { kind: 'person', name, abilities: found.value.abilities ?? [] },
+        project,
+        await fixedLane(ctx.home.dir, found.value.lane),
+      );
+      return { part: found, grants: own, shown: rules };
     });
     const p = part.value;
     const rules = ruleItems(p.rules ?? '');
     if (ctx.json) {
       const held = grants.map((one) => ({ kind: one.kind, name: one.name }));
-      ctx.io.stdout(`${JSON.stringify({ ...p, ruleList: rules, grants: held })}\n`);
+      const more = shown ? { context: shown } : {};
+      ctx.io.stdout(`${JSON.stringify({ ...p, ruleList: rules, grants: held, ...more })}\n`);
       return;
     }
     const where =
@@ -160,6 +178,7 @@ const showCommand: CommandSpec = {
       ...(rules.length === 0
         ? ['rules: (none)']
         : ['rules:', ...rules.map((rule, at) => `  ${at + 1}. ${rule}`)]),
+      ...(shown ? shownRulesLines(shown) : []),
       `change it with \`${COMMAND} person set ${name} …\` or \`${COMMAND} rule add|rm ${name} …\``,
     ];
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));

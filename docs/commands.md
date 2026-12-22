@@ -50,12 +50,14 @@ These options work on every command:
 | ------------------- | ---------------------------------------------------- |
 | `create`            | Create a person, a process or a flow.                |
 | `person`, `process` | Show or change one.                                  |
-| `rule`              | Add, list or remove a person's rules.                |
+| `rule`              | Add, list, remove rules: person, project, everyone.  |
 | `retire`            | Retire a person or a process.                        |
 | `handoff`           | Move a person to another model.                      |
 | `pause`, `resume`   | Pause an agent, or let it run again.                 |
 | `fire <process>`    | Fire a process now.                                  |
 | `review`, `rate`    | Review lessons; rate a task.                         |
+
+Every agent gets the rules for everyone, an agent working in a project also gets that project's, and a person gets its own, in general and in that project. When they disagree the job wins, then the person in that project, the project, the person and everyone, but a rule for everyone that starts with `always:` is never overridden. A rule is something an agent reads and follows, so what must never happen belongs in a limit or in the tools an agent gets.
 
 ## Code and projects
 

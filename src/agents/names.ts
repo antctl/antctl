@@ -19,7 +19,7 @@ export type CreatorRef = `${AgentKind}:${string}` | 'you';
 export const MAX_NAME_LENGTH = 40;
 
 /** Names that mean something else in the ledger or on the command line. */
-const RESERVED = new Set(['you', 'local', 'core', 'outside', 'bare']);
+const RESERVED = new Set(['you', 'local', 'core', 'outside', 'bare', 'everyone']);
 
 const NAME = /^[a-z][a-z0-9-]*$/;
 
@@ -31,6 +31,7 @@ export function badName(name: string): string | undefined {
     return 'a name is lowercase letters, digits and "-", starting with a letter';
   }
   if (name.length > MAX_NAME_LENGTH) return `a name is at most ${MAX_NAME_LENGTH} characters`;
+  if (name === 'everyone') return '"everyone" means every agent, so it can\'t be a name';
   if (RESERVED.has(name)) return `"${name}" is a name the ledger uses itself`;
   return undefined;
 }
