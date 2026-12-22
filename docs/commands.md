@@ -35,7 +35,7 @@ These options work on every command:
 | ---------- | ------------------------------------------------------------------------ |
 | `status`   | What runs, what needs you, goals, the team and the models per tool.      |
 | `tree`     | A folder's work as a tree.                                               |
-| `here`     | What runs in this folder, which sessions are open, what waits.           |
+| `here`     | What runs in this folder, what waits, what's new. `--full` shows all.    |
 | `ui`       | Open the UI.                                                             |
 | `stats`    | The scorecard per model, effort, person and kind; `--tokens` for tokens. |
 | `history`  | A file's or a run's changes: list, compare or undo.                      |

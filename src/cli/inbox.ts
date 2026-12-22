@@ -116,15 +116,16 @@ export async function taskMerged(ledger: Ledger, task: string): Promise<boolean>
 /**
  * Where an item stands (P30 point 2): `needs-you` when it waits for a decision or an answer (an open
  * request, a question or message, a held task's report, a goal to plan); `finished` when it only
- * tells of work that ended (a report or notice of a done, failed or dropped task); `cleared` when
- * a merge of its task answered it (a report or notice of merged work).
+ * tells of work that ended (a report or notice of a done, failed or dropped task); `note` for an
+ * alert, which tells you something went wrong and waits for nothing (FR-12.36); `cleared` when a
+ * merge of its task answered it (a report or notice of merged work).
  *
  * Only an agent waiting on you now needs you: an open request or question, or a task whose agent
  * asked and waits for the answer. Work that ended and wants a decision (stopped short, blocked, an
  * escalation) is `to-decide`: whoever started it decides (the session or agent that gave it out,
  * which `wait` tells), and you can too; it never raises "needs you".
  */
-export type Standing = 'needs-you' | 'to-decide' | 'finished' | 'cleared';
+export type Standing = 'needs-you' | 'to-decide' | 'note' | 'finished' | 'cleared';
 
 export async function standingOf(ledger: Ledger, item: InboxItem): Promise<Standing> {
   if (item.kind === 'request') {
@@ -138,6 +139,7 @@ export async function standingOf(ledger: Ledger, item: InboxItem): Promise<Stand
     const task = item.task === null ? undefined : await ledger.task(item.task);
     return task && !CHOICES_IN[task.state]?.length ? 'finished' : 'to-decide';
   }
+  if (item.kind === 'alert') return 'note';
   if (item.kind !== 'report' && item.kind !== 'notice') return 'needs-you';
   if ((await ledger.row(item.about))?.type === GOAL_EVENTS.created) return 'needs-you';
   if (item.task === null) return 'finished';
@@ -154,11 +156,21 @@ export async function standingOf(ledger: Ledger, item: InboxItem): Promise<Stand
 
 /** How many of your items wait for a decision or an answer (what `status` and the console count). */
 export async function needsYouCount(ledger: Ledger, items?: readonly InboxItem[]): Promise<number> {
-  let count = 0;
+  return (await inboxCounts(ledger, items)).needsYou;
+}
+
+/** How many of your items need you, and how many are notes. */
+export async function inboxCounts(
+  ledger: Ledger,
+  items?: readonly InboxItem[],
+): Promise<{ needsYou: number; notes: number }> {
+  const counts = { needsYou: 0, notes: 0 };
   for (const item of items ?? (await ledger.inbox('you'))) {
-    if ((await standingOf(ledger, item)) === 'needs-you') count += 1;
+    const standing = await standingOf(ledger, item);
+    if (standing === 'needs-you') counts.needsYou += 1;
+    else if (standing === 'note') counts.notes += 1;
   }
-  return count;
+  return counts;
 }
 
 /**
@@ -430,9 +442,8 @@ async function list(ctx: Context): Promise<void> {
   // are listed apart (P30 point 2).
   const waiting = out.shown.filter((item) => item.standing === 'needs-you');
   const deciding = out.shown.filter((item) => item.standing === 'to-decide');
-  const finished = out.shown.filter(
-    (item) => item.standing !== 'needs-you' && item.standing !== 'to-decide',
-  );
+  const notes = out.shown.filter((item) => item.standing === 'note');
+  const finished = out.shown.filter((item) => item.standing === 'finished');
   const lines: string[] = [];
   const itemLines = (item: (typeof out.shown)[number]): string[] => {
     const about = [
@@ -464,9 +475,19 @@ async function list(ctx: Context): Promise<void> {
       );
       for (const item of deciding) lines.push(...itemLines(item));
     }
+    if (notes.length > 0) {
+      lines.push(
+        '',
+        `notes (nothing waits on you): ${notes.length} item${notes.length === 1 ? '' : 's'}`,
+      );
+      for (const item of notes) lines.push(...itemLines(item));
+    }
     if (finished.length > 0) {
       lines.push('', `finished: ${finished.length} item${finished.length === 1 ? '' : 's'}`);
       for (const item of finished) lines.push(...itemLines(item));
+    }
+    if (notes.length + finished.length > 0) {
+      lines.push('', `\`${COMMAND} inbox clear\` dismisses the notes and the finished items`);
     }
   }
   lines.push(...out.hidden, ...review);
@@ -524,8 +545,8 @@ async function clear(ctx: Context): Promise<void> {
   }
   ctx.io.stdout(
     dismissed.length === 0
-      ? 'no finished items to dismiss\n'
-      : `dismissed ${dismissed.length} finished item${dismissed.length === 1 ? '' : 's'}; what needs you stays\n`,
+      ? 'no notes or finished items to dismiss\n'
+      : `dismissed ${dismissed.length} item${dismissed.length === 1 ? '' : 's'} (notes and finished work); what needs you stays\n`,
   );
 }
 

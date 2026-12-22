@@ -123,6 +123,9 @@ function abilityNames(): string[] {
   return [];
 }
 
+/** The ability that lets a person write lessons and read them again. */
+const LEARNING = 'learning';
+
 const personCommand: CommandSpec = {
   name: 'person',
   summary: 'write a ready person; no model call',
@@ -190,6 +193,14 @@ const personCommand: CommandSpec = {
       ),
     );
     printCreated(ctx, 'person', created);
+    // Abilities are given, never preset, so it's said rather than added (FR-14.06).
+    const abilities = (options.ability as string[] | undefined) ?? [];
+    if (!abilities.includes(LEARNING)) {
+      const all = [...abilities, LEARNING].map((one) => `--ability ${one}`).join(' ');
+      ctx.io.stdout(
+        `${created.agent.name} remembers nothing between jobs; to let it learn: \`${COMMAND} person set ${created.agent.name} ${all}\`\n`,
+      );
+    }
   },
 };
 

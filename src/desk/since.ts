@@ -40,6 +40,8 @@ export interface Since {
   needsYou: string[];
   failed: string[];
   finished: string[];
+  /** Alerts raised since: told, waiting for nothing (FR-12.36). */
+  notes: string[];
   /** The rows counted under no section. */
   others: number;
 }
@@ -96,6 +98,7 @@ export async function sinceYouLooked(ledger: Ledger, visible: Visible): Promise<
     needsYou: [],
     failed: [],
     finished: [],
+    notes: [],
     others: 0,
   };
   const items = new Set<string>();
@@ -169,13 +172,18 @@ export async function sinceYouLooked(ledger: Ledger, visible: Visible): Promise<
     if (!items.has(item.id)) continue;
     const taskRow = item.task ? await ledger.task(item.task) : undefined;
     // Reports and notices of finished work are listed under Finished, not as needing you (P30 point 2).
-    if ((await standingOf(ledger, item)) !== 'needs-you') continue;
+    const standing = await standingOf(ledger, item);
+    if (standing !== 'needs-you' && standing !== 'note') continue;
     const project = taskRow
       ? taskRow.project
       : item.goal
         ? (await ledger.goal(item.goal))?.project
         : undefined;
     if (await visible.hide(project)) continue;
+    if (standing === 'note') {
+      since.notes.push(`- ${clip(await itemText(ledger, item), 110)}`);
+      continue;
+    }
     const what = item.kind === 'request' ? 'request' : item.kind;
     since.needsYou.push(
       `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item))}; ${howToAnswer(item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id)))}`,
@@ -203,6 +211,7 @@ export function sinceLines(since: Since, visible: Visible): string[] {
     ['Needs you:', since.needsYou],
     ['Failed or stuck:', since.failed],
     ['Finished:', since.finished],
+    ['Notes:', since.notes],
   ];
   const any = sections.some(([, lines]) => lines.length > 0);
   if (!any && (since.others === 0 || !since.last) && visible.hidden.size === 0) {

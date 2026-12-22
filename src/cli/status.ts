@@ -11,8 +11,9 @@ import type { LanesFile } from '../lanes/lanes-file.js';
 import type { CommandSpec, Context } from './context.js';
 import type { TaskFilters } from './goals-status.js';
 import { resolveId, shortId } from './ids.js';
-import { needsYouCount } from './inbox.js';
+import { inboxCounts } from './inbox.js';
 import { withReadLedger } from './read-ledger.js';
+import { localTime } from './rows.js';
 import { fromText, holdText, parentTask, treeRows } from './task-tree.js';
 
 // `status` only reads (P20 phase 2): it opens the ledger with `withReadLedger` and ends no leftover
@@ -294,15 +295,12 @@ export interface PoolStatus {
   }[];
 }
 
-/** A time as `2030-01-01 05:00Z`. */
+/** A time on your own clock, to the minute: `2030-01-01 05:00`. */
 function minute(iso: string): string {
-  const time = Date.parse(iso);
-  return Number.isFinite(time)
-    ? `${new Date(time).toISOString().slice(0, 16).replace('T', ' ')}Z`
-    : iso;
+  return Number.isFinite(Date.parse(iso)) ? localTime(iso).slice(0, 16) : iso;
 }
 
-/** A window as one cell: `five_hour 25% (resets 2030-01-01 05:00Z)`, or `seven_day unknown`. */
+/** A window as one cell: `five_hour 25% (resets 2030-01-01 05:00)`, or `seven_day unknown`. */
 function windowText(window: PoolStatus['windows'][number]): string {
   if (!window.known) return `${window.name} unknown`;
   const resets = window.resetsAt === null ? '' : ` (resets ${minute(window.resetsAt)})`;
@@ -763,7 +761,7 @@ export const statusCommand: CommandSpec = {
       spaces,
       disk,
       hidden,
-      needsYou,
+      counts,
       since,
       limitChanges,
       budgetGaps,
@@ -941,7 +939,7 @@ export const statusCommand: CommandSpec = {
         disk: await diskStatus(ledger, settings.disk.budgetBytes),
         hidden: visible.lines(),
         // Your inbox's open items, for the line that says something needs you (R05 m6).
-        needsYou: ledger.callerRef() === 'you' ? await needsYouCount(ledger) : null,
+        counts: ledger.callerRef() === 'you' ? await inboxCounts(ledger) : null,
         // "Since you last looked" (P30 point 1): read-only, with the daemon state read above.
         since: await sinceSummaryLines(ledger, visible, { daemonUp: daemon.running }),
         // Limits given through a session that acts for you (P44 point 1).
@@ -949,6 +947,7 @@ export const statusCommand: CommandSpec = {
         budgetGaps: await budgetGapLines(ledger, file),
       };
     });
+    const needsYou = counts?.needsYou ?? null;
     if (ctx.json && options.full !== true && options.lanes !== true) {
       // Short by default for agents (P19 point 12): what runs, what needs you, the counts.
       const short = {
@@ -1018,6 +1017,9 @@ export const statusCommand: CommandSpec = {
     out.push(...throughLines(limitChanges, new Date().toISOString()));
     if (needsYou !== null && needsYou > 0) {
       out.push(`needs you: ${needsYou} in your inbox (\`${COMMAND} inbox\`)`);
+    }
+    if (counts !== null && counts.notes > 0) {
+      out.push(`notes: ${counts.notes} in your inbox (\`${COMMAND} inbox\`)`);
     }
     const diskLine = diskText(disk, sizeText);
     if (diskLine) out.push(diskLine);
