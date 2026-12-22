@@ -649,8 +649,13 @@ export async function buildTree(
       const said = [end?.why, entry === undefined ? undefined : answerWhy.get(entry.id)].find(
         (one): one is string => typeof one === 'string' && one.trim() !== '',
       );
-      const reason = typeof end?.reason === 'string' ? `the run ended ${end.reason}` : null;
-      node.failure = said === undefined ? reason : first(said);
+      // With neither, what the agent reported; how the run ended only when it said nothing.
+      const reason =
+        typeof end?.reason === 'string' && end.reason !== 'report'
+          ? `the run ended ${end.reason}`
+          : null;
+      const own = said ?? report?.summary;
+      node.failure = own ? first(own) : reason;
     }
     nodes.push(node);
     if (node.kind === 'flow-step') {
