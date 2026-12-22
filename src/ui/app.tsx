@@ -21,6 +21,7 @@ import {
   below,
   edgeSelect,
   clockText,
+  durationText,
   spanClock,
   folderName,
   foldKey,
@@ -148,8 +149,10 @@ function logLines(lines: readonly string[], width: number): Line[] {
     const tone = bad ? 'bad' : logTone(text);
     // Wrapped, never cut (the owner reads the whole chat): the next lines keep the line's indent
     // and two more spaces, so a wrapped action still reads as one.
-    const lead = /^s*/.exec(text)![0];
-    const body = text.slice(lead.length);
+    const indent = /^\s*/.exec(text)![0];
+    const body = text.slice(indent.length);
+    // A tab takes more than one column, and a very deep indent leaves no room for the words.
+    const lead = indent.replace(/\t/g, '  ').slice(0, Math.max(0, width - 10));
     if (body === '') return [[{ t: '' }]];
     return wrap(body, Math.max(10, width - lead.length), '  ').map((part): Line => [
       tone ? { t: lead + part, tone } : { t: lead + part },
@@ -228,6 +231,8 @@ export function Ui(props: UiProps) {
   const [showHidden, setShowHidden] = useState(false);
   // What a `cmd` step printed into a file, read when the step is selected (P40 point 4).
   const [output, setOutput] = useState<{ file: string; text: string } | undefined>(undefined);
+  // What the selected `cmd` step has printed while it runs.
+  const [printing, setPrinting] = useState<{ id: string; text: string } | undefined>(undefined);
   const [zoom, setZoom] = useState(false);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [help, setHelp] = useState(false);
@@ -246,7 +251,7 @@ export function Ui(props: UiProps) {
   // How far the right side is scrolled from where it starts (its top, or the end of a log), and the
   // bounds that hold for what it shows now.
   const [scroll, setScroll] = useState(0);
-  const bounds = useRef({ min: 0, max: 0 });
+  const bounds = useRef({ min: 0, max: 0, page: 1 });
   const screen = useSyncExternalStore(source.screen.subscribe, source.screen.get);
 
   const treeRows = useMemo(
@@ -420,6 +425,33 @@ export function Ui(props: UiProps) {
     };
   }, [outFile, outPath, outState, source]);
 
+  // A running `cmd` step's output so far, read at once and then every second, from its own file.
+  // The last text stays when the step ends, until its whole output is read.
+  const runningCmd = node?.flow?.command != null && node.state === 'working' ? node.id : '';
+  useEffect(() => {
+    setPrinting(undefined);
+  }, [sel]);
+  useEffect(() => {
+    if (runningCmd === '' || node === undefined || !source.liveOutput) return;
+    let current = true;
+    setPrinting(undefined);
+    const read = (): void => {
+      void source.liveOutput!(node).then(
+        (text) => {
+          // The file goes just before the step is seen to have ended: what was read stays.
+          if (current && text !== undefined) setPrinting({ id: runningCmd, text });
+        },
+        () => undefined,
+      );
+    };
+    read();
+    const timer = setInterval(read, 1000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [runningCmd, source]);
+
   // Keeps the selection in the tree window and off a row that went (a folded branch).
   // A tree scrolled with the wheel stays where it is until the selection moves.
   const heights = layout?.heights ?? [];
@@ -447,7 +479,12 @@ export function Ui(props: UiProps) {
   // PgUp and PgDn move the right side, never past its first or last line (P43).
   const scrollSide = useCallback(
     (by: number) =>
-      setScroll((o) => Math.max(bounds.current.min, Math.min(bounds.current.max, o + by))),
+      setScroll((o) => {
+        // What is shown may have changed its end since the last scroll: count from what is seen.
+        const { min, max } = bounds.current;
+        const within = (n: number): number => Math.max(min, Math.min(max, n));
+        return within(within(o) + by);
+      }),
     [],
   );
 
@@ -518,11 +555,11 @@ export function Ui(props: UiProps) {
     if (key.upArrow) return select(moveSelect(treeRows, sel, -1));
     // P45: PgUp and PgDn page the tree (the full-size view, once opened); [ and ] scroll the right side.
     if (key.pageUp || key.pageDown) {
-      if (zoom) return scrollSide((key.pageUp ? -1 : 1) * Math.max(1, g.live.h - 4));
+      if (zoom) return scrollSide((key.pageUp ? -1 : 1) * bounds.current.page);
       return select(pageSelect(treeRows, heights, sel, g.tree.h, key.pageDown));
     }
-    if (input === '[') return scrollSide(-Math.max(1, g.live.h - 4));
-    if (input === ']') return scrollSide(Math.max(1, g.live.h - 4));
+    if (input === '[') return scrollSide(-bounds.current.page);
+    if (input === ']') return scrollSide(bounds.current.page);
     if (key.home || input === 'g') return select(edgeSelect(treeRows, false));
     if (key.end || input === 'G') return select(edgeSelect(treeRows, true));
     if (key.rightArrow && treeRows.find((r) => r.id === sel)?.pager) return showMore();
@@ -676,6 +713,8 @@ export function Ui(props: UiProps) {
     stop,
     note,
     output: output !== undefined && output.file === outFile ? output.text : undefined,
+    printing: printing !== undefined && printing.id === node?.id ? printing.text : undefined,
+    now: now.toISOString(),
     detail,
     width: liveW,
     height: g.live.h,
@@ -686,15 +725,17 @@ export function Ui(props: UiProps) {
   // the pane scrolls from its top (a run, a question), or from its end (a log).
   const room = Math.max(1, g.live.h - liveBody.head.length - 1);
   let rows: (Line | string)[] = liveBody.rows;
+  // A page keeps one line of the last one in view.
+  const page = Math.max(1, room - 1);
   if (liveBody.scroll !== undefined) {
     const lines = liveBody.scroll.lines.map((line) => fitLine(line, liveW));
     const most = Math.max(0, lines.length - room);
     const base = liveBody.scroll.anchor === 'bottom' ? most : 0;
-    bounds.current = { min: -base, max: most - base };
+    bounds.current = { min: -base, max: most - base, page };
     const from = Math.max(0, Math.min(most, base + scroll));
     rows = fill(lines.slice(from, from + room), room, blank(liveW));
   } else {
-    bounds.current = { min: 0, max: 0 };
+    bounds.current = { min: 0, max: 0, page };
     rows = fill(rows, room, blank(liveW));
   }
   const shown: (Line | string)[] = [...liveBody.head, ...rows, liveBody.foot];
@@ -811,6 +852,10 @@ interface LiveArgs {
   note: string | undefined;
   /** What a `cmd` step's output file holds, once read. */
   output: string | undefined;
+  /** What a running `cmd` step has printed so far, once read. */
+  printing: string | undefined;
+  /** The ticking clock, which is ahead of the tree's between reads. */
+  now: string;
   /** What the selected item's timeline read gave (P43): inputs, answers, questions. */
   detail: Timeline | undefined;
   width: number;
@@ -957,25 +1002,61 @@ function youRows(
   return lines;
 }
 
-/** A `cmd` step (P43): the command and its whole output. */
+/** The command in up to `most` lines, the first after `$ `, with `…` when there is more. */
+function promptLines(command: string, width: number, most: number): Line[] {
+  const room = Math.max(1, width - 2);
+  const all = wrap(command, room);
+  const kept = all.slice(0, most);
+  if (all.length > most) {
+    kept[most - 1] = `${[...kept[most - 1]!].slice(0, room - 1).join('')}…`;
+  }
+  return kept.map((text, i): Line => [{ t: `${i === 0 ? '$ ' : '  '}${text}`, tone: 'accent' }]);
+}
+
+/**
+ * A `cmd` step (P43): the command, which stays in view, over what it printed: while it runs what
+ * has come so far, followed at its end; then the whole output, from its top.
+ */
 function commandRows(
+  a: LiveArgs,
   node: TreeNode,
-  output: string | undefined,
   whole: string | null | undefined,
-): Line[] {
+  bodyH: number,
+): { head: Line[]; lines: Line[]; anchor: 'top' | 'bottom' } {
   const flow = node.flow!;
-  const text = output ?? whole ?? flow.output;
-  const none = text === null || text === undefined;
-  const printed = none
-    ? [flow.outputFile !== null ? 'Reading its output…' : 'Nothing printed yet.']
-    : text.replace(/\t/g, '  ').trimEnd().split(/\r?\n/);
-  return [
-    [{ t: 'command', tone: 'muted' }],
-    [{ t: `$ ${flow.command ?? ''}`, tone: 'accent' }],
-    [{ t: ' ' }],
-    [{ t: 'printed', tone: 'muted' }],
-    ...printed.map((l): Line => [{ t: l, tone: none ? 'dim' : 'text' }]),
-  ];
+  const running = node.state === 'working';
+  const final = running ? undefined : (a.output ?? whole ?? flow.output ?? undefined);
+  // Between the end of the step and the read of its whole output, what it had printed stays.
+  const soFar =
+    running || (final === undefined && node.state !== 'queued' && Boolean(a.printing?.trim()));
+  const text = soFar ? a.printing : final;
+  const none = text === undefined || text.trim() === '';
+  let why = 'No output was kept.';
+  if (running) {
+    const at = a.now > a.data.now ? a.now : a.data.now;
+    const long = durationText(node.started, null, at);
+    why = `Nothing printed yet${long === '' ? '' : `; it has been running for ${long}`}.`;
+  } else if (node.state === 'queued') why = 'Not started yet.';
+  else if (final === undefined && flow.outputFile !== null) why = 'Reading its output…';
+  const printed: Line[] = none
+    ? wrap(why, a.width).map((t): Line => [{ t, tone: 'dim' }])
+    : text
+        .replace(/\t/g, '  ')
+        .trimEnd()
+        .split(/\r?\n/)
+        .map((t): Line => [{ t, tone: 'text' }]);
+  const command = promptLines(flow.command ?? '', a.width, Math.max(1, Math.min(3, bodyH - 2)));
+  const label: Line = [{ t: 'command', tone: 'muted' }];
+  const heading: Line = [{ t: 'printed', tone: 'muted' }];
+  // A small pane gives up the gap, then the label, to keep a line of the output.
+  let head: Line[] = [label, ...command, [{ t: ' ' }], heading];
+  if (head.length >= bodyH) head = [label, ...command, heading];
+  if (head.length >= bodyH) head = [...command, heading];
+  return {
+    head: head.map((line) => fitLine(line, a.width)),
+    lines: printed,
+    anchor: soFar && !none ? 'bottom' : 'top',
+  };
 }
 
 /** The questions an agent asked or got, open or answered, with their times (P43). */
@@ -1173,7 +1254,8 @@ function liveOf(a: LiveArgs): LiveBody {
           tone: 'muted',
         },
         {
-          t: ` · ${[look.word, look.text].filter((one) => one !== '').join(' ')}`,
+          // An agent that ended reads `done`, not `done → done`.
+          t: ` · ${[look.word, look.text === `→ ${look.word}` ? '' : look.text].filter((one) => one !== '').join(' ')}`,
           tone: look.tone,
         },
         { t: ` · ${tokensText(node.tokens)} tokens`, tone: 'muted' },
@@ -1191,7 +1273,10 @@ function liveOf(a: LiveArgs): LiveBody {
   if (node.kind === 'flow-run') {
     lines = runRows(data, node, look, detail, width);
   } else if (node.flow?.command != null) {
-    lines = commandRows(node, a.output, detail?.stepOutput);
+    const command = commandRows(a, node, detail?.stepOutput, bodyH);
+    head.push(...command.head);
+    lines = command.lines;
+    anchor = command.anchor;
   } else if (node.flow?.summary != null) {
     lines = youRows(data, node, detail, width);
   } else {

@@ -4,6 +4,7 @@
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { stopBranch } from '../cli/stop.js';
+import { liveOutputFile } from '../flows/live-output.js';
 import type { Context } from '../cli/context.js';
 import { withLedger } from '../cli/open.js';
 import { appVersion } from '../app.js';
@@ -20,7 +21,7 @@ import { runLogLines } from './log.js';
 import { RunScreen, type RunTarget } from './run-screen.js';
 import { PRODUCT_NAME } from '../name.js';
 
-/** How much of a `cmd` step's output file the UI reads. */
+/** How much of a `cmd` step's output file, while it runs or after, the UI reads. */
 const OUTPUT_BYTES = 64 * 1024;
 
 /** What the right side of the UI shows for an agent. */
@@ -41,6 +42,11 @@ export interface UiSource {
    * when the file changed. `base` is the step's folder, which a relative file is read from.
    */
   output?(file: string, base: string): Promise<string>;
+  /**
+   * What a running `cmd` step has printed so far (its last 64 KB, read again only when it changed);
+   * undefined when there is no file of it.
+   */
+  liveOutput?(node: TreeNode): Promise<string | undefined>;
   /**
    * The timeline of the selected row, read when it is selected and kept until the ledger moves
    * (P41 point 7): one indexed read per run or task.
@@ -110,26 +116,36 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
   const resolved = path.resolve(folder);
   const timelines = new Map<string, { at: number; value: Timeline }>();
   const outputs = new Map<string, { mtime: number; size: number; text: string }>();
+  /** The last `OUTPUT_BYTES` of the file, or undefined when it isn't one. */
+  const tailOf = async (file: string): Promise<string | undefined> => {
+    const info = await stat(file).catch(() => undefined);
+    if (!info?.isFile()) return undefined;
+    const known = outputs.get(file);
+    if (known?.mtime === info.mtimeMs && known.size === info.size) return known.text;
+    const handle = await open(file, 'r');
+    try {
+      const length = Math.min(info.size, OUTPUT_BYTES);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, info.size - length);
+      const text = buffer.toString('utf8');
+      outputs.set(file, { mtime: info.mtimeMs, size: info.size, text });
+      return text;
+    } finally {
+      await handle.close();
+    }
+  };
   return {
     screen,
+    async liveOutput(node) {
+      if (!node.flow) return undefined;
+      // Gone between the look and the read: the same as not there.
+      return tailOf(liveOutputFile(home, node.flow.run, node.id)).catch(() => undefined);
+    },
     async output(file, base) {
       const place = [path.resolve(base, file), path.resolve(resolved, file)];
       for (const one of place) {
-        const info = await stat(one).catch(() => undefined);
-        if (!info?.isFile()) continue;
-        const known = outputs.get(one);
-        if (known?.mtime === info.mtimeMs && known.size === info.size) return known.text;
-        const handle = await open(one, 'r');
-        try {
-          const length = Math.min(info.size, OUTPUT_BYTES);
-          const buffer = Buffer.alloc(length);
-          await handle.read(buffer, 0, length, info.size - length);
-          const text = buffer.toString('utf8');
-          outputs.set(one, { mtime: info.mtimeMs, size: info.size, text });
-          return text;
-        } finally {
-          await handle.close();
-        }
+        const text = await tailOf(one);
+        if (text !== undefined) return text;
       }
       throw new Error(`can't read ${file}`);
     },

@@ -9,7 +9,15 @@
 // answer, by the step's `exit` map, which the ledger reads when the run ends. The run's holder is
 // the daemon, so a crash leaves a `command` run that leftover recovery recognises.
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
@@ -17,7 +25,7 @@ import { COMMAND, GETS_DIR_ENV } from '../name.js';
 import { allowedEnvironment } from '../proc/env.js';
 import { killTree } from '../proc/kill.js';
 import { ownStartTime, type ProcessId } from '../proc/start-time.js';
-import { SECRET_PATTERNS, credentialPatterns } from '../redact/patterns.js';
+import { SECRET_PATTERNS, credentialPatterns, type HiddenValue } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 import { RunStop, endTask } from '../runs/end.js';
 import {
@@ -31,6 +39,7 @@ import { LONG_PATHS_ENV, gitEnvOf } from '../worktrees/git.js';
 import { flowRunLive, removeWorktree } from '../worktrees/worktrees.js';
 import type { RunRow, TaskRow } from '../ledger/ledger.js';
 import type { EndReason } from '../ledger/states.js';
+import { liveOutputFile } from './live-output.js';
 import { cmdStepOf, stepInputs } from './run.js';
 import type { SnapStep } from './engine.js';
 
@@ -43,6 +52,8 @@ const KEEP_BYTES = 256 * 1024;
 const TEXT_BYTES = 64 * 1024;
 /** How much of the output's end is kept as the answer's `raw`. */
 const TAIL_CHARS = 2000;
+/** How often, at most, the output so far is written while the command runs. */
+const LIVE_EVERY_MS = 500;
 
 /** The program and arguments that run a script with the platform's shell. */
 function shellCommand(script: string, env: NodeJS.ProcessEnv): { program: string; args: string[] } {
@@ -56,6 +67,38 @@ function scriptText(command: string): string {
   return process.platform === 'win32' ? `@echo off\r\n${command}\r\n` : `${command}\n`;
 }
 
+/**
+ * The part of a running command's output that can be redacted safely: whole lines only, so no secret
+ * (or character) that is only half there, and nothing from a block or a many-lined credential value
+ * that hasn't ended.
+ */
+function settledOutput(output: string, hidden: readonly HiddenValue[]): string {
+  let text = output.slice(0, output.lastIndexOf('\n') + 1);
+  for (const begin of text.matchAll(/-----BEGIN([^-\r\n]*)/g)) {
+    if (text.includes(`-----END${begin[1]!}`, begin.index)) continue;
+    text = text.slice(0, begin.index);
+    break;
+  }
+  let keep = text.length;
+  for (const { value } of hidden) {
+    // Its first lines have come and the rest hasn't: cut where it starts.
+    for (let at = value.indexOf('\n'); at >= 0; at = value.indexOf('\n', at + 1)) {
+      if (at + 1 < value.length && text.endsWith(value.slice(0, at + 1))) {
+        keep = Math.min(keep, text.length - at - 1);
+      }
+    }
+  }
+  return text.slice(0, keep);
+}
+
+/** The last `TEXT_BYTES` of `text`, from the start of a character. */
+function lastBytes(text: string): Buffer {
+  const bytes = Buffer.from(text, 'utf8');
+  let from = Math.max(0, bytes.length - TEXT_BYTES);
+  while (from < bytes.length && (bytes[from]! & 0xc0) === 0x80) from++;
+  return bytes.subarray(from);
+}
+
 /** What running the command gave. */
 interface Ran {
   /** The exit code, or none when it didn't start or was killed. */
@@ -67,13 +110,15 @@ interface Ran {
 
 /**
  * Runs `script` with `cwd` and `env`, collecting stdout and stderr (their last `KEEP_BYTES`), until
- * it exits or `signal` aborts, which ends it with everything it started.
+ * it exits or `signal` aborts, which ends it with everything it started. While it runs, `onOutput`
+ * is given what it printed so far, when something new came.
  */
 function runScript(
   script: string,
   cwd: string,
   env: Record<string, string>,
   signal: AbortSignal | undefined,
+  onOutput: (output: string) => void,
 ): Promise<Ran> {
   const { program, args } = shellCommand(script, process.env);
   const group = process.platform !== 'win32';
@@ -97,13 +142,25 @@ function runScript(
     }
     const chunks: Buffer[] = [];
     let kept = 0;
+    let fresh = false;
     const keep = (chunk: Buffer): void => {
       chunks.push(chunk);
       kept += chunk.length;
+      fresh = true;
       while (kept > KEEP_BYTES && chunks.length > 1) kept -= chunks.shift()!.length;
     };
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
+    const live = setInterval(() => {
+      if (!fresh) return;
+      fresh = false;
+      try {
+        onOutput(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        // Only for watching: the step goes on, and the next output tries again.
+        fresh = true;
+      }
+    }, LIVE_EVERY_MS);
     let startError: string | undefined;
     const stop = (): void => {
       if (child.pid !== undefined) void killTree(child.pid, { group });
@@ -115,6 +172,7 @@ function runScript(
     });
     child.on('close', (code) => {
       signal?.removeEventListener('abort', stop);
+      clearInterval(live);
       resolve({
         code: code ?? undefined,
         output: Buffer.concat(chunks).toString('utf8'),
@@ -156,6 +214,24 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
   input.onStarted?.(run);
 
   const temp = mkdtempSync(path.join(tmpdir(), `${COMMAND}-cmd-`));
+  const liveFile = liveOutputFile(deps.home, flowRun.id, task.id);
+  const removeLive = (): void => {
+    for (const file of [liveFile, `${liveFile}.tmp`]) {
+      try {
+        rmSync(file, { force: true });
+      } catch {
+        // Left there: it is redacted, and the next start of this step removes it.
+      }
+    }
+  };
+  const patterns = () => [...credentialPatterns(ledger.hiddenValues()), ...SECRET_PATTERNS];
+  // Renamed into place, so a reader never sees it half written.
+  const writeLive = (output: string): void => {
+    const settled = settledOutput(output, ledger.hiddenValues());
+    mkdirSync(path.dirname(liveFile), { recursive: true });
+    writeFileSync(`${liveFile}.tmp`, lastBytes(redactText(settled, patterns()).value));
+    renameSync(`${liveFile}.tmp`, liveFile);
+  };
   const leases: string[] = [];
   const end = async (
     reason: EndReason,
@@ -231,11 +307,9 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
       [GETS_DIR_ENV]: gets,
     };
 
-    const ran = await runScript(script, cwd, env, deps.signal);
-    const redacted = redactText(ran.output, [
-      ...credentialPatterns(ledger.hiddenValues()),
-      ...SECRET_PATTERNS,
-    ]).value;
+    removeLive();
+    const ran = await runScript(script, cwd, env, deps.signal, writeLive);
+    const redacted = redactText(ran.output, patterns()).value;
     const tail = redacted.slice(-TAIL_CHARS);
     const stopped = deps.signal?.aborted ? deps.signal.reason : undefined;
     if (stopped !== undefined) {
@@ -269,6 +343,7 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
   } finally {
     for (const lease of leases) await ledger.releaseLease(lease, { holder }).catch(() => undefined);
     rmSync(temp, { recursive: true, force: true });
+    removeLive();
     await afterEnd(deps, task).catch(() => undefined);
   }
 }

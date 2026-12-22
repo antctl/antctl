@@ -36,9 +36,11 @@ Each row has two lines. The first starts with a state icon:
 | `×`  | failed        |
 | `■`  | stopped       |
 
-The second line is dim: the time span, what started it, and more.
+At the end of an ended row's first line you see how it ended, for instance `→ done` or `→ failed`.
 
-**The right side** shows the selected agent, step or run: its live terminal, its answer and its history. Press `enter` to see a terminal full size.
+The second line is dim: the time span, why it failed if it did, what started it, and more.
+
+**The right side** shows the selected agent, step or run: its live terminal, its answer and its history. A command step shows its command and what it prints while it runs. Press `enter` to see a terminal full size.
 
 ## Keys
 

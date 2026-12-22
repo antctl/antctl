@@ -507,6 +507,14 @@ const ICON: Record<string, { icon: string; iconTone: Tone }> = Object.fromEntrie
   STATE_WORDS.map((w) => [w.word, { icon: w.icon, iconTone: w.tone }]),
 );
 
+/** How an ended row ended, as its answer column says it; none for a flow run's own row. */
+function endText(n: TreeNode): string {
+  if (n.kind === 'task') return `→ ${n.blocked === true ? 'blocked' : n.state}`;
+  if (n.kind !== 'flow-step') return '';
+  if (n.flow?.answer) return `→ ${n.flow.answer}`;
+  return n.state === 'failed' ? '→ error' : n.state === 'stopped' ? '→ stopped' : '';
+}
+
 /** A short word for what a task or step needs you to decide once it ended. */
 const TO_DECIDE = 'to decide';
 
@@ -576,12 +584,11 @@ export function lookOf(data: TreeData, row: Row): Look {
         ...ic('done'),
         word: 'done',
         tone: 'ok',
-        text:
-          n.kind === 'flow-step' && flow?.answer ? `→ ${flow.answer}` : n.toDecide ? TO_DECIDE : '',
+        text: endText(n),
       };
     case 'failed':
     case 'stopped':
-      return { ...ic(n.state), word: n.state, tone: 'bad', text: n.toDecide ? TO_DECIDE : '' };
+      return { ...ic(n.state), word: n.state, tone: 'bad', text: endText(n) };
   }
 }
 
@@ -710,6 +717,8 @@ export function secondLine(data: TreeData, row: Row): string {
   // The output preview goes last: it is what a narrow window cuts first (P43).
   return [
     when(),
+    ...(n.toDecide ? [TO_DECIDE] : []),
+    ...(n.failure == null ? [] : [n.failure]),
     ...(after === null ? by() : [after]),
     ...(flow?.preview == null ? [] : [flow.preview]),
   ].join(' · ');

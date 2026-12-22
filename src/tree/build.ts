@@ -25,6 +25,7 @@ import {
   type RunRow,
   type SessionRow,
   type TaskRow,
+  WORK_EVENTS,
 } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
@@ -175,6 +176,10 @@ export interface TreeNode {
   result: string | null;
   /** Why a queued agent waits, when it isn't simply its turn: `held · antctl resume`. */
   why: string | null;
+  /** Why a failed agent or step failed, one line; null on every other row. */
+  failure?: string | null;
+  /** An agent that ended with its last report saying it was blocked. */
+  blocked?: true;
   /** A task, a flow run, or a step of one (P40 point 3). A step's `parent` is its run's id. */
   kind: NodeKind;
   /** The root it hangs under (a `TreeRoot` id), from the top of its parent chain. */
@@ -495,8 +500,18 @@ export async function buildTree(
   ].sort()[0];
   const rows = since === undefined ? [] : await ledger.history({ since });
   const stoppedOnPurpose = new Set<string>();
+  /** How each run ended, and what each flow step's error answer said. */
+  const runEnds = new Map<string, { why: unknown; reason: unknown }>();
+  const answerWhy = new Map<string, unknown>();
   for (const row of rows) {
     const b = (row.body ?? {}) as Record<string, unknown>;
+    if (row.type === WORK_EVENTS.runEnded && typeof b.run === 'string') {
+      runEnds.set(b.run, { why: b.why, reason: b.reason });
+    }
+    // An error answer keeps why it is one as its `raw`.
+    if (row.type === FLOW_EVENTS.answer && typeof b.entry === 'string' && b.late !== true) {
+      answerWhy.set(b.entry, b.why ?? (b.source === 'error' ? b.raw : undefined));
+    }
     if (row.type !== 'transition' || b.entity !== 'task' || typeof b.id !== 'string') continue;
     if (b.to !== 'awaiting-assigner') continue;
     if (b.cause === 'stop') stoppedOnPurpose.add(b.id);
@@ -590,6 +605,7 @@ export async function buildTree(
       path: where,
       result: report?.summary ? first(report.summary) : null,
       why: state !== 'queued' ? null : waitReason(task, held),
+      failure: null,
       running: live !== undefined,
       waitsForYou: asked !== undefined && asked.toTask === null,
       toDecide: task.state === 'awaiting-assigner' || task.state === 'in-review',
@@ -624,6 +640,17 @@ export async function buildTree(
       if (worktree !== undefined && (latest === undefined || entry.seq > latest.seq)) {
         runWorks.set(flowRun.id, { path: where, branch: worktree.branch, seq: entry.seq });
       }
+    }
+    if (report?.status === 'blocked' && ['done', 'failed', 'stopped'].includes(state)) {
+      node.blocked = true;
+    }
+    if (state === 'failed' || node.flow?.answer === 'error') {
+      const end = run === undefined ? undefined : runEnds.get(run.id);
+      const said = [end?.why, entry === undefined ? undefined : answerWhy.get(entry.id)].find(
+        (one): one is string => typeof one === 'string' && one.trim() !== '',
+      );
+      const reason = typeof end?.reason === 'string' ? `the run ended ${end.reason}` : null;
+      node.failure = said === undefined ? reason : first(said);
     }
     nodes.push(node);
     if (node.kind === 'flow-step') {
@@ -729,6 +756,7 @@ export async function buildTree(
         sessionPath,
       result: run.state === 'ended' && run.why !== '' ? run.why : null,
       why: waiting,
+      failure: null,
       running: false,
       waitsForYou: asks !== null && asks.to === TO_YOU,
       toDecide: false,

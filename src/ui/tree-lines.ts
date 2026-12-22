@@ -55,7 +55,7 @@ function answerToneOf(text: string, state: Tone): Tone {
   if (state === 'wait' || state === 'bad') return state;
   const word = text.replace(/^→\s*/, '').toLowerCase();
   if (/^(pass|approve|approved|done)$/.test(word)) return 'ok';
-  if (/^(fail|failed|blocked|stop|stopped|reject|rejected)$/.test(word)) return 'bad';
+  if (/^(error|fail|failed|blocked|stop|stopped|reject|rejected)$/.test(word)) return 'bad';
   return 'text';
 }
 
@@ -285,6 +285,14 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
       ? []
       : [{ t: `${look.icon} `, tone: look.iconTone, bold: look.tone === 'wait' }];
   const seq = node.flow?.seq;
+  // An agent's row has nothing in the who column: its name part takes that room too.
+  const agent = node.kind === 'task';
+  const nameW = agent && c.whoW > 0 ? c.mainW + 1 + c.whoW : c.mainW;
+  const title = node.title.replace(/^goal:\s*/i, '');
+  const id = shortId(node.id);
+  const named = `${rowName(node)} ${id}${title === '' ? '' : `  ${title}`}`;
+  const lead = [...indent, ...icon].reduce((n, seg) => n + [...seg.t].length, 0);
+  const noId = agent && lead + [...named].length > nameW;
   const main: Line =
     node.kind === 'flow-step'
       ? seq === undefined || seq === null
@@ -309,14 +317,16 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
         : [
             ...icon,
             { t: rowName(node), tone: 'text', bold: true },
-            { t: ` ${shortId(node.id)}`, tone: 'dim' },
-            ...(node.title === '' ? [] : [{ t: `  ${node.title}`, tone: 'muted' as const }]),
+            ...(noId ? [] : [{ t: ` ${id}`, tone: 'dim' as const }]),
+            ...(title === '' ? [] : [{ t: `  ${title}`, tone: 'muted' as const }]),
           ];
   const who = rowWho(node);
   const first: Line = [
-    ...fitLine([...indent, ...main], c.mainW),
+    ...fitLine([...indent, ...main], nameW),
     { t: ' ' },
-    ...(c.whoW > 0 ? [{ t: `${pad(fit(who, c.whoW), c.whoW)} `, tone: whoTone(who) }] : []),
+    ...(c.whoW > 0 && !agent
+      ? [{ t: `${pad(fit(who, c.whoW), c.whoW)} `, tone: whoTone(who) }]
+      : []),
     ...(c.modelW > 0
       ? [{ t: `${pad(fit(rowModel(node), c.modelW), c.modelW)} `, tone: 'model' as const }]
       : []),
@@ -332,7 +342,7 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
   ];
   const second: Line = [
     { t: ' '.repeat(row.depth * 2 + 4) },
-    { t: secondLine(data, row), tone: 'dim' },
+    { t: [secondLine(data, row), ...(noId ? [id] : [])].join(' · '), tone: 'dim' },
   ];
   return [fitLine(first, width), fitLine(second, width)];
 }
