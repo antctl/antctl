@@ -11,7 +11,8 @@
 // a new task's. A new task with no `--goal` or `--part-of` gets a one-off goal named after it, in
 // the project `--project` names, else the one whose folder holds the current folder (none when no
 // project's folder holds it); the goal is done when its task is final. The caller is the assigner;
-// refusals exit 3 and are recorded. With no daemon running it says the task waits for one.
+// refusals exit 3 and are recorded. A process's name is a mistake in the command: it exits 2 and
+// nothing is recorded. With no daemon running it says the task waits for one.
 import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
@@ -322,6 +323,14 @@ function isPerson(agents: AssignDeps['agents'], text: string): boolean {
   );
 }
 
+/** The process `text` names, `triage` or `process:triage`; a person of that name wins. */
+function processNamed(agents: AssignDeps['agents'], text: string) {
+  const ref = parseAgentRef(text);
+  if (ref?.kind === 'person' || agents.some((one) => one.ref === `person:${text}`))
+    return undefined;
+  return agents.find((one) => one.kind === 'process' && one.name === (ref?.name ?? text));
+}
+
 /**
  * The project a plain job would be in, looked up without adding anything: `--project`, else the
  * calling run's task's, else the one whose folder holds the current folder (see `oneOffProject`).
@@ -525,6 +534,23 @@ async function run(
     ctx,
     async (ledger): Promise<AssignResult> => {
       const assign = await deps(ctx, ledger);
+      // A process isn't given tasks: say what does give it a job, before anything is written.
+      const found =
+        options.bare || person === undefined ? undefined : processNamed(assign.agents, person);
+      if (found !== undefined) {
+        const { name } = found;
+        if (found.state === 'retired') {
+          throw new UsageError(`${name} is a process, and it is retired`, {
+            fix: 'give the job to a person or a model',
+          });
+        }
+        throw new UsageError(`${name} is a process, and a process isn't given tasks`, {
+          fix:
+            found.process?.when?.messages === true
+              ? `\`${COMMAND} message ${name} "<job>"\` gives it the job`
+              : `\`${COMMAND} fire ${name}\` runs it`,
+        });
+      }
       // A short form of a lane's name is the full name from here on (P50).
       if (options.lane !== undefined) {
         options = { ...options, lane: resolveLane(assign.lanes.lanes, options.lane) };
