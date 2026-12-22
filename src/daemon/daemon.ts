@@ -706,7 +706,7 @@ export class Daemon {
     );
     // The built-in `repos` and `pull-requests` triggers (FR-11.17, FR-06.11).
     const hosted = await step('polling repos and pull requests', () =>
-      pollHostTriggers({ ...hostDeps, settings, log }, now),
+      pollHostTriggers({ ...hostDeps, settings, log, loader: parts.loader }, now),
     );
     // A question with no open session to go to is told once (P38 point 4, P46 point 3).
     const noticed = await step('telling about questions', () =>

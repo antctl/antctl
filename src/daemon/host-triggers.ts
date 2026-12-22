@@ -27,7 +27,10 @@ import {
   reviewInfos,
   type PullInfo,
 } from '../host-api/github.js';
+import { GLOBAL_SCOPE } from '../agents/files.js';
 import { handedIn } from '../host-api/handed-in.js';
+import { readLanes } from '../lanes/lanes-file.js';
+import type { PartsLoader } from '../mods/loader.js';
 import {
   fetchOrigin,
   hostCall,
@@ -46,6 +49,8 @@ export const MAX_COMMITS = 20;
 
 export interface HostTriggerDeps extends HostDeps {
   settings: Settings;
+  /** Reads the processes, to tell whether one depends on a failing project; without it, one may. */
+  loader?: PartsLoader | undefined;
   log: (line: string) => void;
 }
 
@@ -96,14 +101,56 @@ async function repos(deps: HostDeps): Promise<ProjectRepo[]> {
   return out;
 }
 
+/**
+ * True when something waits on what a trigger reads of `projects` (FR-11.29): an open task of one,
+ * or a process an event of that `kind` (`repo`, `pr`) fires there.
+ */
+async function dependedOn(
+  deps: HostTriggerDeps,
+  kind: string,
+  projects: readonly string[],
+): Promise<boolean> {
+  for (const task of await deps.ledger.tasks()) {
+    if (task.project !== null && projects.includes(task.project) && !isFinalTask(task.state)) {
+      return true;
+    }
+  }
+  if (!deps.loader) return true;
+  const { loadAgents } = await import('../agents/load.js');
+  const agents = await loadAgents({
+    home: deps.home,
+    lanes: (await readLanes(deps.home)).file,
+    registry: await deps.ledger.agents(),
+    projects: new Set((await deps.ledger.projects()).map((project) => project.name)),
+    loader: deps.loader,
+  });
+  return agents.some(
+    (info) =>
+      info.process !== undefined &&
+      info.state === 'ready' &&
+      (info.process.when?.events ?? []).some((event) => event.startsWith(`${kind}.`)) &&
+      (info.process.scope === GLOBAL_SCOPE || projects.includes(info.process.scope)),
+  );
+}
+
+/** What a built-in trigger's poll did; `failed` names the projects it couldn't read. */
+interface Polled<S> {
+  state: S;
+  events: number;
+  failure?: string;
+  failed?: readonly string[];
+}
+
 /** Runs one built-in trigger when it's due, with its kept state, backing off on a failure. */
 async function runTrigger<S>(
   deps: HostTriggerDeps,
   name: string,
+  /** The first word of its events' types. */
+  kind: string,
   intervalMs: number,
   now: number,
   out: HostPoll,
-  poll: (state: S | null) => Promise<{ state: S; events: number; failure?: string }>,
+  poll: (state: S | null) => Promise<Polled<S>>,
 ): Promise<void> {
   const kept = await keptTrigger(deps.ledger, name);
   if (kept.nextAt > now) {
@@ -112,7 +159,7 @@ async function runTrigger<S>(
   }
   out.polled.push(name);
   let next: TriggerState;
-  let result: { state: S; events: number; failure?: string };
+  let result: Polled<S>;
   try {
     result = await poll(kept.state as S | null);
   } catch (error) {
@@ -131,14 +178,23 @@ async function runTrigger<S>(
     deps.log(
       `trigger ${name} failed (${failures} in a row), next poll in ${Math.round(wait / 1000)} s: ${result.failure}`,
     );
-    if (!kept.told) {
+    // You're told once, when something waits on it; until then `doctor` says it (FR-11.29).
+    const tell =
+      !kept.told && (result.failed === undefined || (await dependedOn(deps, kind, result.failed)));
+    if (tell) {
       await deps.ledger.recordTriggerFailure({
         trigger: name,
         why: `trigger ${name} failed: ${result.failure}; it's polled less often until it works again`,
         failures,
       });
     }
-    next = { state: result.state, failures, nextAt: now + wait, told: true };
+    next = {
+      state: result.state,
+      failures,
+      nextAt: now + wait,
+      told: kept.told || tell,
+      why: result.failure,
+    };
   }
   await keepTrigger(deps.ledger, name, next);
   out.nextAt = Math.min(out.nextAt ?? Infinity, next.nextAt);
@@ -150,16 +206,18 @@ type ReposState = Record<string, Record<string, string>>;
 async function pollRepos(
   deps: HostTriggerDeps,
   saved: ReposState | null,
-): Promise<{ state: ReposState; events: number; failure?: string }> {
+): Promise<Polled<ReposState>> {
   const state: ReposState = { ...(saved ?? {}) };
   let events = 0;
   let failure: string | undefined;
+  const failed: string[] = [];
   for (const repo of await repos(deps)) {
     try {
       await fetchOrigin(deps, repo);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       failure ??= error.message;
+      failed.push(repo.name);
     }
     const refs = await readRefs(deps, repo);
     const main = mergeMain(deps.home, repo.name) ?? refs.remoteHead ?? refs.head;
@@ -209,7 +267,7 @@ async function pollRepos(
     }
     state[repo.name] = after;
   }
-  return { state, events, ...(failure === undefined ? {} : { failure }) };
+  return { state, events, ...(failure === undefined ? {} : { failure, failed }) };
 }
 
 type PullsState = Record<string, Watched>;
@@ -324,10 +382,11 @@ async function follow(
 async function pollPulls(
   deps: HostTriggerDeps,
   saved: PullsState | null,
-): Promise<{ state: PullsState; events: number; failure?: string }> {
+): Promise<Polled<PullsState>> {
   const state: PullsState = { ...(saved ?? {}) };
   let events = 0;
   let failure: string | undefined;
+  const failed: string[] = [];
   for (const repo of await repos(deps)) {
     const github = repo.github;
     if (!github) continue;
@@ -382,18 +441,20 @@ async function pollPulls(
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       failure ??= `${repo.name}: ${error.message}`;
+      failed.push(repo.name);
     }
   }
-  return { state, events, ...(failure === undefined ? {} : { failure }) };
+  return { state, events, ...(failure === undefined ? {} : { failure, failed }) };
 }
 
 /** Polls the built-in host triggers that are due (FR-11.17). */
 export async function pollHostTriggers(deps: HostTriggerDeps, now: number): Promise<HostPoll> {
   const out: HostPoll = { polled: [], events: 0, failed: [] };
-  await runTrigger(deps, REPOS_TRIGGER, deps.settings.polling.reposMs, now, out, (state) =>
+  const { reposMs, pullRequestsMs } = deps.settings.polling;
+  await runTrigger(deps, REPOS_TRIGGER, 'repo', reposMs, now, out, (state) =>
     pollRepos(deps, state as ReposState | null),
   );
-  await runTrigger(deps, PULLS_TRIGGER, deps.settings.polling.pullRequestsMs, now, out, (state) =>
+  await runTrigger(deps, PULLS_TRIGGER, 'pr', pullRequestsMs, now, out, (state) =>
     pollPulls(deps, state as PullsState | null),
   );
   return out;

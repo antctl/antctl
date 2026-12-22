@@ -1,10 +1,12 @@
 // `antctl here` and `antctl takeover` (P38 point 5, P46 points 2 and 3): what a session that just
-// opened in a folder needs to know. `here` says what runs in the folder and the project's open
-// sessions by name, each with the questions waiting for it, then prints the start-up context.
+// opened in a folder needs to know. `here` says, in short (`here-short.ts`), what runs in the folder,
+// the project's open sessions by name, each with the questions waiting for it, what changed and the
+// ready models; `--full` prints the whole tree and the start-up context instead.
 // `takeover [session]` takes the open questions of the project's closed (or left, P48) sessions, or of the one
 // named, into the calling session (they stay with it until it closes or another takes them over).
 // Nothing is installed in any agent tool, and no other command prints a notice about either.
-import { deskContext, type CommandLine } from '../desk/context.js';
+import type { CommandLine } from '../desk/context.js';
+import { DAEMON_OFF, sinceYouLooked } from '../desk/since.js';
 import { spaceOf } from '../desk/space.js';
 import type { Ledger, SessionRow } from '../ledger/ledger.js';
 import { visibleFor } from '../ledger/visible.js';
@@ -16,9 +18,9 @@ import { sessionOpen } from '../sessions/outside.js';
 import { clockOf } from '../sessions/leave.js';
 import { inScope, routedQuestions, scopeOf, takeOver, type Routed } from '../sessions/route.js';
 import { buildTree, TO_YOU, type TreeData } from '../tree/build.js';
-import { treeText } from '../ui/tree-text.js';
 import { RefusedError } from '../errors.js';
 import type { CommandSpec, Context } from './context.js';
+import { howLines, modelLines, shortSince, workLines } from './here-short.js';
 import { shortId } from './ids.js';
 import { guardedLoader, withLedger } from './open.js';
 import { callingSession } from './session.js';
@@ -81,6 +83,7 @@ async function commandLines(): Promise<CommandLine[]> {
 /** The start-up context for the session that asked, printed; its look at the ledger moved. */
 async function printContext(ctx: Context): Promise<void> {
   const commands = await commandLines();
+  const { deskContext } = await import('../desk/context.js');
   const text = await withLedger(ctx, async (ledger) => {
     const visible = await visibleFor(ledger, ctx.home.dir);
     const built = await deskContext({
@@ -98,8 +101,9 @@ async function printContext(ctx: Context): Promise<void> {
   ctx.io.stdout(text);
 }
 
-async function here(ctx: Context): Promise<void> {
-  const { data, noted, list, limitChanges } = await withLedger(
+async function here(ctx: Context, full: boolean): Promise<void> {
+  const short = !full && !ctx.json;
+  const { data, noted, list, limitChanges, news, models } = await withLedger(
     ctx,
     async (ledger) => {
       const noted = await callingSession(ctx, ledger);
@@ -108,14 +112,23 @@ async function here(ctx: Context): Promise<void> {
         folder: ctx.io.cwd,
         viewer: noted?.session.id,
       });
-      return {
+      const out = {
         data,
         noted,
         list: await projectSessions(ledger, ctx.io.cwd),
         limitChanges: await limitsThroughSessions(ledger),
       };
+      if (!short) return { ...out, news: undefined, models: [] };
+      const visible = await visibleFor(ledger, ctx.home.dir);
+      const since = await sinceYouLooked(ledger, visible);
+      await ledger.markLooked(since.place);
+      return {
+        ...out,
+        news: { off: since.daemonOff, lines: shortSince(since, visible) },
+        models: await modelLines(ledger, ctx.home.dir),
+      };
     },
-    { snapshot: false },
+    { snapshot: short },
   );
   const working = data.nodes.filter((node) => node.state === 'working').length;
   if (ctx.json) {
@@ -147,12 +160,38 @@ async function here(ctx: Context): Promise<void> {
     return;
   }
   const lines = [`Folder ${data.folder}`];
+  if (news?.off) lines.unshift(DAEMON_OFF);
   // A session that left antctl is told so first (P48 point 5, 6).
   if (noted?.session.leftAt) {
     lines.unshift(
       `this session left ${COMMAND} at ${clockOf(noted.session.leftAt)}; \`${COMMAND} join\` brings it back`,
     );
   }
+  if (news) {
+    // A session alone in its project with nothing waiting needs one line, not three.
+    const alone =
+      noted !== undefined &&
+      list.length === 1 &&
+      list[0]!.session.id === noted.session.id &&
+      list[0]!.waiting.length === 0;
+    lines.push(
+      noted
+        ? `your session: ${sessionWords(noted.session)}${alone ? ', the only open one; nothing waits for it' : ''}`
+        : 'your session: not known from here',
+      ...(alone ? [] : sessionLines(list, noted?.session.id, data)),
+      ...workLines(data),
+      ...throughLines(limitChanges, new Date().toISOString()),
+      '',
+      ...news.lines,
+      '',
+      ...models,
+      '',
+      ...howLines(),
+    );
+    ctx.io.stdout(`${lines.join('\n')}\n`);
+    return;
+  }
+  const { treeText } = await import('../ui/tree-text.js');
   lines.push(
     noted ? `your session: ${sessionWords(noted.session)}` : 'your session: not known from here',
     ...sessionLines(list, noted?.session.id, data),
@@ -249,8 +288,14 @@ export const hereCommand: CommandSpec = {
   name: 'here',
   summary: 'what runs in this folder, which sessions are open, and what waits for each',
   needsHome: true,
-  async run(ctx) {
-    await here(ctx);
+  configure(command) {
+    command.option(
+      '--full',
+      'everything: the whole tree, and every command, ability, example, model and person',
+    );
+  },
+  async run(ctx, _args, options) {
+    await here(ctx, options.full === true);
   },
 };
 

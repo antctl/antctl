@@ -61,6 +61,8 @@ export interface TriggerState {
   failures: number;
   nextAt: number;
   told: boolean;
+  /** Why it fails now, while it does; `doctor` says it (FR-11.29). */
+  why?: string;
   /** The answers to its last poll's requests, for its next poll. */
   answers?: RequestAnswer[];
 }
@@ -77,6 +79,7 @@ export async function keptTrigger(ledger: Ledger, key: string): Promise<TriggerS
       failures: typeof parsed.failures === 'number' ? parsed.failures : 0,
       nextAt: typeof parsed.nextAt === 'number' ? parsed.nextAt : 0,
       told: parsed.told === true,
+      ...(typeof parsed.why === 'string' ? { why: parsed.why } : {}),
       ...(Array.isArray(parsed.answers) ? { answers: parsed.answers } : {}),
     };
   } catch {

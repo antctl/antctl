@@ -10,6 +10,7 @@ import { TASK_STATES, isFinalTask } from '../ledger/states.js';
 import { diskWaits } from '../disk/budget.js';
 import { reviewStatus, reviewText, type ReviewStatus } from '../lanes/review.js';
 import { RESTRICTED_GOAL, type Visible } from '../ledger/visible.js';
+import { COMMAND } from '../name.js';
 import { shortId } from './ids.js';
 import { fromText, parentTask, treeRows } from './task-tree.js';
 
@@ -64,8 +65,11 @@ function clip(text: string): string {
   return line.length > TEXT_SHOWN ? `${line.slice(0, TEXT_SHOWN - 1)}…` : line;
 }
 
+/** Finished goals the everyday view lists, the latest first, before it counts the older ones. */
+const FINISHED_SHOWN = 10;
+
 /**
- * The goals section: open goals first, then closed ones. Each shows its short id and when it was
+ * The goals section: open goals first, then closed ones, each group the newest first. Each shows its short id and when it was
  * given, so two of the same text show apart; the everyday view leaves out the priority and planner,
  * which `--lanes` (`detailed`) keeps (P30 point 3).
  */
@@ -78,7 +82,12 @@ export function goalLines(
   if (goals.length === 0) return [];
   const order = (goal: GoalStatus): number =>
     goal.state === 'done' || goal.state === 'cancelled' ? 1 : 0;
-  const sorted = [...goals].sort((a, b) => order(a) - order(b));
+  const newest = [...goals].sort(
+    (a, b) => order(a) - order(b) || b.createdAt.localeCompare(a.createdAt),
+  );
+  const open = newest.filter((goal) => order(goal) === 0).length;
+  const sorted = detailed ? newest : newest.slice(0, open + FINISHED_SHOWN);
+  const older = newest.length - sorted.length;
   const rows = [
     detailed
       ? ['goal', 'state', 'priority', 'planner', 'project', 'open tasks', 'given', 'what']
@@ -93,7 +102,13 @@ export function goalLines(
       clip(goal.text),
     ]),
   ];
-  return ['', ...table(rows)];
+  return [
+    '',
+    ...table(rows),
+    ...(older > 0
+      ? [`and ${older} older finished (\`${COMMAND} status --lanes\` lists them)`]
+      : []),
+  ];
 }
 
 /** A task as the goal view and the filters show it. */

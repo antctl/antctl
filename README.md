@@ -74,7 +74,7 @@ See [Getting started](docs/getting-started.md) for more.
 
 ## Status
 
-Version 0.1.0. This is an early release. Expect rough edges.
+This is an early release. Expect rough edges.
 
 Two dependencies are pre-releases on purpose. `playwright-core` is pinned to the version `@playwright/mcp` needs. The latest release of `@lydell/node-pty` is a beta.
 
