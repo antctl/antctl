@@ -50,12 +50,16 @@ export function repoRoot(dir: string): string | undefined {
 }
 
 /**
- * Instruction files in the parents of `workDir` that aren't the repo's own (ADR-0020): inside a
- * repo, the ones above its root up to and including your home folder (none when the repo isn't in
- * your home folder); outside a repo, the ones up to your home folder, or the file system's root.
+ * Instruction files in the parents of `workDir` that refuse a run (ADR-0020). None when the repo
+ * holding `workDir`, itself included, isn't in your home folder. Otherwise, with a repo found from
+ * the parent folder up, the ones above its root up to and including your home folder (none when
+ * that root is your home folder or isn't in it); with none, the ones from the parent up to your
+ * home folder, or the file system's root.
  */
 export function instructionFilesAbove(workDir: string, homedir: string): string[] {
   const home = path.resolve(homedir);
+  const own = repoRoot(workDir);
+  if (own !== undefined && !within(own, home)) return [];
   const root = repoRoot(path.dirname(path.resolve(workDir)));
   if (root !== undefined && !within(root, home)) return [];
   const found: string[] = [];
