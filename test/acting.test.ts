@@ -254,7 +254,7 @@ describe('the parent chain (P05 point 0.2)', () => {
   it('names a Linux program by its command line when the system gives its main thread', async () => {
     const files: Record<string, string> = {
       '/proc/stat': 'cpu 1\nbtime 1000\n',
-      '/proc/30/stat': '30 (MainThread) S 20 30 30 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 300 0',
+      '/proc/30/stat': '30 (node-MainThread) S 20 30 30 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 300 0',
       '/proc/30/cmdline': 'node\0/usr/bin/codex\0exec\0',
       '/proc/20/stat': '20 (claude) S 10 20 20 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 200 0',
       '/proc/10/stat': '10 (MainThread) S 0 10 10 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 100 0',

@@ -16,8 +16,11 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { parseLinuxBootTime, realDeps, seedStartTimes, type ProcDeps } from './start-time.js';
 
-/** What a runtime names its main thread; Linux then gives that as the program's name (Node 24). */
-const MAIN_THREAD = 'MainThread';
+/**
+ * What a runtime names its main thread; Linux then gives that as the program's name: `MainThread` on
+ * Node 24, `node-MainThread` on Node 26.
+ */
+const MAIN_THREAD = /MainThread$/;
 
 /**
  * Linux: the program's name, and the script it runs, from `/proc/<pid>/cmdline` (its arguments, each
@@ -240,7 +243,7 @@ export async function processChain(
       return walk(pid, async (id) => {
         const text = await deps.readFile(`/proc/${id}/stat`).catch(() => undefined);
         const info = text === undefined ? undefined : parseLinuxProc(id, text, bootSeconds);
-        if (info?.name !== MAIN_THREAD) return info;
+        if (info === undefined || !MAIN_THREAD.test(info.name)) return info;
         const cmdline = await deps.readFile(`/proc/${id}/cmdline`).catch(() => '');
         return { ...info, ...parseLinuxCommand(cmdline) };
       });

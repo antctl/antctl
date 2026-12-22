@@ -75,9 +75,11 @@ export async function reconcile(
     killed: (run, what, process) => processes.push({ run: run.id, what, pid: process.pid }),
   });
   // The last daemon's runs that ended, with a launcher or agent that outlived it.
+  // (Those ended just now had theirs stopped above; a stopped one can look alive a moment longer.)
   if (previous?.pipe) {
+    const justEnded = new Set(ended.map((run) => run.id));
     for (const run of await ledger.runsServedBy(previous.pipe)) {
-      if (run.state !== 'ended') continue;
+      if (run.state !== 'ended' || justEnded.has(run.id)) continue;
       await endOutlived(run, alive, processes);
     }
   }
