@@ -131,7 +131,8 @@ export async function confirmByTyping(deps: ConfirmDeps, request: ConfirmRequest
   const tool = chain.find((parent) =>
     [parent.name, parent.script].some((name) => name !== undefined && tools.has(programName(name))),
   );
-  if (tool) return refuse(`it runs under ${tool.script ?? tool.name} (pid ${tool.pid}), an agent tool`);
+  if (tool)
+    return refuse(`it runs under ${tool.script ?? tool.name} (pid ${tool.pid}), an agent tool`);
   const code = (deps.code ?? confirmationCode)();
   const timeoutMs = deps.timeoutMs ?? CONFIRM_TIMEOUT_MS;
   io.stdout(
