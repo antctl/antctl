@@ -6,7 +6,7 @@
 // and its size from the last disk measurement.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { addProject, removeProject, setProjectPath } from '../agents/project.js';
+import { addProject, belowWorkFolder, removeProject, setProjectPath } from '../agents/project.js';
 import { projectDir } from '../agents/files.js';
 import { keptUse, sizeText } from '../disk/measure.js';
 import { nestDir } from '../home/home.js';
@@ -30,11 +30,14 @@ import { redactionNotices, withLedger } from './open.js';
 import { withReadLedger } from './read-ledger.js';
 import { table } from './status.js';
 
-/** Refuses a project folder that is the nest or inside it, as for your colony. */
+/**
+ * Refuses a project folder that is the nest or inside it, as for your colony; a folder below your
+ * colony's `work/` passes.
+ */
 function notInNest(ctx: Context, repo: string | undefined): void {
   const folder = path.resolve(ctx.io.cwd, repo ?? '.');
   const nest = nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd);
-  if (folderWithin(folder, nest)) {
+  if (folderWithin(folder, nest) && !belowWorkFolder(folder, ctx.home.dir)) {
     throw new UsageError(
       `${folder} is in ${nest}, where colonies live, so it can't be a project's folder`,
       {

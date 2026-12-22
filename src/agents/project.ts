@@ -12,6 +12,7 @@ import { writeRecorded } from '../history/recorder.js';
 import type { Ledger, ProjectRow, RecordedFile, WorktreeRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { folderWithin } from '../sync/proposals.js';
+import { WORK_DIR, worktreeDir } from '../worktrees/worktrees.js';
 import { PROJECT_FILE, PROJECT_FOLDERS, projectDir } from './files.js';
 import { badName } from './names.js';
 
@@ -43,8 +44,18 @@ export function projectFiles(name: string, repo: string): Record<string, string>
 }
 
 /**
+ * True when `folder` is strictly below your colony's folder of worktrees: the only place in the
+ * nest or a colony where a project's folder may be, e.g. a git worktree somebody made there by hand.
+ */
+export function belowWorkFolder(folder: string, home: string): boolean {
+  const work = path.join(home, WORK_DIR);
+  return folderWithin(folder, work) && !folderWithin(work, folder);
+}
+
+/**
  * The folder `repo` names from `cwd` (the folder you're in when none is given), refused when it
- * isn't a folder, is your colony or inside it, or another project has exactly it.
+ * isn't a folder, is your colony or inside it (but for a folder below its `work/`), is or is inside
+ * a worktree antctl made, which it removes itself, or another project has exactly it.
  */
 async function checkedFolder(
   ledger: Ledger,
@@ -57,11 +68,22 @@ async function checkedFolder(
   if (!existsSync(folder) || !statSync(folder).isDirectory()) {
     throw new UsageError(`${folder} isn't a folder`, { fix: "give the project's own folder" });
   }
-  if (folderWithin(folder, home)) {
+  if (folderWithin(folder, home) && !belowWorkFolder(folder, home)) {
     throw new UsageError(
       `${folder} is your colony or inside it, so it can't be a project's folder`,
       {
         fix: "give the project's own folder, e.g. its repo",
+      },
+    );
+  }
+  const made = (await ledger.worktrees()).find((row) =>
+    folderWithin(folder, worktreeDir(home, row.path)),
+  );
+  if (made) {
+    throw new UsageError(
+      `${folder} is in a worktree antctl made (${worktreeDir(home, made.path)}), and antctl removes those when their task ends, so it can't be a project's folder`,
+      {
+        fix: "give a worktree you made yourself, or the project's own folder, e.g. its repo",
       },
     );
   }
