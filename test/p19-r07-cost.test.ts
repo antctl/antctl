@@ -102,7 +102,7 @@ describe('cost: money first, the tokens behind it split (FR-13.22, P19 point 10)
     expect(tokenDetail({ ...none, tokens: 1_234 })).toBe('1,234 tokens');
     expect(
       tokenDetail({ ...none, tokens: 5_300, split: { input: 1_000, cached: 4_000, output: 300 } }),
-    ).toBe('5,300 tokens: 1,000 new, 4,000 cached, 300 output');
+    ).toBe('5,300 tokens: 1,000 new, 300 output; 4,000 more read again from a cache');
     expect(
       tokenDetail({ ...none, estimated: 900, split: { input: 900, cached: 0, output: 0 } }),
     ).toBe('900 tokens: 900 new (estimated)');
@@ -169,7 +169,7 @@ describe("a project's budget holds the next run of its tasks (FR-03.24, P19 poin
       home,
       homedir: homedir(),
       env: process.env,
-      settings: { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, startRate: 20 } },
+      settings: { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, toolStartRate: 20 } },
       ledger,
       host: {} as never,
       receiver: {} as never,

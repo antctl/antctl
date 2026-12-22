@@ -21,6 +21,14 @@ async function emptyShop(): Promise<{ home: string; repo: string }> {
   return { home, repo };
 }
 
+/** Gives the plan ana's model runs on a window of a known size, which a budget can hold. */
+function sizedPlan(home: string): void {
+  appendFileSync(
+    path.join(home, 'lanes.toml'),
+    '\n[pools.claude-plan]\nspare_threshold = 70\n\n[[pools.claude-plan.windows]]\nperiod = "5h"\nsource = "default"\nquota_estimate = 1000000\n',
+  );
+}
+
 /** Gives ana a job in `project`; its text (stdout, then stderr). */
 async function give(home: string, project: string, extra: string[] = []): Promise<string> {
   const result = await withGit(home, [
@@ -63,6 +71,7 @@ describe('the reach line is said once per folder, naming the job’s tool (FR-07
 
   it('the first job also offers the tools setting and a budget; the second does not', async () => {
     const { home } = await emptyShop();
+    sizedPlan(home);
     const first = await give(home, 'shop');
     expect(first).toContain('--tools read, edit or shell');
     expect(first).toContain('antctl limit set shop budget <percent>');
@@ -71,8 +80,16 @@ describe('the reach line is said once per folder, naming the job’s tool (FR-07
     expect(second).not.toContain('--tools read');
   });
 
+  it('offers no budget on a plan whose size nobody knows (FR-13.19)', async () => {
+    const { home } = await emptyShop();
+    const first = await give(home, 'shop');
+    expect(first).toContain('--tools read, edit or shell');
+    expect(first).not.toContain('limit set');
+  });
+
   it('a job in no project offers the budget for a project in general', async () => {
     const home = await fleet(['ana']);
+    sizedPlan(home);
     const result = await withGit(home, ['assign', 'sum up the notes']);
     expect(result.stderr).toContain('antctl limit set <project> budget <percent>');
   });

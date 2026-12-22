@@ -40,7 +40,7 @@ function settings(wakeWindowMs: number): Settings {
     daemon: { ...DEFAULT_SETTINGS.daemon, cycleMs: 600_000, wakeWindowMs },
     runs: {
       ...DEFAULT_SETTINGS.runs,
-      startRate: 50,
+      toolStartRate: 50,
       turnTimeoutMs: 60_000,
       startTimeoutMs: 15_000,
     },

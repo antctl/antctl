@@ -137,18 +137,21 @@ describe('the pass rule and the hint (FR-13.14, FR-13.15)', () => {
     expect(passes({ state: 'dropped', rating: null })).toBe(false);
   });
 
-  it('weighs quota by lane and groups every combination apart', () => {
+  it('counts tokens without cost or cache reads, and groups every combination apart', () => {
     const groups = scorecard(
       [
-        fact({ usage: [{ lane: HAIKU, unit: 'tokens', amounts: { input: 100, cost_usd: 9 } }] }),
+        fact({
+          usage: [
+            { lane: HAIKU, unit: 'tokens', amounts: { input: 100, cache_read: 900, cost_usd: 9 } },
+          ],
+        }),
         fact({ effort: 'medium', state: 'failed', failed: 2 }),
         fact({ kind: null }),
       ],
       ['effort', 'kind'],
-      (lane) => (lane === HAIKU ? 3 : 1),
     );
     expect(groups.map((group) => [group.key, group.tasks, group.passed, group.quota])).toEqual([
-      [{ effort: 'low', kind: 'docs' }, 1, 1, 300],
+      [{ effort: 'low', kind: 'docs' }, 1, 1, 100],
       [{ effort: 'low', kind: 'none' }, 1, 1, 0],
       [{ effort: 'medium', kind: 'docs' }, 1, 0, 0],
     ]);

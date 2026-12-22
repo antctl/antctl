@@ -336,7 +336,7 @@ describe('the default files (FR-15.04, FR-15.05)', () => {
         quiet_stop_times: 3,
         wake_window_seconds: 60,
       },
-      runs: { start_rate: 3, report_redos: 1 },
+      runs: { tool_start_rate: 10, report_redos: 1 },
       messages: { delivery_attempts: 3 },
       polling: { repos_seconds: 120, pull_requests_seconds: 120 },
       modifications: { rollback_after: 3, call_timeout_seconds: 10 },

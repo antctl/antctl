@@ -309,7 +309,8 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     expect(first.stderr).toContain(`note: ${REACH_LINE} (this job runs on Claude Code)`);
     expect(first.stderr).toMatch(/to narrow it, use Claude Code's permission rules/);
     expect(first.stderr).toMatch(/--tools read, edit or shell/);
-    expect(first.stderr).toMatch(/limit set shop budget <percent>/);
+    // The plan's size isn't known, so no budget is offered (FR-13.19).
+    expect(first.stderr).not.toMatch(/limit set/);
     const second = await cli(home, ['assign', 'ana', '--task', 'two', '--project', 'shop']);
     expect(second.stderr).not.toContain(REACH_LINE);
     await withCore(home, async (ledger) => {

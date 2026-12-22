@@ -123,13 +123,13 @@ function stubDeps(
   home: string,
   ledger: Ledger,
   clock: () => number,
-  startRate = DEFAULT_SETTINGS.runs.startRate,
+  startRate = DEFAULT_SETTINGS.runs.toolStartRate,
 ): DispatchDeps {
   return {
     home,
     homedir: homedir(),
     env: process.env,
-    settings: { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, startRate } },
+    settings: { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, toolStartRate: startRate } },
     ledger,
     host: {} as never,
     receiver: {} as never,
@@ -469,7 +469,7 @@ describe('J13: a week of living with it, compressed', () => {
     for (let minute = 0; minute < 12 && startedAt.size < queued.length; minute++) {
       const pass = await dispatch(stubDeps(home, ledger, () => now));
       const starts = pass.started.filter((one) => queued.includes(one.task));
-      expect(pass.started.length).toBeLessThanOrEqual(DEFAULT_SETTINGS.runs.startRate);
+      expect(pass.started.length).toBeLessThanOrEqual(DEFAULT_SETTINGS.runs.toolStartRate);
       for (const one of starts) startedAt.set(one.task, minute);
       now += 61_000;
     }

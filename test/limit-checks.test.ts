@@ -349,10 +349,11 @@ describe('budget over the creation tree (FR-03.09, FR-03.15, ADR-0030 points 3, 
     expect(check([held('budget', 0, 'person:ana')], usage, [unknown])).toBe('allowed');
   });
 
-  it('weights a run by its lane and counts tokens, not cost', () => {
+  it('weights a run by its lane and counts tokens, not cost, cache reads at a fraction', () => {
     const tokens = { input: 100, output: 50, cache_read: 10, cost_usd: 3 };
-    expect(weightedAmount({ unit: 'tokens', amounts: tokens }, 2)).toBe(320);
-    expect(weightedAmount({ unit: 'runs', amounts: { runs: 1 } }, 0.5)).toBe(0.5);
+    expect(weightedAmount({ unit: 'tokens', amounts: tokens }, 2, 0.1)).toBe(302);
+    expect(weightedAmount({ unit: 'tokens', amounts: tokens }, 2, 1)).toBe(320);
+    expect(weightedAmount({ unit: 'runs', amounts: { runs: 1 } }, 0.5, 0.1)).toBe(0.5);
   });
 });
 

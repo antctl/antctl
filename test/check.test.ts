@@ -226,7 +226,7 @@ describe('antctl check (FR-04.17, FR-15.16)', () => {
     }
   });
 
-  it('starts at most start_rate tests a minute', async () => {
+  it('starts at most tool_start_rate tests a minute', async () => {
     const { home } = await fleet(['report', 'print-report', 'silent']);
     let now = Date.parse('2026-12-09T12:00:00.000Z');
     const waits: number[] = [];
@@ -241,7 +241,7 @@ describe('antctl check (FR-04.17, FR-15.16)', () => {
           env: process.env,
           settings: {
             ...DEFAULT_SETTINGS,
-            runs: { ...DEFAULT_SETTINGS.runs, startRate: 2, reportRedos: 0 },
+            runs: { ...DEFAULT_SETTINGS.runs, toolStartRate: 2, reportRedos: 0 },
           },
           ledger,
           host,
@@ -446,7 +446,7 @@ describe('stopping and throwing (FR-11.11, FR-04.17, FR-09.10; P04 phase 10)', (
           home,
           homedir: homedir(),
           env: process.env,
-          settings: { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, startRate: 1 } },
+          settings: { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, toolStartRate: 1 } },
           ledger,
           host,
           receiver: pipe,

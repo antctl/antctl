@@ -22,8 +22,8 @@ afterEach(async () => {
   for (const one of open.splice(0).reverse()) await one.close();
 });
 
-function settings(startRate: number): Settings {
-  return { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, startRate } };
+function settings(toolStartRate: number): Settings {
+  return { ...DEFAULT_SETTINGS, runs: { ...DEFAULT_SETTINGS.runs, toolStartRate } };
 }
 
 /** The ledger as the harness, closed after the test. */
@@ -90,25 +90,25 @@ async function tasks(home: string, goal: string, to: string, n: number, lane?: s
 }
 
 describe('the start rate (FR-11.05, P06 point 0.16)', () => {
-  it('starts a burst of ten no faster than the rate, counting a check run from elsewhere', async () => {
+  it('starts a burst of ten no faster than its tool’s rate, counting a check run from elsewhere', async () => {
     const home = await fleet(['ana']);
     const goal = await addGoal(home, ['burst']);
     await tasks(home, goal, 'ana', 10);
     const ledger = await harness(home);
     await installed(ledger);
-    // A test task another process started a moment ago uses up one of this minute's three.
-    const check = await ledger.createTask({ kind: 'check', title: 'check', lane: 'codex/luna' });
-    await ledger.startRun({
-      task: check.id,
-      lane: 'codex/luna',
-      kind: 'check',
-      why: 'check',
-      effort: 'low',
-    });
+    // A test task another process started on the tool a moment ago uses up one of this minute's
+    // three; the ones on another tool don't.
+    for (const lane of ['claude-code/haiku', 'codex/luna', 'codex/luna']) {
+      const check = await ledger.createTask({ kind: 'check', title: 'check', lane });
+      await ledger.startRun({ task: check.id, lane, kind: 'check', why: 'check', effort: 'low' });
+    }
     let now = Date.now();
     const first = await dispatch(deps(home, ledger, 3, () => now));
     expect(first.started).toHaveLength(2);
-    expect(first.held.every((one) => /start rate/.test(one.why))).toBe(true);
+    expect(first.held).toHaveLength(8);
+    expect(first.held.every((one) => /at most 3/.test(one.why))).toBe(true);
+    // The daemon wakes when the oldest start is a minute old.
+    expect(first.nextAt).toBeLessThanOrEqual(now + 60_000);
     expect((await dispatch(deps(home, ledger, 3, () => now))).started).toHaveLength(0);
     now += 61_000;
     expect((await dispatch(deps(home, ledger, 3, () => now))).started).toHaveLength(3);

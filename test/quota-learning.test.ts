@@ -20,7 +20,12 @@ import {
   solve,
   type Observation,
 } from '../src/quota/learn.js';
-import { learnFromLimit, learnFromReports, yoursAgainstLearned } from '../src/quota/observe.js';
+import {
+  dropWrongSizes,
+  learnFromLimit,
+  learnFromReports,
+  yoursAgainstLearned,
+} from '../src/quota/observe.js';
 import { poolView, readPoolViews } from '../src/quota/windows.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
 import { core } from './goal-helpers.js';
@@ -337,7 +342,7 @@ describe('windows after init, and from limit errors (FR-13.06, P10 point 0.7)', 
     ]);
   });
 
-  it("gives an OpenCode free model's pool its daily window, and its size at the first limit error", async () => {
+  it("gives an OpenCode free model's pool its daily window, and its size once two limit errors agree", async () => {
     const result = opencode.parseDetect({
       found: true,
       program: 'opencode',
@@ -387,9 +392,9 @@ describe('windows after init, and from limit errors (FR-13.06, P10 point 0.7)', 
         usedUp: false,
       },
     );
-    expect(learned.written).toEqual([{ key: 'size:daily', value: 42_000, previous: null }]);
+    expect(learned.written).toEqual([]);
     expect((await readLanes(home)).file.pools['opencode-zen']?.windows).toEqual([
-      { name: 'daily', period: 'daily', source: 'default', quota_estimate: 42_000 },
+      { name: 'daily', period: 'daily', source: 'default' },
     ]);
     expect((await ledger.history({ type: QUOTA_EVENTS.observation }))[0]?.body).toMatchObject({
       pool: 'opencode-zen',
@@ -398,6 +403,54 @@ describe('windows after init, and from limit errors (FR-13.06, P10 point 0.7)', 
       delta: 1,
       tokens: { [lane]: 42_000 },
     });
+    // A second limit error that agrees sets it.
+    const again = await learnFromLimit(
+      { ledger, home, settings: DEFAULT_SETTINGS },
+      'opencode-zen',
+      { resetAt: midnight.toISOString(), usedUp: false },
+    );
+    expect(again.written).toEqual([{ key: 'size:daily', value: 42_000, previous: null }]);
+  });
+
+  it('takes back a size it wrote that is below the largest single run, never one you set', async () => {
+    const home = await folder();
+    const lanes = (size: number) =>
+      `[lanes."opencode/m"]\ntool = "opencode"\nmodel = "m"\nvendor = "acme"\npool = "zen"\ntier = "mid"\n\n[pools.zen]\nspare_threshold = 70\n\n[[pools.zen.windows]]\nname = "daily"\nperiod = "daily"\nsource = "default"\nquota_estimate = ${size}\n`;
+    writeFileSync(lanesPath(home), lanes(239));
+    const ledger = await core(home);
+    open.push(ledger);
+    const deps = { ledger, home, settings: DEFAULT_SETTINGS };
+    const run = await ledger.startRun({
+      lane: 'opencode/m',
+      kind: 'wake',
+      agent: 'person:ana' as const,
+      why: 'test',
+      effort: 'low',
+    });
+    await ledger.append({
+      type: QUOTA_EVENTS.usage,
+      body: {
+        run: run.id,
+        task: null,
+        lane: 'opencode/m',
+        pool: 'zen',
+        unit: 'tokens',
+        source: 'reported',
+        amounts: { input: 395 },
+      },
+    });
+    await ledger.endRun(run.id, { reason: 'report' });
+    // Set by hand: no learned row says antctl wrote it.
+    expect(await dropWrongSizes(deps)).toEqual([]);
+    await ledger.append({
+      type: QUOTA_EVENTS.learned,
+      body: { pool: 'zen', window: 'daily', key: 'size:daily', value: 239, previous: null },
+    });
+    expect(await dropWrongSizes(deps)).toEqual([
+      { pool: 'zen', window: 'daily', size: 239, largest: 395 },
+    ]);
+    expect((await readLanes(home)).file.pools.zen?.windows[0]?.quota_estimate).toBeUndefined();
+    expect(await dropWrongSizes(deps)).toEqual([]);
   });
 
   it('adds a window to a pool with none at its first limit error, of the period its reset implies', async () => {
@@ -436,9 +489,9 @@ describe('windows after init, and from limit errors (FR-13.06, P10 point 0.7)', 
         usedUp: false,
       },
     );
-    expect(learned.written.map((one) => one.key)).toEqual(['window:5h', 'size:5h']);
+    expect(learned.written.map((one) => one.key)).toEqual(['window:5h']);
     expect((await readLanes(home)).file.pools.openrouter?.windows).toEqual([
-      { name: '5h', period: '5h', source: 'default', quota_estimate: 900 },
+      { name: '5h', period: '5h', source: 'default' },
     ]);
     expect(
       await yoursAgainstLearned({ ledger, home, settings: DEFAULT_SETTINGS }, 'openrouter'),
