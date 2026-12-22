@@ -84,7 +84,8 @@ import type { OutputTypes } from '../reports/types.js';
 import { AWAKE_TICK_MS, AwakeClock, AwakeDeadline, whenPassed } from '../proc/awake.js';
 import type { Launcher, LaunchPlace } from '../runtime/native.js';
 import { parentOfRun, sessionOfRun, spaceOfRun } from '../runtime/herdr/space.js';
-import { NATIVE, type Handover, type Runtime } from '../runtime/runtime.js';
+import { NATIVE, type Handover, type LaunchRequest, type Runtime } from '../runtime/runtime.js';
+import { nativeFallback } from '../runtime/select.js';
 import type { Settings } from '../settings/settings.js';
 import { changedConfig, writeConfig, type ConfigFile } from './config.js';
 import { buildRunEnvironment } from './env.js';
@@ -218,6 +219,11 @@ export interface RunnerDeps {
    */
   runtime?: Runtime | undefined;
   /**
+   * The serving process's own native runtime (the daemon's, with the terminals it hosts), which a
+   * run Herdr doesn't answer falls back to; the one with no terminal host when none is given.
+   */
+  native?: Runtime | undefined;
+  /**
    * The serving process's credential values (ADR-0012 §1): read again at each start when a name
    * changed, given to the runs that hold them, and hidden in everything written. None: no run
    * holding a credential starts.
@@ -335,7 +341,13 @@ export interface RunRequest {
    * The run resumes an earlier run's session (FR-09.09, P06 point 0.22): its first turn is that
    * session's next, with `message`, and its usage starts from the session's last totals (R02 C8).
    */
-  resume?: { session: string; message: string; totals?: Record<string, number> | null };
+  resume?: {
+    session: string;
+    message: string;
+    totals?: Record<string, number> | null;
+    /** The whole first prompt, for when the session is gone and the run starts fresh. */
+    prompt?: string;
+  };
   /**
    * Asked after a turn that ended without a report or a request: the messages for the run that
    * came meanwhile (FR-10.15), as its next turn's text; none, and the run goes on as before.
@@ -489,7 +501,10 @@ function estimate(stdin: string, output: TurnOutput): NonNullable<Usage> {
 export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<RunOutcome> {
   const { ledger, host, settings, receiver } = deps;
   const { task, lane, part, program } = request;
-  const runtime = deps.runtime ?? NATIVE;
+  /** Changes to native when Herdr doesn't answer the run's start. */
+  let runtime = deps.runtime ?? NATIVE;
+  /** Why it changed, for the run's record. */
+  let runtimeWhy: string | undefined;
   const taskId = task?.id ?? null;
   // A run's folder is its task's; a run without a task gets one of its own.
   const colonyKey = request.folder ?? task?.id ?? randomUUID();
@@ -729,6 +744,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       ...(deps.pickLane ? { pickLane: deps.pickLane } : {}),
     });
     const body: Record<string, unknown> = { ...detail };
+    if (runtimeWhy !== undefined) body.runtime_why = runtimeWhy;
     if (outcome.why !== undefined) body.why = outcome.why;
     if (outcome.failure !== undefined) body.failure = outcome.failure;
     // A flow step's outputs, before the end that moves the flow run on (P26 point 5).
@@ -954,7 +970,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       // counted by the turn's actions (ADR-0029 point 3, P05 point 0.14).
       await recordFolder(ledger, deps.home);
       if (!launcher) {
-        launcher = await runtime.start(receiver, {
+        const launch: LaunchRequest = {
           run,
           cwd: workDir,
           goal: OUTSIDE_GOALS.has(request.goal) ? null : request.goal,
@@ -963,7 +979,26 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           parent: runtime.name === NATIVE.name ? null : await parentOfRun(ledger, run),
           session:
             runtime.name === NATIVE.name ? null : await sessionOfRun(ledger, run, request.goal),
-        });
+        };
+        try {
+          launcher = await runtime.start(receiver, launch);
+        } catch (error) {
+          runtimeWhy = nativeFallback(settings.runtime, error);
+          if (runtimeWhy === undefined || signal.aborted) throw error;
+          runtime = deps.native ?? NATIVE;
+          run.runtime = runtime.name; // as its row will say, for whoever holds it
+          await ledger.append({
+            type: WORK_EVENTS.runRuntime,
+            body: {
+              run: run.id,
+              ...(taskId === null ? {} : { task: taskId }),
+              runtime: runtime.name,
+              why: runtimeWhy,
+            },
+          });
+          deps.notice?.(`note: run ${run.id.slice(-8)}: ${runtimeWhy}`);
+          launcher = await runtime.start(receiver, launch);
+        }
         const terminal = launcher.place.terminal;
         if (terminal) {
           await ledger.recordTerminal(run.id, { runtime: runtime.name, ...terminal });
@@ -1108,7 +1143,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           ...(output.error ? { error: output.error } : {}),
           // Every prompt and how the turn ended (FR-11.24).
           prompt_kind: kind,
-          prompt: message ?? request.prompt,
+          prompt: message ?? spec.prompt,
           ended: turnEnded,
         },
       });
@@ -1124,6 +1159,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       // A bare lane writes nothing into a person's folder (FR-09.20): such a write is undone.
       if (request.agent === 'bare')
         await refuseWrites(ledger, deps.home, run.id, recorded.recorded);
+      // A resume of a session that isn't there ran nothing: no usage to count.
+      if (parsed.sessionGone) return { turn, output, parsed };
       // Usage, with what the adapter reads after the turn (ADR-0030).
       let usage: Usage = null;
       try {
@@ -1234,6 +1271,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
 
     let message: string | undefined = resumed?.message;
     let kind: PromptKind = resumed ? 'resume' : 'brief';
+    /** It started fresh once because its session was gone; never twice. */
+    let startedFresh = false;
     for (;;) {
       const result = await turnOnce(message, kind);
       kind = 'message';
@@ -1243,6 +1282,23 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         return end(result.refused);
       }
       const { output, parsed } = result;
+      // The session it resumed isn't there (e.g. its run was cut off before the tool saved it): the
+      // same run starts once more, with a fresh session and the whole brief.
+      if (parsed.sessionGone && message !== undefined && !startedFresh && !signal.aborted) {
+        startedFresh = true;
+        const line = 'its earlier session is gone, so it starts fresh';
+        log.line(result.turn, 'err', `${COMMAND}: ${line}`);
+        launcher?.show([`── ${line}`]);
+        deps.notice?.(`note: run ${run.id.slice(-8)}: ${line}`);
+        delete outcome.session;
+        delete spec.session;
+        spec.uuid = randomUUID();
+        spec.prompt = resumed?.prompt ?? request.prompt;
+        previousTotals = null;
+        message = undefined;
+        kind = 'brief';
+        continue;
+      }
       // 1. A report handed in with the command ends the run, whatever came after it.
       const handedIn = receiver.received(run.id);
       if (handedIn && !flow) {

@@ -1,10 +1,15 @@
-// Talking to Herdr (ADR-0019; P07 point 0.1): its JSON-RPC 2.0 API through one `hc connect` child
-// per serving process, one message per line on the child's stdin and stdout. The child is started
-// with no shell and without the pane control variables (so antctl calls as no terminal, and `hc`
-// finds the core on its own), opened on first use with `hello` at protocol generation 1, and
-// reopened with back-off when it exits; calls in flight then fail as `cut-off`, never as an agent's
-// or an adapter's failure. Errors are read by their `data.kind`. No socket path is guessed and no
-// native module is needed (NFR-11).
+// Talking to Herdr (ADR-0019; P07 point 0.1): its JSON-RPC 2.0 API through an `hc connect` child,
+// one message per line on the child's stdin and stdout. A serving process shares one child for its
+// calls; each `terminal.send` gets a child of its own, since Herdr may hold it for a person's draft
+// and would leave the calls behind it unanswered. A child is started with no shell and without the
+// pane control variables (so antctl calls as no terminal, and `hc` finds the core on its own),
+// opened on first use with `hello` at protocol generation 1. The shared one is reopened with
+// back-off when it exits; calls in flight then fail as `cut-off`, never as an agent's or an
+// adapter's failure. A call that gets no answer in time closes its child (no back-off), cutting off
+// the others on it; those calls, and it, are made once more on a new one when that is safe: reading
+// calls, label, interrupt, kill and rm, and `terminal.run` only after looking for the run's
+// terminal. A send is never repeated. Errors are read by their `data.kind`. No socket path is
+// guessed and no native module is needed (NFR-11).
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import * as v from 'valibot';
@@ -34,15 +39,34 @@ export const HC_CONTROL_VARIABLES = ['HC_TERMINAL_SOCKET', 'HC_TERMINAL_ID', 'HC
  * `hc connect` child went away), `timeout`, `bad-reply`.
  */
 export class HerdrError extends AppError {
+  /** Cut off because the client closed the connection after another call got no answer. */
+  readonly dropped: boolean;
+
   constructor(
     readonly kind: string,
     message: string,
-    options: { fix?: string } = {},
+    options: { fix?: string; dropped?: boolean } = {},
   ) {
     super(message, options);
     this.name = 'HerdrError';
+    this.dropped = options.dropped === true;
   }
 }
+
+/** True when a call got no answer because of its connection, so making it once more may work. */
+function unanswered(error: unknown): boolean {
+  return error instanceof HerdrError && (error.kind === 'timeout' || error.dropped);
+}
+
+/** The calls that may simply be made again; `rm` and `terminal.run` have rules of their own. */
+const REPEATABLE: ReadonlySet<string> = new Set([
+  'terminal.list',
+  'terminal.get',
+  'terminal.read',
+  'terminal.label',
+  'terminal.interrupt',
+  'terminal.kill',
+]);
 
 /** A terminal as Herdr describes it; the fields antctl reads. */
 export const TerminalSchema = v.looseObject({
@@ -111,6 +135,17 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+/** One `hc connect` child and the calls waiting on it. */
+interface Link {
+  child: ChildProcessWithoutNullStreams;
+  pending: Map<number, Pending>;
+  stderr: string;
+  /** Why it takes no more calls: the child went, or antctl closed it. */
+  dead?: 'exited' | 'dropped' | 'closed';
+  /** Resolves once the child is gone. */
+  gone: Promise<void>;
+}
+
 /** `env` without the pane control variables, whatever their case. */
 export function withoutControlVariables(env: NodeJS.ProcessEnv): Record<string, string> {
   const control = new Set<string>(HC_CONTROL_VARIABLES.map((name) => name.toUpperCase()));
@@ -138,12 +173,13 @@ function errorOf(raw: unknown): { kind: string; message: string; hint?: string }
 }
 
 export class HerdrClient {
-  private child: ChildProcessWithoutNullStreams | undefined;
-  /** The open connection's `hello`, once it answered. */
-  private opened: Promise<HerdrHello> | undefined;
-  private readonly pending = new Map<number, Pending>();
+  /** The shared connection. */
+  private link: Link | undefined;
+  /** The shared connection once its `hello` answered. */
+  private opened: Promise<{ link: Link; hello: HerdrHello }> | undefined;
+  /** The connections of the sends under way, until their children are gone. */
+  private readonly sends = new Set<Link>();
   private nextId = 1;
-  private stderr = '';
   /** Exits in a row without a `hello` answered since, for the back-off. */
   private failures = 0;
   private lastExit = 0;
@@ -153,19 +189,28 @@ export class HerdrClient {
 
   constructor(private readonly options: HerdrClientOptions) {}
 
-  /** The open child's pid, if one runs. */
+  /** The shared child's pid, if one runs. */
   get pid(): number | undefined {
-    return this.child?.pid;
+    return this.link?.child.pid;
   }
 
-  /** The core's `hello`, opening the connection when none is open. */
+  /** The core's `hello`, opening the shared connection when none is open. */
   hello(): Promise<HerdrHello> {
-    if (this.closed) return Promise.reject(new HerdrError('cut-off', 'the Herdr client is closed'));
-    this.opened ??= this.open();
-    return this.opened;
+    return this.repeated(async () => (await this.shared()).hello);
   }
 
-  private async open(): Promise<HerdrHello> {
+  private shared(): Promise<{ link: Link; hello: HerdrHello }> {
+    if (this.closed) return Promise.reject(new HerdrError('cut-off', 'the Herdr client is closed'));
+    if (this.opened) return this.opened;
+    const opening = this.open();
+    this.opened = opening;
+    opening.catch(() => {
+      if (this.opened === opening) this.opened = undefined;
+    });
+    return opening;
+  }
+
+  private async open(): Promise<{ link: Link; hello: HerdrHello }> {
     const wait =
       this.failures === 0
         ? 0
@@ -175,14 +220,22 @@ export class HerdrClient {
           ) -
           (Date.now() - this.lastExit);
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    this.start();
+    if (this.closed) throw new HerdrError('cut-off', 'the Herdr client is closed');
+    const link = this.start();
+    this.link = link;
+    const hello = await this.greet(link);
+    this.failures = 0;
+    return { link, hello };
+  }
+
+  /** `hello` on a new connection; one that doesn't answer it as it should is closed. */
+  private async greet(link: Link): Promise<HerdrHello> {
     let raw: unknown;
     try {
-      raw = await this.send('hello', { generation: HERDR_GENERATION });
+      raw = await this.send(link, 'hello', { generation: HERDR_GENERATION });
     } catch (error) {
-      this.opened = undefined;
+      this.drop(link, 'its hello failed');
       if (error instanceof HerdrError && error.kind === 'unsupported_generation') {
-        this.stopChild();
         throw new HerdrError(
           'unsupported_generation',
           `Herdr's core doesn't speak protocol generation ${HERDR_GENERATION}: ${error.message}`,
@@ -193,24 +246,21 @@ export class HerdrClient {
     }
     const hello = v.safeParse(HelloSchema, raw);
     if (!hello.success) {
-      this.opened = undefined;
-      this.stopChild();
+      this.drop(link, "its hello wasn't readable");
       throw new HerdrError('bad-reply', `Herdr's hello isn't one ${PRODUCT_NAME} reads`);
     }
     if (hello.output.generation !== HERDR_GENERATION) {
-      this.opened = undefined;
-      this.stopChild();
+      this.drop(link, 'its protocol generation is another');
       throw new HerdrError(
         'unsupported_generation',
         `Herdr's core speaks protocol generation ${hello.output.generation}, not ${HERDR_GENERATION}`,
         { fix: 'update Herdr, or set runtime to "native" in the settings file' },
       );
     }
-    this.failures = 0;
     return hello.output;
   }
 
-  private start(): void {
+  private start(): Link {
     const { program } = this.options;
     const child = spawn(program.program, [...program.prefix, 'connect'], {
       env: withoutControlVariables(this.options.env),
@@ -218,39 +268,62 @@ export class HerdrClient {
       windowsHide: true,
     });
     this.starts++;
-    this.stderr = '';
+    let ended = (): void => undefined;
+    const gone = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
+    const link: Link = { child, pending: new Map(), stderr: '', gone };
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (text: string) => {
-      this.stderr = (this.stderr + text).slice(-4000);
+      link.stderr = (link.stderr + text).slice(-4000);
     });
-    createInterface({ input: child.stdout }).on('line', (line) => this.receive(line));
-    child.on('error', (error) => this.lost(child, `hc connect didn't start: ${error.message}`));
+    createInterface({ input: child.stdout }).on('line', (line) => this.receive(link, line));
+    child.on('error', (error) => {
+      // Without a pid it never started, so no exit follows.
+      if (child.pid === undefined) ended();
+      this.lost(link, `hc connect didn't start: ${error.message}`);
+    });
     child.on('exit', (code, signal) => {
+      ended();
       const why = signal ? `signal ${signal}` : `exit code ${String(code)}`;
-      this.lost(child, `hc connect exited (${why})`);
+      this.lost(link, `hc connect exited (${why})`);
     });
     child.stdin.on('error', () => undefined);
-    this.child = child;
+    return link;
   }
 
-  /** The child `child` is gone: every call on it is cut off, and the next call reopens. */
-  private lost(child: ChildProcessWithoutNullStreams, message: string): void {
-    if (this.child !== child) return;
-    this.child = undefined;
+  /** Forgets `link` as the shared connection, if it is that: the next call opens a new one. */
+  private forget(link: Link): boolean {
+    if (this.link !== link) return false;
+    this.link = undefined;
     this.opened = undefined;
-    this.failures++;
-    this.lastExit = Date.now();
+    return true;
+  }
+
+  /** Takes the calls waiting on `link` off it, to be rejected. */
+  private take(link: Link): Pending[] {
+    const calls = [...link.pending.values()];
+    link.pending.clear();
+    for (const call of calls) clearTimeout(call.timer);
+    return calls;
+  }
+
+  /** The child of `link` is gone by itself: every call on it is cut off. */
+  private lost(link: Link, message: string): void {
+    if (link.dead) return;
+    link.dead = 'exited';
+    if (this.forget(link)) {
+      this.failures++;
+      this.lastExit = Date.now();
+    }
     // What `hc` printed when it failed (e.g. no core: `unavailable`), when it says.
     let printed: ReturnType<typeof errorOf>;
     try {
-      printed = errorOf(JSON.parse(this.stderr.trim().split('\n').at(-1) ?? ''));
+      printed = errorOf(JSON.parse(link.stderr.trim().split('\n').at(-1) ?? ''));
     } catch {
       printed = undefined;
     }
-    const calls = [...this.pending.values()];
-    this.pending.clear();
-    for (const call of calls) {
-      clearTimeout(call.timer);
+    for (const call of this.take(link)) {
       call.reject(
         printed && call.method === 'hello'
           ? new HerdrError(
@@ -262,7 +335,42 @@ export class HerdrClient {
     }
   }
 
-  private receive(line: string): void {
+  /** Ends `link`'s child on purpose, cutting off the calls still waiting on it; no back-off. */
+  private drop(link: Link, why: string): void {
+    if (link.dead) return;
+    link.dead = 'dropped';
+    this.forget(link);
+    for (const call of this.take(link)) {
+      call.reject(
+        new HerdrError('cut-off', `${call.method}: hc connect was closed, ${why}`, {
+          dropped: true,
+        }),
+      );
+    }
+    const { child } = link;
+    child.stdin.end();
+    if (child.pid !== undefined && child.exitCode === null) void killTree(child.pid);
+  }
+
+  /** Closes `link` and waits for its child to go, killing it if it stays. */
+  private async end(link: Link): Promise<void> {
+    const { child } = link;
+    if (!link.dead) {
+      link.dead = 'closed';
+      this.forget(link);
+      for (const call of this.take(link)) {
+        call.reject(new HerdrError('cut-off', `${call.method}: the Herdr client closed`));
+      }
+      child.stdin.end();
+    }
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) void killTree(child.pid);
+    }, 2_000);
+    await link.gone;
+    clearTimeout(timer);
+  }
+
+  private receive(link: Link, line: string): void {
     let message: unknown;
     try {
       message = JSON.parse(line);
@@ -272,9 +380,9 @@ export class HerdrClient {
     if (typeof message !== 'object' || message === null) return;
     const id = (message as { id?: unknown }).id;
     if (typeof id !== 'number') return;
-    const call = this.pending.get(id);
+    const call = link.pending.get(id);
     if (!call) return;
-    this.pending.delete(id);
+    link.pending.delete(id);
     clearTimeout(call.timer);
     const error = errorOf(message);
     if (error) {
@@ -285,44 +393,59 @@ export class HerdrClient {
   }
 
   private send(
+    link: Link,
     method: string,
     params: Record<string, unknown>,
     callTimeoutMs?: number,
   ): Promise<unknown> {
-    const child = this.child;
-    if (!child)
-      return Promise.reject(new HerdrError('cut-off', `${method}: hc connect isn't open`));
+    if (link.dead) {
+      return Promise.reject(
+        new HerdrError('cut-off', `${method}: hc connect isn't open`, {
+          dropped: link.dead === 'dropped',
+        }),
+      );
+    }
     const id = this.nextId++;
     const timeoutMs = callTimeoutMs ?? this.options.callTimeoutMs ?? HERDR_CALL_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(id);
+        link.pending.delete(id);
         reject(
           new HerdrError('timeout', `${method}: Herdr didn't answer within ${timeoutMs / 1000} s`),
         );
+        this.drop(link, `as ${method} got no answer`);
       }, timeoutMs);
-      this.pending.set(id, { method, resolve, reject, timer });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      link.pending.set(id, { method, resolve, reject, timer });
+      link.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
     });
   }
 
-  /** One call, after the connection's `hello`. */
+  /** `once`, and once more when it got no answer; never a third time. */
+  private async repeated<T>(once: () => Promise<T>): Promise<T> {
+    try {
+      return await once();
+    } catch (error) {
+      if (this.closed || !unanswered(error)) throw error;
+      return once();
+    }
+  }
+
+  /** One call on the shared connection, after its `hello`; made again only when that is safe. */
   async call(
     method: string,
     params: Record<string, unknown> = {},
     timeoutMs?: number,
   ): Promise<unknown> {
-    await this.hello();
-    return this.send(method, params, timeoutMs);
+    const once = async () => this.send((await this.shared()).link, method, params, timeoutMs);
+    return REPEATABLE.has(method) ? this.repeated(once) : once();
   }
 
-  private async checked<S extends v.GenericSchema>(
+  private parsed<S extends v.GenericSchema>(
     schema: S,
     method: string,
-    params: Record<string, unknown>,
-    timeoutMs?: number,
-  ): Promise<v.InferOutput<S>> {
-    const result = v.safeParse(schema, await this.call(method, params, timeoutMs));
+    raw: unknown,
+  ): v.InferOutput<S> {
+    const result = v.safeParse(schema, raw);
     if (!result.success)
       throw new HerdrError(
         'bad-reply',
@@ -331,17 +454,49 @@ export class HerdrClient {
     return result.output;
   }
 
-  /** Starts a program in a new terminal (P07 point 0.4); `name_taken` when its name is. */
-  run(terminal: RunTerminal): Promise<HerdrTerminal> {
-    return this.checked(TerminalSchema, 'terminal.run', {
-      argv: [...terminal.argv],
-      cwd: terminal.cwd,
-      env: terminal.env,
-      name: terminal.name,
-      labels: terminal.labels,
-      no_parent: terminal.noParent,
-      no_notify: terminal.noNotify,
-    });
+  private async checked<S extends v.GenericSchema>(
+    schema: S,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<v.InferOutput<S>> {
+    return this.parsed(schema, method, await this.call(method, params));
+  }
+
+  /**
+   * Starts a program in a new terminal (P07 point 0.4); `name_taken` when its name is. When no
+   * answer comes it may have started all the same, so before asking once more the terminal labelled
+   * with the run is looked for, and used when it's there.
+   */
+  async run(terminal: RunTerminal): Promise<HerdrTerminal> {
+    const once = () =>
+      this.checked(TerminalSchema, 'terminal.run', {
+        argv: [...terminal.argv],
+        cwd: terminal.cwd,
+        env: terminal.env,
+        name: terminal.name,
+        labels: terminal.labels,
+        no_parent: terminal.noParent,
+        no_notify: terminal.noNotify,
+      });
+    const { run } = terminal.labels;
+    const started = async () => (await this.list({ run: run! }, true))[0];
+    try {
+      return await once();
+    } catch (error) {
+      // Without the run's label there's nothing to find it by, so it isn't asked again.
+      if (this.closed || run === undefined || !unanswered(error)) throw error;
+      const there = await started();
+      if (there) return there;
+      try {
+        return await once();
+      } catch (again) {
+        if (!(again instanceof HerdrError && again.kind === 'name_taken')) throw again;
+        // The first may have turned up meanwhile, under this name.
+        const late = await started();
+        if (late) return late;
+        throw again;
+      }
+    }
   }
 
   /** The terminals carrying every one of `labels`; finished ones too with `all`. */
@@ -371,9 +526,10 @@ export class HerdrClient {
    * Types `text` into the terminal and presses Enter, only when its status is exactly `idle`
    * (P42 point 4); never forced, so a blocked program, a busy one or a changed status refuses it
    * (`HerdrError`, whatever its kind). It has its own long wait: Herdr holds the text for a
-   * person's unfinished draft.
+   * person's unfinished draft. So it has a connection of its own too, and is never made again: the
+   * text could be typed twice.
    */
-  sendWhenIdle(
+  async sendWhenIdle(
     terminal: string,
     text: string,
     timeoutMs = HERDR_SEND_TIMEOUT_MS,
@@ -381,12 +537,27 @@ export class HerdrClient {
     // goes without it, still never forced and still held for a person's unfinished draft.
     when: 'idle' | 'done' = 'idle',
   ): Promise<{ turn: number; started: boolean | null; status: string | null }> {
-    return this.checked(
-      SendSchema,
-      'terminal.send',
-      { terminal, text, ...(when === 'idle' ? { if: 'idle' } : {}), force: false, wait: false },
-      timeoutMs,
-    );
+    if (this.closed) throw new HerdrError('cut-off', 'the Herdr client is closed');
+    const link = this.start();
+    this.sends.add(link);
+    try {
+      await this.greet(link);
+      const params = {
+        terminal,
+        text,
+        ...(when === 'idle' ? { if: 'idle' } : {}),
+        force: false,
+        wait: false,
+      };
+      return this.parsed(
+        SendSchema,
+        'terminal.send',
+        await this.send(link, 'terminal.send', params, timeoutMs),
+      );
+    } finally {
+      // Not waited for: `close` does, while it is in `sends`.
+      void this.end(link).then(() => this.sends.delete(link));
+    }
   }
 
   /** Presses the terminal's stop key; it never escalates. */
@@ -404,7 +575,20 @@ export class HerdrClient {
 
   /** Removes a finished terminal (`live` while it isn't). */
   async rm(terminal: string): Promise<string> {
-    return (await this.checked(RemoveSchema, 'terminal.rm', { terminal })).removed;
+    const once = async () =>
+      (await this.checked(RemoveSchema, 'terminal.rm', { terminal })).removed;
+    try {
+      return await once();
+    } catch (error) {
+      if (this.closed || !unanswered(error)) throw error;
+      try {
+        return await once();
+      } catch (again) {
+        // Gone already: the first one worked.
+        if (again instanceof HerdrError && again.kind === 'not_found') return terminal;
+        throw again;
+      }
+    }
   }
 
   /** The terminal's screen and `lines` of history: for tests and the probe, never for a run's state. */
@@ -412,34 +596,10 @@ export class HerdrClient {
     return (await this.checked(ReadSchema, 'terminal.read', { terminal, lines })).text;
   }
 
-  private stopChild(): void {
-    const child = this.child;
-    this.child = undefined;
-    if (!child) return;
-    child.stdin.end();
-    if (child.pid !== undefined && child.exitCode === null) void killTree(child.pid);
-  }
-
-  /** Closes the connection; calls fail from then on. */
+  /** Closes every connection; calls fail from then on. */
   async close(): Promise<void> {
     this.closed = true;
-    const child = this.child;
-    if (!child) return;
-    const gone = new Promise<void>((resolve) => {
-      if (child.exitCode !== null) resolve();
-      else child.once('exit', () => resolve());
-    });
-    this.child = undefined;
-    for (const call of this.pending.values()) {
-      clearTimeout(call.timer);
-      call.reject(new HerdrError('cut-off', `${call.method}: the Herdr client closed`));
-    }
-    this.pending.clear();
-    child.stdin.end();
-    const timer = setTimeout(() => {
-      if (child.pid !== undefined) void killTree(child.pid);
-    }, 2_000);
-    await gone;
-    clearTimeout(timer);
+    const links = [...this.sends, ...(this.link ? [this.link] : [])];
+    await Promise.all(links.map((link) => this.end(link)));
   }
 }

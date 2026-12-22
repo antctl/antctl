@@ -229,8 +229,11 @@ export function Ui(props: UiProps) {
   // The rows hidden (P40), kept per folder; the button shows them again, dim.
   const [hide, setHide] = useState<ReadonlySet<string>>(() => new Set(props.hidden?.load() ?? []));
   const [showHidden, setShowHidden] = useState(false);
-  // What a `cmd` step printed into a file, read when the step is selected (P40 point 4).
-  const [output, setOutput] = useState<{ file: string; text: string } | undefined>(undefined);
+  // What a `cmd` step printed into a file, read when the step is selected (P40 point 4); no text
+  // when it has no file.
+  const [output, setOutput] = useState<{ id: string; text: string | undefined } | undefined>(
+    undefined,
+  );
   // What the selected `cmd` step has printed while it runs.
   const [printing, setPrinting] = useState<{ id: string; text: string } | undefined>(undefined);
   const [zoom, setZoom] = useState(false);
@@ -406,24 +409,31 @@ export function Ui(props: UiProps) {
     };
   }, [timelineId, data?.now, source]);
 
-  // The file a `cmd` step's output is in, read once and again when the step's state changes.
+  // The file a `cmd` step's output is in, read once and again when the step's state changes: the
+  // one kept for it, else its output that is a file.
   const outFile = node?.flow?.outputFile ?? null;
   const outPath = node?.path ?? '';
   const outState = node?.state;
+  const cmdId = node?.flow?.command != null ? node.id : '';
   useEffect(() => {
-    if (outFile === null || !source.output) {
+    if (cmdId === '' || node === undefined || outState === 'working') {
       setOutput(undefined);
       return;
     }
     let current = true;
-    void source.output(outFile, outPath).then(
-      (text) => current && setOutput({ file: outFile, text }),
-      () => current && setOutput({ file: outFile, text: `can't read ${outFile}` }),
+    const read = async (): Promise<string | undefined> => {
+      const kept = await source.keptOutput?.(node).catch(() => undefined);
+      if (kept !== undefined || outFile === null || !source.output) return kept;
+      return source.output(outFile, outPath).catch(() => `can't read ${outFile}`);
+    };
+    void read().then(
+      (text) => current && setOutput({ id: cmdId, text }),
+      () => undefined,
     );
     return () => {
       current = false;
     };
-  }, [outFile, outPath, outState, source]);
+  }, [cmdId, outFile, outPath, outState, source]);
 
   // A running `cmd` step's output so far, read at once and then every second, from its own file.
   // The last text stays when the step ends, until its whole output is read.
@@ -712,7 +722,10 @@ export function Ui(props: UiProps) {
     confirm,
     stop,
     note,
-    output: output !== undefined && output.file === outFile ? output.text : undefined,
+    output: output !== undefined && output.id === node?.id ? output.text : undefined,
+    reading:
+      (outFile !== null || source.keptOutput !== undefined) &&
+      (output === undefined || output.id !== node?.id),
     printing: printing !== undefined && printing.id === node?.id ? printing.text : undefined,
     now: now.toISOString(),
     detail,
@@ -852,6 +865,8 @@ interface LiveArgs {
   note: string | undefined;
   /** What a `cmd` step's output file holds, once read. */
   output: string | undefined;
+  /** True until the selected `cmd` step's files were looked at. */
+  reading: boolean;
   /** What a running `cmd` step has printed so far, once read. */
   printing: string | undefined;
   /** The ticking clock, which is ahead of the tree's between reads. */
@@ -1037,7 +1052,7 @@ function commandRows(
     const long = durationText(node.started, null, at);
     why = `Nothing printed yet${long === '' ? '' : `; it has been running for ${long}`}.`;
   } else if (node.state === 'queued') why = 'Not started yet.';
-  else if (final === undefined && flow.outputFile !== null) why = 'Reading its output…';
+  else if (final === undefined && a.reading) why = 'Reading its output…';
   const printed: Line[] = none
     ? wrap(why, a.width).map((t): Line => [{ t, tone: 'dim' }])
     : text

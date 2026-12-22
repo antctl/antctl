@@ -4,7 +4,7 @@
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { stopBranch } from '../cli/stop.js';
-import { liveOutputFile } from '../flows/live-output.js';
+import { keptOutputFile, liveOutputFile } from '../flows/live-output.js';
 import type { Context } from '../cli/context.js';
 import { withLedger } from '../cli/open.js';
 import { appVersion } from '../app.js';
@@ -42,6 +42,11 @@ export interface UiSource {
    * when the file changed. `base` is the step's folder, which a relative file is read from.
    */
   output?(file: string, base: string): Promise<string>;
+  /**
+   * What an ended `cmd` step printed, when it is kept apart from its named outputs (its last 64
+   * KB); undefined when there is no such file.
+   */
+  keptOutput?(node: TreeNode): Promise<string | undefined>;
   /**
    * What a running `cmd` step has printed so far (its last 64 KB, read again only when it changed);
    * undefined when there is no file of it.
@@ -140,6 +145,12 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       if (!node.flow) return undefined;
       // Gone between the look and the read: the same as not there.
       return tailOf(liveOutputFile(home, node.flow.run, node.id)).catch(() => undefined);
+    },
+    async keptOutput(node) {
+      if (!node.flow) return undefined;
+      const entry = await ledger.flowEntryOfTask(node.id);
+      if (!entry) return undefined;
+      return tailOf(keptOutputFile(home, node.flow.run, entry.id)).catch(() => undefined);
     },
     async output(file, base) {
       const place = [path.resolve(base, file), path.resolve(resolved, file)];

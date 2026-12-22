@@ -12,6 +12,7 @@ import {
   type Ledger,
   type RunRow,
   type TaskRow,
+  WORK_EVENTS,
 } from '../ledger/ledger.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { isFinalTask } from '../ledger/states.js';
@@ -48,6 +49,8 @@ export interface RunResult {
   lane: string;
   /** The lane the task asked for, when the run used another. */
   asked?: string;
+  /** Why it left the runtime it was to start in, when it did. */
+  moved?: string;
   effort: string | null;
   state: string;
   endReason: string | null;
@@ -306,11 +309,28 @@ function copyOutCommand(from: string): string {
     : `cp -r "${from}/." "<folder>"`;
 }
 
-function runResult(run: RunRow, asked: string | null, cost: Cost | undefined): RunResult {
+/** Why each run of `task` that left the runtime it was to start in did so, by run id. */
+export async function runtimeMoves(ledger: Ledger, task: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const row of await ledger.history({ type: WORK_EVENTS.runRuntime })) {
+    const { run, why, task: of } = row.body as { run?: unknown; why?: unknown; task?: unknown };
+    if (of !== task) continue;
+    if (typeof run === 'string' && typeof why === 'string') out.set(run, why);
+  }
+  return out;
+}
+
+function runResult(
+  run: RunRow,
+  asked: string | null,
+  cost: Cost | undefined,
+  moved: string | undefined,
+): RunResult {
   return {
     run: run.id,
     lane: run.lane,
     ...(asked !== null && asked !== run.lane ? { asked } : {}),
+    ...(moved === undefined ? {} : { moved }),
     effort: run.effortUsed ?? run.effort,
     state: run.state,
     endReason: run.endReason,
@@ -403,6 +423,7 @@ export async function taskResult(
     runs.map((run) => run.id),
   );
   const asked = askedLane(task);
+  const moves = await runtimeMoves(ledger, task.id);
   let report: ReportResult | null = null;
   let changedFolder = false;
   for (const run of runs) {
@@ -455,7 +476,7 @@ export async function taskResult(
     owner: task.owner,
     assigner: task.assigner,
     lane: asked,
-    runs: runs.map((run) => runResult(run, asked, costs.get(run.id))),
+    runs: runs.map((run) => runResult(run, asked, costs.get(run.id), moves.get(run.id))),
     report,
     outputs: [...reported, ...work],
     where: await whereOf(deps, task, changedFolder),
@@ -557,7 +578,7 @@ export function runLine(run: RunResult): string {
   const asked = run.asked ? ` (asked for ${run.asked})` : '';
   const how = run.state === 'running' ? 'running' : `ended ${run.endReason ?? ''}`.trim();
   const cost = run.cost ? `, ${run.cost.text}` : '';
-  return `run ${shortId(run.run)} on ${run.lane}${asked}: ${how}${cost}`;
+  return `run ${shortId(run.run)} on ${run.lane}${asked}: ${how}${cost}${run.moved ? `; ${run.moved}` : ''}`;
 }
 
 /** The lines of a result's report, cost and where, indented by `indent`. */

@@ -6,7 +6,8 @@
 // labels. A stop is the launcher's `end`, then the terminal's interrupt and kill; a finished terminal
 // stays while its task is open and is removed once it's final (a wake run's when it ends, a test
 // task's at once). The turns, status, logs and messages are the native runtime's: they go through
-// the launcher's pipe, never through the terminal.
+// the launcher's pipe, never through the terminal. A start Herdr leaves unanswered fails with the
+// client's `timeout` or `cut-off` as its error, so the run can go natively under `auto`.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseAgentRef } from '../../agents/names.js';
@@ -16,7 +17,7 @@ import { LAUNCH_HANDLE_ENV, TERMINAL_LABEL, TERMINAL_PREFIX } from '../../name.j
 import { isAlive } from '../../proc/start-time.js';
 import { readRunActions, type LoggedAction } from '../../runs/logs.js';
 import type { Handover, LaunchRequest, LauncherHost, RunStatus, Runtime } from '../runtime.js';
-import type { Launcher, LaunchPlace, TurnOptions, TurnResult } from '../native.js';
+import type { Launcher, LaunchPlace, StartedLauncher, TurnOptions, TurnResult } from '../native.js';
 import { HerdrError, type HerdrClient, type HerdrTerminal } from './client.js';
 
 /** How long a launcher in a terminal may take to connect: its handle's life (P07 point 0.4). */
@@ -158,7 +159,9 @@ export class HerdrRuntime implements Runtime {
     try {
       await this.client.kill(address);
     } catch (error) {
-      if (!(error instanceof HerdrError && error.kind === 'not_found')) throw error;
+      // Finished: e.g. a repeated kill, whose first one worked.
+      if (!(error instanceof HerdrError && ['not_found', 'finished'].includes(error.kind)))
+        throw error;
     }
   }
 
@@ -173,25 +176,44 @@ export class HerdrRuntime implements Runtime {
     }
   }
 
-  start(host: LauncherHost, request: LaunchRequest): Promise<Launcher> {
+  async start(host: LauncherHost, request: LaunchRequest): Promise<Launcher> {
+    let starting: Promise<StartedLauncher> | undefined;
+    let unanswered: HerdrError | undefined;
+    const open = async (argv: string[], handle: string): Promise<StartedLauncher> => {
+      // Only the handle: the turns' environment comes over the pipe, built from scratch.
+      const terminal = await this.run(argv, request, { [LAUNCH_HANDLE_ENV]: handle });
+      return {
+        // A terminal that can't be removed now is left to reconciliation: its handle is dead.
+        abandon: () => this.remove(terminal.address).catch(() => undefined),
+        force: () => this.force(terminal.address),
+        display: true,
+        terminal: { address: terminal.address, name: terminal.name },
+      };
+    };
     const place: LaunchPlace = {
       connectTimeoutMs: HANDLE_LIFE_MS,
-      start: async ({ pipe, handle, entry }) => {
-        const terminal = await this.run(
-          [process.execPath, entry, '--pipe', pipe],
-          request,
-          // Only the handle: the turns' environment comes over the pipe, built from scratch.
-          { [LAUNCH_HANDLE_ENV]: handle },
-        );
-        return {
-          abandon: () => this.remove(terminal.address),
-          force: () => this.force(terminal.address),
-          display: true,
-          terminal: { address: terminal.address, name: terminal.name },
-        };
+      start: ({ pipe, handle, entry }) => {
+        starting = open([process.execPath, entry, '--pipe', pipe], handle);
+        starting.catch((error: unknown) => {
+          if (error instanceof HerdrError && ['timeout', 'cut-off'].includes(error.kind)) {
+            unanswered = error;
+          }
+        });
+        return starting;
       },
     };
-    return host.launch(request.run.id, place);
+    let launcher: Launcher;
+    try {
+      // A start that fails retires the handle, so a terminal that turns up late runs nothing.
+      launcher = await host.launch(request.run.id, place);
+    } catch (error) {
+      throw unanswered ?? error;
+    }
+    // The launcher may connect before Herdr's answer is here; its place then lacks the terminal.
+    // One that never gets an answer still runs, and reconciliation knows its terminal by label.
+    const started = await starting?.catch(() => undefined);
+    if (started) Object.assign(launcher.place, started);
+    return launcher;
   }
 
   deliver(launcher: Launcher, turn: TurnOptions): Promise<TurnResult> {

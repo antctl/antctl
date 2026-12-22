@@ -28,6 +28,7 @@ import { formatRow, localTime } from './rows.js';
 import { withLedger } from './open.js';
 import { withReadLedger } from './read-ledger.js';
 import { table } from './status.js';
+import { runtimeMoves } from './task-result.js';
 
 /** What `ledger show` can show. */
 type Kind = 'goal' | 'plan' | 'task' | 'run' | 'request' | 'item' | 'message';
@@ -85,8 +86,9 @@ function requestLine(request: RequestRow): string {
   return `${shortId(request.id)} ${request.state} from ${request.asker} to ${request.addressee}: ${request.question}`;
 }
 
-function runLine(run: RunRow): string {
-  return `${shortId(run.id)} ${run.kind}${run.agent ? ` of ${run.agent}` : ''} on ${run.lane}: ${run.endReason ?? run.state}, started ${when(run.startedAt)}`;
+/** A run's line; `moved` is why it left the runtime it was to start in. */
+function runLine(run: RunRow, moved?: string): string {
+  return `${shortId(run.id)} ${run.kind}${run.agent ? ` of ${run.agent}` : ''} on ${run.lane}: ${run.endReason ?? run.state}, started ${when(run.startedAt)}${moved ? `; ${moved}` : ''}`;
 }
 
 /** A shown thing: its lines, and its data for `--json`. */
@@ -172,6 +174,7 @@ async function showTask(
     ...task.waitsFor.map((id) => `task ${shortId(id)}`),
     ...(task.blockedOn ? [`${task.blockedOn.kind} ${task.blockedOn.value}`] : []),
   ];
+  const moved = await runtimeMoves(ledger, task.id);
   return {
     lines: [
       `task ${shortId(task.id)} (${task.id}): ${task.title}`,
@@ -181,7 +184,10 @@ async function showTask(
       '',
       'brief:',
       ...(brief === null ? ['  none'] : indent(brief.trimEnd())),
-      ...section('runs', runs.map(runLine)),
+      ...section(
+        'runs',
+        runs.map((run) => runLine(run, moved.get(run.id))),
+      ),
       ...section(
         'reports',
         reports.map(

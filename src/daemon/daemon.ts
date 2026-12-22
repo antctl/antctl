@@ -1041,6 +1041,7 @@ export class Daemon {
   private startDeps(settings: Settings): StartDeps {
     const deps = this.deps;
     return {
+      native: this.native,
       home: deps.home,
       homedir: deps.homedir,
       env: deps.env,

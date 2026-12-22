@@ -5,7 +5,8 @@
 // The command runs through the platform's shell from a small script file (a program and an
 // argument array, never a shell option), in the flow run's worktree or the project's folder (the
 // step's `cwd` relative to it), with its `gets` as files in the folder `GETS_DIR_ENV` names. Its
-// output is captured, redacted like a log, and given as the step's one output; its exit code is the
+// output is captured, redacted like a log, and given as the step's one output (kept in a file of the
+// flow run when it has none to give, or was stopped); its exit code is the
 // answer, by the step's `exit` map, which the ledger reads when the run ends. The run's holder is
 // the daemon, so a crash leaves a `command` run that leftover recovery recognises.
 import { spawn } from 'node:child_process';
@@ -39,7 +40,7 @@ import { LONG_PATHS_ENV, gitEnvOf } from '../worktrees/git.js';
 import { flowRunLive, removeWorktree } from '../worktrees/worktrees.js';
 import type { RunRow, TaskRow } from '../ledger/ledger.js';
 import type { EndReason } from '../ledger/states.js';
-import { liveOutputFile } from './live-output.js';
+import { keptOutputFile, liveOutputFile } from './live-output.js';
 import { cmdStepOf, stepInputs } from './run.js';
 import type { SnapStep } from './engine.js';
 
@@ -215,6 +216,7 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
 
   const temp = mkdtempSync(path.join(tmpdir(), `${COMMAND}-cmd-`));
   const liveFile = liveOutputFile(deps.home, flowRun.id, task.id);
+  const keptFile = keptOutputFile(deps.home, flowRun.id, entry.id);
   const removeLive = (): void => {
     for (const file of [liveFile, `${liveFile}.tmp`]) {
       try {
@@ -259,6 +261,8 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
   };
 
   try {
+    // What an earlier run of this entry printed isn't this run's.
+    rmSync(keptFile, { force: true });
     // Where it works: the flow run's one worktree, the project's folder, or a folder of the run's own.
     let dir: string;
     const project = task.project ?? undefined;
@@ -312,6 +316,17 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     const redacted = redactText(ran.output, patterns()).value;
     const tail = redacted.slice(-TAIL_CHARS);
     const stopped = deps.signal?.aborted ? deps.signal.reason : undefined;
+    // A stopped step gives nothing, and one without `gives` has no output to name: what it printed
+    // is kept in a file of its own, before the end, so it is there when the step is seen to end.
+    const name = stopped === undefined ? step.gives[0] : undefined;
+    if (name === undefined && redacted !== '') {
+      try {
+        mkdirSync(path.dirname(keptFile), { recursive: true });
+        writeFileSync(keptFile, redacted, 'utf8');
+      } catch {
+        // Only for reading later: the step ends as it did.
+      }
+    }
     if (stopped !== undefined) {
       const why = String(stopped instanceof RunStop ? stopped.why : `${COMMAND} was stopped`);
       const reason = stopped instanceof RunStop ? stopped.reason : 'interrupted';
@@ -320,7 +335,6 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
       };
     }
     // The log is the step's one output, kept before the end that moves the flow run on.
-    const name = step.gives[0];
     if (name !== undefined && redacted !== '') {
       if (Buffer.byteLength(redacted, 'utf8') > TEXT_BYTES) {
         const folder = path.join(deps.home, 'runs', 'flows', flowRun.id, entry.id.slice(-8));

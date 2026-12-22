@@ -2,6 +2,7 @@
 // point 0.21). Anyone may stop, you or any agent: stopping is always safe, and each call is recorded
 // with who ran it. `stop <task>` writes a `run.stop` row for its live run, which the daemon ends
 // `stopped`, the task going to its assigner; a task waiting to start goes to its assigner at once.
+// A flow's step goes to no assigner: its flow run holds and asks you where to go on.
 // Stopping goes down the whole branch (P38 point 8): every task under it, as recorded (who started
 // whom, `assign --part-of` too), stops first, deepest first, then the task, which goes to its
 // assigner; the run of the agent that started it is told in a message.
@@ -125,21 +126,29 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
       unstopped.push(`couldn't stop ${part.owner ?? 'task'} ${shortId(part.id)}: ${error.message}`);
     }
   }
+  // A step of a running flow: the flow holds, and no run is told.
+  const entry = task?.flowEntry == null ? undefined : await ledger.flowEntry(task.flowEntry);
+  const flow = entry ? await ledger.flowRun(entry.run) : undefined;
+  const held =
+    entry && flow?.state === 'running'
+      ? `flow run ${flow.id} holds at step ${entry.step}; \`${COMMAND} flow answer ${flow.id} <step>\` goes on`
+      : undefined;
   const stopped = await ledger.stopTask(id, why);
-  if (task) await tellParent(ledger, task, partLines.length);
+  if (task && held === undefined) await tellParent(ledger, task, partLines.length);
+  const after = held ?? 'the task goes to its assigner';
   if (partLines.length > 0) {
     return [
       ...partLines,
       stopped.state
-        ? `task ${shortId(id)} is ${stopped.state}`
-        : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; the task goes to its assigner`,
+        ? `task ${shortId(id)} is ${stopped.state}${held === undefined ? '' : `; ${held}`}`
+        : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; ${after}`,
       ...unstopped,
     ];
   }
   return [
     stopped.state
-      ? `task ${shortId(id)} hadn't started; it is ${stopped.state}`
-      : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; the task goes to its assigner`,
+      ? `task ${shortId(id)} hadn't started; it is ${stopped.state}${held === undefined ? '' : `; ${held}`}`
+      : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; ${after}`,
     ...unstopped,
   ];
 }

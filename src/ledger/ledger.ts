@@ -272,6 +272,7 @@ export const WORK_EVENTS = {
   taskCreated: 'task.created',
   runStarted: 'run.started',
   runSession: 'run.session',
+  runRuntime: 'run.runtime-changed',
   runEnded: 'run.ended',
   transition: 'transition',
   refusedTransition: 'transition.refused',
@@ -1425,6 +1426,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'base',
   ],
   [WORK_EVENTS.runSession]: ['run', 'task', 'session'],
+  [WORK_EVENTS.runRuntime]: ['run', 'task', 'runtime', 'why'],
   [WORK_EVENTS.launchRefused]: ['hash', 'run', 'pid'],
   [WORK_EVENTS.terminalsCleared]: ['terminals', 'by'],
   [WORK_EVENTS.runTerminal]: ['run', 'task', 'runtime', 'address', 'name'],
@@ -3154,6 +3156,7 @@ export class Ledger {
         this.afterReportInside(row);
       }
       if (row.type === QUOTA_EVENTS.usage) this.replayQuota(row);
+      if (row.type === WORK_EVENTS.runRuntime) this.replayWork(row);
       return row;
     });
     return { row, redactions: prepared.redactions };
@@ -6330,7 +6333,8 @@ export class Ledger {
   /**
    * `antctl stop <task>` (FR-11.26, P06 point 0.21), by anyone: a `run.stop` row for its live
    * run, which the daemon ends `stopped`; a task with no live run that's waiting to start goes to
-   * its assigner at once. Returns the runs to stop, or the task's new state.
+   * its assigner at once. A flow's step goes to no one: its flow run holds (`flowStoppedInside`).
+   * Returns the runs to stop, or the task's new state.
    */
   async stopTask(id: string, why?: string): Promise<{ runs: string[]; state?: TaskState }> {
     const task = await this.task(id);
@@ -6382,6 +6386,8 @@ export class Ledger {
       }
       return row!;
     });
+    // Read again: a flow's step is dropped in the same write as its flow run is held.
+    if (state) state = (await this.task(id))!.state;
     return { runs, ...(state ? { state } : {}) };
   }
 
@@ -7638,7 +7644,8 @@ export class Ledger {
   /**
    * The agents and processes with work waiting on their decision (`awaiting-assigner`) while none of
    * their runs is live: a process at once (nothing wakes it), a person after `graceMs` (its wake may
-   * still come). The daemon passes their stuck tasks up to you (issues 1, 9).
+   * still come). The daemon passes their stuck tasks up to you (issues 1, 9). A task of a flow run
+   * that hasn't ended is the flow's to decide, never passed up.
    */
   async orphanedAssigners(graceMs: number): Promise<string[]> {
     const before = new Date(Date.now() - graceMs).toISOString();
@@ -7647,6 +7654,8 @@ export class Ledger {
         `SELECT DISTINCT t.assigner AS assigner FROM tasks t
          WHERE t.state = 'awaiting-assigner' AND t.assigner IS NOT NULL AND t.assigner <> 'you'
            AND (t.assigner LIKE 'process:%' OR t.updated_at < ?)
+           AND NOT EXISTS (SELECT 1 FROM flow_runs f
+             WHERE t.assigner = 'flow:' || f.id AND f.state <> 'ended')
            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent = t.assigner AND r.state = 'running')`,
       )
       .all(before)
@@ -7696,7 +7705,8 @@ export class Ledger {
               .prepare('SELECT 1 FROM agents WHERE kind = ? AND name = ? AND retired_at IS NULL')
               .get(ref.kind, ref.name)
           : undefined;
-        const to = (live ? above : 'you') as Recipient;
+        // Under a stopped flow step nothing wakes anyone: it's yours.
+        const to = (live && !this.underStoppedStepInside(task) ? above : 'you') as Recipient;
         const moved = this.insertRow(
           this.prepareEvent(
             { type: INBOX_EVENTS.assignerPassed, body: { task, assigner: to, previous: agent } },
@@ -10182,9 +10192,12 @@ export class Ledger {
   //                                                             the run holds unless `next.blocked`
   //   report, needs-decision; waiting                           no answer: the entry waits for `decide`
   //   a `command` run's exit                                    the step's `exit` map (source `exit`)
-  //   failed or partial report; stuck, refused, finished;       an error: `on_error` (retry = the same
-  //   stopped for one task                                      task queued again; else the answer is
+  //   failed or partial report; stuck, refused, finished        an error: `on_error` (retry = the same
+  //                                                             task queued again; else the answer is
   //                                                             written and the task is `failed`)
+  //   stopped by `antctl stop <task>`, running or waiting       no error, no retry: the answer
+  //   to start                                                  `stopped` (source `move`), the task
+  //                                                             `dropped`, the run holds
   //   interrupted, out-of-quota, adapter-failure, revoked;      not an answer: the task goes on under
   //   stopped by `stop --all`                                   the existing rules (queued again);
   //                                                             when they give it to its assigner
@@ -11024,6 +11037,15 @@ export class Ledger {
     ) {
       return;
     }
+    // A stop someone asked for is no error of the step. `stop --all` queued the task again.
+    if (end.reason === 'stopped') {
+      const by = this.stopAskedByInside(run.id);
+      const now = this.db.prepare('SELECT state FROM tasks WHERE id = ?').get(task)?.state;
+      if (by !== undefined && now === 'awaiting-assigner') {
+        this.flowStoppedInside(flowRun, entry, by);
+        return;
+      }
+    }
     const detail = end.detail ?? {};
     const reasonText = `the run ended ${end.reason}${typeof detail.why === 'string' ? `: ${detail.why}` : ''}`;
     const flow = this.flowSnapshotInside(flowRun);
@@ -11097,6 +11119,70 @@ export class Ledger {
   }
 
   /**
+   * Who asked `antctl stop <task>` of `run`, from its `run.stop` row; undefined for none, and for
+   * the harness's own stops (a timeout, a retired owner). Inside a write.
+   */
+  private stopAskedByInside(run: string): string | undefined {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.by') AS by FROM history
+         WHERE type = ? AND json_extract(body, '$.run') = ? AND json_extract(body, '$.stop') = 'task'
+         ORDER BY seq LIMIT 1`,
+      )
+      .get(WORK_EVENTS.runStop, run);
+    return typeof raw?.by === 'string' && raw.by !== 'core' ? raw.by : undefined;
+  }
+
+  /**
+   * `by` stopped an entry's step: no error and no retry. The answer `stopped` is recorded, the task
+   * is `dropped` and the run holds. What waited to wake a person about the step, or a task under
+   * it, is settled. Inside a write.
+   */
+  private flowStoppedInside(run: FlowRunRow, entry: Record<string, unknown>, by: string): void {
+    if (run.state !== 'running') return;
+    const entryId = String(entry.id);
+    const task = String(entry.task);
+    if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) return;
+    this.flowRowInside(
+      FLOW_EVENTS.answer,
+      { run: run.id, entry: entryId, answer: 'stopped', source: 'move', by },
+      run.project,
+    );
+    this.moveInside('task', task, 'dropped', 'flow step stopped', { byFlow: true });
+    const waiting = this.db
+      .prepare(
+        `WITH RECURSIVE under(id) AS (
+           SELECT ? UNION
+           SELECT t.id FROM tasks t JOIN under u ON coalesce(t.started_by, t.parent) = u.id)
+         SELECT i.id FROM inbox i LEFT JOIN inbox_state s ON s.item = i.id
+         WHERE i.task IN (SELECT id FROM under) AND i.recipient <> 'you' AND s.dismissed_at IS NULL
+           AND coalesce(s.state, 'pending') = 'pending'`,
+      )
+      .all(task)
+      .map((raw) => String(raw.id));
+    if (waiting.length > 0) {
+      this.settleItemsInside(`id IN (${waiting.map(() => '?').join(', ')})`, waiting);
+    }
+    this.flowHoldInside(run, entry, `${by} stopped step ${String(entry.step)}`);
+  }
+
+  /** True when `task` is, or is under, a flow step someone stopped. Inside a write. */
+  private underStoppedStepInside(task: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `WITH RECURSIVE up(id) AS (
+             SELECT ? UNION
+             SELECT coalesce(t.started_by, t.parent) FROM tasks t JOIN up ON t.id = up.id)
+           SELECT 1 AS found FROM up JOIN tasks t ON t.id = up.id
+             JOIN flow_answers a ON a.entry = t.flow_entry
+           WHERE t.state = 'dropped' AND a.answer = 'stopped' AND a.source = 'move' LIMIT 1`,
+        )
+        .get(task) !== undefined
+    );
+  }
+
+  /**
    * A flow entry's task moved outside a run's end (`task move`, `decide`, an outcome, a stop of a
    * waiting task): the moved-to state's meaning, as an answer with `source = move` (P26 point 5).
    * Inside a write.
@@ -11129,6 +11215,12 @@ export class Ledger {
         this.flowCancelledInside(run, entry, cause);
         return;
       default:
+        // `antctl stop` of a step that waits to start, or on a question; the harness's own (a
+        // timeout) stays an error.
+        if (cause === 'stop' && this.caller.kind !== 'core') {
+          this.flowStoppedInside(run, entry, this.callerRef() ?? actorOf(this.caller));
+          return;
+        }
         this.flowAnswerInside(entryId, 'error', 'error', {
           why: `its task moved to ${to} (${cause})`,
         });
@@ -11942,7 +12034,9 @@ export class Ledger {
     if (!task || typeof task.goal !== 'string') return;
     const goal = task.goal;
     if (to === 'awaiting-assigner' && cause !== 'report') {
-      const recipient = this.assignerRecipient(String(task.assigner));
+      // A stop under a stopped flow step is told to no one: it would wake them.
+      const quiet = (cause === 'stop' || cause === 'stopped') && this.underStoppedStepInside(id);
+      const recipient = quiet ? undefined : this.assignerRecipient(String(task.assigner));
       if (recipient !== undefined) {
         this.itemInside({
           to: recipient,
@@ -12441,6 +12535,11 @@ export class Ledger {
           );
         break;
       }
+      case WORK_EVENTS.runRuntime:
+        this.db
+          .prepare('UPDATE runs SET runtime = ? WHERE id = ?')
+          .run(text('runtime'), text('run'));
+        break;
       case WORK_EVENTS.runSession:
         this.db
           .prepare('UPDATE runs SET session = ? WHERE id = ?')

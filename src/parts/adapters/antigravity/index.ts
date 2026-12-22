@@ -695,6 +695,10 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
     turn.refusals.push(`${denied.display_name ?? denied.action ?? 'action'}`);
   }
   const error = result?.error ?? '';
+  // `--conversation` with one it doesn't have (1.6.1).
+  if (result?.status === 'ERROR' && /^conversation "[^"]*" not found$/.test(error)) {
+    turn.sessionGone = true;
+  }
   if (/log ?in|sign ?in|authenticat|credential/i.test(error)) {
     turn.failure = { kind: 'login', message: clip(error) };
   } else if (output.code === 2 || (all.length === 0 && (output.code ?? 0) !== 0)) {

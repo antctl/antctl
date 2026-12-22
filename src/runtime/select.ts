@@ -3,10 +3,11 @@
 // and its core runs, and native otherwise; antctl never starts, stops or restarts a core. With
 // `herdr` and no core running, nothing starts in it: the pick says why, and the dispatcher, `check`
 // and `init` wait or skip. Each serving process picks once per run, at the run's start, through one
-// `Runtimes`, which holds the one `hc connect` its terminal-manager runs share.
+// `Runtimes`, which holds the one Herdr client its terminal-manager runs share. Under `auto`, a
+// run whose terminal Herdr leaves unanswered starts natively instead (`nativeFallback`).
 import type { Ledger } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
-import { HerdrClient } from './herdr/client.js';
+import { HerdrClient, HerdrError } from './herdr/client.js';
 import { detectHerdr, type HerdrFound } from './herdr/detect.js';
 import { HerdrRuntime, type TerminalCleared } from './herdr/runtime.js';
 import type { RuntimeName, RuntimeSetting } from './names.js';
@@ -46,6 +47,16 @@ export async function chooseRuntime(
     return { name: 'native', why: `auto: Herdr is installed, but its core isn't running` };
   }
   return { name: 'herdr', why: `auto: Herdr ${found.core.version}'s core runs` };
+}
+
+/**
+ * Why a run whose start failed with `error` starts natively instead, in words; none when it fails
+ * as it is: any error but Herdr not answering, or a setting that demands Herdr.
+ */
+export function nativeFallback(setting: RuntimeSetting, error: unknown): string | undefined {
+  if (setting === 'herdr' || !(error instanceof HerdrError)) return undefined;
+  if (error.kind !== 'timeout' && error.kind !== 'cut-off') return undefined;
+  return `${setting}: Herdr didn't start this run's terminal (${error.message}), so it runs natively`;
 }
 
 /** Builds the Herdr runtime on a client (tests give a stand-in). */

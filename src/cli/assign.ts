@@ -17,7 +17,7 @@ import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
 import { assignmentProblems } from '../goals/assignment.js';
-import { briefFileInput, type BriefInput } from '../briefs/render.js';
+import { briefFileInput, partKey, type BriefInput } from '../briefs/render.js';
 import { TOOL_LEVELS, type Base } from '../adapters/contract.js';
 import { AppError, UsageError } from '../errors.js';
 import {
@@ -526,7 +526,9 @@ async function run(
       fix: `give --task "<what to do>" (in a goal: --goal <id> or --part-of <task>; to move a task: --task <its id>)`,
     });
   };
-  if (!inGoal && options.task === undefined && !mayBeJob) needsTask();
+  // With a brief file, its Task part counts; it is checked once the file is read.
+  const fromFile = options.briefFile !== undefined && options.task === undefined;
+  if (!inGoal && options.task === undefined && !mayBeJob && !fromFile) needsTask();
   const notes: string[] = [];
   // The folder to open the UI for, when this session starts work and no UI is open for its project (P46 point 5).
   let uiFolder: UiOpen | undefined;
@@ -568,40 +570,60 @@ async function run(
         });
       }
       if (mayBeJob) {
-        if (isPerson(assign.agents, person!)) needsTask();
-        // One word close to a person's name is a typo of it, not a job.
-        if (!/\s/.test(person!.trim())) {
-          const { nearest, editDistance } = await import('../flows/check.js');
-          const persons = assign.agents
-            .filter((one) => one.kind === 'person')
-            .map((one) => one.name);
-          // A short word is a typo of a name only one edit away (`fix` is not `max`).
-          const near = nearest(
-            person!,
-            person!.length <= 5
-              ? persons.filter((one) => editDistance(person!.toLowerCase(), one.toLowerCase()) <= 1)
-              : persons,
-          );
-          if (near !== undefined) {
-            throw new UsageError(`there's no person "${person!}"`, {
-              fix: `did you mean ${near}? (\`${COMMAND} assign ${near} --task "<what to do>"\`; a job in plain words is a sentence)`,
-            });
+        if (isPerson(assign.agents, person!)) {
+          if (!fromFile) needsTask();
+        } else {
+          // One word close to a person's name is a typo of it, not a job.
+          if (!/\s/.test(person!.trim())) {
+            const { nearest, editDistance } = await import('../flows/check.js');
+            const persons = assign.agents
+              .filter((one) => one.kind === 'person')
+              .map((one) => one.name);
+            // A short word is a typo of a name only one edit away (`fix` is not `max`).
+            const near = nearest(
+              person!,
+              person!.length <= 5
+                ? persons.filter(
+                    (one) => editDistance(person!.toLowerCase(), one.toLowerCase()) <= 1,
+                  )
+                : persons,
+            );
+            if (near !== undefined) {
+              throw new UsageError(`there's no person "${person!}"`, {
+                fix: `did you mean ${near}? (\`${COMMAND} assign ${near} --task "<what to do>"\`; a job in plain words is a sentence)`,
+              });
+            }
           }
+          // The job's text: the cheapest allowed lane, low effort, unless given (P19 point 3).
+          plainJob = true;
+          effort ??= 'low';
+          const lane =
+            options.lane ??
+            (await cheapestLane(ctx, ledger, assign, { project: options.project, effort }));
+          options = { ...options, task: person!, lane };
+          to = { bare: true };
+          notes.push(
+            `"${person!}" names no person, so it's the job itself: given to the model ${lane} at ${effort} effort`,
+          );
         }
-        // The job's text: the cheapest allowed lane, low effort, unless given (P19 point 3).
-        plainJob = true;
-        effort ??= 'low';
-        const lane =
-          options.lane ??
-          (await cheapestLane(ctx, ledger, assign, { project: options.project, effort }));
-        options = { ...options, task: person!, lane };
-        to = { bare: true };
-        notes.push(
-          `"${person!}" names no person, so it's the job itself: given to the model ${lane} at ${effort} effort`,
-        );
+      }
+      // Read once, here: stdin can't be read again.
+      let fileBrief: BriefInput | undefined;
+      if (options.briefFile !== undefined && options.task === undefined && !plainJob) {
+        fileBrief = await briefOf(ctx, options);
+        const task = Object.entries(fileBrief).find(([name]) => partKey(name) === 'task')?.[1];
+        if (!task?.trim()) {
+          const file = options.briefFile === '-' ? 'on stdin' : options.briefFile;
+          throw new UsageError(`the brief file ${file} has no Task`, {
+            fix: 'give it a "## Task" heading with what to do under it, or give --task "<what to do>"',
+          });
+        }
       }
       // `--task` naming an existing task moves it (FR-09.08); other text is a new task's (FR-09.30).
-      const moving = inGoal || plainJob ? undefined : await namedTask(ledger, options.task!);
+      const moving =
+        inGoal || plainJob || options.task === undefined
+          ? undefined
+          : await namedTask(ledger, options.task);
       if (moving !== undefined) {
         const briefOptions = [options.doneWhen, options.inputs, options.outputs, options.briefFile];
         if (
@@ -671,7 +693,7 @@ async function run(
         lane: options.lane,
         effort,
         kind: options.kind,
-        brief: oneOffBrief(await briefOf(ctx, options), !inGoal),
+        brief: oneOffBrief(fileBrief ?? (await briefOf(ctx, options)), !inGoal),
         waitsFor,
         quietMinutes,
         ...(options.fallback === true ? { anyVendor: true } : {}),

@@ -602,7 +602,15 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
     }
   }
   const errors = errorTexts(all);
-  if (errors.some((text) => /401|unauthorized|not logged in|log in/i.test(text))) {
+  // `exec resume` of a session it doesn't have ends before any event (0.172.0).
+  const gone =
+    all.length === 0 &&
+    (output.code ?? 0) !== 0 &&
+    /no rollout found for thread id/.test(output.stderr);
+  if (gone) {
+    turn.sessionGone = true;
+    turn.failure = { kind: 'other', message: 'the session to resume is gone' };
+  } else if (errors.some((text) => /401|unauthorized|not logged in|log in/i.test(text))) {
     turn.failure = { kind: 'login', message: clip(errors.at(-1)!) };
   } else if (all.length === 0 && (output.code ?? 0) !== 0) {
     // An unknown flag or command ends before any event, with clap's message on stderr.

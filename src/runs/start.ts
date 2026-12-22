@@ -807,37 +807,44 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   if (freshWhy !== undefined) {
     deps.notice?.(`note: step ${plan?.step.id ?? ''} starts fresh, not resumed: ${freshWhy}`);
   }
-  const earlier = resume ? [] : await earlierRuns(deps, task.id);
-  const prompt = [
-    brief.trimEnd(),
-    '',
-    ...section('What earlier runs of this task did', earlier),
-    ...section('Answers to your requests', resume ? [] : answers),
-    ...section('Messages for you', resume ? [] : messages),
-    ...section(
-      'Your worktree',
-      worktree && !resume
-        ? [...worktreeLines(worktree, handedFrom(await choiceOf(ledger, task.id))), ...recipeLines]
-        : [],
-    ),
-    ...section(
-      'Your folder',
-      resume
-        ? []
-        : inFolder && project
-          ? folderLines(project, inFolder)
-          : !worktree && project === undefined
-            ? scratchLines(runDirs(deps.home, task.id).work)
-            : [],
-    ),
-    // How to end, on every first prompt at every level and base (P22).
-    ...section(
-      'How to report',
-      plan ? flowReportLines(used.tools) : reportLines(used.tools, builtInSlim),
-    ),
-  ]
-    .join('\n')
-    .trimEnd();
+  const earlier = await earlierRuns(deps, task.id);
+  /** The first prompt: of a resumed session, without what that session holds. */
+  const promptFor = async (resumed: boolean): Promise<string> =>
+    `${[
+      brief.trimEnd(),
+      '',
+      ...section('What earlier runs of this task did', resumed ? [] : earlier),
+      ...section('Answers to your requests', resumed ? [] : answers),
+      ...section('Messages for you', resumed ? [] : messages),
+      ...section(
+        'Your worktree',
+        worktree && !resumed
+          ? [
+              ...worktreeLines(worktree, handedFrom(await choiceOf(ledger, task.id))),
+              ...recipeLines,
+            ]
+          : [],
+      ),
+      ...section(
+        'Your folder',
+        resumed
+          ? []
+          : inFolder && project
+            ? folderLines(project, inFolder)
+            : !worktree && project === undefined
+              ? scratchLines(runDirs(deps.home, task.id).work)
+              : [],
+      ),
+      // How to end, on every first prompt at every level and base (P22).
+      ...section(
+        'How to report',
+        plan ? flowReportLines(used.tools) : reportLines(used.tools, builtInSlim),
+      ),
+    ]
+      .join('\n')
+      .trimEnd()}\n`;
+  const prompt = await promptFor(resume !== undefined);
+  if (resume) resume.prompt = await promptFor(false);
 
   let started: RunRow | undefined;
   // The worktree's owner lease, held by the run's launcher while it works there (FR-11.21).
@@ -1009,7 +1016,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       program: tool.program,
       why: input.why ?? `the task's lane, as its assigner ${task.assigner} chose it`,
       ...(input.skipped?.length ? { skipped: input.skipped } : {}),
-      prompt: `${prompt}\n`,
+      prompt,
       context: context.text,
       goal: task.goal,
       outputTypes: await loadOutputTypes(deps.loader, project),

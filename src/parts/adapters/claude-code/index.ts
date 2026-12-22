@@ -449,6 +449,7 @@ interface Event {
   apiError?: string;
   is_error?: boolean;
   result?: string;
+  startup_failure_reason?: string;
   permission_denials?: { tool_name?: string; tool_input?: { command?: string } }[];
   total_cost_usd?: number;
   modelUsage?: Record<string, Record<string, number>>;
@@ -623,7 +624,16 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
     turn.refusals.push(clip(`${denial.tool_name}: ${denial.tool_input?.command ?? ''}`.trim()));
   }
   const auth = all.some((e) => e.error === 'authentication_failed');
-  if (auth || /not logged in/i.test(result?.result ?? '')) {
+  // A `--resume` of a session it never saved (2.1.299) ends before the model is called.
+  const gone =
+    result?.startup_failure_reason === 'resume_target_not_found' ||
+    (turn.actions.length === 0 &&
+      (output.code ?? 0) !== 0 &&
+      /^No conversation found with session ID:/m.test(output.stderr));
+  if (gone) {
+    turn.sessionGone = true;
+    turn.failure = { kind: 'other', message: 'the session to resume is gone' };
+  } else if (auth || /not logged in/i.test(result?.result ?? '')) {
     turn.failure = { kind: 'login', message: result?.result ?? 'not logged in' };
   } else if (all.length === 0 && (output.code ?? 0) !== 0) {
     // Bad flags end before any event, with the reason on stderr (P02 T3).

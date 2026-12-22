@@ -4,7 +4,7 @@
 // and, from P26, a real start and following a flow run: its entries, a wait on the flow tables, an
 // answer for a `you` step, a stop, the runs, and a run's outputs. With `--json` an error is
 // `{"error":{"code","what","fix"}}`.
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, EXIT, QuietExit, RefusedError, UsageError } from '../errors.js';
@@ -25,6 +25,7 @@ import {
   type FlowSource,
 } from '../flows/load.js';
 import { parseFlow, type ParsedFlow } from '../flows/parse.js';
+import { keptOutputFile } from '../flows/live-output.js';
 import { INLINE_MAX_BYTES, schemaJson, schemaLines, type Finding } from '../flows/schema.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import {
@@ -1010,7 +1011,8 @@ const runsCommand: CommandSpec = {
 
 /**
  * `flow output <run> --raw <step>` (P27 point 2): the raw reply a stuck run of the step kept. With
- * several entries of the step, the latest one with a raw output; none says so plainly.
+ * several entries of the step, the latest one with a raw output; none says so plainly. For a `cmd`
+ * step it is what its command printed.
  */
 async function rawOutput(ctx: Context, runArg: string, step: string): Promise<void> {
   const found = await withReadLedger(ctx, async (ledger) => {
@@ -1021,6 +1023,23 @@ async function rawOutput(ctx: Context, runArg: string, step: string): Promise<vo
       throw new UsageError(`flow run ${shortId(run.id)} has no step "${step}"`, {
         fix:
           steps.length === 0 ? 'no step has been entered yet' : `its steps are ${steps.join(', ')}`,
+      });
+    }
+    const flow = await ledger.flowSnapshot(run.id);
+    if (flow.steps.find((one) => one.id === step)?.actor.kind === 'cmd') {
+      const outputs = await ledger.flowOutputs(run.id);
+      for (const entry of [...entries].reverse()) {
+        // The file of a stopped step or one without `gives`, else the output it gave.
+        const given = outputs.filter((one) => one.entry === entry.id).at(-1);
+        const kept = keptOutputFile(ctx.home.dir, run.id, entry.id);
+        const file = existsSync(kept) ? kept : given?.kind === 'file' ? given.value : undefined;
+        const raw =
+          file === undefined ? given?.value : existsSync(file) ? readFileSync(file, 'utf8') : '';
+        const source = (await ledger.runs(entry.task)).at(-1);
+        if (raw && source) return { run, entry: entry.id, source: source.id, raw };
+      }
+      throw new UsageError(`step ${step} of flow run ${shortId(run.id)} kept no output`, {
+        fix: 'a command that printed nothing keeps none',
       });
     }
     let scrubbed = false;
@@ -1050,14 +1069,17 @@ async function rawOutput(ctx: Context, runArg: string, step: string): Promise<vo
 const outputCommand: CommandSpec = {
   name: 'output',
   summary:
-    "a flow run's latest output of that name: its text, or the file's path; --raw <step>: the raw reply a stuck step kept",
+    "a flow run's latest output of that name: its text, or the file's path; --raw <step>: the raw reply a stuck step kept, or what a command step printed",
   needsHome: true,
   reads: true,
   configure(command) {
     command
       .argument('<run>', "a flow run's id, or 6 or more of its last characters")
       .argument('[name]', 'the output: a name some step gives')
-      .option('--raw <step>', 'instead, the raw reply a stuck run of this step kept');
+      .option(
+        '--raw <step>',
+        'instead, the raw reply a stuck run of this step kept, or what its command printed',
+      );
   },
   async run(ctx, args, options) {
     await guarded(ctx, async () => {

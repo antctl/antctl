@@ -283,6 +283,11 @@ export const ParsedTurnSchema = v.object({
   ),
   /** Actions the tool refused (ADR-0021). */
   refusals: v.array(v.string()),
+  /**
+   * The turn resumed a session its tool doesn't have, so nothing ran: the harness starts the run
+   * fresh. Only for that.
+   */
+  sessionGone: v.optional(v.boolean()),
   /** A failure, and whether it points at the adapter (FR-08.18) or the login. */
   failure: v.optional(
     v.object({ kind: v.picklist(['adapter', 'login', 'other']), message: v.string() }),
