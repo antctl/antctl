@@ -84,8 +84,15 @@ export async function daemonIsUp(ledger: Ledger): Promise<boolean> {
   return daemon !== undefined && (await ledger.holderAlive(daemon.holder));
 }
 
-/** What changed since your last look, as data (FR-12.22). */
-export async function sinceYouLooked(ledger: Ledger, visible: Visible): Promise<Since> {
+/**
+ * What changed since your last look, as data (FR-12.22). `daemonUp` is the daemon's state when the
+ * caller knows it already; else its holder is looked up, which is slow.
+ */
+export async function sinceYouLooked(
+  ledger: Ledger,
+  visible: Visible,
+  daemonUp?: boolean,
+): Promise<Since> {
   const last = await ledger.lastLooked();
   const place = await ledger.historyEnd();
   const rows = (await ledger.historyAfter(last?.place ?? 0)).filter(
@@ -94,7 +101,7 @@ export async function sinceYouLooked(ledger: Ledger, visible: Visible): Promise<
   const since: Since = {
     last,
     place,
-    daemonOff: !(await daemonIsUp(ledger)),
+    daemonOff: !(daemonUp ?? (await daemonIsUp(ledger))),
     needsYou: [],
     failed: [],
     finished: [],

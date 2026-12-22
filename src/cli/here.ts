@@ -6,6 +6,7 @@
 // named, into the calling session (they stay with it until it closes or another takes them over).
 // Nothing is installed in any agent tool, and no other command prints a notice about either.
 import type { CommandLine } from '../desk/context.js';
+import { daemonAlive } from '../daemon/alive.js';
 import { DAEMON_OFF, sinceYouLooked } from '../desk/since.js';
 import { spaceOf } from '../desk/space.js';
 import type { Ledger, SessionRow } from '../ledger/ledger.js';
@@ -120,7 +121,9 @@ async function here(ctx: Context, full: boolean): Promise<void> {
       };
       if (!short) return { ...out, news: undefined, models: [] };
       const visible = await visibleFor(ledger, ctx.home.dir);
-      const since = await sinceYouLooked(ledger, visible);
+      // A pong from the daemon's pipe: walking the process list takes half a second on Windows.
+      const { alive } = await daemonAlive(ctx.home.dir, ledger);
+      const since = await sinceYouLooked(ledger, visible, alive);
       await ledger.markLooked(since.place);
       return {
         ...out,
