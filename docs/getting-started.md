@@ -1,5 +1,7 @@
 # Getting started
 
+antctl is a command-line tool that runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine, on the plans you already have. This page takes you from the install to your first finished job.
+
 ## Install
 
 You need Node 24 or newer.
@@ -13,6 +15,8 @@ When a newer version is on npm, antctl says so once a day, in one line after a c
 ## Agent tools
 
 antctl runs your jobs on agent tools you install and log in to yourself. It supports Claude Code, Codex, Antigravity CLI and OpenCode. Install at least one and log in the way that tool says.
+
+antctl is not a sandbox. The agents run as you, so they can read and change what you can. You can give a job fewer tools (`--tools read`, for example), and antctl applies that as far as the agent tool allows. See [Security](../SECURITY.md).
 
 ## Check the machine
 
@@ -40,7 +44,9 @@ Open it in a terminal window of its own, such as a second PowerShell window, nex
 
 ## Your first job
 
-In an agent session, ask in plain words. The session hands work to antctl when you ask for that. You can also give a job from a terminal:
+In an agent session, ask in plain words and say that it should use antctl, for example: "Use antctl to have another model review my last change." antctl adds nothing to your agent tools, so a session doesn't use it unless you say so. If the session doesn't know antctl, tell it to run `antctl guide` first.
+
+You can also give a job from a terminal:
 
 ```sh
 antctl assign "sum up notes.md in SUMMARY.md"
@@ -58,16 +64,16 @@ antctl assign --bare --lane claude-code/haiku --task "list the TODOs"
 
 ## Watching it
 
-- Open the UI with `antctl`. Pick an agent in the tree to see its terminal.
+- Open the UI with `antctl`. Pick an agent in the tree to follow what it says and does.
 - `antctl status` lists what is running, what is done and what needs you.
 - `antctl wait <id>` waits until the task is done or needs someone, then prints its result. It exits 0 when the task ended done.
 - `antctl diff <id>` shows what a task changed.
 
 ## Answering a question
 
-An agent that needs a decision asks. The question goes to the agent session that started the work. The UI shows it as `waits for you`, with the session to answer in. You answer in that session.
+An agent that needs a decision asks. The question is for the agent session that started the work: the session sees it while it waits with `antctl wait`, or the next time it runs an antctl command. The UI shows it at once as `waits for you`, with the session to answer in.
 
-From a terminal:
+You can also answer from any terminal:
 
 ```sh
 antctl inbox
@@ -82,7 +88,7 @@ A finished task may wait for your decision. `antctl task <id> accept` takes it. 
 
 ## The background helper
 
-The first `antctl assign` starts the background helper. To start it yourself, so it keeps running when you close the terminal:
+The background helper runs your jobs, so they go on when you close the terminal. The first `antctl assign` starts it, and it stops by itself after 30 quiet minutes (`daemon_idle_stop` in `antctl.toml`). To keep it running, for example for flows on a schedule, start it yourself:
 
 ```sh
 antctl daemon --detach
