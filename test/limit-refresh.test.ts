@@ -1,6 +1,7 @@
 // P32 part 1: a tool's limits checked again on their own (ADR-0030 point 13, FR-13): when a check is
 // due, which pool takes which window, the Codex session-file report, a files step read by the pool
 // checks, and the daemon-less and turn-check paths of `refreshLimits`.
+// Covers FR-13.24.
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';

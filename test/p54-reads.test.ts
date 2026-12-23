@@ -2,6 +2,7 @@
 // `--full` (FR-12.22, FR-14.02); an alert is a note, never "needs you" (FR-12.36); a repository that
 // can't be fetched reaches the inbox only when something depends on it (FR-11.29); `status` lists
 // the ten latest finished goals (FR-12.17); `create person` says who won't remember (FR-14.06).
+// Covers FR-17.05.
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli/main.js';

@@ -1,5 +1,6 @@
 // P38: who started whom (`antctl tree --json`), questions that climb the tree (`request` with no
 // addressee, `answer --up`), the recursive stop, the tokens formatter and the UI's pure model.
+// Covers FR-09.37, FR-10.28, FR-17.16, FR-17.19, FR-17.22, FR-17.25, FR-17.32.
 import { describe, expect, it } from 'vitest';
 import { runCaller } from '../src/cli/caller.js';
 import { tokenCount, tokensPhrase, tokensText } from '../src/scorecard/tokens.js';

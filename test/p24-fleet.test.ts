@@ -3,6 +3,7 @@
 // refused (question 2); a retired name and invalid merged settings are refused; a colony with
 // `persons/x/flows/` still lists x's procedures and `doctor` notes the folder (point 14). No model
 // is called.
+// Covers FR-18.39, FR-18.40.
 import {
   appendFileSync,
   existsSync,

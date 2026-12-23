@@ -3,6 +3,7 @@
 // `create flow -` writes the file and records it in file history, `flow list` and `flow schema`.
 // The checker is pure and tested directly; the commands run in-process on a scratch colony. No
 // model is called.
+// Covers FR-18.01, FR-18.02, FR-18.04, FR-18.05, FR-18.06, FR-18.07, FR-18.08, FR-18.09.
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';

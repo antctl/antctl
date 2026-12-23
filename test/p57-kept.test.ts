@@ -1,5 +1,6 @@
 // P57 phase 1: a person that stays on. Which kept conversation a task, a message or an answer goes to,
 // one thing at a time and nothing asleep, its end with its goal or its person, and the commands.
+// Covers FR-09.38, FR-09.39.
 import { describe, expect, it } from 'vitest';
 import * as claude from '../src/parts/adapters/claude-code/index.js';
 import { endKept, keptOfTask, keptWait } from '../src/runs/kept.js';

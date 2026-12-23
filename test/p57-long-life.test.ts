@@ -1,5 +1,6 @@
 // P57 phase 3: long life. When a kept conversation starts anew and from what, and what a person that is
 // on does by itself: its checks, the command before them, and finding work up to a budget.
+// Covers FR-09.41, FR-09.42.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';

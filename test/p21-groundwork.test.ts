@@ -7,6 +7,7 @@
 // Not covered: "a real Haiku turn asked to write a file with auto-approve off stops at a prompt"
 // needs a real model call (a hand check, see test/real-tools.test.ts), and "the crash between report
 // and run end" and the module budgets (test/import-graph.test.ts) are other agents' files.
+// Covers FR-08.28.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';

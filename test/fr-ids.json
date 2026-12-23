@@ -66,6 +66,12 @@
     "frd": "FRD-01"
   },
   {
+    "id": "FR-01.12",
+    "title": "The rest is on demand",
+    "tag": "v1",
+    "frd": "FRD-01"
+  },
+  {
     "id": "FR-01.13",
     "title": "`report_to`",
     "tag": "v1",
@@ -175,7 +181,7 @@
   },
   {
     "id": "FR-03.07",
-    "title": "Your limits need your typed confirmation",
+    "title": "Your limits need your word",
     "tag": "v1",
     "frd": "FRD-03"
   },
@@ -265,13 +271,19 @@
   },
   {
     "id": "FR-03.22",
-    "title": "The main session acts as you",
+    "title": "A session acts as you",
     "tag": "v1",
     "frd": "FRD-03"
   },
   {
     "id": "FR-03.23",
     "title": "Commands only you can run",
+    "tag": "v1",
+    "frd": "FRD-03"
+  },
+  {
+    "id": "FR-03.24",
+    "title": "A project's `budget`",
     "tag": "v1",
     "frd": "FRD-03"
   },
@@ -583,7 +595,7 @@
   },
   {
     "id": "FR-06.20",
-    "title": "Every task in a version-controlled folder gets a worktree",
+    "title": "A task works in its project's folder unless a worktree is picked",
     "tag": "v1",
     "frd": "FRD-06"
   },
@@ -596,6 +608,30 @@
   {
     "id": "FR-06.22",
     "title": "Inspecting diffs and undoing a local merge",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.23",
+    "title": "Every task says where it works, and works there",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.24",
+    "title": "A merge clears its items, and an undo records itself",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.25",
+    "title": "A merge after an undo applies the change again",
+    "tag": "v1",
+    "frd": "FRD-06"
+  },
+  {
+    "id": "FR-06.26",
+    "title": "The merge rules are shown before the first merge",
     "tag": "v1",
     "frd": "FRD-06"
   },
@@ -678,6 +714,12 @@
     "frd": "FRD-07"
   },
   {
+    "id": "FR-07.14",
+    "title": "What agents can reach is said, never limited by antctl",
+    "tag": "v1",
+    "frd": "FRD-07"
+  },
+  {
     "id": "FR-08.01",
     "title": "A lane",
     "tag": "v1",
@@ -715,7 +757,7 @@
   },
   {
     "id": "FR-08.07",
-    "title": "Lanes written at init",
+    "title": "Lanes written at init and by doctor",
     "tag": "v1",
     "frd": "FRD-08"
   },
@@ -836,6 +878,12 @@
   {
     "id": "FR-08.27",
     "title": "One cap per agent tool",
+    "tag": "v1",
+    "frd": "FRD-08"
+  },
+  {
+    "id": "FR-08.28",
+    "title": "Whether a tool can ask comes from its adapter",
     "tag": "v1",
     "frd": "FRD-08"
   },
@@ -1026,6 +1074,84 @@
     "frd": "FRD-09"
   },
   {
+    "id": "FR-09.32",
+    "title": "The assigner chooses the tools and the base",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.33",
+    "title": "`antctl assign \"<job>\"` with plain text",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.34",
+    "title": "What `assign` says",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.35",
+    "title": "Each task shows what its agent may touch",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.36",
+    "title": "Help that names the choices",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.37",
+    "title": "Every task records who started it",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.38",
+    "title": "A person that stays on",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.39",
+    "title": "Kept on for a goal",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.40",
+    "title": "Waiting with the turn over",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.41",
+    "title": "A long conversation is renewed",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.42",
+    "title": "What it does by itself",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.43",
+    "title": "The backlog",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
+    "id": "FR-09.44",
+    "title": "Asking several vendors",
+    "tag": "v1",
+    "frd": "FRD-09"
+  },
+  {
     "id": "FR-10.01",
     "title": "The brief template",
     "tag": "v1",
@@ -1160,6 +1286,54 @@
   {
     "id": "FR-10.24",
     "title": "Requests are addressed by name",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.25",
+    "title": "The brief says where the task works",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.26",
+    "title": "A report antctl writes",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.27",
+    "title": "Messages to runs",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.28",
+    "title": "A question can be passed up",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.29",
+    "title": "With no session open, a question waits",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.30",
+    "title": "`antctl decide` is for held items",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.31",
+    "title": "Where a question goes",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
+    "id": "FR-10.32",
+    "title": "Agents that only talk",
     "tag": "v1",
     "frd": "FRD-10"
   },
@@ -1321,7 +1495,7 @@
   },
   {
     "id": "FR-11.30",
-    "title": "The daemon keeps main sessions",
+    "title": "Sessions are recorded and named",
     "tag": "v1",
     "frd": "FRD-11"
   },
@@ -1346,6 +1520,36 @@
   {
     "id": "FR-11.34",
     "title": "Work given with no daemon says so",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.35",
+    "title": "The idle stop",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.36",
+    "title": "The work outlives a session; takeover and here",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.37",
+    "title": "One desktop notice per question",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.38",
+    "title": "A busy agent that looks odd",
+    "tag": "v1",
+    "frd": "FRD-11"
+  },
+  {
+    "id": "FR-11.39",
+    "title": "Whoever started it is told, then the one above",
     "tag": "v1",
     "frd": "FRD-11"
   },
@@ -1483,7 +1687,7 @@
   },
   {
     "id": "FR-12.23",
-    "title": "No desktop notifications in v1",
+    "title": "One desktop notice",
     "tag": "v1",
     "frd": "FRD-12"
   },
@@ -1532,6 +1736,36 @@
   {
     "id": "FR-12.31",
     "title": "`antctl wait <task|goal>`",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.32",
+    "title": "Changes a session makes itself",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.33",
+    "title": "`status` opens with \"since you last looked\"",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.34",
+    "title": "`antctl outputs <task> <file>` prints a result file",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.35",
+    "title": "The next line",
+    "tag": "v1",
+    "frd": "FRD-12"
+  },
+  {
+    "id": "FR-12.36",
+    "title": "What \"needs you\" counts",
     "tag": "v1",
     "frd": "FRD-12"
   },
@@ -1633,7 +1867,7 @@
   },
   {
     "id": "FR-13.17",
-    "title": "The cost overview",
+    "title": "The token overview",
     "tag": "v1",
     "frd": "FRD-13"
   },
@@ -1668,14 +1902,50 @@
     "frd": "FRD-13"
   },
   {
+    "id": "FR-13.23",
+    "title": "A budget is offered at the first job",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.24",
+    "title": "Limits are checked again on their own",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-13.25",
+    "title": "The emptiest plan",
+    "tag": "v1",
+    "frd": "FRD-13"
+  },
+  {
+    "id": "FR-14.01",
+    "title": "A session",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
     "id": "FR-14.02",
-    "title": "`antctl desk`",
+    "title": "`antctl here` and `antctl takeover`",
     "tag": "v1",
     "frd": "FRD-14"
   },
   {
     "id": "FR-14.03",
-    "title": "`antctl ask \"…\"`",
+    "title": "`antctl guide`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.04",
+    "title": "The work outlives a session",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.05",
+    "title": "Any person from a plain request",
     "tag": "v1",
     "frd": "FRD-14"
   },
@@ -1735,7 +2005,7 @@
   },
   {
     "id": "FR-14.15",
-    "title": "Privacy and cost",
+    "title": "Privacy and tokens",
     "tag": "v1",
     "frd": "FRD-14"
   },
@@ -1754,6 +2024,60 @@
   {
     "id": "FR-14.18",
     "title": "`antctl person`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.19",
+    "title": "A session works freely and gives work to the fleet when asked",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.20",
+    "title": "Setup never in a project",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.21",
+    "title": "Text on the command line",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.22",
+    "title": "`antctl person show|set`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.23",
+    "title": "`antctl rule`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.24",
+    "title": "`antctl process show|set`",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.25",
+    "title": "The guide teaches commands",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.26",
+    "title": "A fleet from a link",
+    "tag": "v1",
+    "frd": "FRD-14"
+  },
+  {
+    "id": "FR-14.27",
+    "title": "A fleet to share",
     "tag": "v1",
     "frd": "FRD-14"
   },
@@ -1872,6 +2196,12 @@
     "frd": "FRD-15"
   },
   {
+    "id": "FR-15.20",
+    "title": "`antctl project list` and `project show`",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
     "id": "FR-15.21",
     "title": "The colonies you've opened",
     "tag": "v1",
@@ -1910,6 +2240,54 @@
   {
     "id": "FR-15.27",
     "title": "`--json` on every command",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.28",
+    "title": "`antctl project set` and `project remove`",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.29",
+    "title": "The shapes of `--json`",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.30",
+    "title": "`--help` shows the everyday commands",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.31",
+    "title": "`doctor` in a fresh folder sets it up",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.32",
+    "title": "Doctor's notes",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.33",
+    "title": "Plain words, one id",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.34",
+    "title": "Commands for your sessions and the UI",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
+    "id": "FR-15.35",
+    "title": "Told of a new version",
     "tag": "v1",
     "frd": "FRD-15"
   },
@@ -2023,57 +2401,651 @@
   },
   {
     "id": "FR-17.01",
-    "title": "Opening the console",
+    "title": "Every session is its own place",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.02",
-    "title": "Closing it stops nothing",
+    "title": "The first outside call records the session",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.03",
-    "title": "Several consoles at once",
+    "title": "The work outlives a session",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.04",
+    "title": "Takeover",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.05",
+    "title": "`antctl here`",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.06",
-    "title": "The main session in the agent tool's own screen",
+    "title": "`antctl ui` and a bare `antctl`",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.07",
+    "title": "Several UIs at once",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.08",
+    "title": "It opens by itself",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.09",
+    "title": "If you close it, it stays closed",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.10",
+    "title": "Closing it stops nothing",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.11",
+    "title": "The header",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.12",
-    "title": "Switching spaces and colonies",
+    "title": "The tree",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.13",
+    "title": "Selecting a session",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.14",
+    "title": "The tree is the history",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.15",
+    "title": "The right side shows the selected item; Enter shows it full size",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.16",
+    "title": "Stop is the only action",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.17",
+    "title": "The key bar",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.18",
-    "title": "What a view declares",
+    "title": "Narrow windows",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.19",
+    "title": "Questions climb the tree",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.20",
+    "title": "A question shows on the waiting row",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.21",
+    "title": "One desktop notice per question",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.22",
+    "title": "Tokens, never prices",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.23",
+    "title": "Plain words",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.24",
+    "title": "Fast to show",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.25",
+    "title": "A terminal manager's status",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.26",
+    "title": "Ant labels and badges",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.27",
+    "title": "One folder of one colony",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.28",
+    "title": "A flow run in the tree",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.29",
+    "title": "Flow groups",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.30",
-    "title": "Needs you: one item per event, answered with buttons",
+    "title": "Selecting a flow step",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.31",
-    "title": "Cost, the model used and where the result is",
+    "title": "A `you` step is a question",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.32",
+    "title": "Two lines for every row of work, and state icons",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.33",
+    "title": "The right side shows the selected item",
     "tag": "v1",
     "frd": "FRD-17"
   },
   {
     "id": "FR-17.34",
-    "title": "The chat starts without asking for folder trust, with explicit auto-approve",
+    "title": "Questions are delivered into their session",
     "tag": "v1",
     "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.35",
+    "title": "The stderr banner",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.36",
+    "title": "Sessions and agents in a terminal manager's sidebar",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.37",
+    "title": "Leaving and joining a session",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.38",
+    "title": "A place per project",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.39",
+    "title": "Opening Setup",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.40",
+    "title": "The list and the right side",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.41",
+    "title": "Each job shows once",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.42",
+    "title": "What an agent shows",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.43",
+    "title": "What a flow shows",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.44",
+    "title": "What a flow's step shows",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.45",
+    "title": "What a job shows",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.46",
+    "title": "Something that can't run",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.47",
+    "title": "Nothing set up yet",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.48",
+    "title": "Links, keys and going back",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.49",
+    "title": "The mouse finds what was drawn",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.50",
+    "title": "Where the texts come from",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.51",
+    "title": "What `Used` counts",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.52",
+    "title": "When Setup reads again",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.53",
+    "title": "Work rests while Setup is open",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.54",
+    "title": "Setup is for reading",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.55",
+    "title": "Models and plans",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.57",
+    "title": "Persons that are on",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.58",
+    "title": "A left session in the UI and the sidebar",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-18.01",
+    "title": "A flow is what someone writes",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.02",
+    "title": "The flow file",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.03",
+    "title": "The keys of the first engine",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.04",
+    "title": "Reserved keys",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.05",
+    "title": "`antctl flow schema`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.06",
+    "title": "`antctl flow check`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.07",
+    "title": "`antctl flow explain`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.08",
+    "title": "`antctl flow list` and the examples",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.09",
+    "title": "`antctl flow start --dry-run`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.10",
+    "title": "The guide",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.11",
+    "title": "Starting a flow run",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.12",
+    "title": "The project of a flow run",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.13",
+    "title": "A flow run is a goal in flow mode; an entry is a task",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.14",
+    "title": "A flow run works in the project's folder",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.15",
+    "title": "The brief of a step",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.16",
+    "title": "The answer block and its reading",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.17",
+    "title": "Outputs: `gives`, sections and files",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.18",
+    "title": "`antctl report --answer`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.19",
+    "title": "The answer follow-up",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.20",
+    "title": "The harness moves the flow run",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.21",
+    "title": "Loops are counted per pass, on back edges only",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.22",
+    "title": "`on_error`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.23",
+    "title": "`timeout`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.24",
+    "title": "`escalate` and held runs",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.25",
+    "title": "`you` steps",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.26",
+    "title": "`needs-decision` and `ASK`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.27",
+    "title": "`cmd` steps",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.28",
+    "title": "`cmd` steps and the daemon",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.29",
+    "title": "Versions",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.30",
+    "title": "`antctl flow show`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.31",
+    "title": "`antctl flow wait`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.32",
+    "title": "`antctl flow answer`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.33",
+    "title": "`antctl flow stop`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.34",
+    "title": "`antctl flow runs` and `flow output`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.35",
+    "title": "Errors and `--json`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.36",
+    "title": "Tokens per step and per flow run",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.37",
+    "title": "The scorecard knows steps",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.38",
+    "title": "The ledger keeps flow runs",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.39",
+    "title": "`antctl fleet apply`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.40",
+    "title": "`antctl fleet save`",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.41",
+    "title": "From words to a flow or a fleet",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.42",
+    "title": "Tokens and error reason per entry",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.43",
+    "title": "The raw reply is kept",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.44",
+    "title": "A step with one answer takes it",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.45",
+    "title": "A question nobody can receive",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.46",
+    "title": "When a step may ask",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.47",
+    "title": "Resume on a loop",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.48",
+    "title": "The `changes` input",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.49",
+    "title": "A flow run belongs to whoever started it",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.50",
+    "title": "`antctl wait` takes a flow run",
+    "tag": "v1",
+    "frd": "FRD-18"
+  },
+  {
+    "id": "FR-18.51",
+    "title": "A flow that starts by itself",
+    "tag": "v1",
+    "frd": "FRD-18"
   },
   {
     "id": "NFR-01",

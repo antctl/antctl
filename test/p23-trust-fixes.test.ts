@@ -2,6 +2,7 @@
 // the core's own commit trusted over an agent's line (FR-06.21), a project always having a folder
 // (FR-15.19, FR-15.28), and the main session's edits in file history (FR-12.30, FR-12.32). Every
 // repository is a scratch one in the test's own temporary folder; no model is called.
+// Covers FR-15.20.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';

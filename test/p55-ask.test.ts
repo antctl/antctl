@@ -1,5 +1,6 @@
 // P55 phase 4: `antctl ask`. Which models are asked, what of a reply is the answer, and what is
 // printed for one that said nothing.
+// Covers FR-09.44.
 import { describe, expect, it } from 'vitest';
 import { answerText, modelsToAsk } from '../src/cli/ask.js';
 import { readLanes } from '../src/lanes/lanes-file.js';

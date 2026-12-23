@@ -1,5 +1,6 @@
 // P57 phase 2: agents together. A parent ends its turn and is queued again by news of its helpers;
 // `--stay` lasts until the goal ends; who else is on is said; and two that only talk are stopped.
+// Covers FR-09.40, FR-10.32.
 import { describe, expect, it } from 'vitest';
 import { scanWakes } from '../src/daemon/wake.js';
 import type { Ledger } from '../src/ledger/ledger.js';

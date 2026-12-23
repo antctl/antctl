@@ -1,5 +1,6 @@
 // P55 phase 6: a fleet from a link and a fleet to share. The link is https only, small and never run;
 // what was shown is what is applied; and a shared file holds no project, folder, secret or own model.
+// Covers FR-14.26, FR-14.27.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';

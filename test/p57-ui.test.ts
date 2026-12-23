@@ -1,5 +1,6 @@
 // P57 phase 4: the UI. A person that is on is one row, waiting, sleeping or working, never waiting for
 // you, its tokens counted once; and its right side joins the chats of all its turns.
+// Covers FR-17.57.
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
