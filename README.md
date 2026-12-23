@@ -7,9 +7,15 @@
   </picture>
 </h1>
 
-<p align="center">A harness for agent <b>fleets</b>.</p>
+<p align="center"><b>Run your coding agents as one team.</b><br>Claude Code, Codex, Antigravity and OpenCode, working together on the subscriptions you already pay for.</p>
 
-You ask for work in plain words, in any agent session you already use. antctl creates the agents for it and runs them on the subscriptions you already pay for: Claude Code, Codex, Antigravity CLI and OpenCode. Every run, answer and change is recorded in a local ledger on your machine. Clear, simple work goes to cheap models.
+<p align="center"><a href="https://antctl.com">antctl.com</a></p>
+
+<p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/flow.gif" width="900" alt="A request in Claude Code starts a flow in antctl: Claude Sonnet plans, GPT-6 Luna builds, the tests run, Gemini reviews, and it waits for a yes"></p>
+
+<p align="center"><sub>A real run on a small sample project. Waiting is sped up.</sub></p>
+
+You ask for work in plain words, in the agent session you already use. antctl gives each part to an agent, runs it on the agent tools you have logged in to, and shows you all of it in one tree. Every run, answer and change is recorded in a local ledger on your machine.
 
 antctl has no chat of its own. Your agent session is where you ask, and the antctl UI is where you watch.
 
@@ -49,6 +55,17 @@ antctl assign "sum up notes.md in SUMMARY.md"
 
 See [Getting started](docs/getting-started.md) for more.
 
+## Three agents at once
+
+Give an agent a name, a model and its rules once. After that, a job is one line:
+
+```sh
+antctl create person tester --lane codex/gpt-6-luna --about "Writes small, clear tests." --rules "Run the tests before you report."
+antctl assign tester --task "Add tests for an empty basket to price.test.js."
+```
+
+<p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/three.gif" width="900" alt="Three jobs given to a reviewer on Claude, a tester on GPT and a writer on Gemini, all working at the same time"></p>
+
 ## Everyday commands
 
 | Command                     | What it does                                              |
@@ -80,6 +97,7 @@ Two dependencies are pre-releases on purpose. `playwright-core` is pinned to the
 
 ## More
 
+- [antctl.com](https://antctl.com): see it at work
 - [Getting started](docs/getting-started.md)
 - [The UI](docs/the-ui.md)
 - [Commands](docs/commands.md)
