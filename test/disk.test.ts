@@ -25,6 +25,7 @@ import { SETTINGS_FILE } from '../src/name.js';
 import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import { addFakeTool } from './fake-adapter.js';
 import { addGoal, assign, core, ok } from './goal-helpers.js';
+import { answerReport, endEntry, startFlow } from './p26-helpers.js';
 import { scratchRepo } from './repo-helpers.js';
 import { folder } from './work-helpers.js';
 
@@ -202,6 +203,39 @@ describe('the cleanup job (FR-06.08, ADR-0013 §8)', () => {
       expect((await f.ledger.history({ type: DISK_EVENTS.stuck })).length).toBe(1);
       expect(existsSync(dir)).toBe(true);
     }
+  });
+});
+
+describe('the files of ended flow runs', () => {
+  it('go so many days after the end, never those of an open, a recent, a kept or an unknown run', async () => {
+    const f = await fleet();
+    const STEP = '[[step]]\nid = "a"\nwho = "claude-code/haiku"\n';
+    const dirOf = (id: string): string => {
+      const dir = path.join(f.home, 'runs', 'flows', id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'out.txt'), 'x'.repeat(100));
+      return dir;
+    };
+    const ended = async (): Promise<string> => {
+      const { run, entry } = await startFlow(f.ledger, STEP);
+      await endEntry(f.ledger, entry, { reason: 'report', report: answerReport('done') });
+      expect((await f.ledger.flowRun(run.id))?.endedAt).not.toBeNull();
+      return run.id;
+    };
+    const old = dirOf(await ended());
+    const kept = dirOf(await ended());
+    mkdirSync(path.join(kept, 'kept'));
+    writeFileSync(path.join(kept, 'kept', 'one.json'), '{}');
+    const running = dirOf((await startFlow(f.ledger, STEP)).run.id);
+    const unknown = dirOf('not-a-run');
+    const day = 24 * 3600_000;
+    const pass = (now: number) => cleanUpDisk({ ...f, settings: SETTINGS, now }, { full: true });
+    expect((await pass(Date.now() + 29 * day)).flows).toEqual([]);
+    expect(existsSync(old)).toBe(true);
+    const cleaned = await pass(Date.now() + 31 * day);
+    expect(cleaned.flows).toEqual([path.basename(old)]);
+    expect(existsSync(old)).toBe(false);
+    for (const dir of [kept, running, unknown]) expect(existsSync(dir), dir).toBe(true);
   });
 });
 

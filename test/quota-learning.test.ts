@@ -22,6 +22,7 @@ import {
 } from '../src/quota/learn.js';
 import {
   dropWrongSizes,
+  dropWrongWeights,
   learnFromLimit,
   learnFromReports,
   yoursAgainstLearned,
@@ -451,6 +452,36 @@ describe('windows after init, and from limit errors (FR-13.06, P10 point 0.7)', 
     ]);
     expect((await readLanes(home)).file.pools.zen?.windows[0]?.quota_estimate).toBeUndefined();
     expect(await dropWrongSizes(deps)).toEqual([]);
+  });
+
+  it('sets back a learned weight that makes a cheaper model heavier than a stronger one, not one of yours', async () => {
+    const home = await folder();
+    const lane = (name: string, tier: string, weight: number): string =>
+      `[lanes."claude-code/${name}"]\ntool = "claude-code"\nmodel = "${name}"\nvendor = "anthropic"\npool = "claude-plan"\ntier = "${tier}"\nweight = ${weight}\n`;
+    writeFileSync(
+      lanesPath(home),
+      [lane('haiku', 'cheap', 64.57), lane('opus', 'strong', 1)].join('\n'),
+    );
+    const ledger = await core(home);
+    open.push(ledger);
+    const deps = { ledger, home, settings: DEFAULT_SETTINGS };
+    // Set by hand: no learned row says antctl wrote it.
+    expect(await dropWrongWeights(deps)).toEqual([]);
+    await ledger.append({
+      type: QUOTA_EVENTS.learned,
+      body: {
+        pool: 'claude-plan',
+        lane: 'claude-code/haiku',
+        key: 'weight:claude-code/haiku',
+        value: 64.57,
+        previous: 1,
+      },
+    });
+    expect(await dropWrongWeights(deps)).toMatchObject([
+      { lane: 'claude-code/haiku', weight: 64.57 },
+    ]);
+    expect((await readLanes(home)).file.lanes['claude-code/haiku']?.weight).toBe(1);
+    expect(await dropWrongWeights(deps)).toEqual([]);
   });
 
   it('adds a window to a pool with none at its first limit error, of the period its reset implies', async () => {

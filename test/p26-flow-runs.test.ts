@@ -455,6 +455,23 @@ who = "${LANE}"
     expect((await ledger.flowRun(run.id))!.state).not.toBe('held');
   });
 
+  it('hands the step it leads to what you said with the answer, on both commands', async () => {
+    const home = await fleet([]);
+    const ledger = await harness(home);
+    for (const by of ['flow', 'request']) {
+      const { run } = await startFlow(ledger, YOU);
+      const asked = (await ledger.requests({ state: 'open' })).find(
+        (one) => one.goal === run.goal,
+      )!;
+      const argv = by === 'flow' ? ['flow', 'answer', run.id] : ['answer', asked.id];
+      const good = await cli(home, [...argv, 'yes', '--note', 'make it blue']);
+      expect(good.code, good.stderr).toBe(0);
+      const next = await openEntry(ledger, run.id);
+      const flow = await ledger.flowSnapshot(run.id);
+      expect(await ledger.flowNote(next, flow), by).toBe('make it blue');
+    }
+  });
+
   it('`flow wait --until you` returns at once while the run waits for you', async () => {
     const home = await fleet([]);
     const ledger = await harness(home);
