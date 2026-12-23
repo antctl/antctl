@@ -1,16 +1,16 @@
-// Draws the Setup screen (P56): pure functions from facts to lines of coloured pieces, each with the
-// columns a click finds.
-import { fit, fitLine, lineWidth, pad, wrap } from '../lines.js';
-import { NARROW, type Line, type Tone } from '../model.js';
+// Draws the Setup screen (P56): the list, the short messages, the help, and both sides in their frame.
+// Pure functions from facts to lines of coloured pieces, each with the columns a click finds. What
+// the right side shows of a picked item is in pages.ts.
+import { fit, fitLine, lineWidth, pad } from '../lines.js';
+import { NARROW, type Line } from '../model.js';
+import { spotsOf } from './move.js';
+import { clean, drawn, hang, oneLine, paragraphs } from './text.js';
 import {
-  agentId,
+  MODELS,
   OTHERS,
   type ButtonId,
   type ClickArea,
-  type ClickTarget,
   type DrawnLine,
-  type FoldId,
-  type SetupAgent,
   type SetupGeometry,
   type SetupList,
   type SetupRow,
@@ -18,39 +18,6 @@ import {
 } from './types.js';
 
 const len = (text: string): number => [...text].length;
-
-/** The only way text from files reaches the screen: no escape sequences, no control characters. */
-const clean = (text: string): string =>
-  text
-    /* eslint-disable no-control-regex */
-    .replace(/(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)/g, '')
-    .replace(/(?:\u001b\[|\u009b)[0-?]*[!-/]*[@-~]/g, '')
-    .replace(/\u001b[!-/]*[0-~]/g, '')
-    .replace(/\t/g, '  ')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '');
-/* eslint-enable no-control-regex */
-
-/** Cleaned text that must stay on one line. */
-const oneLine = (text: string): string => clean(text).replace(/\n+/g, ' ');
-
-/** A rule without its Markdown marks; `snake_case`, `2 * 3`, paths and globs stay. */
-const plain = (rule: string): string => {
-  const code: string[] = [];
-  // Code is set aside first, so nothing in it is taken for a mark.
-  const held = oneLine(rule).replace(/`([^`]+)`/g, (_, inner: string) => {
-    code.push(inner);
-    return `\u0000${code.length - 1}\u0000`;
-  });
-  return (
-    held
-      .replace(/\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)/g, '$1')
-      .replace(/(?<=^|[\s("'[])\*\*(?=\S)(.+?)(?<=\S)\*\*(?=$|[\s.,;:!?)"'\]])/g, '$1')
-      .replace(/(?<=^|[\s("'[])\*(?=[^\s*])([^*]*?[^\s*])\*(?=$|[\s.,;:!?)"'\]])/g, '$1')
-      // eslint-disable-next-line no-control-regex
-      .replace(/\u0000(\d+)\u0000/g, (_, i: string) => code[Number(i)] ?? '')
-  );
-};
 
 /** Where the two sides are. */
 export function setupGeometry(cols: number, rows: number): SetupGeometry {
@@ -68,12 +35,28 @@ export function setupGeometry(cols: number, rows: number): SetupGeometry {
   };
 }
 
-/** A line of the list or of the right side, padded to `width`; with a target, all of it is clicked. */
-const drawn = (line: Line, width: number, target?: ClickTarget): DrawnLine => ({
-  line: fitLine(line, width),
-  areas: target ? [{ from: 0, to: width, target }] : [],
-});
-
+/** The part of a line from column `from` up to `to` marked as picked. */
+const picked = (line: Line, from: number, to: number): Line => {
+  const out: Line = [];
+  let at = 0;
+  for (const seg of line) {
+    const chars = [...seg.t];
+    const [a, b] = [from - at, to - at].map((n) => Math.max(0, Math.min(chars.length, n))) as [
+      number,
+      number,
+    ];
+    at += chars.length;
+    for (const [part, is] of [
+      [chars.slice(0, a), false],
+      [chars.slice(a, b), true],
+      [chars.slice(b), false],
+    ] as const) {
+      if (part.length > 0)
+        out.push({ ...seg, t: part.join(''), ...(is ? { selected: true } : {}) });
+    }
+  }
+  return out;
+};
 const selected = (line: Line): Line => line.map((s) => ({ ...s, selected: true }));
 
 /** Every line of the list, `width` wide; `sel` is the picked row's id. */
@@ -83,41 +66,53 @@ export function listLines(
   othersOpen: boolean,
   width: number,
 ): DrawnLine[] {
-  const all = [...list.here, ...list.others];
-  const modelW = Math.max(6, ...all.map((r) => len(oneLine(r.model))));
+  const all = [...list.byItself, ...list.agents, ...list.flows, ...list.jobs, ...list.others];
+  const noteW = Math.min(13, Math.max(6, ...all.map((r) => len(oneLine(r.note)))));
   const longest = Math.max(0, ...all.map((r) => len(oneLine(r.name))));
-  // The mark, the name's column, the model and ` !`: a long model narrows the name first.
-  const nameW = Math.max(8, Math.min(width - 4 - modelW, Math.max(18, longest + 1)));
+  // The mark, the name's column, the note and ` !`: a long note narrows the name first.
+  const nameW = Math.max(8, Math.min(width - 4 - noteW, Math.max(18, longest + 1)));
 
   const pick = (line: Line, id: string): DrawnLine => {
     const full = fitLine(line, width);
     return drawn(sel === id ? selected(full) : full, width, { kind: 'row', id });
   };
+  const mark = (id: string): Line[number] => ({
+    t: sel === id ? '› ' : '  ',
+    tone: 'accent',
+    bold: true,
+  });
   const row = (r: SetupRow, indent: number): DrawnLine => {
-    const id = agentId(r.name);
     const space = Math.max(2, nameW - indent);
     return pick(
       [
-        { t: sel === id ? '› ' : '  ', tone: 'accent', bold: true },
+        mark(r.id),
         { t: ' '.repeat(indent) },
-        { t: pad(fit(oneLine(r.name), space - 1), space), bold: sel === id },
-        { t: fit(oneLine(r.model), Math.max(1, width - 4 - indent - space)), tone: 'muted' },
+        { t: pad(fit(oneLine(r.name), space - 1), space), bold: sel === r.id },
+        { t: fit(oneLine(r.note), Math.max(1, width - 4 - indent - space)), tone: 'muted' },
         ...(r.wrong ? [{ t: ' !', tone: 'bad' as const, bold: true }] : []),
       ],
-      id,
+      r.id,
     );
   };
+  const group = (title: string, rows: readonly SetupRow[]): DrawnLine[] => [
+    drawn([{ t: `${title} (${rows.length})`, tone: 'accent', bold: true }], width),
+    ...rows.map((r) => row(r, 0)),
+    drawn([], width),
+  ];
 
   const out: DrawnLine[] = [
-    drawn([{ t: `Agents (${list.here.length})`, tone: 'accent', bold: true }], width),
-    ...list.here.map((r) => row(r, 0)),
+    ...(list.byItself.length > 0 ? group('Runs by itself', list.byItself) : []),
+    ...group('Agents', list.agents),
+    ...group('Flows', list.flows),
+    ...group('Jobs', list.jobs),
+    pick([mark(MODELS), { t: 'Models and plans', bold: sel === MODELS }], MODELS),
   ];
   if (list.others.length > 0) {
     out.push(drawn([], width));
     out.push(
       pick(
         [
-          ...(sel === OTHERS ? [{ t: '› ', tone: 'accent' as const, bold: true }] : []),
+          mark(OTHERS),
           { t: `${othersOpen ? '▾' : '▸'} ${list.others.length} more in other projects` },
         ],
         OTHERS,
@@ -128,200 +123,23 @@ export function listLines(
   return out;
 }
 
-/** `text` wrapped under `first`, the next lines indented as far as `first` is wide. */
-const hang = (first: Line, text: string, width: number, tone?: Tone): Line[] => {
-  const indent = lineWidth(first);
-  return wrap(text, Math.max(1, width - indent)).map((part, i) => [
-    ...(i === 0 ? first : [{ t: ' '.repeat(indent) }]),
-    tone ? { t: part, tone } : { t: part },
-  ]);
-};
-
-/** A line that starts something of its own: a heading, a list item, a quote, a table row, a rule. */
-const OWN_LINE = /^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|[>|]|-{3,}$|\*{3,}$)/;
-
-/**
- * A description wrapped to the width: the lines of one paragraph or list item run on, whatever
- * width the file has; code between fences keeps its lines. No two blanks.
- */
-const prose = (text: string, width: number): Line[] => {
-  const blocks: { lead: number; text: string }[] = [];
-  let fenced = false;
-  // Whether the next line may go on where the last one ended.
-  let runs = false;
-  for (const raw of clean(text).trimEnd().split('\n')) {
-    const line = raw.trim();
-    const fence = /^(?:```|~~~)/.test(line);
-    if (line === '') {
-      if (blocks.length > 0 && blocks.at(-1)!.text !== '') blocks.push({ lead: 0, text: '' });
-      runs = false;
-      continue;
-    }
-    if (runs && !fence && !OWN_LINE.test(line)) {
-      blocks.at(-1)!.text += ` ${line}`;
-      continue;
-    }
-    const lead = Math.min(raw.length - raw.trimStart().length, Math.floor(width / 2));
-    blocks.push({ lead, text: line });
-    if (fence) fenced = !fenced;
-    runs = !fenced && !fence && !/^(?:#{1,6}\s|\||-{3,}$|\*{3,}$)/.test(line);
-  }
-  return blocks.flatMap((one): Line[] => {
-    if (one.text === '') return [[]];
-    // The next lines of a list item stand under its words, not under its mark.
-    const mark = /^(?:[-*+]|\d+[.)])\s+/.exec(one.text)?.[0] ?? '';
-    return hang([{ t: ' '.repeat(3 + one.lead) + mark }], one.text.slice(mark.length), width);
-  });
-};
-
-const numbered = (rules: string[], width: number): Line[] =>
-  rules.flatMap((rule, i) => hang([{ t: `   ${i + 1}. ` }], plain(rule), width));
-
-/** Names in a column, each with its text wrapped beside it. */
-const table = (
-  rows: { name: string; text: string }[],
-  width: number,
-  tone: Tone | undefined,
-): Line[] => {
-  const longest = Math.max(0, ...rows.map((r) => len(oneLine(r.name))));
-  const space = Math.min(longest + 3, Math.floor(width / 2));
-  return rows.flatMap((r) =>
-    hang(
-      [{ t: `   ${pad(fit(oneLine(r.name), space - 1), space)}` }],
-      oneLine(r.text),
-      width,
-      tone,
-    ),
-  );
-};
-
-/** Every line of an agent, `width` wide, with the folds in `open` open. */
-export function agentLines(
-  agent: SetupAgent,
-  open: ReadonlySet<FoldId>,
-  width: number,
-): DrawnLine[] {
-  const out: DrawnLine[] = [];
-  const add = (lines: Line[], target?: ClickTarget): void => {
-    for (const line of lines) out.push(drawn(line, width, target));
-  };
-  let blank = false;
-  const gap = (): void => {
-    if (!blank) add([[]]);
-    blank = true;
-  };
-  const block = (lines: Line[]): void => {
-    if (lines.length === 0) return;
-    add(lines);
-    blank = false;
-  };
-
-  block([[{ t: oneLine(agent.name), bold: true }]]);
-  // Why it can't run, or that it is paused, comes before anything else.
-  if (agent.notices.length > 0) {
-    block(
-      agent.notices.flatMap((n) => {
-        const mark =
-          n.kind === 'wrong'
-            ? { t: '! ', tone: 'bad' as const, bold: true }
-            : { t: '‖ ', tone: 'wait' as const, bold: true };
-        return [
-          ...hang([mark], oneLine(n.text), width),
-          ...hang([{ t: '  ' }], `Tell your session: "${oneLine(n.tell)}".`, width),
-        ];
-      }),
-    );
-    gap();
-  }
-  const about = oneLine(agent.about).trim();
-  if (about !== '') {
-    const [one = '', ...rest] = wrap(about, width);
-    block([one, ...(rest.length > 0 ? [fit(rest.join(' '), width)] : [])].map((t) => [{ t }]));
-  }
-  gap();
-  if (agent.facts.length > 0) {
-    block(
-      agent.facts.flatMap((f) =>
-        hang(
-          [{ t: pad(oneLine(f.label), 11), tone: 'muted' }],
-          oneLine(f.value),
-          width,
-          f.bad ? 'bad' : undefined,
-        ),
-      ),
-    );
-    gap();
-  }
-
-  const fold = (id: FoldId, title: string, body: () => Line[]): void => {
-    const isOpen = open.has(id);
-    const lines: Line[] = [[{ t: `${isOpen ? '▾' : '▸'} `, tone: 'accent' }, { t: title }]];
-    if (isOpen) {
-      const inside = body();
-      lines.push(...(inside.length > 0 ? inside : [[{ t: '   none', tone: 'muted' as const }]]));
-    }
-    add(lines, { kind: 'fold', id });
-    blank = false;
-  };
-  fold('rules', `Its rules (${agent.rules.length})`, () => numbered(agent.rules, width));
-  const others = agent.otherRules.reduce((n, g) => n + g.rules.length, 0);
-  if (others > 0)
-    fold('other', `Other rules it gets here (${others})`, () =>
-      agent.otherRules.flatMap((g) => [
-        ...hang([{ t: '   ' }], oneLine(g.title), width, 'muted'),
-        ...numbered(g.rules, width),
-      ]),
-    );
-  fold('can', `What it can do (${agent.can.length})`, () =>
-    table(
-      agent.can.map((c) => ({ name: c.name, text: c.what })),
-      width,
-      'muted',
-    ),
-  );
-  if (agent.description.trim() !== '')
-    fold('about', 'Its whole description', () => prose(agent.description, width));
-  const flows = agent.usedIn.length;
-  fold('used', `Where it is used (${flows} flow${flows === 1 ? '' : 's'})`, () =>
-    table(
-      agent.usedIn.map((u) => ({ name: u.flow, text: u.steps.join('; ') })),
-      width,
-      undefined,
-    ),
-  );
-
-  gap();
-  block(
-    wrap(`To change it, tell your session: "${oneLine(agent.change)}".`, width).map((t) => [
-      { t, tone: 'muted' },
-    ]),
-  );
-  return out;
-}
-
-/** Paragraphs wrapped to `width`; an empty one is a blank line. */
-const paragraphs = (texts: string[], width: number, tone?: Tone): DrawnLine[] =>
-  texts.flatMap((text) =>
-    wrap(text, Math.max(1, width)).map((t) => drawn([tone ? { t, tone } : { t }], width)),
-  );
-
 /** What the right side says for the row `▸ N more in other projects`. */
 export function othersLines(count: number, open: boolean, width: number): DrawnLine[] {
   const one = count === 1;
   return paragraphs(
     [
-      `${count} agent${one ? ' works' : 's work'} only in other projects.`,
+      `${count} agent${one ? ' or job works' : 's and jobs work'} only in other projects.`,
       `enter or a click ${open ? 'hides' : 'shows'} ${one ? 'it' : 'them'}.`,
     ],
     width,
   );
 }
 
-/** What the right side says when no agent is set up. */
+/** What the right side says when nothing is set up. */
 export function emptyLines(width: number): DrawnLine[] {
   return paragraphs(
     [
-      'No agents are set up for this project yet, and that is fine:',
+      'Nothing is set up for this project yet, and that is fine:',
       'you can give jobs to a model without any setup.',
       '',
       'To make an agent, tell your session, for example:',
@@ -351,16 +169,17 @@ export function helpLines(width: number): DrawnLine[] {
   return [
     ...paragraphs(
       [
-        'Setup shows the agents you have and what each may do.',
+        'Setup shows the agents, flows and jobs you have, what each may do, and who uses which model.',
         'You change them by telling your session.',
       ],
       width,
     ),
     ...heading('Keys'),
     ...entries([
-      ['↑ ↓', 'pick an agent, or move on the right side'],
-      ['enter', 'open the picked agent or ▸ line, or close it'],
-      ['esc', 'go back'],
+      ['↑ ↓', 'pick a row, or move on the right side'],
+      ['enter', 'open the picked row, ▸ line, step or name'],
+      ['← →', 'go between the names and buttons of one line'],
+      ['esc', 'go back: to where you were, to the list, to Work'],
       ['tab', 'back to Work'],
       ['pgup pgdn', 'move a page'],
       ['home end', 'go to the first or the last line'],
@@ -369,16 +188,18 @@ export function helpLines(width: number): DrawnLine[] {
     ]),
     ...heading('Mouse'),
     ...entries([
-      ['click a row', 'pick that agent'],
+      ['click a row', 'pick it'],
       ['click a ▸ line', 'open or close it'],
+      ['click a name', 'an underlined one: go to that agent, flow or job'],
+      ['click a step', 'open that step of the flow'],
       ['wheel', 'scroll'],
       ['click a key', 'in the last line: the same as pressing it'],
       ['click what waits', 'go to what waits for you, on Work'],
     ]),
     ...heading('Marks'),
     ...entries([
-      ['!', "something is wrong: the agent can't run"],
-      ['‖', 'the agent is paused'],
+      ['!', "something is wrong: it can't run"],
+      ['‖', 'it is paused'],
       ['▸', 'there is more to open (▾ when it is open)'],
     ]),
   ];
@@ -441,6 +262,7 @@ function header(view: SetupView, narrow: boolean): DrawnLine {
 /** The last line: only the keys that work now; each can be clicked. */
 function keys(view: SetupView, narrow: boolean): DrawnLine {
   const move = view.side === 'list' ? 'pick' : narrow ? 'scroll' : 'line';
+  const spots = view.cursor === undefined ? [] : spotsOf(view.right[view.cursor]);
   const hints: [string, string, ButtonId?][] = view.help
     ? [
         ['esc', 'back', 'back'],
@@ -448,6 +270,7 @@ function keys(view: SetupView, narrow: boolean): DrawnLine {
       ]
     : [
         ['↑↓', move],
+        ...(spots.length > 1 ? ([['←→', 'name']] as [string, string][]) : []),
         ['enter', 'open', 'enter'],
         ['esc', 'back', 'back'],
         ['?', 'help', 'help'],
@@ -460,14 +283,25 @@ function keys(view: SetupView, narrow: boolean): DrawnLine {
     line.push({ t: key, tone: 'accent', bold: true }, { t: ` ${label}`, tone: 'muted' });
     // The mouse does what the keys do: help opens, and everything goes back, by a click too.
     if (id) areas.push({ from, to: lineWidth(line), target: { kind: 'button', id } });
-    if (key === '↑↓') {
-      areas.push({ from, to: from + 1, target: { kind: 'button', id: 'up' } });
-      areas.push({ from: from + 1, to: from + 2, target: { kind: 'button', id: 'down' } });
-    }
+    const pair = ({ '↑↓': ['up', 'down'], '←→': ['left', 'right'] } as const)[key];
+    pair?.forEach((one, i) =>
+      areas.push({
+        from: from + i,
+        to: from + i + 1,
+        target: { kind: 'button', id: one },
+      }),
+    );
     line.push({ t: '   ' });
   }
   return { line: fitLine(line, view.cols), areas };
 }
+
+/** The cursor's line: all of it, or only the name or button the keys are on. */
+const marked = (content: Line, line: DrawnLine, spot: number): Line => {
+  const area = spotsOf(line)[spot];
+  if (!area || area.target.kind === 'fold') return selected(content);
+  return picked(content, area.from, area.to);
+};
 
 /** The whole screen: exactly `rows` lines of `cols` columns, their areas counted in the screen. */
 export function drawSetup(view: SetupView): DrawnLine[] {
@@ -504,7 +338,7 @@ export function drawSetup(view: SetupView): DrawnLine[] {
             : undefined;
       line.push(
         { t: ' ' },
-        ...(side.cursor === at && one ? selected(content) : content),
+        ...(side.cursor === at && one ? marked(content, one, view.spot) : content),
         { t: ' ' },
         more ? { t: more, tone: 'muted' } : { t: '│', tone: 'dim' },
       );

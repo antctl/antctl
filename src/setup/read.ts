@@ -1,44 +1,76 @@
-// Where the Setup screen's facts come from (P56; DESIGN A10 "Setup"): the agents, all about the
-// picked one, and whether anything changed since. They are read as `status`, `person show`,
+// Where the Setup screen's facts come from (P56; DESIGN A10 "Setup"): the agents, flows and jobs, all
+// about the picked one, and whether anything changed since. They are read as `status`, `person show`,
 // `rule list` and `flow explain` read them, and reading writes nothing.
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   loadAgents,
-  loadPerson,
+  loadNamed,
   PartCache,
   worksIn,
   type AgentInfo,
   type LoadEnv,
 } from '../agents/load.js';
-import { AGENT_FOLDERS, FLOWS_FOLDER, SETTINGS_FILES, agentDir } from '../agents/files.js';
+import {
+  AGENT_FOLDERS,
+  FLOWS_FOLDER,
+  GLOBAL_SCOPE,
+  PROCESS_FLOW,
+  REPORT_TO_YOU,
+  SETTINGS_FILES,
+  agentDir,
+} from '../agents/files.js';
+import type { AgentKind } from '../agents/names.js';
 import { ruleItems } from '../agents/rules-text.js';
 import type { Context } from '../cli/context.js';
+import { nextFiring } from '../daemon/fire.js';
 import { AppError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
-import { parseFlow } from '../flows/parse.js';
+import { checkFlow } from '../flows/check.js';
+import { knownActors } from '../flows/load.js';
+import { parseFlow, type ParsedFlow } from '../flows/parse.js';
 import { holds } from '../grants/grants.js';
 import { lanesPath, readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { limitsOf, treeLimits } from '../limits/limits.js';
 import { LedgerGuard, partFiles } from '../mods/guard.js';
 import { PartsLoader } from '../mods/loader.js';
+import { COMMAND } from '../name.js';
+import { readPoolViews } from '../quota/windows.js';
 import { folderWithin } from '../sessions/outside.js';
 import type {
   SetupAgent,
   SetupFact,
+  SetupFlow,
+  SetupItem,
+  SetupJob,
   SetupList,
+  SetupModels,
   SetupNotice,
   SetupRow,
   SetupSource,
 } from '../ui/setup/types.js';
+import { MODELS } from '../ui/setup/types.js';
+import {
+  actorId,
+  flowAbout,
+  flowStarts,
+  flowSteps,
+  inputText,
+  stepModel,
+  type FlowNames,
+} from './flow-facts.js';
+import { modelFacts, type ModelUse } from './model-facts.js';
+import { atText, startWords } from './starts.js';
 import {
   dayText,
   firstSentence,
+  jobAbout,
   limitWords,
   modelWords,
   problemWords,
   shortModel,
+  tierWords,
   usedWords,
 } from './words.js';
 
@@ -46,6 +78,8 @@ import {
 interface Seen {
   end: number;
   stamps: Map<string, string>;
+  /** Whether the background helper ran, when that was asked. */
+  helper?: boolean;
 }
 
 /** A file's or folder's `mtime:size`, or `missing`. */
@@ -94,7 +128,7 @@ function namedIn(who: unknown, name: string): boolean {
 export function setupReader(ctx: Context, ledger: Ledger, folder: string): SetupSource {
   const home = ctx.home.dir;
   let listSeen: Seen | undefined;
-  let agentSeen: Seen | undefined;
+  let itemSeen: Seen | undefined;
 
   /** Takes the stamps of `paths`: call it before reading them. */
   const look = (seen: Seen, ...paths: string[]): void => {
@@ -119,7 +153,6 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
       registry: await ledger.agents(),
       projects: new Set((await ledger.projects()).map((project) => project.name)),
       loader,
-      kinds: ['person'],
     };
     return { env, lanes };
   };
@@ -135,51 +168,139 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
 
   /** Whether it works in `project`; with a settings file that can't be read, by its folders. */
   const inProject = (info: AgentInfo, project: string | null): boolean => {
+    if (info.kind === 'process') {
+      const scope = info.process?.scope ?? GLOBAL_SCOPE;
+      return project === null || scope === GLOBAL_SCOPE || scope === project;
+    }
     if (project === null || info.person) return worksIn(info, project);
     const own = foldersIn(path.join(info.dir, 'projects'));
     return own.length === 0 || own.includes(project);
   };
 
-  const list = async (): Promise<SetupList> => {
-    const seen: Seen = { end: await ledger.historyEnd(), stamps: new Map() };
-    const persons = path.join(home, AGENT_FOLDERS.person);
-    look(
-      seen,
-      lanesPath(home),
-      persons,
-      path.join(home, FLOWS_FOLDER),
-      path.join(home, 'abilities'),
-    );
-    const names = new Set([
-      ...foldersIn(persons).filter((name) => !/^[._]/.test(name)),
-      ...(await ledger.agents())
-        .filter((row) => row.kind === 'person' && row.retiredAt === null)
-        .map((row) => row.name),
-    ]);
+  const begin = async (): Promise<Seen> => ({
+    end: await ledger.historyEnd(),
+    stamps: new Map(),
+  });
+
+  /** Every flow of the colony, by name; its file is looked at before it is read. */
+  const readFlows = async (
+    seen: Seen,
+  ): Promise<{ name: string; file: string; text: string; parsed: ParsedFlow }[]> => {
+    const dir = path.join(home, FLOWS_FOLDER);
+    look(seen, dir);
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir)
+        .filter((file) => file.endsWith('.toml'))
+        .map((file) => file.slice(0, -'.toml'.length))
+        .sort();
+    } catch {
+      // No flows yet.
+    }
+    const out = [];
     for (const name of names) {
-      const dir = agentDir(home, 'person', name);
-      look(seen, path.join(dir, SETTINGS_FILES.person), path.join(dir, 'projects'));
+      const file = path.join(dir, `${name}.toml`);
+      look(seen, file);
+      const text = await textOf(file);
+      out.push({ name, file, text, parsed: parseFlow(text, file) });
+    }
+    return out;
+  };
+
+  /** Looks at what every agent and job is loaded from. */
+  const lookAtAgents = async (seen: Seen): Promise<void> => {
+    look(seen, lanesPath(home), path.join(home, 'abilities'));
+    for (const kind of ['person', 'process'] as const) {
+      const all = path.join(home, AGENT_FOLDERS[kind]);
+      look(seen, all);
+      const names = new Set([
+        ...foldersIn(all).filter((name) => !/^[._]/.test(name)),
+        ...(await ledger.agents())
+          .filter((row) => row.kind === kind && row.retiredAt === null)
+          .map((row) => row.name),
+      ]);
+      for (const name of names) {
+        const dir = agentDir(home, kind, name);
+        look(
+          seen,
+          path.join(dir, SETTINGS_FILES[kind]),
+          path.join(dir, kind === 'person' ? 'projects' : PROCESS_FLOW),
+        );
+      }
     }
     for (const name of foldersIn(path.join(home, 'abilities'))) {
       const dir = path.join(home, 'abilities', name);
       look(seen, dir, ...partFiles(home, dir).map((file) => path.join(home, file)));
     }
+  };
+
+  const list = async (): Promise<SetupList> => {
+    const seen = await begin();
+    await lookAtAgents(seen);
     const { env } = await environment();
     const project = await projectHere();
-    const here: SetupRow[] = [];
-    const others: SetupRow[] = [];
+    const pauses = await ledger.pauses();
+    const out: SetupList = { project, byItself: [], agents: [], flows: [], jobs: [], others: [] };
+    const next = new Map<SetupRow, number>();
     for (const info of await loadAgents(env)) {
       if (info.state === 'retired') continue;
-      (inProject(info, project) ? here : others).push({
+      const wrong = info.state === 'invalid';
+      const here = inProject(info, project);
+      if (info.kind === 'person') {
+        const note = info.person ? shortModel(info.person.default_lane) : '';
+        const row: SetupRow = { id: `agent:${info.name}`, name: info.name, note, wrong };
+        (here ? out.agents : out.others).push(row);
+        continue;
+      }
+      const when = info.process?.when ?? {};
+      const row: SetupRow = {
+        id: `job:${info.name}`,
         name: info.name,
-        model: info.person ? shortModel(info.person.default_lane) : '',
-        wrong: info.state === 'invalid',
+        note: !info.process ? '' : pauses.has(info.ref) ? 'paused' : startWords(when).short,
+        wrong,
+      };
+      const itself = when.schedule !== undefined || (when.events ?? []).length > 0;
+      if (itself && !wrong && !pauses.has(info.ref)) {
+        const at = await nextFiring(ledger, info.name, when.schedule, info.createdAt);
+        if (at) next.set(row, Date.parse(at.at));
+      }
+      (!here ? out.others : itself ? out.byItself : out.jobs).push(row);
+    }
+    const known = await knownActors(ctx, ledger);
+    for (const { name, parsed } of await readFlows(seen)) {
+      const steps = parsed.steps.length;
+      out.flows.push({
+        id: `flow:${name}`,
+        name,
+        note: parsed.syntax ? '' : `${steps} step${steps === 1 ? '' : 's'}`,
+        wrong: checkFlow(parsed, known).some((one) => one.level === 'error'),
       });
     }
+    const byName = (a: SetupRow, b: SetupRow): number =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
     const order = (a: SetupRow, b: SetupRow): number =>
-      Number(b.wrong) - Number(a.wrong) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      Number(b.wrong) - Number(a.wrong) || byName(a, b);
+    for (const rows of [out.agents, out.flows, out.jobs, out.others]) rows.sort(order);
+    // Compared, not subtracted: two without a next time are equal.
+    out.byItself.sort((a, b) => {
+      const [one, other] = [next.get(a) ?? Infinity, next.get(b) ?? Infinity];
+      return one < other ? -1 : one > other ? 1 : byName(a, b);
+    });
     listSeen = seen;
-    return { project, here: here.sort(order), others: others.sort(order) };
+    return out;
+  };
+
+  /** The limits that hold for it, in words. */
+  const limitsText = async (info: AgentInfo, lanes: LanesFile): Promise<string> => {
+    const own = (await limitsOf(ledger, [info.ref])).get(info.ref)!;
+    const limits = [
+      ...[...own.values()].map((limit) => limitWords(limit.key, limit.value, lanes)),
+      ...(await treeLimits(ledger, info.name)).map(
+        (limit) =>
+          `${limitWords(limit.key, limit.value, lanes)} (shared with ${limit.on.replace(/^\w+:/, '')})`,
+      ),
+    ];
+    return limits.length > 0 ? limits.join('; ') : 'none';
   };
 
   /** The facts about an agent's models, projects, limits and use. */
@@ -206,25 +327,23 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
         (info.projects ?? []).some((one) => !env.projects.has(one)),
       );
     }
-    const own = (await limitsOf(ledger, [info.ref])).get(info.ref)!;
-    const limits = [
-      ...[...own.values()].map((limit) => limitWords(limit.key, limit.value, lanes)),
-      ...(await treeLimits(ledger, info.name)).map(
-        (limit) =>
-          `${limitWords(limit.key, limit.value, lanes)} (shared with ${limit.on.replace(/^\w+:/, '')})`,
-      ),
-    ];
-    fact('Limits', limits.length > 0 ? limits.join('; ') : 'none', false);
+    fact('Limits', await limitsText(info, lanes), false);
     fact('Used', usedWords((await ledger.runsByAgent()).get(info.ref)), false);
     return facts;
   };
 
   /** Why it can't run, and first that it is paused. */
   const noticesOf = async (info: AgentInfo, lanes: LanesFile): Promise<SetupNotice[]> => {
-    const settings = path.join(info.dir, SETTINGS_FILES.person);
+    const settings = path.join(info.dir, SETTINGS_FILES[info.kind]);
     const notices: SetupNotice[] = info.problems.map((problem) => ({
       kind: 'wrong',
-      ...problemWords(info.name, problem, info.person !== undefined, settings, lanes),
+      ...problemWords(
+        info.name,
+        problem,
+        info.person !== undefined || info.process !== undefined,
+        settings,
+        lanes,
+      ),
     }));
     const pause = (await ledger.pauses()).get(info.ref);
     if (pause) {
@@ -258,22 +377,8 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
 
   /** The flows with a step that names it, each with those steps. */
   const usedIn = async (name: string, seen: Seen): Promise<SetupAgent['usedIn']> => {
-    const dir = path.join(home, FLOWS_FOLDER);
-    let flows: string[] = [];
-    try {
-      flows = readdirSync(dir)
-        .filter((file) => file.endsWith('.toml'))
-        .map((file) => file.slice(0, -'.toml'.length))
-        .sort();
-    } catch {
-      // No flows yet.
-    }
     const out: SetupAgent['usedIn'] = [];
-    for (const flow of flows) {
-      const full = path.join(dir, `${flow}.toml`);
-      look(seen, full);
-      const text = await textOf(full);
-      const parsed = parseFlow(text, full);
+    for (const { name: flow, parsed } of await readFlows(seen)) {
       if (parsed.syntax) continue;
       const steps = parsed.steps
         .filter((step) => namedIn(step.raw['who'], name))
@@ -284,7 +389,7 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
   };
 
   const agent = async (name: string): Promise<SetupAgent | undefined> => {
-    const seen: Seen = { end: await ledger.historyEnd(), stamps: new Map() };
+    const seen = await begin();
     const project = await projectHere();
     const dir = agentDir(home, 'person', name);
     const files = {
@@ -303,9 +408,9 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     look(seen, path.join(dir, SETTINGS_FILES.person), path.join(dir, 'projects'));
     const { env, lanes } = await environment();
     const parts = new PartCache(env.loader);
-    const info = await loadPerson(env, name, parts);
+    const info = await loadNamed(env, 'person', name, parts);
     if (!info || info.state === 'retired') {
-      agentSeen = seen;
+      itemSeen = seen;
       return undefined;
     }
     const description = await textOf(files.about);
@@ -334,17 +439,240 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
       usedIn: await usedIn(name, seen),
       change: `change ${name}'s models`,
     };
-    agentSeen = seen;
+    itemSeen = seen;
     return out;
+  };
+
+  /** Each agent's or job's own model in words, and every one that loads. */
+  const everyone = async (): Promise<{
+    env: LoadEnv;
+    lanes: LanesFile;
+    infos: AgentInfo[];
+    models: Map<string, string>;
+  }> => {
+    const { env, lanes } = await environment();
+    const infos = (await loadAgents(env)).filter((info) => info.state !== 'retired');
+    const models = new Map<string, string>();
+    for (const info of infos) {
+      const model = info.person?.default_lane ?? info.process?.lane;
+      if (model !== undefined) models.set(info.name, modelWords(model, lanes));
+      else if (info.process?.tier !== undefined) {
+        models.set(info.name, tierWords(info.process.tier));
+      }
+    }
+    return { env, lanes, infos, models };
+  };
+
+  const flow = async (name: string): Promise<SetupFlow | undefined> => {
+    const seen = await begin();
+    await lookAtAgents(seen);
+    const found = (await readFlows(seen)).find((one) => one.name === name);
+    itemSeen = seen;
+    if (!found) return undefined;
+    const { parsed, text } = found;
+    const { lanes, models } = await everyone();
+    const known = await knownActors(ctx, ledger);
+    const names: FlowNames = { known, lanes, models };
+    const errors = checkFlow(parsed, known).filter((one) => one.level === 'error');
+    const said = errors.slice(0, 3).map((one): SetupNotice => {
+      const at = [
+        ...(one.step === undefined ? [] : [`step ${one.step}`]),
+        ...(one.line === undefined ? [] : [`line ${one.line}`]),
+      ].join(', ');
+      return {
+        kind: 'wrong',
+        text: `It can't run: ${one.what.replace(/`/g, '')}${at === '' ? '' : ` (${at})`}.`,
+        tell: `fix the flow ${name}`,
+      };
+    });
+    const more = errors.length - said.length;
+    if (more > 0) said.at(-1)!.text += ` And ${more} more.`;
+    const runs = await ledger.flowRuns({ flow: name });
+    return {
+      name,
+      about: flowAbout(text),
+      starts: parsed.syntax ? '' : flowStarts(parsed),
+      notices: said,
+      steps: flowSteps(parsed, names),
+      used: usedWords(runs[0] && { count: runs.length, last: runs[0].startedAt }),
+      input: inputText(parsed),
+    };
+  };
+
+  /** Whether the background helper runs. */
+  const helperRuns = async (): Promise<boolean> => {
+    const daemon = await ledger.daemon();
+    return daemon !== undefined && (await ledger.holderAlive(daemon.holder));
+  };
+
+  /** When a job that starts by itself last did, and how that ended. */
+  const lastText = async (name: string): Promise<string> => {
+    const last = await ledger.lastFiring(name);
+    if (!last) return 'never';
+    const id = (last.body as { task?: unknown }).task;
+    const task = typeof id === 'string' ? await ledger.task(id) : undefined;
+    const how: Readonly<Record<string, string>> = {
+      queued: 'waits to start',
+      running: 'runs now',
+      done: 'done',
+      failed: 'failed',
+      cancelled: 'stopped',
+      dropped: 'dropped',
+    };
+    return `${atText(last.at)}, ${task ? (how[task.state] ?? 'waits') : 'skipped: nothing to do'}`;
+  };
+
+  const job = async (name: string): Promise<SetupJob | undefined> => {
+    const seen = await begin();
+    const dir = agentDir(home, 'process', name);
+    const stepsFile = path.join(dir, PROCESS_FLOW);
+    look(seen, lanesPath(home), path.join(dir, SETTINGS_FILES.process), stepsFile);
+    const { env, lanes } = await environment();
+    const info = await loadNamed(env, 'process', name);
+    itemSeen = seen;
+    if (!info || info.state === 'retired') return undefined;
+    const notices = await noticesOf(info, lanes);
+    const { held } = await holds(ledger, info.ref);
+    if (held) {
+      notices.push({
+        kind: 'wrong',
+        text: `It can't run: it worked for ${held.person}, who is gone.`,
+        tell: `give ${name} to another agent`,
+      });
+    }
+    const facts: SetupFact[] = [];
+    let helperOff: string | undefined;
+    const limits = await limitsText(info, lanes);
+    const settings = info.process;
+    const steps = await textOf(stepsFile);
+    const { schedule, events = [] } = settings?.when ?? {};
+    const itself = schedule !== undefined || events.length > 0;
+    if (settings) {
+      const start = startWords(settings.when ?? {}).long;
+      facts.push({ label: 'Starts', value: start });
+      if (itself) {
+        const stopped = notices.length > 0;
+        const at = stopped ? undefined : await nextFiring(ledger, name, schedule, info.createdAt);
+        if (at) facts.push({ label: 'Next', value: at.due ? 'now' : atText(at.at) });
+        facts.push({ label: 'Last', value: await lastText(name) });
+        seen.helper = await helperRuns();
+        if (!seen.helper) helperOff = `${COMMAND} daemon --detach`;
+      }
+      const missing = settings.lane !== undefined && lanes.lanes[settings.lane] === undefined;
+      facts.push({
+        label: 'Uses',
+        value: missing
+          ? `${settings.lane} (not found)`
+          : settings.lane !== undefined
+            ? modelWords(settings.lane, lanes)
+            : tierWords(settings.tier ?? 'cheap'),
+        ...(missing ? { bad: true } : {}),
+      });
+      const { scope } = settings;
+      facts.push({
+        label: 'Works in',
+        value: scope === GLOBAL_SCOPE ? 'every project' : scope,
+        ...(scope !== GLOBAL_SCOPE && !env.projects.has(scope) ? { bad: true } : {}),
+      });
+      const boss = settings.report_to;
+      if (boss !== undefined) {
+        const to = env.registry.some((row) => row.name === boss && row.kind === 'person');
+        facts.push({
+          label: 'Reports to',
+          value: boss,
+          ...(boss !== REPORT_TO_YOU && to ? { to: `agent:${boss}` as const } : {}),
+        });
+      }
+    }
+    if (limits !== 'none') facts.push({ label: 'Limits', value: limits });
+    if (!itself) {
+      facts.push({ label: 'Used', value: usedWords((await ledger.runsByAgent()).get(info.ref)) });
+    }
+    return {
+      name,
+      about: jobAbout(steps),
+      notices,
+      facts,
+      helperOff,
+      steps,
+      usedIn: await usedIn(name, seen),
+      change:
+        schedule !== undefined
+          ? `run ${name} at another time`
+          : itself
+            ? `run ${name} on a schedule instead`
+            : `run ${name} every day`,
+    };
+  };
+
+  const models = async (): Promise<SetupModels> => {
+    const seen = await begin();
+    await lookAtAgents(seen);
+    const flows = await readFlows(seen);
+    const { lanes, infos } = await everyone();
+    const known = await knownActors(ctx, ledger);
+    const uses: ModelUse[] = [];
+    const use = (model: string | undefined, who: ModelUse['who'], first: boolean): void => {
+      if (model !== undefined && lanes.lanes[model]) uses.push({ model, who, first });
+    };
+    for (const info of infos) {
+      const kind: Record<AgentKind, 'agent' | 'job'> = { person: 'agent', process: 'job' };
+      const who = { t: info.name, to: `${kind[info.kind]}:${info.name}` as const };
+      use(info.person?.default_lane ?? info.process?.lane, who, true);
+      for (const other of info.person?.fallback_lanes ?? []) use(other, who, false);
+    }
+    for (const { name, parsed } of flows) {
+      const steps = new Map<string, string[]>();
+      for (const step of parsed.steps) {
+        const named = [step.raw['lane'], step.raw['who']].find(
+          (one): one is string => typeof one === 'string' && !actorId(one, known),
+        );
+        const model = named === undefined ? undefined : stepModel(named, lanes);
+        if (model !== undefined) steps.set(model, [...(steps.get(model) ?? []), step.id]);
+      }
+      for (const [model, ids] of steps) {
+        const text = `${name} (step${ids.length === 1 ? '' : 's'} ${ids.join(', ')})`;
+        use(model, { t: text, to: `flow:${name}` }, true);
+      }
+    }
+    const now = new Date();
+    const windows = await readPoolViews(ledger, lanes, now.getTime());
+    const out = [...(await ledger.poolStates()).values()].filter((one) => one.state === 'out');
+    itemSeen = seen;
+    return modelFacts({
+      lanes,
+      states: await ledger.laneStates(),
+      windows: new Map([...windows].map(([pool, view]) => [pool, view.windows])),
+      out: new Map(out.map((one) => [one.pool, one.until ?? undefined])),
+      uses,
+      now,
+    });
+  };
+
+  const item = async (id: string): Promise<SetupItem | undefined> => {
+    if (id === MODELS) return { kind: 'models', models: await models() };
+    const [, kind, name = ''] = /^(agent|flow|job):(.*)$/.exec(id) ?? [];
+    if (kind === 'agent') {
+      const found = await agent(name);
+      return found && { kind, agent: found };
+    }
+    if (kind === 'flow') {
+      const found = await flow(name);
+      return found && { kind, flow: found };
+    }
+    const found = kind === 'job' ? await job(name) : undefined;
+    return found && { kind: 'job', job: found };
   };
 
   return {
     list,
-    agent,
+    item,
     async changed() {
-      const reads = [listSeen, agentSeen].filter((one) => one !== undefined);
+      const reads = [listSeen, itemSeen].filter((one) => one !== undefined);
       if (reads.length === 0) return false;
       if ((await ledger.historyEnd()) !== Math.min(...reads.map((one) => one.end))) return true;
+      const helper = itemSeen?.helper;
+      if (helper !== undefined && helper !== (await helperRuns())) return true;
       return reads.some((one) => [...one.stamps].some(([file, stamp]) => stampOf(file) !== stamp));
     },
   };

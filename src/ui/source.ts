@@ -164,7 +164,7 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     screen,
     setup: {
       list: async () => (await setup()).list(),
-      agent: async (name) => (await setup()).agent(name),
+      item: async (id) => (await setup()).item(id),
       changed: async () => (await setup()).changed(),
     },
     async liveOutput(node) {

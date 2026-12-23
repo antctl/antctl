@@ -48,6 +48,8 @@ export interface Seg {
   tone?: Tone;
   bold?: boolean;
   selected?: boolean;
+  /** Underlined: a name to click. */
+  under?: boolean;
 }
 export type Line = Seg[];
 

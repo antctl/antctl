@@ -19,6 +19,11 @@ const OWN_TOOL: Readonly<Record<string, string>> = {
   google: 'antigravity',
 };
 
+/** The tool a vendor makes itself; undefined for another vendor. */
+export const ownTool = (vendor: string): string | undefined => OWN_TOOL[vendor];
+/** A tool as people call it. */
+export const toolName = (tool: string): string => TOOLS[tool] ?? cap(tool);
+
 const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The model's own name from a `<tool>/<model>` name, without the tool it runs through. */
@@ -131,6 +136,14 @@ export function limitWords(key: string, value: LimitValue, lanes: LanesFile): st
   }
 }
 
+/** A strength of model a job asks for, in words: it takes the cheapest ready one of it. */
+export function tierWords(tier: string): string {
+  if (tier === 'cheap') return 'the cheapest ready model';
+  if (tier === 'mid') return 'the cheapest ready model of middle strength';
+  if (tier === 'strong') return 'the cheapest ready strong model';
+  return tier;
+}
+
 /** Words whose period doesn't end a sentence. */
 const SHORTENED = /(?:^|[\s(])(?:e\.g|i\.e|vs|cf)\.$/i;
 
@@ -158,6 +171,18 @@ export function firstSentence(text: string): string {
     return upTo;
   }
   return whole;
+}
+
+/**
+ * What a job is for: the first sentence of its steps, and the next one too when the first is only a
+ * word or two (`Read-only.`).
+ */
+export function jobAbout(steps: string): string {
+  const first = firstSentence(steps);
+  if (first === '' || first.split(' ').length > 2) return first;
+  const at = steps.indexOf(first);
+  const next = at < 0 ? '' : firstSentence(steps.slice(at + first.length));
+  return `${first} ${next}`.trim();
 }
 
 /** A problem as the screen says it, with what to tell your session. */
@@ -193,7 +218,9 @@ export function problemWords(
       'abilities',
     );
   }
-  const project = /^there's no project "(.+?)"/.exec(why)?.[1];
+  const project =
+    /^there's no project "(.+?)"/.exec(why)?.[1] ??
+    /^"(.+?)" is neither "global" nor a project/.exec(why)?.[1];
   if (project !== undefined) return cant(`the project ${project} doesn't exist.`, 'projects');
   if (!settingsRead && problem.file === settingsFile && problem.line !== undefined) {
     const at = key === undefined ? '' : `"${key}" `;
@@ -202,6 +229,17 @@ export function problemWords(
       tell: `fix ${name}'s settings`,
     };
   }
+  if (/^a process needs its flow/.test(why)) {
+    return cant('what it should do is missing.', 'steps');
+  }
+  if (/^a process needs a trigger/.test(why)) {
+    return cant('nothing starts it, no schedule, no event and nobody who asks.', 'start');
+  }
+  if (/^a process needs report_to/.test(why)) {
+    return cant("it doesn't say who it reports to.", 'reports');
+  }
+  const boss = /^"(.+?)" is neither "you" nor a current person/.exec(why)?.[1];
+  if (boss !== undefined) return cant(`it reports to ${boss}, who doesn't exist.`, 'reports');
   if (/^the ledger doesn't know this /.test(why)) {
     return {
       text: "It can't run: it was never created, only its folder is there.",

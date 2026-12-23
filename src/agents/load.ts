@@ -404,18 +404,19 @@ async function loadOne(
 }
 
 /**
- * One person by name, reading only its own files; undefined when neither the ledger nor a folder
- * has it. `parts` lets the caller use the abilities it was checked against.
+ * One person or process by name, reading only its own files; undefined when neither the ledger nor
+ * a folder has it. `parts` lets the caller use the abilities it was checked against.
  */
-export async function loadPerson(
+export async function loadNamed(
   env: LoadEnv,
+  kind: AgentKind,
   name: string,
   parts = new PartCache(env.loader),
 ): Promise<AgentInfo | undefined> {
   const row = env.registry.find((one) => one.name === name);
-  const folder = agentFolders(path.join(env.home, AGENT_FOLDERS.person)).includes(name);
-  if (!folder && row?.kind !== 'person') return undefined;
-  return loadOne(env, parts, 'person', name);
+  const folder = agentFolders(path.join(env.home, AGENT_FOLDERS[kind])).includes(name);
+  if (!folder && row?.kind !== kind) return undefined;
+  return loadOne(env, parts, kind, name);
 }
 
 /** Every person and process: the ledger's, and any folder it doesn't know, by kind and name. */

@@ -1,22 +1,25 @@
 // Moving, scrolling and finding a click on the Setup screen (P56): pure functions over drawn lines.
-import { agentId, OTHERS } from './types.js';
-import type { ClickTarget, DrawnLine, FoldId, SetupList } from './types.js';
+import { MODELS, OTHERS } from './types.js';
+import type { ClickArea, ClickTarget, DrawnLine, FoldId, SetupList } from './types.js';
 
 /** The ids of the list's rows, top to bottom. */
 export function rowIds(list: SetupList, othersOpen: boolean): string[] {
-  const ids = list.here.map((row) => agentId(row.name));
-  if (list.others.length > 0) {
+  const { byItself, agents, flows, jobs, others } = list;
+  const ids: string[] = [...byItself, ...agents, ...flows, ...jobs].map((row) => row.id);
+  ids.push(MODELS);
+  if (others.length > 0) {
     ids.push(OTHERS);
-    if (othersOpen) ids.push(...list.others.map((row) => agentId(row.name)));
+    if (othersOpen) ids.push(...others.map((row) => row.id));
   }
   return ids;
 }
 
-/** The agent a row id stands for; undefined for `OTHERS` and for no row. */
-export function agentOf(id: string): string | undefined {
-  const prefix = agentId('');
-  return id.startsWith(prefix) ? id.slice(prefix.length) : undefined;
-}
+/** The name in a row's id: `flow:talk` is `talk`. */
+export const nameOf = (id: string): string => id.slice(id.indexOf(':') + 1);
+
+/** What the keys can open on a line, in the order `→` goes through it. */
+export const spotsOf = (line: DrawnLine | undefined): ClickArea[] =>
+  (line?.areas ?? []).filter((a) => a.target.kind !== 'row' && a.target.kind !== 'button');
 
 /** The first line of the row `id`; undefined when it isn't drawn. */
 export function rowLine(lines: readonly DrawnLine[], id: string): number | undefined {
@@ -68,11 +71,11 @@ export function nearLine(lines: readonly DrawnLine[], at: number, dir: 1 | -1): 
 }
 
 /**
- * Where the cursor starts among the `height` lines shown from `top`: the first `▸` line there,
- * else the first line with text, so entering never scrolls the start of an agent out of view.
+ * Where the cursor starts among the `height` lines shown from `top`: the first line there that
+ * opens something, else the first line with text, so entering never scrolls the start of an agent out of view.
  */
 export function startLine(lines: readonly DrawnLine[], top: number, height: number): number {
-  const at = lines.findIndex((l, i) => i >= top && i < top + height && foldAt(l) !== undefined);
+  const at = lines.findIndex((l, i) => i >= top && i < top + height && spotsOf(l).length > 0);
   return at < 0 ? nearLine(lines, top, 1) : at;
 }
 
@@ -93,11 +96,19 @@ export function followCursor(
   return follow(top, at, lines.length, height);
 }
 
-/** What is at column `x`, line `y` of the screen, both counted from 1 as the mouse does. */
+/**
+ * What is at column `x`, line `y` of the screen, both counted from 1 as the mouse does: the narrowest
+ * area there, so a name in a line that opens something is still its own.
+ */
 export function targetAt(
   screen: readonly DrawnLine[],
   x: number,
   y: number,
 ): ClickTarget | undefined {
-  return screen[y - 1]?.areas.find((a) => x - 1 >= a.from && x - 1 < a.to)?.target;
+  return screen[y - 1]?.areas
+    .filter((a) => x - 1 >= a.from && x - 1 < a.to)
+    .reduce<ClickArea | undefined>(
+      (best, a) => (best && best.to - best.from <= a.to - a.from ? best : a),
+      undefined,
+    )?.target;
 }

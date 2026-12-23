@@ -5,7 +5,6 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { Lines } from '../draw-lines.js';
 import { isWheel, type TerminalEvent } from '../mouse.js';
 import {
-  agentLines,
   drawSetup,
   emptyLines,
   helpLines,
@@ -14,28 +13,45 @@ import {
   othersLines,
   setupGeometry,
 } from './draw.js';
+import { itemLines } from './pages.js';
 import {
-  agentOf,
   clampTop,
-  follow,
+  follow as scrollTo,
   followCursor,
-  foldAt,
   foldLine,
+  nameOf,
   nearLine,
   rowIds,
   rowLine,
+  spotsOf,
   startLine,
   targetAt,
 } from './move.js';
-import { agentId, OTHERS } from './types.js';
+import { MODELS, OTHERS } from './types.js';
 import type {
+  ClickTarget,
   DrawnLine,
   FoldId,
-  SetupAgent,
   SetupGeometry,
+  SetupItem,
   SetupList,
   SetupProps,
 } from './types.js';
+
+/** A place on the right side that a name or a step led away from. */
+interface Place {
+  sel: string;
+  step: number | undefined;
+  open: ReadonlySet<FoldId>;
+  cursor: number | undefined;
+  spot: number;
+  rightTop: number;
+  /** It was left with a click from the list's side. */
+  side: 'list' | 'right';
+}
+
+/** The most places `esc` goes back through. */
+const PAST_KEPT = 50;
 
 /** All the screen keeps. */
 interface State {
@@ -44,14 +60,20 @@ interface State {
   /** The picked row's id; empty for none. */
   sel: string;
   othersOpen: boolean;
-  /** The picked agent's facts; never another's. */
-  agent: SetupAgent | undefined;
-  agentProblem: string | undefined;
-  /** The picked agent was read and there was none. */
+  /** What is known of the picked row; never of another. */
+  item: SetupItem | undefined;
+  itemProblem: string | undefined;
+  /** The picked one was read and there was none. */
   gone: boolean;
+  /** The step of the picked flow that shows in its place. */
+  step: number | undefined;
+  /** Where `esc` goes back to, the latest last. */
+  past: Place[];
   open: ReadonlySet<FoldId>;
   side: 'list' | 'right';
   cursor: number | undefined;
+  /** Which name or button of the cursor's line the keys are on. */
+  spot: number;
   listTop: number;
   rightTop: number;
   help: boolean;
@@ -63,31 +85,55 @@ const START: State = {
   listProblem: undefined,
   sel: '',
   othersOpen: false,
-  agent: undefined,
-  agentProblem: undefined,
+  item: undefined,
+  itemProblem: undefined,
   gone: false,
+  step: undefined,
+  past: [],
   open: new Set(),
   side: 'list',
   cursor: undefined,
+  spot: 0,
   listTop: 0,
   rightTop: 0,
   help: false,
   helpTop: 0,
 };
 
-/** What a newly picked row starts with on the right. */
-const FRESH = {
-  agent: undefined,
-  agentProblem: undefined,
-  gone: false,
+/** What a step, or a flow gone back to, starts with. */
+const STEP_START = {
   open: new Set<FoldId>(),
   cursor: undefined,
+  spot: 0,
+  rightTop: 0,
+  help: false,
+} satisfies Partial<State>;
+
+/** What a newly picked row starts with on the right. */
+const FRESH = {
+  item: undefined,
+  itemProblem: undefined,
+  gone: false,
+  step: undefined,
+  past: [] as Place[],
+  open: new Set<FoldId>(),
+  cursor: undefined,
+  spot: 0,
   rightTop: 0,
   help: false,
 } satisfies Partial<State>;
 
 const problemText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/** What is shown, by name, for the header of a narrow window. */
+function titleOf(s: State): string {
+  if (s.sel === MODELS) return 'Models and plans';
+  if (s.sel === '' || s.sel === OTHERS) return '';
+  const step =
+    s.item?.kind === 'flow' && s.step !== undefined ? s.item.flow.steps[s.step] : undefined;
+  return `${nameOf(s.sel)}${step ? ` › step ${s.step! + 1}, ${step.id}` : ''}`;
+}
 
 /** Every line of the right side, without the help. */
 function sideLines(s: State, g: SetupGeometry): DrawnLine[] {
@@ -96,13 +142,13 @@ function sideLines(s: State, g: SetupGeometry): DrawnLine[] {
   if (!s.list) return messageLines('Reading…', false, width);
   if (s.sel === OTHERS) return othersLines(s.list.others.length, s.othersOpen, width);
   if (s.sel === '') return emptyLines(width);
-  if (s.agentProblem !== undefined) return messageLines(s.agentProblem, true, width);
-  if (s.agent) {
-    const lines = agentLines(s.agent, s.open, width);
+  if (s.itemProblem !== undefined) return messageLines(s.itemProblem, true, width);
+  if (s.item) {
+    const lines = itemLines(s.item, s.step, s.open, width);
     // In a narrow window the header has the name already.
     return g.narrow ? lines.slice(nearLine(lines, 1, 1)) : lines;
   }
-  if (s.gone) return messageLines(`${agentOf(s.sel)!} is no longer there.`, false, width);
+  if (s.gone) return messageLines(`${nameOf(s.sel)} is no longer there.`, false, width);
   return messageLines('Reading…', false, width);
 }
 
@@ -119,15 +165,18 @@ function settle(s: State, g: SetupGeometry): State {
   const right = sideLines(s, g);
   let { cursor, rightTop } = s;
   if (s.side !== 'right') cursor = undefined;
-  else if (s.agent && s.agentProblem === undefined && s.listProblem === undefined) {
+  else if (s.item && s.itemProblem === undefined && s.listProblem === undefined) {
     if (cursor === undefined) {
       rightTop = clampTop(rightTop, right.length, g.right.h);
       cursor = startLine(right, rightTop, g.right.h);
     } else cursor = nearLine(right, cursor, -1);
   }
+  // The keys stay on a name of the line only while it has that many.
+  const spots = cursor === undefined ? 0 : spotsOf(right[cursor]).length;
   return {
     ...s,
     cursor,
+    spot: Math.max(0, Math.min(s.spot, spots - 1)),
     rightTop: clampTop(rightTop, right.length, g.right.h),
     listTop: clampTop(s.listTop, leftLines(s, g).length, g.list.h),
     helpTop: clampTop(s.helpTop, helpLines(g.right.w).length, g.right.h),
@@ -141,7 +190,7 @@ function showPick(s: State, g: SetupGeometry): State {
   if (at === undefined) return s;
   // On the first row, what stands above it shows too.
   const top = s.list && rowIds(s.list, s.othersOpen)[0] === s.sel && at < g.list.h ? 0 : s.listTop;
-  return { ...s, listTop: follow(top, at, lines.length, g.list.h) };
+  return { ...s, listTop: scrollTo(top, at, lines.length, g.list.h) };
 }
 
 /** The Setup screen, a second screen of the UI next to Work. */
@@ -171,16 +220,16 @@ export function Setup(props: SetupProps) {
     redraw();
   }, []);
 
-  /** Reads the picked agent; the answer counts only while it is still the picked one. */
+  /** Reads the picked row; the answer counts only while it is still the picked one. */
   const load = useCallback(
-    async (name: string) => {
+    async (id: string) => {
       const pick = picks.current;
       const current = (): boolean => !closed.current && pick === picks.current;
       try {
-        const agent = await setup.agent(name);
-        if (current()) update({ agent, agentProblem: undefined, gone: !agent });
+        const item = await setup.item(id);
+        if (current()) update({ item, itemProblem: undefined, gone: !item });
       } catch (error) {
-        if (current()) update({ agentProblem: problemText(error) });
+        if (current()) update({ itemProblem: problemText(error) });
       }
     },
     [setup, update],
@@ -189,16 +238,52 @@ export function Setup(props: SetupProps) {
   /** Picks the row `id`: shown at once, folds closed, from the top. */
   const select = useCallback(
     (id: string, patch: Partial<State> = {}) => {
-      if (id === state.current.sel) return update(patch, true);
+      const s = state.current;
+      if (id === s.sel) {
+        // Picked again while one of its steps shows: the flow itself.
+        const top = s.step === undefined ? {} : { step: undefined, rightTop: 0, open: FRESH.open };
+        return update({ past: [], ...top, ...patch }, true);
+      }
       picks.current += 1;
       update({ ...FRESH, ...patch, sel: id }, true);
-      const name = agentOf(id);
-      if (name !== undefined) void load(name);
+      if (id !== '' && id !== OTHERS) void load(id);
     },
     [load, update],
   );
 
-  /** Reads the list and the picked agent, in place. */
+  /** Goes to another item or step, and remembers where from. */
+  const go = useCallback(
+    (to: { id: string } | { step: number; beside: boolean }) => {
+      const s = state.current;
+      const { sel, step, open, cursor, spot, rightTop, side } = s;
+      const here: Place = { sel, step, open, cursor, spot, rightTop, side };
+      const past = [...s.past, here].slice(-PAST_KEPT);
+      if ('step' in to) {
+        // The buttons go beside: `esc` still leads to where the first step was opened.
+        const kept = to.beside ? s.past : past;
+        return update({ ...STEP_START, step: to.step, past: kept, side: 'right' });
+      }
+      if (to.id === sel && step === undefined) return;
+      const others = s.list?.others.some((row) => row.id === to.id) ? { othersOpen: true } : {};
+      if (to.id === sel) return update({ ...STEP_START, step: undefined, past, side: 'right' });
+      select(to.id, { past, side: 'right', ...others });
+    },
+    [select, update],
+  );
+
+  /** Back to the last place a name or a step led away from; false when there is none. */
+  const goBack = useCallback((): boolean => {
+    const s = state.current;
+    const place = s.past.at(-1);
+    if (!place) return false;
+    const { sel, ...rest } = place;
+    const past = s.past.slice(0, -1);
+    if (sel === s.sel) update({ ...rest, past });
+    else select(sel, { ...rest, past });
+    return true;
+  }, [select, update]);
+
+  /** Reads the list and the picked row, in place. */
   const read = useCallback(async () => {
     let list: SetupList;
     try {
@@ -213,14 +298,14 @@ export function Setup(props: SetupProps) {
     const found = { list, listProblem: undefined };
     if (s.sel !== '' && ids.includes(s.sel)) {
       update(found);
-      const name = agentOf(s.sel);
-      if (name !== undefined) await load(name);
+      if (s.sel !== OTHERS) await load(s.sel);
       return;
     }
     // Nothing picked yet, or the picked row went: the one now in its place, else the first agent.
     const was = s.list ? rowIds(s.list, s.othersOpen).indexOf(s.sel) : -1;
     let next = was < 0 ? undefined : ids[Math.min(was, ids.length - 1)];
-    next ??= list.here[0] ? agentId(list.here[0].name) : '';
+    const first = [...list.agents, ...list.byItself, ...list.flows, ...list.jobs][0];
+    next ??= first ? first.id : '';
     select(next, found);
   }, [setup, load, select, update]);
 
@@ -231,7 +316,7 @@ export function Setup(props: SetupProps) {
       busy.current = true;
       try {
         const s = state.current;
-        const failed = s.listProblem !== undefined || s.agentProblem !== undefined;
+        const failed = s.listProblem !== undefined || s.itemProblem !== undefined;
         const changed = first || (await setup.changed());
         if (!closed.current && (changed || failed)) await read();
       } catch (error) {
@@ -271,6 +356,7 @@ export function Setup(props: SetupProps) {
         open,
         side: 'right',
         cursor,
+        spot: 0,
         rightTop: followCursor(lines, s.rightTop, cursor, area.h),
       });
     },
@@ -284,10 +370,21 @@ export function Setup(props: SetupProps) {
     select(OTHERS, { othersOpen, side: 'list', help: false });
   }, [select]);
 
-  /** One step back: help, the right side, the list, Work. */
+  /** Does what a `▸` line, a name or a step on the right side is for. */
+  const follow = useCallback(
+    (target: ClickTarget) => {
+      if (target.kind === 'fold') toggleFold(target.id);
+      else if (target.kind === 'link') go({ id: target.id });
+      else if (target.kind === 'step') go({ step: target.index, beside: target.beside === true });
+    },
+    [toggleFold, go],
+  );
+
+  /** One step back: help, where a name or step was opened, the right side, the list, Work. */
   const back = (): void => {
     const s = state.current;
     if (s.help) return update({ help: false });
+    if (goBack()) return;
     if (s.side === 'right') return update({ side: 'list' }, true);
     props.onWork();
   };
@@ -322,9 +419,11 @@ export function Setup(props: SetupProps) {
         const top = geometry.current.narrow ? { rightTop: 0 } : {};
         return s.sel === '' ? undefined : update({ side: 'right', ...top });
       }
-      const fold =
-        s.cursor === undefined ? undefined : foldAt(sideLines(s, geometry.current)[s.cursor]);
-      return fold === undefined ? undefined : toggleFold(fold);
+      const line = s.cursor === undefined ? undefined : sideLines(s, geometry.current)[s.cursor];
+      const spot = spotsOf(line)[s.spot];
+      return spot ? follow(spot.target) : undefined;
+    } else if ((key.leftArrow || key.rightArrow) && !s.help && s.side === 'right') {
+      return update({ spot: s.spot + (key.rightArrow ? 1 : -1) });
     } else return;
 
     if (s.help) return update({ helpTop: s.helpTop + by });
@@ -343,7 +442,7 @@ export function Setup(props: SetupProps) {
     const from = Math.max(s.rightTop, Math.min(s.cursor, s.rightTop + area.h - 1));
     const cursor = nearLine(lines, from + by, dir);
     // Past the last line with text one way, the lines beyond it come into view.
-    update({ cursor, rightTop: followCursor(lines, s.rightTop, cursor, area.h) });
+    update({ cursor, spot: 0, rightTop: followCursor(lines, s.rightTop, cursor, area.h) });
   };
   useInput(press);
 
@@ -368,7 +467,9 @@ export function Setup(props: SetupProps) {
       if (button !== 'left' || action !== 'press') return;
       const target = targetAt(screen.current, x, y);
       if (!target) return;
-      if (target.kind === 'fold') return toggleFold(target.id);
+      if (target.kind === 'fold' || target.kind === 'link' || target.kind === 'step') {
+        return follow(target);
+      }
       if (target.kind === 'row') {
         if (target.id === OTHERS) return toggleOthers();
         return select(target.id, {
@@ -382,12 +483,14 @@ export function Setup(props: SetupProps) {
       if (target.id === 'help') return update({ help: true, helpTop: 0 });
       if (target.id === 'up') return live.current.press('', { upArrow: true });
       if (target.id === 'down') return live.current.press('', { downArrow: true });
+      if (target.id === 'left') return live.current.press('', { leftArrow: true });
+      if (target.id === 'right') return live.current.press('', { rightArrow: true });
       if (target.id === 'enter') return live.current.press('', { return: true });
       if (target.id === 'close') return live.current.press('q', {});
-      update({ side: 'list', help: false }, true);
+      update({ side: 'list', help: false, past: [] }, true);
     };
     return mouse.on((event) => queueMicrotask(() => handle(event)));
-  }, [mouse, select, toggleFold, toggleOthers, update]);
+  }, [mouse, select, follow, toggleOthers, update]);
 
   if (small) {
     screen.current = [];
@@ -404,12 +507,13 @@ export function Setup(props: SetupProps) {
     facts: props.facts,
     side: s.side,
     help: s.help,
-    picked: agentOf(s.sel) ?? '',
+    picked: titleOf(s),
     list: left,
     listTop: clampTop(s.listTop, left.length, g.list.h),
     right,
     rightTop: clampTop(s.help ? s.helpTop : s.rightTop, right.length, g.right.h),
     cursor: s.help ? undefined : s.cursor,
+    spot: s.spot,
   });
   return (
     <Box flexDirection="column">

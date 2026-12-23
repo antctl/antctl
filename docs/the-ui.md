@@ -77,21 +77,19 @@ A click selects a row. A click on an arrow or a group row folds it. Older sessio
 
 ## Setup
 
-Setup is a second screen, for looking at how your agents are set up. Open it with `tab` or the `[ Setup ]` button. It lists the agents on the left and shows the one you pick on the right:
+Setup is a second screen, for looking at what you have set up. Open it with `tab` or the `[ Setup ]` button. The list is on the left, and what you pick shows on the right:
 
-- its model, and what it takes when that model is busy;
-- where it works;
-- its limits;
-- how often it was used;
-- its rules;
-- what it can do;
-- where it is used.
+- **Runs by itself:** jobs that start on a schedule or on an event, the next one first. The group shows only when there is one.
+- **Agents:** the model, what it takes when that model is busy, where it works, its limits, how often it was used, its rules, what it can do, and the flows that use it.
+- **Flows:** every step in order, who does it, and where it can go back or end. Click a step to see what it is told, what it gets and gives, and what happens when it takes too long.
+- **Jobs:** how a job starts, its model, where it works and who it reports to.
+- **Models and plans:** how much of each plan is used, and who uses which model.
 
 Setup only reads. To change something, tell your session.
 
-A line that starts with `▸` has more behind it: press `enter` or click it to open it. `[ ← Work ]` or `tab` takes you back to the work, which is as you left it; `esc` goes back one step at a time. `!` marks an agent that can't run; the right side says why.
+A line that starts with `▸` has more behind it: press `enter` or click it to open it. An underlined name takes you to that agent, flow or job; `←` and `→` go between the names on one line. `[ ← Work ]` or `tab` takes you back to the work, which is as you left it; `esc` goes back one step at a time. `!` marks something that can't run; the right side says why.
 
-In a narrow window one side shows at a time: pick an agent to see it, and `[ ← List ]` goes back to the list.
+In a narrow window one side shows at a time: pick a row to see it, and `[ ← List ]` goes back to the list.
 
 ## Answering
 

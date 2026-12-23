@@ -5,22 +5,38 @@ import type { ColorDepth } from '../color.js';
 import type { HeaderFacts, Line } from '../model.js';
 import type { UiMouse } from '../mouse.js';
 
-/** One agent in the list. */
+/** One row of the list: an agent, a flow or a job. */
 export interface SetupRow {
+  /** `agent:<name>`, `flow:<name>` or `job:<name>`. */
+  id: ItemId;
   name: string;
-  /** Its model in short (`Haiku`, `Gemini`); empty when its file can't be read. */
-  model: string;
-  /** It can't run: `!` on its row, and it comes first. */
+  /** An agent's model in short, a flow's number of steps, how a job starts; empty when unknown. */
+  note: string;
+  /** It can't run: `!` on its row, and it comes first in its group. */
   wrong: boolean;
 }
 
 export interface SetupList {
   /** The project that holds the folder; null when none does. */
   project: string | null;
+  /** The jobs that start on a schedule or an event, soonest next. */
+  byItself: SetupRow[];
   /** The agents that work here, in the order they are shown. */
-  here: SetupRow[];
-  /** Those that work only in other projects; always empty with no project. */
+  agents: SetupRow[];
+  flows: SetupRow[];
+  /** The jobs that start only when asked. */
+  jobs: SetupRow[];
+  /** The agents and jobs that work only in other projects; always empty with no project. */
   others: SetupRow[];
+}
+
+/** An agent, a flow or a job, by kind and name. */
+export type ItemId = `agent:${string}` | `flow:${string}` | `job:${string}`;
+
+/** A piece of text; with `to` it is a name that leads there. */
+export interface Piece {
+  t: string;
+  to?: ItemId;
 }
 
 /** Why an agent can't run, or that it is paused, and what to tell your session about it. */
@@ -36,6 +52,8 @@ export interface SetupNotice {
 export interface SetupFact {
   label: string;
   value: string;
+  /** The value is the name of this one, and leads to it. */
+  to?: ItemId;
   /** The fact at fault. */
   bad?: boolean;
 }
@@ -62,30 +80,132 @@ export interface SetupAgent {
   change: string;
 }
 
+/** A way on from a step: for which answers, and where to. */
+export interface SetupWay {
+  /** The answers that take it, as `fail` or `fine or suggest`; empty when every answer does. */
+  when: string;
+  /** Where to, in words: `step 6, try`, `back to step 2, plan, once, then asks you`, `ends`. */
+  text: string;
+  /** The step it goes to, from 0; none when it ends or asks you. */
+  step?: number;
+}
+
+/** One step of a flow. */
+export interface SetupStep {
+  id: string;
+  /** Who does it, short, for the flow's line: a name, a model, `runs a command`, `you decide`. */
+  who: Piece;
+  /** Who does it and on which model, for the step's own page. */
+  whoLong: Piece[];
+  /** The ways other than going on, short: `fail → back to 5, once`. */
+  ways: string;
+  /** What it is told, the command it runs, or the question for you; whole. */
+  does: string;
+  /** `Does`, `Runs` or `Asks you`. */
+  doesLabel: string;
+  gets: string[];
+  gives: string[];
+  /** What it may use, in words; empty when there is nothing to say. */
+  mayUse: string;
+  then: SetupWay[];
+  /** What happens when it takes too long or fails: a label and what is done. */
+  trouble: { label: string; value: string }[];
+}
+
+export interface SetupFlow {
+  name: string;
+  /** The first comment line of its file; empty when there is none. */
+  about: string;
+  /** `started by hand`, or that its schedule isn't run. */
+  starts: string;
+  notices: SetupNotice[];
+  steps: SetupStep[];
+  used: string;
+  /** What it starts from when a start gives nothing; empty when the file says nothing. */
+  input: string;
+}
+
+export interface SetupJob {
+  name: string;
+  /** The first sentence of its steps; empty when there is none. */
+  about: string;
+  notices: SetupNotice[];
+  facts: SetupFact[];
+  /** How to turn the background helper on, when that is why it won't start. */
+  helperOff: string | undefined;
+  /** What it does, step by step; empty when its file is. */
+  steps: string;
+  /** The flows with a step it does. */
+  usedIn: { flow: string; steps: string[] }[];
+  change: string;
+}
+
+/** A plan with its models, and who uses each. */
+export interface SetupPlan {
+  name: string;
+  /** `5 hours 10% · week 15%`; or why it can't be used. */
+  state: string;
+  /** `resets Tue Dec 29`; empty when not known. */
+  resets: string;
+  /** It is used up or off. */
+  bad: boolean;
+  models: { name: string; users: Piece[] }[];
+}
+
+export interface SetupModels {
+  plans: SetupPlan[];
+  /** The models no agent, job or flow step names, with their plan. */
+  unused: { name: string; plan: string }[];
+}
+
+/** What the right side shows of a picked row. */
+export type SetupItem =
+  | { kind: 'agent'; agent: SetupAgent }
+  | { kind: 'flow'; flow: SetupFlow }
+  | { kind: 'job'; job: SetupJob }
+  | { kind: 'models'; models: SetupModels };
+
 /** Where Setup's facts come from. Nothing here writes. */
 export interface SetupSource {
   list(): Promise<SetupList>;
-  /** Undefined when there is no such agent any more. */
-  agent(name: string): Promise<SetupAgent | undefined>;
-  /** Whether the ledger, or a file looked for by the last `list` or `agent`, changed since. */
+  /** What the row `id` stands for; undefined when it is no longer there. */
+  item(id: string): Promise<SetupItem | undefined>;
+  /** Whether the ledger, or a file looked for by the last `list` or `item`, changed since. */
   changed(): Promise<boolean>;
 }
 
-/** The `▸` lines of an agent: rules, other rules, what it can do, its description, its flows. */
-export type FoldId = 'rules' | 'other' | 'can' | 'about' | 'used';
+/** The `▸` lines: an agent's, a flow's, a step's, a job's and the models'. */
+export type FoldId =
+  'rules' | 'other' | 'can' | 'about' | 'used' | 'input' | 'whole' | 'steps' | 'unused';
 
-/** The buttons: `[ ← Work ]`, `[ ← List ]`, what waits for you, and two of the key bar's. */
+/** The buttons: `[ ← Work ]`, `[ ← List ]`, what waits for you, and the key bar's. */
 export type ButtonId =
-  'work' | 'list' | 'waiting' | 'back' | 'help' | 'up' | 'down' | 'enter' | 'close';
+  | 'work'
+  | 'list'
+  | 'waiting'
+  | 'back'
+  | 'help'
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'enter'
+  | 'close';
 
 /** The list row `▸ N more in other projects`. */
 export const OTHERS = 'others';
-/** The id of an agent's row in the list. */
-export const agentId = (name: string): string => `agent:${name}`;
+/** The list row `Models and plans`. */
+export const MODELS = 'models';
 
 /** What a click finds. */
 export type ClickTarget =
-  { kind: 'row'; id: string } | { kind: 'fold'; id: FoldId } | { kind: 'button'; id: ButtonId };
+  | { kind: 'row'; id: string }
+  | { kind: 'fold'; id: FoldId }
+  | { kind: 'button'; id: ButtonId }
+  /** A name: goes to that agent, flow or job. */
+  | { kind: 'link'; id: ItemId }
+  /** Opens a step of the flow shown; `beside` from the step next to it. */
+  | { kind: 'step'; index: number; beside?: boolean };
 
 /** From column `from` up to, not including, `to`, counted from 0 in the line. */
 export interface ClickArea {
@@ -94,7 +214,10 @@ export interface ClickArea {
   target: ClickTarget;
 }
 
-/** A line as drawn, and what each part of it belongs to. */
+/**
+ * A line as drawn, and what each part of it belongs to. Where areas lie over each other the
+ * narrowest is clicked; the keys go through them in the order they have here.
+ */
 export interface DrawnLine {
   line: Line;
   areas: ClickArea[];
@@ -125,7 +248,7 @@ export interface SetupView {
   /** The side the keys work on; in a narrow window the only one that shows. */
   side: 'list' | 'right';
   help: boolean;
-  /** The picked agent's name, for the header of a narrow right side; empty for none. */
+  /** What is shown, for the header of a narrow right side; empty for none. */
   picked: string;
   /** Every line of the list, and the first one shown. */
   list: DrawnLine[];
@@ -134,6 +257,8 @@ export interface SetupView {
   right: DrawnLine[];
   rightTop: number;
   cursor: number | undefined;
+  /** Which of the cursor line's areas the keys are on. */
+  spot: number;
 }
 
 export interface SetupProps {

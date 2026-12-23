@@ -28,6 +28,7 @@ export function Lines({ lines, depth }: { lines: readonly (Line | string)[]; dep
                   ? { backgroundColor: selectionColor(depth)! }
                   : {})}
                 {...(seg.bold ? { bold: true } : {})}
+                {...(seg.under ? { underline: true } : {})}
               >
                 {seg.t}
               </Text>
