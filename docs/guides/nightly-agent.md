@@ -4,7 +4,7 @@ A flow with a schedule starts by itself. This one runs your tests at night and l
 
 ## The flow
 
-Save this as `nightly-check.toml`. `project` is the name antctl has for your project; `antctl project list` shows it.
+Save this as `nightly-check.toml`. `project` is the name antctl has for your project: `antctl project list` shows it, and `antctl project add shop` in the project's folder adds it.
 
 ```toml
 name = "nightly-check"

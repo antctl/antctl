@@ -44,18 +44,12 @@ A tool whose quota is used up is skipped, with the time it comes back.
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code     | Follows the tool limits of a job closely: with `--tools read` it can only read.                                                                     |
 | Codex | On Windows, `--tools edit` and `shell` run without Codex's own sandbox. `--tools read` can't write there. |
-| Antigravity CLI | Runs the Gemini models. Its web tools are always on.                                                                                                |
+| Antigravity CLI | Runs Gemini, and the other models your Google plan includes there. Its web tools are always on. |
 | OpenCode        | Only its own `opencode/...` models are added by themselves. Models of other providers you set up there are left out until you add them.             |
 
-## Who gets work you don't name a model for
+## Work you don't name a model for
 
-`antctl assign "sum up notes.md"` names no model, so antctl picks one. It picks among models with the tier `cheap` or `mid`, never a `strong` one. `doctor` says when a tool has no such model. To let one get this work:
-
-```sh
-antctl lane tier antigravity/gemini-4-hydrogen cheap
-```
-
-To use only cheap models for everything: `antctl lane cap all cheap`. More in [Use cheap models and spare quota](spare-quota.md).
+`antctl assign "sum up notes.md"` takes the cheapest model that is ready. How to steer that, and how to use up quota you'd lose: [Use cheap models and spare quota](spare-quota.md).
 
 ## Leave one out
 
