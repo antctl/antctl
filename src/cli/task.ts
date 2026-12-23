@@ -3,7 +3,8 @@
 // the lane and the effort. Anyone else is refused, and the refusal recorded. Without a decision it
 // shows the task, with its runs and its `failed` reports per lane (FR-13.02), the worker's report,
 // the lane each run actually used, the cost and where the result is (R05 M8, M9; decisions 3, 5
-// and 7); `--json` gives the same as one object.
+// and 7); `--json` gives the same as one object. It also shows how long the job was expected to take
+// and, while its latest run is running, what that run does now and did last.
 import { UsageError } from '../errors.js';
 import { isEffort, EFFORTS, type Effort } from '../lanes/effort.js';
 import { readLanes, type LanesFile } from '../lanes/lanes-file.js';
@@ -12,6 +13,7 @@ import { reviewStatus, reviewText } from '../lanes/review.js';
 import { TASK_CHOICES, type Ledger, type TaskChoice, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { quotaWaitText } from '../quota/wait.js';
+import { durationText, lastText, nowText, readDoing } from '../runs/doing.js';
 import { moveUpHints, moveUpLine, moveUpLines } from '../runs/escalation.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
@@ -52,7 +54,20 @@ export type TaskView = TaskResult & {
   createdAt: string;
   updatedAt: string;
   notes: string[];
+  /** The minutes `assign --expect` gave it. */
+  expectMinutes: number | null;
+  /** What its running run does now and did last; null when none is running or it can't be read. */
+  doing: { now: string | null; last: string | null } | null;
 };
+
+/** What `run` does now and did last, each on one line without control characters. */
+async function doingNow(home: string, run: string): Promise<TaskView['doing']> {
+  const doing = await readDoing(home, run);
+  if (!doing) return null;
+  const plain = (text: string | null): string | null =>
+    text === null ? null : text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+  return { now: plain(nowText(doing)), last: plain(lastText(doing)) };
+}
 
 /** The task's lines for `antctl task <id>`, and its view for `--json`. */
 async function describe(
@@ -88,6 +103,8 @@ async function describe(
     lines.push(`  model: ${result.lane}${task.effort ? `, effort ${task.effort}` : ''}`);
   }
   if (task.project) lines.push(`  project: ${task.project}`);
+  const expectMinutes = await ledger.expectMinutes(task.id);
+  if (expectMinutes !== null) lines.push(`  expected: ${durationText(expectMinutes * 60_000)}`);
   // A worktree choice it can't have, taken with a note (FR-06.17): it works in the folder.
   const skipped = ((await ledger.taskCreated(task.id))?.body as { worktree_skipped?: unknown })
     ?.worktree_skipped;
@@ -106,6 +123,10 @@ async function describe(
     const given = run.credentials.length > 0 ? `, given ${run.credentials.join(', ')}` : '';
     lines.push(`  ${runLine(result.runs[at]!)}${given}`);
   }
+  const latest = runs.at(-1);
+  const doing = latest?.state === 'running' ? await doingNow(home, latest.id) : null;
+  if (doing?.now) lines.push(`  now: ${doing.now}`);
+  if (doing?.last) lines.push(`  last: ${doing.last}`);
   const review = await reviewStatus(ledger, task.id);
   if (review) lines.push(`  ${reviewText(review, shortId)}`);
   const failed = await ledger.failedReports(task.id);
@@ -137,6 +158,8 @@ async function describe(
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       notes,
+      expectMinutes,
+      doing,
     },
   };
 }

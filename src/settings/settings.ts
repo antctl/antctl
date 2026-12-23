@@ -91,6 +91,19 @@ export interface Settings {
      */
     idleStopMinutes: number;
   };
+  /** When a helper's run looks odd, so whoever started it is told. */
+  watch: {
+    /** How long one command may run. */
+    commandMs: number;
+    /** Times the same command, or the same error, comes before it counts. */
+    repeatTimes: number;
+    /** How long a repeated command takes, at least, to count. */
+    repeatMinMs: number;
+    /** Times its expected time, or its siblings', a run may take. */
+    expectedTimes: number;
+    /** How long whoever was told has to react. */
+    reactMs: number;
+  };
   messages: {
     /** Times an item is handed out before it counts as failed and its sender is told (FR-10.15). */
     deliveryAttempts: number;
@@ -266,6 +279,13 @@ export const DEFAULT_SETTINGS: Settings = {
     quietStopTimes: 3,
     idleStopMinutes: 30,
   },
+  watch: {
+    commandMs: 5 * 60_000,
+    repeatTimes: 3,
+    repeatMinMs: 30_000,
+    expectedTimes: 2,
+    reactMs: 5 * 60_000,
+  },
   messages: { deliveryAttempts: 3 },
   quota: {
     resetCheckMinutes: [5, 15, 30, 60],
@@ -365,6 +385,17 @@ export const SettingsFileSchema = v.object({
       quiet_stop_times: v.optional(v.pipe(v.number(), v.minValue(1, 'must be 1 or more'))),
     }),
   ),
+  watch: v.optional(
+    v.object({
+      command_minutes: v.optional(positive),
+      repeat_times: v.optional(
+        v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(2, 'must be 2 or more')),
+      ),
+      repeat_min_seconds: v.optional(positive),
+      expected_times: v.optional(v.pipe(v.number(), v.minValue(1, 'must be 1 or more'))),
+      react_minutes: v.optional(positive),
+    }),
+  ),
   messages: v.optional(v.object({ delivery_attempts: v.optional(count) })),
   quota: v.optional(
     v.object({
@@ -427,6 +458,8 @@ export type SettingsFile = v.InferOutput<typeof SettingsFileSchema>;
 export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SETTINGS): Settings {
   const seconds = (value: number | undefined, fallbackMs: number): number =>
     value === undefined ? fallbackMs : Math.round(value * 1000);
+  const minutes = (value: number | undefined, fallbackMs: number): number =>
+    value === undefined ? fallbackMs : Math.round(value * 60_000);
   return {
     runtime: file.runtime ?? defaults.runtime,
     terminalManager: {
@@ -477,6 +510,13 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
           : Math.round(file.daemon.quiet_minutes * 60_000),
       quietStopTimes: file.daemon?.quiet_stop_times ?? defaults.daemon.quietStopTimes,
       idleStopMinutes: file.daemon_idle_stop ?? defaults.daemon.idleStopMinutes,
+    },
+    watch: {
+      commandMs: minutes(file.watch?.command_minutes, defaults.watch.commandMs),
+      repeatTimes: file.watch?.repeat_times ?? defaults.watch.repeatTimes,
+      repeatMinMs: seconds(file.watch?.repeat_min_seconds, defaults.watch.repeatMinMs),
+      expectedTimes: file.watch?.expected_times ?? defaults.watch.expectedTimes,
+      reactMs: minutes(file.watch?.react_minutes, defaults.watch.reactMs),
     },
     messages: {
       deliveryAttempts: file.messages?.delivery_attempts ?? defaults.messages.deliveryAttempts,

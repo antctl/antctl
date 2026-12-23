@@ -34,6 +34,7 @@ import {
   type FlowState,
   type Ledger,
   type RunRow,
+  type SessionRow,
   type TaskRow,
 } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
@@ -810,6 +811,8 @@ async function openQuestionLines(ledger: Ledger, run: FlowRunRow): Promise<strin
  * Waits for a flow run until `until`, then prints the run (`flow wait`); with `strict` (`antctl wait
  * <run>`, P42 point 4) it ends when the run ends, a step waits for you or the run is held, prints
  * the question and how to answer it, and exits 0 only when the run ended done, like `wait` does.
+ * With `strict` it also ends, as `looks-odd` and exit 1, when a helper of the caller's looks odd
+ * (`sessions/taps.ts`), and prints the taps in place of the run.
  */
 export async function waitOnRun(
   ctx: Context,
@@ -825,18 +828,44 @@ export async function waitOnRun(
   const stop = new AbortController();
   const unhook = ctx.io.signals?.(() => stop.abort());
   const start = Date.now();
+  const taps = await import('../sessions/taps.js');
   try {
+    let me: SessionRow | undefined;
+    if (options.strict) {
+      const { callerSession } = await import('./wait.js');
+      me = await callerSession(ctx);
+      // Waiting again is the answer to the taps seen before: those helpers are let be.
+      const since = new Date(start).toISOString();
+      const leave = await withReadLedger(ctx, async (ledger) => {
+        const by = taps.tapCaller(ledger.verifiedCaller, me);
+        return { by, ids: await taps.toLeave(ledger, by, since) };
+      });
+      if (leave.ids.length > 0) {
+        const { withLedger } = await import('./open.js');
+        await withLedger(ctx, (ledger) => ledger.recordOddLeft(leave.ids, leave.by), {
+          snapshot: false,
+        }).catch(() => undefined);
+      }
+    }
     const done = await withReadLedger(ctx, async (ledger) => {
       const found = await runOf(ledger, ref);
+      const by = taps.tapCaller(ledger.verifiedCaller, me);
       for (;;) {
         const run = (await ledger.flowRun(found.id))!;
         const got = await reached(ledger, run, until);
         const timedOut = timeoutMs !== undefined && Date.now() - start >= timeoutMs;
-        if (got !== undefined || timedOut || stop.signal.aborted) {
+        const odd =
+          options.strict && got === undefined
+            ? await taps.tapsFor(ledger, by, { flowRun: run.id })
+            : [];
+        if (got !== undefined || odd.length > 0 || timedOut || stop.signal.aborted) {
           const alive = (await daemonAlive(ctx.home.dir, ledger)).alive;
           return {
             view: await viewOf(ctx, ledger, run, alive),
-            outcome: got?.outcome ?? (timedOut ? 'timeout' : 'interrupted'),
+            outcome:
+              got?.outcome ?? (odd.length > 0 ? 'looks-odd' : timedOut ? 'timeout' : 'interrupted'),
+            run,
+            odd,
             // `antctl wait` exits 0 only for a run that ended done.
             ok: options.strict ? got?.outcome === 'done' : (got?.ok ?? false),
             asks: options.strict && got !== undefined ? await openQuestionLines(ledger, run) : [],
@@ -858,11 +887,35 @@ export async function waitOnRun(
       }
     });
     if (ctx.json) {
+      const odd =
+        done.odd.length > 0
+          ? { exit: EXIT.failed, odd: await taps.tapsJson(ctx.home.dir, done.odd) }
+          : {};
       ctx.io.stdout(
-        `${JSON.stringify({ outcome: done.outcome, timed_out: done.outcome === 'timeout', ...done.view.run, cost: done.view.cost, entries: done.view.entries, ...(done.asks.length > 0 ? { asks: done.asks } : {}) })}\n`,
+        `${JSON.stringify({ outcome: done.outcome, timed_out: done.outcome === 'timeout', ...done.view.run, cost: done.view.cost, entries: done.view.entries, ...(done.asks.length > 0 ? { asks: done.asks } : {}), ...odd })}\n`,
       );
+    } else if (done.odd.length > 0) {
+      const { id, state } = done.run;
+      const lines = await taps.tapBlocks(ctx.home.dir, done.odd, {
+        wait: id,
+        width: taps.outputWidth(ctx.io),
+      });
+      if (!done.odd.some((tap) => tap.flowRun === id)) {
+        lines.push(`still waiting for: flow run ${shortId(id)} (${state})`);
+      }
+      write(ctx, lines);
     } else {
       write(ctx, [...showLines(done.view), `outcome: ${done.outcome}`, ...done.asks]);
+    }
+    if (done.odd.length > 0) {
+      const { withLedger } = await import('./open.js');
+      const ids = done.odd.map((tap) => tap.id);
+      // Not recorded changes nothing here: the next wait gives them again.
+      await withReadLedger(ctx, async (ledger) => taps.tapCaller(ledger.verifiedCaller, me))
+        .then((by) =>
+          withLedger(ctx, (ledger) => ledger.recordOddSeen(ids, by), { snapshot: false }),
+        )
+        .catch(() => undefined);
     }
     if (done.outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);
     if (!done.ok) throw new QuietExit(EXIT.failed);

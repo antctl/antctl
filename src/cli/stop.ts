@@ -5,7 +5,8 @@
 // A flow's step goes to no assigner: its flow run holds and asks you where to go on.
 // Stopping goes down the whole branch (P38 point 8): every task under it, as recorded (who started
 // whom, `assign --part-of` too), stops first, deepest first, then the task, which goes to its
-// assigner; the run of the agent that started it is told in a message.
+// assigner; the run of the agent that started it is told in a message, unless that run is the one
+// stopping it.
 // `stop --all` writes a `hold.set` row: the daemon stops every run of a person or process (their
 // tasks go back to `queued`) and starts none until `resume` lifts it. A hold you set is lifted only
 // by you; an agent's by anyone. Each pokes the daemon, which does the stopping.
@@ -43,10 +44,15 @@ function branchOf(all: readonly TaskRow[], id: string): TaskRow[] {
 /** The task states a stop can end: not started, running, or waiting on a question or its parts. */
 const STOPPABLE = ['running', 'queued', 'waiting-quota', 'waiting-decision', 'blocked'];
 
-/** Tells the live run of the agent that started `task` that its branch was stopped; never throws. */
+/**
+ * Tells the live run of the agent that started `task` that its branch was stopped; never throws.
+ * That agent isn't told of its own stop: the message would only cost it a turn.
+ */
 async function tellParent(ledger: Ledger, task: TaskRow, stopped: number): Promise<void> {
   const up = task.startedBy ?? task.parent;
   if (up === null) return;
+  const caller = ledger.verifiedCaller;
+  if (caller.kind === 'run' && caller.task === up) return;
   try {
     const live = (await ledger.runs(up)).find((run) => run.state === 'running');
     if (!live) return;

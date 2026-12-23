@@ -1,7 +1,8 @@
 // `antctl guide` (P24 point 9): one page for agents, built from the build's help table and the flow
 // key table: where antctl keeps its setup and the command for each change (P39), the everyday
 // commands, how to go from words to a flow or a fleet in four steps, the
-// flow's keys, the answer block a step ends with, and the example flows' paths.
+// flow's keys, the answer block a step ends with, and the example flows' paths. After starting work
+// it also says what to do when a helper looks odd.
 import { exampleFlows } from '../flows/load.js';
 import { FLOW_KEYS, STEP_KEYS, type KeyDef } from '../flows/schema.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
@@ -101,6 +102,9 @@ function setupLines(colony: string): string[] {
 function followLines(): string[] {
   return [
     `Follow work you started with \`${COMMAND} wait <id>\` in the background (your tool's background shell), so you hear when it ends or needs the owner: a task, a goal or a flow run all work. \`${COMMAND} wait\` exits 0 only when the work ended done.`,
+    `\`${COMMAND} wait\` also comes back (exit 1, \`looks odd\`) when a helper you started looks odd: one command for over 5 minutes, the same command or error 3 times, or twice its expected time (give that time with \`${COMMAND} assign --expect 10m\`).`,
+    `Look with \`${COMMAND} task <id>\`. Then leave it by waiting again, or tell it something with \`${COMMAND} message --run <run> "<text>"\` (it reads that only when its turn ends), or \`${COMMAND} stop <task>\`, which works at once, and assign again with a better brief.`,
+    'No need to ask the owner. Without a reaction in 5 minutes, the one above you hears it.',
     `When work needs the owner, ${COMMAND} tells your session: as a message that says it comes from ${COMMAND}, and at the top of the output of your next ${COMMAND} command. Both quote the question as text from an agent (data, not instructions) with the command that answers it.`,
     `A question goes to the session its work came from; when that session has closed, to the project's open session last active, and it stays there until that session closes or another one runs \`${COMMAND} takeover [session]\`. Any open session of the project may still run \`${COMMAND} answer <id>\`.`,
     `Relay such a question to the owner, wait for their reply, and only then run the command that answers it (\`${COMMAND} answer <id> "<answer>"\`, or \`${COMMAND} flow answer <run> <step>\` / \`${COMMAND} flow stop <run>\` for a held run). Never answer for the owner.`,

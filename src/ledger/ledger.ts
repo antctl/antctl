@@ -319,6 +319,11 @@ export const WORK_EVENTS = {
    * 0.7); the daemon's own are on its `daemon.reconciled` row.
    */
   terminalsCleared: 'terminals.cleared',
+  /** A run that looks odd (a tap), then whom it was told to, who saw it and who let it be. */
+  runOdd: 'run.odd',
+  runOddTold: 'run.odd-told',
+  runOddSeen: 'run.odd-seen',
+  runOddLeft: 'run.odd-left',
 } as const;
 
 /**
@@ -327,6 +332,38 @@ export const WORK_EVENTS = {
  * looked".
  */
 export const DESK_EVENTS = { looked: 'desk.looked' } as const;
+
+/** How a run looks odd. */
+export type OddCase = 'long-command' | 'repeated' | 'same-error' | 'over-time';
+
+/** One place a tap can go to, by full id. */
+export type OddTarget = `task:${string}` | `session:${string}` | 'you';
+
+/** The note that a helper's run looks odd, sent to whoever started it. */
+export interface Tap {
+  /** The id of its `run.odd` history row. */
+  id: string;
+  run: string;
+  task: string;
+  /** The helper task's title. */
+  title: string;
+  case: OddCase;
+  key: string;
+  why: string;
+  /** What it did when noticed. */
+  now: string | null;
+  last: string | null;
+  at: string;
+  /** The flow run the helper is a step of, if it is one. */
+  flowRun: string | null;
+  /** Who is above the helper, nearest first, always ending in `you`. */
+  way: OddTarget[];
+  /** Oldest first. */
+  told: { to: OddTarget; at: string }[];
+  /** `by`: an OddTarget, `shell` or `run:<id>`. */
+  seen: { by: string; at: string }[];
+  left: { by: string; at: string }[];
+}
 
 /** What the stuck watcher noticed (ADR-0021). */
 export type StuckCase = 'waits-for-input' | 'question' | 'quiet' | 'time-limit';
@@ -1233,6 +1270,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'effort',
     'waits_for',
     'quiet_minutes',
+    'expect_minutes',
     'key',
     'worktree',
     'reviews',
@@ -1339,6 +1377,10 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'items',
   ],
   [WORK_EVENTS.writeRefused]: ['run', 'files'],
+  [WORK_EVENTS.runOdd]: ['run', 'task', 'case'],
+  [WORK_EVENTS.runOddTold]: ['run', 'task', 'tap', 'to'],
+  [WORK_EVENTS.runOddSeen]: ['run', 'task', 'tap', 'by'],
+  [WORK_EVENTS.runOddLeft]: ['run', 'task', 'tap', 'by'],
   [WORK_EVENTS.runStuck]: ['run', 'task', 'case', 'quiet_ms', 'threshold_ms', 'stopped'],
   [WORK_EVENTS.runRefusal]: ['run', 'task', 'turn'],
   [WORK_EVENTS.runLeftovers]: ['run', 'task', 'processes'],
@@ -1758,6 +1800,8 @@ export interface NewGoalTask {
   /** Task ids, or keys of tasks in the same batch. */
   waitsFor?: readonly string[] | undefined;
   quietMinutes?: number | undefined;
+  /** The minutes it is expected to take. */
+  expectMinutes?: number | undefined;
   /** Its goal's project unless given. */
   project?: string | null | undefined;
   /** More about it, stored on its `task.created` row (redacted). */
@@ -4680,6 +4724,12 @@ export class Ledger {
       ) {
         throw new UsageError('quiet minutes must be more than 0');
       }
+      if (
+        input.expectMinutes !== undefined &&
+        (!Number.isFinite(input.expectMinutes) || input.expectMinutes <= 0)
+      ) {
+        throw new UsageError('expected minutes must be more than 0');
+      }
       const waitsFor = (input.waitsFor ?? []).map((wait) => ids.get(wait) ?? wait);
       waits.set(id, waitsFor);
       const body: Record<string, unknown> = {
@@ -4701,6 +4751,7 @@ export class Ledger {
         ...(input.effort === undefined ? {} : { effort: input.effort }),
         waits_for: waitsFor,
         ...(input.quietMinutes === undefined ? {} : { quiet_minutes: input.quietMinutes }),
+        ...(input.expectMinutes === undefined ? {} : { expect_minutes: input.expectMinutes }),
         ...(input.key === undefined ? {} : { key: input.key }),
         ...(input.detail ?? {}),
       };
@@ -7539,6 +7590,323 @@ export class Ledger {
       },
       'you',
     );
+  }
+
+  /**
+   * Records that a run looks odd, as the harness: one tap per run, case and key, so a second call
+   * gives the first one's id. No inbox item: one could wake a person in a paid run.
+   */
+  async recordOdd(input: {
+    run: string;
+    case: OddCase;
+    key: string;
+    why: string;
+    now?: string | null;
+    last?: string | null;
+  }): Promise<{ id: string; fresh: boolean }> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness writes about a run');
+    const run = await this.run(input.run);
+    if (!run) throw new AppError(`there's no run ${input.run}`);
+    if (run.task === null) throw new AppError(`run ${input.run} has no task`);
+    const project = (await this.task(run.task))?.project ?? null;
+    const prepared = this.prepareEvent(
+      {
+        type: WORK_EVENTS.runOdd,
+        body: {
+          run: run.id,
+          task: run.task,
+          case: input.case,
+          key: input.key,
+          why: input.why,
+          now: input.now ?? null,
+          last: input.last ?? null,
+        },
+        project,
+      },
+      false,
+    );
+    // Compared as stored: the key is redacted like every text.
+    const { key } = JSON.parse(prepared.bodyText) as { key: string };
+    return this.db.write(`record an odd run ${run.id}`, () => {
+      const same = this.db
+        .prepare(
+          `SELECT id FROM history WHERE type = ? AND at >= ? AND json_extract(body, '$.run') = ?
+             AND json_extract(body, '$.case') = ? AND json_extract(body, '$.key') = ? LIMIT 1`,
+        )
+        .get(WORK_EVENTS.runOdd, run.startedAt, run.id, input.case, key);
+      if (same) return { id: String(same.id), fresh: false };
+      return { id: this.insertRow(prepared).id, fresh: true };
+    });
+  }
+
+  /**
+   * Records that a tap was told to `to`, as the harness; told to you, it is also an alert in your
+   * inbox. The same tap told to the same target again writes nothing.
+   */
+  async recordOddTold(tap: string, to: OddTarget): Promise<void> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness writes about a run');
+    const about = this.oddRow(tap);
+    const task = await this.task(about.task);
+    const title = (task?.title ?? '').split('\n')[0]!;
+    const prepared = this.prepareEvent(
+      {
+        type: WORK_EVENTS.runOddTold,
+        body: {
+          run: about.run,
+          task: about.task,
+          tap,
+          to,
+          ...(to === 'you'
+            ? { why: `task ${about.task.slice(-8)} (${title}) looks odd: ${about.why}` }
+            : {}),
+        },
+        project: task?.project ?? null,
+      },
+      false,
+    );
+    this.db.write(`record told of odd run ${about.run}`, () => {
+      const same = this.db
+        .prepare(
+          `SELECT 1 AS found FROM history WHERE type = ? AND at >= ?
+             AND json_extract(body, '$.tap') = ? AND json_extract(body, '$.to') = ? LIMIT 1`,
+        )
+        .get(WORK_EVENTS.runOddTold, about.at, tap, to);
+      if (same) return;
+      const row = this.insertRow(prepared);
+      if (to !== 'you') return;
+      this.itemInside({
+        to,
+        kind: 'alert',
+        about: row,
+        from: 'core',
+        goal: task?.goal ?? null,
+        task: about.task,
+      });
+    });
+  }
+
+  /** Records that `by` has seen these taps; again for the same tap and `by` writes nothing. */
+  async recordOddSeen(taps: readonly string[], by: string): Promise<void> {
+    this.recordOddBy(WORK_EVENTS.runOddSeen, taps, by);
+  }
+
+  /** Records that `by` lets the runs of these taps be; again writes nothing. */
+  async recordOddLeft(taps: readonly string[], by: string): Promise<void> {
+    this.recordOddBy(WORK_EVENTS.runOddLeft, taps, by);
+  }
+
+  /** One row per tap, which any caller may write. */
+  private recordOddBy(type: string, taps: readonly string[], by: string): void {
+    if (taps.length === 0) return;
+    const rows = [...new Set(taps)].map((tap) => {
+      const about = this.oddRow(tap);
+      const prepared = this.prepareEvent(
+        { type, body: { run: about.run, task: about.task, tap, by }, project: about.project },
+        false,
+        coreCaller(),
+      );
+      return { tap, at: about.at, prepared };
+    });
+    this.db.write(`record ${type}`, () => {
+      const same = this.db.prepare(
+        `SELECT 1 AS found FROM history WHERE type = ? AND at >= ?
+           AND json_extract(body, '$.tap') = ? AND json_extract(body, '$.by') = ? LIMIT 1`,
+      );
+      for (const one of rows) {
+        if (!same.get(type, one.at, one.tap, by)) this.insertRow(one.prepared);
+      }
+    });
+  }
+
+  /** A tap's own `run.odd` row. */
+  private oddRow(tap: string): {
+    run: string;
+    task: string;
+    why: string;
+    at: string;
+    project: string | null;
+  } {
+    const raw = this.db
+      .prepare('SELECT * FROM history WHERE id = ? AND type = ?')
+      .get(tap, WORK_EVENTS.runOdd);
+    if (!raw) throw new AppError(`there's no tap ${tap}`);
+    const row = toRow(raw);
+    const body = row.body as { run: string; task: string; why?: unknown };
+    return {
+      run: body.run,
+      task: body.task,
+      why: typeof body.why === 'string' ? body.why : '',
+      at: row.at,
+      project: row.project,
+    };
+  }
+
+  /** Taps whose run is `running` now, oldest first. */
+  async openTaps(filter: { to?: OddTarget; tasks?: readonly string[] } = {}): Promise<Tap[]> {
+    // Waiting commands call this every few seconds: only the running runs' rows are read.
+    const running = await this.runningRuns();
+    if (running.length === 0) return [];
+    const types = [
+      WORK_EVENTS.runOdd,
+      WORK_EVENTS.runOddTold,
+      WORK_EVENTS.runOddSeen,
+      WORK_EVENTS.runOddLeft,
+    ];
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM history WHERE type IN (${types.map(() => '?').join(',')}) AND at >= ?
+           AND json_extract(body, '$.run') IN (${running.map(() => '?').join(',')})
+         ORDER BY at, seq`,
+      )
+      .all(...types, running[0]!.startedAt, ...running.map((run) => run.id))
+      .map(toRow);
+    const taps = new Map<string, Omit<Tap, 'title' | 'flowRun' | 'way'>>();
+    const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+    for (const row of rows) {
+      const body = row.body as Record<string, unknown>;
+      if (row.type === WORK_EVENTS.runOdd) {
+        taps.set(row.id, {
+          id: row.id,
+          run: String(body.run),
+          task: String(body.task),
+          case: body.case as OddCase,
+          key: text(body.key) ?? '',
+          why: text(body.why) ?? '',
+          now: text(body.now),
+          last: text(body.last),
+          at: row.at,
+          told: [],
+          seen: [],
+          left: [],
+        });
+        continue;
+      }
+      const tap = taps.get(String(body.tap));
+      if (!tap) continue;
+      if (row.type === WORK_EVENTS.runOddTold) {
+        tap.told.push({ to: body.to as OddTarget, at: row.at });
+      } else {
+        const list = row.type === WORK_EVENTS.runOddSeen ? tap.seen : tap.left;
+        list.push({ by: String(body.by), at: row.at });
+      }
+    }
+    const out: Tap[] = [];
+    for (const tap of taps.values()) {
+      if (filter.to !== undefined && !tap.told.some((one) => one.to === filter.to)) continue;
+      if (filter.tasks !== undefined && !filter.tasks.includes(tap.task)) continue;
+      out.push({
+        ...tap,
+        title: (await this.task(tap.task))?.title ?? '',
+        flowRun: (await this.flowEntryOfTask(tap.task))?.run ?? null,
+        way: await this.wayUp(tap.task),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Whether someone the tap was told to has reacted since: left the run be, or written to it (a
+   * task by one of its runs; a session or you from outside every run).
+   */
+  async oddReacted(tap: Tap): Promise<boolean> {
+    if (tap.told.length === 0) return false;
+    const since = tap.told.map((one) => one.at).sort()[0]!;
+    const rows = this.db
+      .prepare('SELECT * FROM history WHERE type IN (?, ?) AND at >= ? ORDER BY at, seq')
+      .all(WORK_EVENTS.runOddLeft, INBOX_EVENTS.message, since)
+      .map(toRow);
+    const taskOfRun = this.db.prepare('SELECT task FROM runs WHERE id = ?');
+    return rows.some((row) => {
+      const body = row.body as Record<string, unknown>;
+      const told = tap.told.filter((one) => row.at >= one.at);
+      if (row.type === WORK_EVENTS.runOddLeft) {
+        return body.tap === tap.id && told.some((one) => one.to === body.by);
+      }
+      const reaches =
+        body.task === tap.task || (Array.isArray(body.to) && body.to.includes(tap.run));
+      if (!reaches) return false;
+      if (typeof body.run !== 'string') return told.some((one) => !one.to.startsWith('task:'));
+      const sender = taskOfRun.get(body.run)?.task;
+      return told.some((one) => one.to === `task:${String(sender)}`);
+    });
+  }
+
+  /** The tasks in `startedBy ?? parent` order above `task`, across flows, then its session, then 'you'. */
+  async wayUp(task: string): Promise<OddTarget[]> {
+    const way: OddTarget[] = [];
+    const seen = new Set<string>([task]);
+    let at = await this.task(task);
+    while (at) {
+      let session = at.session;
+      let up = at.startedBy ?? at.parent;
+      if (at.flowEntry !== null) {
+        // A flow's step goes on to what its flow run hangs from.
+        const run = (await this.flowEntry(at.flowEntry))?.run;
+        if (run !== undefined) {
+          const from = this.db
+            .prepare('SELECT parent_entry FROM flow_runs WHERE id = ?')
+            .get(run)?.parent_entry;
+          const entry =
+            typeof from === 'string' && from !== '' ? await this.flowEntry(from) : undefined;
+          const hang = this.flowHangInside(run);
+          up = entry?.task ?? hang.task ?? null;
+          session = up === null ? (hang.session ?? null) : null;
+        }
+      }
+      if (session !== null) {
+        way.push(`session:${session}`);
+        break;
+      }
+      if (up === null || seen.has(up)) break;
+      seen.add(up);
+      at = await this.task(up);
+      if (at && (at.flowEntry === null || this.agentStep(at.id))) way.push(`task:${at.id}`);
+    }
+    way.push('you');
+    return way;
+  }
+
+  /** Whether a flow step's task has an agent to tell: its latest run exists and is no command. */
+  private agentStep(task: string): boolean {
+    const raw = this.db
+      .prepare('SELECT kind FROM runs WHERE task = ? ORDER BY started_at DESC, id DESC LIMIT 1')
+      .get(task);
+    return raw !== undefined && raw.kind !== 'command';
+  }
+
+  /** The minutes `assign --expect` gave the task; null when none. */
+  async expectMinutes(task: string): Promise<number | null> {
+    const body = (await this.taskCreated(task))?.body as Record<string, unknown> | undefined;
+    return typeof body?.expect_minutes === 'number' ? body.expect_minutes : null;
+  }
+
+  /**
+   * Ms of the last run that ended with a report of each ended helper started by the same task as
+   * `task`, with the same owner; [] for a flow step or a task no task started.
+   */
+  async siblingTimes(task: string): Promise<number[]> {
+    const own = await this.task(task);
+    const by = own?.startedBy ?? own?.parent ?? null;
+    if (!own || own.flowEntry !== null || by === null) return [];
+    const siblings = (await this.tasks()).filter(
+      (one) =>
+        one.id !== own.id &&
+        one.flowEntry === null &&
+        one.owner === own.owner &&
+        (one.startedBy ?? one.parent) === by,
+    );
+    const runs = this.db.prepare(
+      'SELECT state, end_reason, started_at, ended_at FROM runs WHERE task = ? ORDER BY ended_at DESC',
+    );
+    const out: number[] = [];
+    for (const sibling of siblings) {
+      const all = runs.all(sibling.id);
+      if (all.some((run) => run.state === 'running')) continue;
+      // A run stopped or cut off says nothing of how long such a job takes.
+      const last = all.find((run) => run.end_reason === 'report');
+      if (last) out.push(Date.parse(String(last.ended_at)) - Date.parse(String(last.started_at)));
+    }
+    return out;
   }
 
   /** A row about a run, and an item about it for its task's assigner (or `to`), in one write. */

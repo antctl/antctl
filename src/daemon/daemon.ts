@@ -67,6 +67,7 @@ import { noticeQuestions } from './notice.js';
 import { deliverToSessions } from '../sessions/deliver.js';
 import { refreshNames } from '../sessions/names.js';
 import { pollTriggers } from './triggers.js';
+import { OddWatcher } from './odd.js';
 import { StuckWatcher } from './watcher.js';
 import { cleanUpDisk, type CleanupDeps, type Cleaned } from '../disk/cleanup.js';
 import { ghRunner, type Gh } from '../host-api/github.js';
@@ -248,6 +249,8 @@ export class Daemon {
   private resolveFinished!: () => void;
   /** The stuck watcher, in the daemon's own process (ADR-0021). */
   readonly watcher: StuckWatcher;
+  /** Tells who started a helper when its run looks odd. */
+  private readonly odd: OddWatcher;
   /** Every call to a part counted, and a part that keeps failing switched off (ADR-0010 point 8). */
   readonly upkeep: ModUpkeep;
   /** The modification folders as the last cycle saw them (ADR-0010 point 3). */
@@ -306,6 +309,12 @@ export class Daemon {
       ...(deps.awake ? { clock: deps.awake } : {}),
       ...(deps.readTable ? { readTable: deps.readTable } : {}),
       ...(deps.isAlive ? { isAlive: deps.isAlive } : {}),
+    });
+    this.odd = new OddWatcher({
+      ledger: deps.ledger,
+      settings: () => this.settings!,
+      followed: () => this.watcher.followed(),
+      log: deps.log,
     });
   }
 
@@ -678,6 +687,11 @@ export class Daemon {
       await this.watcher.check();
     } catch (error) {
       log(`watching runs failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      await this.odd.check();
+    } catch (error) {
+      log(`looking for odd runs failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     // 4–5, 7. Trigger events, steps after events, then firings: schedules, events and messages
     // (ADR-0026, ADR-0011); a step's message to a process fires it in the same cycle.

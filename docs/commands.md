@@ -27,7 +27,31 @@ These options work on every command:
 | `outputs`              | List what tasks produced and where each output is.                  |
 | `watch`                | Follow an agent live.                                               |
 
-`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--waits-for` and `--worktree`. By default a job works in the project's folder.
+`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--waits-for` and `--worktree`. By default a job works in the project's folder. `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
+
+While a task runs, `task <id>` shows what its agent does now and did last. `watch <task> --last <n>` also lists what it did in the turn it is in, and the commands still running.
+
+### Helpers that look odd
+
+A helper is a task that another task or session started. It looks odd when one command runs for over 5 minutes, the same command or error comes 3 times, or it takes twice its expected time (without `--expect`, twice what the helpers started beside it took). Whoever started it is told, and `wait` comes back with exit code 1 and `looks odd`.
+
+Look with `task <id>`, then do one of these:
+
+- Leave it: wait again.
+- Tell it something: `antctl message --run <run> "<text>"`. It reads that only when its turn ends.
+- Stop it: `antctl stop <task>` works at once. Then assign the job again with a better brief. You get no message about your own stop.
+
+Without a reaction in 5 minutes, the one above you is told, up to you.
+
+The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.toml`:
+
+| Setting              | Default | What it sets                                                                        |
+| -------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `command_minutes`    | 5       | Minutes one command may run.                                                        |
+| `repeat_times`       | 3       | Times the same command or error comes before it counts as a loop (2 or more).       |
+| `repeat_min_seconds` | 30      | Seconds each run takes, at least, for commands that are only much the same.         |
+| `expected_times`     | 2       | Times the expected time after which it is far over time (1 or more).                |
+| `react_minutes`      | 5       | Minutes to write to it or leave it be before the next one up is told.               |
 
 ## Look
 

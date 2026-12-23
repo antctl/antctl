@@ -12,7 +12,8 @@
 // the project `--project` names, else the one whose folder holds the current folder (none when no
 // project's folder holds it); the goal is done when its task is final. The caller is the assigner;
 // refusals exit 3 and are recorded. A process's name is a mistake in the command: it exits 2 and
-// nothing is recorded. With no daemon running it says the task waits for one.
+// nothing is recorded. With no daemon running it says the task waits for one. `--expect <time>` says
+// how long the job should take, so its assigner is told when it runs far longer.
 import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
@@ -74,6 +75,7 @@ interface AssignOptions {
   kind?: string;
   waitsFor: string[];
   quietMinutes?: string;
+  expect?: string;
   ability: string[];
   credential: string[];
   worktree?: string;
@@ -520,6 +522,11 @@ async function run(
       throw new UsageError('--quiet-minutes is a number of minutes more than 0');
     }
   }
+  let expectMinutes: number | undefined;
+  if (options.expect !== undefined) {
+    const { spanMs } = await import('./wait.js');
+    expectMinutes = spanMs(options.expect, '--expect') / 60_000;
+  }
   const inGoal = options.goal !== undefined || options.partOf !== undefined;
   const needsTask = (): never => {
     throw new UsageError('say what the task is', {
@@ -637,7 +644,8 @@ async function run(
           options.fallback === true ||
           options.tools !== undefined ||
           options.base !== undefined ||
-          quietMinutes !== undefined
+          quietMinutes !== undefined ||
+          expectMinutes !== undefined
         ) {
           throw new UsageError(
             `--task ${options.task!} names task ${shortId(moving)}, and a move changes only its owner, lane and effort`,
@@ -696,6 +704,7 @@ async function run(
         brief: oneOffBrief(fileBrief ?? (await briefOf(ctx, options)), !inGoal),
         waitsFor,
         quietMinutes,
+        expectMinutes,
         ...(options.fallback === true ? { anyVendor: true } : {}),
         ...(asked.tools === undefined ? {} : { tools: asked.tools }),
         ...(asked.base === undefined ? {} : { base: asked.base }),
@@ -863,6 +872,10 @@ export const assignCommand: CommandSpec = {
       .option('--kind <label>', 'a short label for the task')
       .option('--waits-for <task>', 'a task it waits for (repeatable)', collect, [])
       .option('--quiet-minutes <n>', 'minutes without action before its assigner is told')
+      .option(
+        '--expect <time>',
+        'how long it should take, e.g. 10m: you are told when it runs far longer',
+      )
       .option(
         '--ability <name>',
         'an ability for a task given to a model directly (repeatable)',

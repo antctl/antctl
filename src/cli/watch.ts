@@ -9,14 +9,17 @@
 //
 // `--last <n>` reads instead of following (DESIGN A10 "The simple view"): the last n lines of a
 // task's latest run and of its parts' (a job's, e.g. a sync's summaries), or of a person's live
-// runs, then returns; the console's Home view reads it for a selected running task. `--show` shows
-// the task's live run's terminal beside you in the terminal manager, then returns.
+// runs, then returns; the console's Home view reads it for a selected running task. A running run's
+// lines end with this turn's actions and open commands, from its `doing.json`, until its action list
+// has the turn. `--show` shows the task's live run's terminal beside you in the terminal manager,
+// then returns.
 import { statSync } from 'node:fs';
 import { parseAgentRef } from '../agents/names.js';
 import { AppError, UsageError } from '../errors.js';
 import type { Ledger, RunRow } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
+import { durationText, readDoing } from '../runs/doing.js';
 import { readRunLog, runLogFile, runLogGoal, type LoggedAction } from '../runs/logs.js';
 import { renderAction } from '../runs/render.js';
 import { HerdrClient } from '../runtime/herdr/client.js';
@@ -235,17 +238,45 @@ function spanText(from: string, to: string | null): string {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/**
+ * What a running run did and does in a turn its action list doesn't have yet: the turn's finished
+ * actions, then each open command with how long it runs.
+ */
+async function doingLines(
+  home: string,
+  run: string,
+  logged: readonly Record<string, unknown>[],
+): Promise<string[]> {
+  const doing = await readDoing(home, run);
+  // Once the list has the turn's actions, these would show twice.
+  if (!doing || logged.some((entry) => entry.turn === doing.turn)) return [];
+  const now = Date.now();
+  return [
+    ...doing.recent.map(renderAction),
+    ...doing.open.map(({ kind, text, startedAt }) => {
+      const line = renderAction({ at: startedAt, turn: doing.turn, kind, text });
+      return `${line} (running for ${durationText(now - Date.parse(startedAt))})`;
+    }),
+  ];
+}
+
 /** The last `count` lines of `run`'s log, as `watch` prints them. */
-function tailLines(home: string, run: RunRow, count: number, full: boolean): string[] {
+async function tailLines(
+  home: string,
+  run: RunRow,
+  count: number,
+  full: boolean,
+): Promise<string[]> {
   const goal = runLogGoal(home, run.id);
   if (goal === undefined) return [];
   const { entries } = readRunLog(home, goal, run.id, full ? 'full' : 'actions');
-  return entries
+  const lines = entries
     .slice(-count)
     .flatMap((entry) =>
       (full ? renderFull(entry) : renderAction(entry as LoggedAction)).split(/\r?\n/),
-    )
-    .slice(-count);
+    );
+  if (!full && run.state === 'running') lines.push(...(await doingLines(home, run.id, entries)));
+  return lines.slice(-count);
 }
 
 /** The runs `target` names now: a task's latest and its parts' latest, or a person's live ones. */
@@ -294,7 +325,7 @@ export async function tailRuns(
           : `${run.state} for ${spanText(run.startedAt, null)}`,
       startedAt: run.startedAt,
       of: part ? `: ${title}` : '',
-      lines: tailLines(home, run, count, full),
+      lines: await tailLines(home, run, count, full),
     });
   }
   const lines = runs.flatMap((one) => [

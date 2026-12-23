@@ -15,6 +15,7 @@ import {
   type SecretPattern,
 } from '../redact/patterns.js';
 import { redactJson, redactText } from '../redact/redact.js';
+import { DoingTracker, writeDoing } from './doing.js';
 
 /**
  * What starts each line `antctl sync --show` prints (ADR-0034 point 6): a line of the tool's
@@ -33,6 +34,8 @@ export interface RunLogOptions {
 
 export class RunLog {
   readonly dir: string;
+  /** What the run does right now, fed with each line after redaction. */
+  readonly tracker = new DoingTracker();
   private readonly secrets: { name: string; value: string }[] = [];
   private credentials: readonly HiddenValue[] = [];
   private patterns: readonly SecretPattern[] = SECRET_PATTERNS;
@@ -79,6 +82,46 @@ export class RunLog {
   line(turn: number, stream: 'out' | 'err', text: string): void {
     const line = text.includes(SESSION_TEXT_MARK) ? NOT_KEPT : this.redact(text);
     this.append(this.full, { at: new Date().toISOString(), turn, stream, line });
+    // A line that isn't kept may be a command's end, which would never be seen otherwise.
+    this.track(() =>
+      line === NOT_KEPT
+        ? this.tracker.unread()
+        : this.tracker.line(turn, stream, this.readable(text)),
+    );
+  }
+
+  /**
+   * A printed line for the tracker, with secrets hidden in its texts as they read: one with a quote
+   * or a backslash in it is written with JSON escapes, which hiding in the line itself misses.
+   */
+  private readable(text: string): string {
+    let event: unknown;
+    try {
+      event = JSON.parse(text);
+    } catch {
+      return this.redact(text);
+    }
+    return JSON.stringify(redactJson(event, this.patterns).value);
+  }
+
+  /** A turn ended: nothing of it is open or recent any more. Its actions are logged first. */
+  turnEnded(): void {
+    this.track(() => {
+      this.tracker.turnEnded();
+      return true;
+    });
+  }
+
+  /** Writes `doing.json` when `change` says the state changed. */
+  private track(change: () => boolean): void {
+    try {
+      if (!change()) return;
+      // Hidden again: a message can arrive in pieces, and a secret in it show only once it is whole.
+      const { value } = redactJson(this.tracker.doing, this.patterns);
+      writeDoing(path.join(this.dir, 'doing.json'), value);
+    } catch {
+      // The state is only for watching: a run never fails for it.
+    }
   }
 
   /** The turn's actions, read by the adapter; returns the action as logged, redacted. */

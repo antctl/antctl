@@ -40,6 +40,21 @@ quiet_stop_times = 3
 # Seconds events for one goal are collected before waking whoever handles them, so several events cost one wake-up.
 wake_window_seconds = 60
 
+[watch]
+# Minutes one command may run before whoever started the agent is told it looks odd.
+command_minutes = 5
+# Times the same command, or the same error, comes before whoever started the agent is told it looks to be in a loop
+# (2 or more).
+repeat_times = 3
+# Seconds each run takes, at least, for commands that are only much the same (one program, other files) to count as
+# repeated. The very same command several times in a row always counts.
+repeat_min_seconds = 30
+# Times its expected time (`{{command}} assign --expect`), or else what agents started beside it took, after which
+# whoever started the agent is told it is far over time (1 or more).
+expected_times = 2
+# Minutes whoever was told has to write to the agent or leave it be before the next one up is told.
+react_minutes = 5
+
 [runs]
 # The effort a run gets when whoever starts it names none: low, medium, high, xhigh or max. Each agent tool runs it
 # at the nearest level its model offers.

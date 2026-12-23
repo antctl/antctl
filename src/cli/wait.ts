@@ -5,23 +5,35 @@
 // one object, with `outcome` and whether the time ran out. It exits 0 when the task or goal ended
 // `done`, and 1 otherwise: it ended another way, it stopped for someone, or the time ran out. With
 // no daemon running (or everything on hold) it fails at once and says how to fix it (P19 point 12).
-// It only reads and starts nothing: it looks at the ledger every few seconds, and works the result out again only when something was written since. With a
+// It starts nothing and writes only what it saw of taps and let be: it looks at the ledger every few
+// seconds, and works the result out again only when something was written since. With a
 // daemon of this build it subscribes to it instead (P25), and polls for the time left if the daemon
 // goes away; a call the daemon won't answer (a run is live and none is named, another build)
 // polls too, as does a call from an agent session, which hears only the questions routed to it
 // (P46 point 3). A flow run (P42 point 4) is waited for until it ends, a step waits for you or it is
 // held, printing the question and how to answer it; it exits 0 only when the run ended done.
+// Waiting also ends, with `looks-odd` and exit 1, when a helper of the caller's looks odd (a tap,
+// see `sessions/taps.ts`) and the target isn't settled: it prints the taps in place of the result.
+// The caller's own process records that it saw them, and a wait started after that lets them be.
 import { envValue } from '../proc/env.js';
 import { currentBuild, readDaemonFile } from '../daemon/daemon-file.js';
 import { EXIT, QuietExit, UsageError } from '../errors.js';
 import { readLanes } from '../lanes/lanes-file.js';
-import type { Ledger, SessionRow } from '../ledger/ledger.js';
+import type { Ledger, SessionRow, Tap } from '../ledger/ledger.js';
 import { visibleFor } from '../ledger/visible.js';
 import { COMMAND, RUN_TOKEN_ENV } from '../name.js';
 import { PIPE_INTERFACE, pingPipe, rawCall } from '../pipe/raw.js';
 import { sessionName } from '../sessions/names.js';
 import { foundSession, sessionAt, sessionOpen } from '../sessions/outside.js';
 import { routedQuestions } from '../sessions/route.js';
+import {
+  leaveSeen,
+  outputWidth,
+  tapBlocks,
+  tapCaller,
+  tapsFor,
+  tapsJson,
+} from '../sessions/taps.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
 import { tokensText } from '../scorecard/tokens.js';
@@ -56,8 +68,18 @@ interface WaitOptions {
   full?: boolean;
 }
 
-/** What `wait` ends with: the result's outcome, or that the time ran out or it was stopped. */
-export type WaitOutcome = Outcome | 'timeout' | 'interrupted';
+/**
+ * What `wait` ends with: the result's outcome, that a helper looks odd, or that the time ran out or
+ * it was stopped.
+ */
+export type WaitOutcome = Outcome | 'looks-odd' | 'timeout' | 'interrupted';
+
+/** How a wait ended: the target's result, and with `looks-odd` the taps it ended for. */
+interface Ended {
+  result: Result;
+  outcome: WaitOutcome;
+  odd?: Tap[];
+}
 
 /** A time span: `90` or `90s` seconds, `5m` minutes, `2h` hours, `500ms`; in ms. */
 export function spanMs(text: string, what: string): number {
@@ -114,7 +136,7 @@ export async function resultOf(
 }
 
 /** The recorded, open agent session a call comes from; none from a run, a plain shell or an unknown session. */
-async function callerSession(ctx: Context): Promise<SessionRow | undefined> {
+export async function callerSession(ctx: Context): Promise<SessionRow | undefined> {
   try {
     if (envValue(ctx.io.env, RUN_TOKEN_ENV)) return undefined;
     const found = foundSession(ctx.io.env, process.ppid);
@@ -301,7 +323,7 @@ async function throughDaemon(
   timeoutMs: number | undefined,
   start: number,
   signal: AbortSignal,
-): Promise<{ result: Result; outcome: WaitOutcome } | undefined> {
+): Promise<Ended | undefined> {
   const file = readDaemonFile(ctx.home.dir);
   if (!file || file.build !== currentBuild()) return undefined;
   const pong = await pingPipe(file.pipe, {
@@ -329,14 +351,51 @@ async function throughDaemon(
     },
   );
   if (!reply.ok || reply.reply.type !== 'wait') return undefined;
-  const { kind, result, outcome } = reply.reply;
+  const { kind, result, outcome, odd } = reply.reply;
   if ((kind !== 'task' && kind !== 'goal') || typeof outcome !== 'string' || !result) {
     return undefined;
   }
   return {
     result: { kind, result } as Result,
     outcome: outcome as WaitOutcome,
+    ...(odd ? { odd: odd as Tap[] } : {}),
   };
+}
+
+/** The taps in place of the result; when none is about the target, that it is still waited for. */
+async function oddLines(ctx: Context, result: Result, taps: readonly Tap[]): Promise<string[]> {
+  const { kind } = result;
+  const id = result.kind === 'task' ? result.result.task : result.result.goal;
+  const tasks = new Set(result.kind === 'task' ? [id] : result.result.tasks.map((one) => one.task));
+  const out = await tapBlocks(ctx.home.dir, taps, { wait: id, width: outputWidth(ctx.io) });
+  if (!taps.some((tap) => tasks.has(tap.task))) {
+    out.push(`still waiting for: ${kind} ${shortId(id)} (${result.result.state})`);
+  }
+  return out;
+}
+
+/**
+ * Records, in the caller's own process, that it saw the taps just printed. A failure changes
+ * nothing of what the wait says: the next one gives them again.
+ */
+async function markSeen(
+  ctx: Context,
+  session: SessionRow | undefined,
+  taps: readonly Tap[],
+): Promise<void> {
+  try {
+    await withLedger(
+      ctx,
+      (ledger) =>
+        ledger.recordOddSeen(
+          taps.map((tap) => tap.id),
+          tapCaller(ledger.verifiedCaller, session),
+        ),
+      { snapshot: false },
+    );
+  } catch {
+    // Not recorded.
+  }
 }
 
 /** True when `target` names a flow run and no task or goal (P42 point 4). */
@@ -379,11 +438,11 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
       me === undefined
         ? await throughDaemon(ctx, target, timeoutMs, start, stop.signal)
         : undefined;
-    const { result, outcome } =
+    const { result, outcome, odd } =
       subscribed ??
       (await withLedger(
         ctx,
-        async (ledger) => {
+        async (ledger): Promise<Ended> => {
           const which = await taskOrGoal(ledger, target);
           const deps: ResultDeps = {
             ledger,
@@ -398,6 +457,9 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
           let computedAt = 0;
           let said = '';
           let current: Result | undefined;
+          const by = tapCaller(ledger.verifiedCaller, me);
+          // Waiting again is the answer to the taps seen before: those helpers are let be.
+          await leaveSeen(ledger, by, new Date(start).toISOString()).catch(() => undefined);
           for (;;) {
             const end = await ledger.historyEnd();
             if (end !== seen || Date.now() - computedAt >= RECHECK_MS || !current) {
@@ -414,6 +476,8 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
               }
               said = line;
             }
+            const taps = await tapsFor(ledger, by, which);
+            if (taps.length > 0) return { result: current, outcome: 'looks-odd', odd: taps };
             if (stop.signal.aborted) return { result: current, outcome: 'interrupted' as const };
             const left = timeoutMs === undefined ? every : timeoutMs - (Date.now() - start);
             if (left <= 0) return { result: current, outcome: 'timeout' as const };
@@ -423,13 +487,17 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
         { snapshot: false },
       ));
     const waited = Date.now() - start;
-    ctx.io.stdout(
-      ctx.json
-        ? `${JSON.stringify(jsonOf(result, outcome, waited, options.full === true), null, 2)}\n`
-        : lines(result, outcome, waited)
-            .map((line) => `${line}\n`)
-            .join(''),
-    );
+    const said = async (): Promise<string> => {
+      if (ctx.json) {
+        const json = jsonOf(result, outcome, waited, options.full === true);
+        if (odd) json.odd = await tapsJson(ctx.home.dir, odd);
+        return `${JSON.stringify(json, null, 2)}\n`;
+      }
+      const out = odd ? await oddLines(ctx, result, odd) : lines(result, outcome, waited);
+      return out.map((line) => `${line}\n`).join('');
+    };
+    ctx.io.stdout(await said());
+    if (odd) await markSeen(ctx, me, odd);
     if (outcome === 'not-starting') {
       const why = result.result.why ?? 'nothing will start it';
       ctx.io.stderr(

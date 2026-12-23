@@ -24,6 +24,7 @@ import type { EndReason } from '../ledger/states.js';
 import { AwakeClock } from '../proc/awake.js';
 import { isAlive as realIsAlive, seedStartTimes, type ProcessId } from '../proc/start-time.js';
 import { readProcessTable, workUnder, type ProcessTable } from '../proc/table.js';
+import type { DoingTracker } from '../runs/doing.js';
 import type { RunWatch } from '../runs/runner.js';
 import type { Settings } from '../settings/settings.js';
 
@@ -75,6 +76,8 @@ const short = (id: string): string => id.slice(-8);
 export class StuckWatcher implements RunWatch {
   private readonly runs = new Map<string, Watched>();
   private readonly clock: AwakeClock;
+  /** What each run does, apart from `runs`: following one starts no quiet stretch. */
+  private readonly trackers = new Map<string, { run: RunRow; tracker: DoingTracker }>();
   /** Awake ms of the last process-table read: one at most each cycle's length (P20 phase 2). */
   private readAt: number | undefined;
 
@@ -85,6 +88,15 @@ export class StuckWatcher implements RunWatch {
   /** The runs it watches now. */
   watching(): string[] {
     return [...this.runs.keys()];
+  }
+
+  follows(run: RunRow, tracker: DoingTracker): void {
+    this.trackers.set(run.id, { run, tracker });
+  }
+
+  /** The live runs with what each does. */
+  followed(): { run: RunRow; tracker: DoingTracker }[] {
+    return [...this.trackers.values()];
   }
 
   private watched(run: RunRow): Watched {
@@ -140,6 +152,7 @@ export class StuckWatcher implements RunWatch {
   async ended(run: RunRow, reason: EndReason, detail: Record<string, unknown>): Promise<void> {
     const one = this.runs.get(run.id);
     this.runs.delete(run.id);
+    this.trackers.delete(run.id);
     const { ledger, log } = this.deps;
     if (reason === 'stuck' && (detail.stuck === 'question' || detail.stuck === 'time-limit')) {
       const what = detail.stuck === 'question' ? 'question' : 'time-limit';

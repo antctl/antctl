@@ -94,6 +94,7 @@ import { RunStop, endTask, type LanePicker } from './end.js';
 import { createRunDir, outputsDir, runDirs } from './folder.js';
 import { hashFiles, instructionFilesAbove, noteToolFiles } from './guard.js';
 import { launcherFiles, markRunnable } from './launcher.js';
+import type { DoingTracker } from './doing.js';
 import { RunLog } from './logs.js';
 import { findSessionFiles, readSessionFiles } from './session-files.js';
 import { tokenForTurn } from './token.js';
@@ -240,6 +241,8 @@ export interface RunnerDeps {
  * never in the modification host, so a reload never pauses it.
  */
 export interface RunWatch {
+  /** The run's log is open: `tracker` holds what the run does, as its lines arrive. */
+  follows(run: RunRow, tracker: DoingTracker): void;
   /** A turn's agent process started under the run's launcher. */
   started(run: RunRow, turn: number, agent: ProcessId, launcher: ProcessId): void;
   /** A line of the turn's output: an action. */
@@ -847,6 +850,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     const log = new RunLog({ home: deps.home, goal: request.goal, run: run.id });
     // Every known credential value, not only the run's own (ADR-0012 §6).
     log.hideCredentials(ledger.hiddenValues());
+    deps.watch?.follows(run, log.tracker);
     const yours = allowedEnvironment(settings.runs.baseEnvironment, deps.env);
     // A resumed session counts from its last totals, so this run counts only its own (R02 C8).
     let previousTotals: Record<string, number> | null = resumed?.totals ?? null;
@@ -1111,6 +1115,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
       const shown = parsed.actions.map((action) => renderAction(log.action(turn, action)));
       outcome.shown = shown;
+      // After the actions are logged, so none is ever missing from both files.
+      log.turnEnded();
       const writes = folderWrites(
         parsed.actions.flatMap((action) => action.writes ?? []),
         workDir,

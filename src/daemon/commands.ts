@@ -14,7 +14,7 @@
 //   reply    { v, ok: true, type: 'command', stdout, stderr, exitCode }
 //
 //   request  { v, type: 'wait', target, until?, timeoutMs, token?, build }
-//   reply    { v, ok: true, type: 'wait', kind: 'task' | 'goal', result, outcome }
+//   reply    { v, ok: true, type: 'wait', kind: 'task' | 'goal', result, outcome, odd? }
 //
 //   any call { v, ok: true, type: 'fallback', why }  the caller does the work itself
 //
@@ -22,6 +22,10 @@
 // is true only when the caller's stdin and stdout are both terminals. `token` is the calling run's.
 // `build` is the caller's build id: another build than the daemon's answers `fallback`. For `wait`,
 // `timeoutMs` 0 means no limit, and `result` and `outcome` are what `wait --json` is made from.
+// A wait also ends when a helper of the caller's looks odd (`sessions/taps.ts`): `outcome` is then
+// `looks-odd`, `odd` holds the taps and `result` stays the target's own. Of several waits of one
+// caller, one gets each tap. The daemon records that the caller let be what it had seen; that it
+// saw these taps, the caller records itself.
 // Anything other than the expected reply (a refusal, a closed connection, silence) means the same
 // as `fallback`.
 import path from 'node:path';
@@ -31,7 +35,7 @@ import type { CommandSpec, Io } from '../cli/context.js';
 import { InjectedLedgerError } from '../cli/read-ledger.js';
 import type { Result } from '../cli/wait.js';
 import { AppError, type ExitCode } from '../errors.js';
-import type { Ledger } from '../ledger/ledger.js';
+import type { Ledger, Tap } from '../ledger/ledger.js';
 import { allowedEnvironment } from '../proc/env.js';
 import {
   PIPE_INTERFACE,
@@ -40,12 +44,15 @@ import {
   type WaitCall,
 } from '../pipe/protocol.js';
 import type { Settings } from '../settings/settings.js';
+import { leaveSeen, tapCaller, tapsFor } from '../sessions/taps.js';
 import { currentBuild } from './daemon-file.js';
 
 /** A command running longer than this is written to the daemon's log (P25 question 3). */
 const SLOW_MS = 250;
 /** Waits are looked at this often at the least, for what no poke or run's end tells (ms). */
 const BACKSTOP_MS = 5_000;
+/** A tap given to one wait isn't given to another of the same caller for this long (ms). */
+const HANDED_MS = 30_000;
 
 export interface CommandDeps {
   /** The colony's folder: calls for another one aren't served. */
@@ -110,6 +117,8 @@ export class CommandRunner {
   private readonly waiters = new Set<{ check: () => Promise<void>; end: (why: string) => void }>();
   private backstop: NodeJS.Timeout | undefined;
   private closed = false;
+  /** The taps given out lately, by caller and tap, with when; only here, so none is lost. */
+  private readonly handed = new Map<string, number>();
 
   constructor(private readonly deps: CommandDeps) {}
 
@@ -249,18 +258,35 @@ export class CommandRunner {
     return { v: PIPE_INTERFACE, ok: true, type: 'command', stdout, stderr, exitCode: code };
   }
 
+  /** Those of `taps` that no other wait of `by` was just given; they count as given now. */
+  private handOut(by: string, taps: readonly Tap[]): Tap[] {
+    const now = performance.now();
+    for (const [key, at] of this.handed) {
+      if (now - at >= HANDED_MS) this.handed.delete(key);
+    }
+    return taps.filter((tap) => {
+      const key = `${by} ${tap.id}`;
+      if (this.handed.has(key)) return false;
+      this.handed.set(key, now);
+      return true;
+    });
+  }
+
   /**
-   * Answers `call`'s wait when its target is settled (or its time is out), looking again at each
-   * `notify` (a poke, a run's end, a cycle) and every few seconds. `gone` aborts when the caller's
+   * Answers `call`'s wait when its target is settled (or a helper of the caller's looks odd, or its
+   * time is out), looking again at each `notify` (a poke, a run's end, a cycle) and every few
+   * seconds. `gone` aborts when the caller's
    * connection closes. It sees what the caller may see (ADR-0018), as the caller's own `wait`.
    */
   async wait(call: WaitCall, gone: AbortSignal): Promise<DaemonReply> {
     if (this.closed) return fallback('the daemon is stopping');
     if (call.build !== this.build) return fallback("the daemon's build isn't the caller's");
+    const since = new Date().toISOString();
     try {
       const who = await this.identify(call.token);
       if (typeof who === 'string') return fallback(who);
       const ledger = this.viewAs(who);
+      const by = tapCaller(who);
       const { taskOrGoal } = await import('../cli/outputs.js');
       const { RECHECK_MS, resultOf, settled } = await import('../cli/wait.js');
       const { readLanes } = await import('../lanes/lanes-file.js');
@@ -278,6 +304,11 @@ export class CommandRunner {
         defaultTools: settings.runs.tools,
       };
       const until = call.until ?? 'settled';
+      // Waiting again is the answer to the taps seen before: those helpers are let be.
+      await leaveSeen(ledger, by, since).catch((error: unknown) => {
+        this.deps.log(`wait: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      const handOut = (taps: readonly Tap[]): Tap[] => this.handOut(by, taps);
       return await new Promise<DaemonReply>((resolve) => {
         let seen = -1;
         let computedAt = 0;
@@ -299,13 +330,14 @@ export class CommandRunner {
           }
           resolve(reply);
         };
-        const answer = (result: Result, outcome: string): DaemonReply => ({
+        const answer = (result: Result, outcome: string, odd?: Tap[]): DaemonReply => ({
           v: PIPE_INTERFACE,
           ok: true,
           type: 'wait',
           kind: result.kind,
           result: result.result,
           outcome,
+          ...(odd ? { odd } : {}),
         });
         const refresh = async (): Promise<Result> => {
           current = await resultOf(ledger, deps, which);
@@ -330,6 +362,14 @@ export class CommandRunner {
                   done(answer(result, result.result.outcome));
                   return;
                 }
+              }
+              // At every look, also when the history didn't move.
+              const taps = await tapsFor(ledger, by, which);
+              if (finished) return;
+              const odd = handOut(taps);
+              if (odd.length > 0 && current) {
+                done(answer(current, 'looks-odd', odd));
+                return;
               }
             } while (again && !finished);
           } catch (error) {

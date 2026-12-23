@@ -3,7 +3,10 @@
 // hasn't been told are gathered as items (each is one request), written as one message, and either
 // typed into the session's terminal by the daemon (only when that is safe) or printed by the banner
 // of any command the session runs. What was told is kept per item and per session (`session.told`
-// rows), so a session that takes work over is told again about what is still open.
+// rows), so a session that takes work over is told again about what is still open. The taps told to
+// a session (a helper it started looks odd, see `taps.ts`) are typed the same way, under their own
+// words, once per tap and not one the session was shown already.
+import path from 'node:path';
 import { agentName } from '../tree/build.js';
 import {
   FLOW_HOLD_PURPOSE,
@@ -17,6 +20,7 @@ import { COMMAND } from '../name.js';
 import { agentProgram, pidAlive, sessionOpen } from './outside.js';
 import { sessionName } from './names.js';
 import { routedQuestions } from './route.js';
+import { tapMessage, tapsFor, untoldTaps } from './taps.js';
 import { programName } from '../proc/tree.js';
 import type { HerdrClient, HerdrTerminal } from '../runtime/herdr/client.js';
 
@@ -200,10 +204,16 @@ export interface DeliverDeps {
   alive?: (pid: number | null) => boolean;
 }
 
+/** A tap is typed only this long after the session was told, so a `wait` it has open gives it first (ms). */
+const WAIT_FIRST_MS = 20_000;
+
+/** The colony's folder, two above its ledger's file: where a run's doing is read from. */
+const colonyOf = (ledger: Ledger): string => path.dirname(path.dirname(ledger.file));
+
 /**
- * Tells each open session the questions routed to it that it hasn't been told, one message each,
- * when its terminal may be typed into (P42 point 4, P46 point 3). A refusal (busy, a draft, the
- * program changed, blocked, a timeout) counts as nothing told; the next pass tries again. One
+ * Tells each open session the questions routed to it and the taps told to it that it hasn't been
+ * told, one message each, when its terminal may be typed into (P42 point 4, P46 point 3). A refusal
+ * (busy, a draft, the program changed, blocked, a timeout) counts as nothing told; the next pass tries again. One
  * session at a time, never two for the same one. Run beside the daemon's cycle, never in it: a
  * delivery may wait on a person's draft.
  */
@@ -217,10 +227,15 @@ export async function deliverToSessions(
   const sent: Delivered[] = [];
   // Questions whose own session is gone are pinned to the project's open session last active here.
   const waiting = await waitingItems(ledger, { pin: true });
-  if (waiting.length === 0) return sent;
   const sessions = new Map(
     waiting.flatMap((one) => (one.to ? [[one.to.id, one.to] as const] : [])),
   );
+  const tapped = (await ledger.openTaps()).flatMap((tap) => tap.told.map((one) => one.to));
+  for (const to of new Set(tapped)) {
+    if (!to.startsWith('session:')) continue;
+    const row = await ledger.session(to.slice('session:'.length));
+    if (row) sessions.set(row.id, row);
+  }
   for (const target of sessions.values()) {
     if (busy.has(target.id) || !sessionOpen(target)) continue;
     const mine = waiting.filter((one) => one.to?.id === target.id);
@@ -230,7 +245,12 @@ export async function deliverToSessions(
       target.id,
     );
     const items = mine.map((one) => one.item).filter((item) => !told.has(item.id));
-    if (items.length === 0) continue;
+    const me = `session:${target.id}`;
+    const due = (await tapsFor(ledger, me)).filter((tap) =>
+      tap.told.some((one) => one.to === me && Date.now() - Date.parse(one.at) >= WAIT_FIRST_MS),
+    );
+    const taps = await untoldTaps(ledger, target.id, due);
+    if (items.length === 0 && taps.length === 0) continue;
     // Cheap checks first; the terminal manager is asked only for a session that could take it.
     if (!sessionTakesText(target, deps.alive).ok) continue;
     const client = await deps.client();
@@ -240,13 +260,15 @@ export async function deliverToSessions(
       const terminal = await client.get(target.terminal!);
       const takes = terminalTakesText(target, terminal);
       if (!takes.ok) continue;
-      await client.sendWhenIdle(target.terminal!, deliveryMessage(items), undefined, takes.when);
-      await ledger.recordTold(
-        target.id,
-        items.map((one) => one.id),
-        'delivered',
-      );
-      sent.push({ session: target.id, items: items.length });
+      const parts: string[] = [];
+      if (items.length > 0) parts.push(deliveryMessage(items));
+      if (taps.length > 0) {
+        parts.push(await tapMessage(colonyOf(ledger), taps, items.length === 0));
+      }
+      await client.sendWhenIdle(target.terminal!, parts.join('\n\n'), undefined, takes.when);
+      const ids = [...items.map((one) => one.id), ...taps.map((one) => one.id)];
+      await ledger.recordTold(target.id, ids, 'delivered');
+      sent.push({ session: target.id, items: ids.length });
     } catch (error) {
       log(
         `not told to session ${sessionName(target)} yet: ${error instanceof Error ? error.message : String(error)}`,

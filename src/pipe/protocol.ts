@@ -219,7 +219,10 @@ export const DaemonReplySchema = v.variant('type', [
     stderr: v.string(),
     exitCode: v.pipe(v.number(), v.integer()),
   }),
-  /** The settled target: `result` is its task's or goal's result, `outcome` how it ended. */
+  /**
+   * The settled target: `result` is its task's or goal's result, `outcome` how it ended. With
+   * `looks-odd` it isn't settled, and `odd` holds the taps the wait ended for.
+   */
   v.object({
     v: v.literal(PIPE_INTERFACE),
     ok: v.literal(true),
@@ -227,6 +230,7 @@ export const DaemonReplySchema = v.variant('type', [
     kind: v.picklist(['task', 'goal']),
     result: v.unknown(),
     outcome: v.string(),
+    odd: v.optional(v.array(v.unknown())),
   }),
   v.object({
     v: v.literal(PIPE_INTERFACE),
