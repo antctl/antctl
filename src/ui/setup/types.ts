@@ -75,7 +75,8 @@ export interface SetupSource {
 export type FoldId = 'rules' | 'other' | 'can' | 'about' | 'used';
 
 /** The buttons: `[ ← Work ]`, `[ ← List ]`, what waits for you, and two of the key bar's. */
-export type ButtonId = 'work' | 'list' | 'waiting' | 'back' | 'help';
+export type ButtonId =
+  'work' | 'list' | 'waiting' | 'back' | 'help' | 'up' | 'down' | 'enter' | 'close';
 
 /** The list row `▸ N more in other projects`. */
 export const OTHERS = 'others';

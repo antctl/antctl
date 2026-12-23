@@ -40,7 +40,18 @@ At the end of an ended row's first line you see how it ended, for instance `→ 
 
 The second line is dim: the time span, why it failed if it did, what started it, and more.
 
-**The right side** shows the selected agent, step or run: its live terminal, its answer and its history. A command step shows its command and what it prints while it runs. Press `enter` to see a terminal full size.
+**The right side** shows the selected agent, step or run. An agent reads like a chat, while it works and after: what it says in full, and the tools it used between two messages as one line with their count:
+
+```
+The tests need a small change first.
+▸ 25 tool uses · 1 failed
+Now the login page.
+▸ 8 tool uses
+```
+
+Click a count to see each use and what came back, or press `t` to open or close them all. While the agent works, the view follows the newest line. Scroll up and it stays where you are; scroll to the end to follow again.
+
+A command step shows its command and what it prints while it runs. Press `enter` to see the right side full size.
 
 ## Keys
 
@@ -48,7 +59,8 @@ The second line is dim: the time span, why it failed if it did, what started it,
 | ------------- | -------------------------------------------------------------------------- |
 | `↑` `↓`       | Pick a row.                                                                |
 | `←` `→`       | Fold or open a branch.                                                     |
-| `enter`       | Show the terminal, or a command step's output, full size. `esc` goes back. |
+| `enter`       | Show the right side full size. `esc` goes back.                            |
+| `t`           | Open or close every count of tool uses.                                    |
 | `s`           | Stop the agent, or the flow run, and everything under it. It asks first.   |
 | `pgup` `pgdn` | Page the tree. In the full-size view, scroll it.                           |
 | `[` `]`       | Scroll the right side. The mouse wheel works there too.                    |
@@ -59,7 +71,7 @@ The second line is dim: the time span, why it failed if it did, what started it,
 | `?`           | Show the icons and keys.                                                   |
 | `q`           | Close the UI. The work goes on.                                            |
 
-In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all.
+In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all. A click on a key in the bar does the same as pressing it, on Setup too.
 
 A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
 

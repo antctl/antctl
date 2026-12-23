@@ -1082,11 +1082,13 @@ export function keyHints(
   hiddenCount = 0,
   selectedHidden = false,
   setup = false,
+  tools = false,
 ): { key: string; label: string; right?: boolean }[] {
   return [
     { key: '↑↓', label: 'select' },
     { key: '←→', label: 'fold' },
-    { key: 'enter', label: zoom ? 'back' : 'terminal / output' },
+    { key: 'enter', label: zoom ? 'back' : 'full size' },
+    ...(tools ? [{ key: 't', label: 'tools' }] : []),
     ...(canStop ? [{ key: 's', label: 'stop' }] : []),
     { key: 'pgup/dn', label: 'page' },
     { key: '[ ]', label: 'side' },
@@ -1101,7 +1103,8 @@ export function keyHints(
 export const HELP_LINES: [string, string][] = [
   ['↑ ↓', 'pick a row; the right side shows the agent, step or run itself'],
   ['← →', 'fold or open a branch (← on a leaf goes to the row above)'],
-  ['enter', "its terminal, or a command step's output, full size; esc goes back"],
+  ['enter', "what it said and did, or a command step's output, full size; esc goes back"],
+  ['t', 'open or close every `▸ N tool uses` of the agent; a click opens one'],
   ['s', 'stop the agent, or the flow run, and everything under it (not on a group row)'],
   ['pgup pgdn', 'page the tree by a screen (the full-size view after enter: scroll it)'],
   ['[ ]', 'scroll the right side (the wheel over it too)'],
@@ -1112,7 +1115,10 @@ export const HELP_LINES: [string, string][] = [
     'hide the row and everything under it (a view choice; the work goes on); on a hidden row, show it',
   ],
   ['X', 'show or hide the hidden items (or click the N hidden button)'],
-  ['click', 'a row selects it; its arrow, or a group row, folds it'],
+  [
+    'click',
+    'a row selects it; its arrow, or a group row, folds it; a key in the bottom line works too',
+  ],
   ['tab', 'Setup: your agents and how each is set up (or click [ Setup ] at the top)'],
   ['q', `close the UI; the work goes on (${COMMAND} ui opens it again)`],
 ];

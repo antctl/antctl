@@ -53,7 +53,7 @@ export interface OddFinding {
 type Json = any;
 
 /** What is known of a command or tool from its start. */
-interface Call {
+export interface Call {
   kind: 'command' | 'tool';
   /** For showing: the command alone, or the tool's name and what it works on. */
   text: string;
@@ -270,7 +270,7 @@ export class DoingTracker {
         const name = String(item.name);
         const input: Json = item.input ?? {};
         const command = typeof input.command === 'string' ? input.command : undefined;
-        changed = this.start(String(item.id), call(name, command, input)) || changed;
+        changed = this.start(String(item.id), toolCall(name, command, input)) || changed;
       } else if (item?.type === 'tool_result') {
         const failed = item.is_error === true;
         changed =
@@ -292,7 +292,7 @@ export class DoingTracker {
     const done = event.type === 'item.completed';
     if (item.type === 'command_execution') {
       const command = String(item.command ?? '');
-      const known: Call = { ...call('', command, {}), action: clip(kept(command)) };
+      const known: Call = { ...toolCall('', command, {}), action: clip(kept(command)) };
       if (!done) return this.start(String(item.id), known);
       const ok = item.exit_code === 0;
       return this.finish(String(item.id), known, {
@@ -306,7 +306,7 @@ export class DoingTracker {
         (change: Json) => typeof change?.path === 'string',
       );
       const known: Call = {
-        ...call('file_change', undefined, { path: changes.map((c) => c.path).join(', ') }),
+        ...toolCall('file_change', undefined, { path: changes.map((c) => c.path).join(', ') }),
         action: clip(
           kept(`file_change: ${changes.map((c) => `${c.kind ?? 'update'} ${c.path}`).join(', ')}`),
         ),
@@ -333,7 +333,7 @@ export class DoingTracker {
     const id = String(step.step_index);
     const parameters: Json = step.tool_info?.parameters ?? {};
     const command = typeof parameters.CommandLine === 'string' ? parameters.CommandLine : undefined;
-    const known = call(String(step.tool_name), command, parameters);
+    const known = toolCall(String(step.tool_name), command, parameters);
     if (step.state === 'ACTIVE') return this.start(id, known);
     if (step.state !== 'DONE' && step.state !== 'ERROR') return false;
     const output = plainText(step.tool_info?.output ?? step.tool_info?.error ?? step.error);
@@ -358,7 +358,7 @@ export class DoingTracker {
     const command = typeof input.command === 'string' ? input.command : undefined;
     const name = String(part.tool);
     const known: Call = {
-      ...call(name, command, input),
+      ...toolCall(name, command, input),
       kind: name === 'shell' ? 'command' : 'tool',
     };
     const { start, end } = state.time ?? {};
@@ -524,7 +524,7 @@ const TARGETS = [
 ];
 
 /** A command or a tool call, with the texts it is shown and compared by. */
-function call(name: string, command: string | undefined, input: Json): Call {
+export function toolCall(name: string, command: string | undefined, input: Json): Call {
   if (command !== undefined) {
     const bare = kept(unwrap(command));
     return {
@@ -658,13 +658,13 @@ function failureOf(output: string): Failure | null {
 }
 
 /** What a tool gave back as text: some give their error as an object with a message in it. */
-function plainText(value: Json): string {
+export function plainText(value: Json): string {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'object') return String(value);
   return typeof value.message === 'string' ? value.message : JSON.stringify(value);
 }
 
-function resultText(content: Json): string {
+export function resultText(content: Json): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content.map((item: Json) => (item?.type === 'text' ? String(item.text) : '')).join('\n');

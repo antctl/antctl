@@ -17,7 +17,8 @@ import { attachTerminal, consoleCaller, listTerminals } from '../terminals/clien
 import { HerdrClient } from '../runtime/herdr/client.js';
 import { findHc } from '../runtime/herdr/detect.js';
 import { loadScreenKit, type ScreenKitLoad } from '../terminals/kit.js';
-import { runLogLines } from './log.js';
+import { ChatLog } from './chat.js';
+import { runChatFile, runLogLines } from './log.js';
 import { RunScreen, type RunTarget } from './run-screen.js';
 import type { SetupSource } from './setup/types.js';
 import { PRODUCT_NAME } from '../name.js';
@@ -25,18 +26,22 @@ import { PRODUCT_NAME } from '../name.js';
 /** How much of a `cmd` step's output file, while it runs or after, the UI reads. */
 const OUTPUT_BYTES = 64 * 1024;
 
+/** How many agents' chats are kept in memory. */
+const CHATS_KEPT = 8;
+
 /** What the right side of the UI shows for an agent. */
 export type Watch =
   | { kind: 'none'; why: string }
   | { kind: 'terminal'; target: RunTarget }
-  | { kind: 'log'; lines: string[]; note: string };
+  /** Its chat, followed while it runs; plain `lines` when only its action list is kept. */
+  | { kind: 'log'; lines: string[]; note: string; chat?: ChatLog };
 
 export interface UiSource {
   /** The tree now. */
   read(): Promise<TreeData>;
   /** A number that grows when the ledger changed (the daemon's change signal). */
   signal(): Promise<number>;
-  /** What to show for `node`: its live terminal, or its log. */
+  /** What to show for `node`: its chat, its terminal when it writes no log, or its actions. */
   watch(node: TreeNode): Promise<Watch>;
   /**
    * What a `cmd` step printed, from the file it is in (P40 point 4): its last 64 KB, read again only
@@ -124,6 +129,15 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
   const resolved = path.resolve(folder);
   const timelines = new Map<string, { at: number; value: Timeline }>();
   const outputs = new Map<string, { mtime: number; size: number; text: string }>();
+  // The chats looked at last, so going back to one reads only what was added.
+  const chats = new Map<string, ChatLog>();
+  const chatOf = (run: string, file: string): ChatLog => {
+    const chat = chats.get(run) ?? new ChatLog(file);
+    chats.delete(run);
+    chats.set(run, chat);
+    for (const old of [...chats.keys()].slice(0, -CHATS_KEPT)) chats.delete(old);
+    return chat;
+  };
   /** The last `OUTPUT_BYTES` of the file, or undefined when it isn't one. */
   const tailOf = async (file: string): Promise<string | undefined> => {
     const info = await stat(file).catch(() => undefined);
@@ -199,7 +213,14 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       }
       const run = await ledger.run(node.run);
       if (!run) return { kind: 'none', why: 'its run is gone' };
-      if (run.state === 'running') {
+      const running = run.state === 'running';
+      const file = runChatFile(home, run.id, running);
+      if (file !== undefined) {
+        const chat = chatOf(run.id, file);
+        await chat.poll();
+        return { kind: 'log', lines: [], chat, note: 'this is all it said and did' };
+      }
+      if (running) {
         if (run.runtime !== 'native' && run.terminal) {
           return {
             kind: 'terminal',
@@ -219,10 +240,9 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       return {
         kind: 'log',
         lines,
-        note:
-          run.state === 'running'
-            ? "its terminal can't be watched here; this is what it printed so far"
-            : 'this is its whole terminal',
+        note: running
+          ? "its terminal can't be watched here; this is what it printed so far"
+          : 'these are its actions; the rest is no longer kept',
       };
     },
     stop: (task) =>

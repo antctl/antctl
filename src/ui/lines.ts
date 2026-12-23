@@ -97,6 +97,35 @@ export function nameSegs(
   ];
 }
 
+/** A line of coloured pieces wrapped at its spaces into lines of at most `width` columns. */
+export function wrapLine(line: Line, width: number): Line[] {
+  if (lineWidth(line) <= width) return [line];
+  let chars = line.flatMap((seg) => [...seg.t].map((c) => ({ c, seg })));
+  while (chars.at(-1)?.c === ' ') chars.pop();
+  const out: Line[] = [];
+  const push = (part: typeof chars): void => {
+    const segs: Seg[] = [];
+    let last: Seg | undefined;
+    for (const { c, seg } of part) {
+      if (seg === last) segs.at(-1)!.t += c;
+      else segs.push({ ...seg, t: c });
+      last = seg;
+    }
+    out.push(segs);
+  };
+  while (chars.length > width) {
+    // The last space that lets the line fit; a word longer than a line is cut where it ends.
+    let at = width;
+    while (at > 0 && chars[at]!.c !== ' ') at--;
+    if (at === 0) at = width;
+    push(chars.slice(0, at));
+    while (chars[at]?.c === ' ') at++;
+    chars = chars.slice(at);
+  }
+  if (chars.length > 0) push(chars);
+  return out;
+}
+
 /** A text cut into lines of `width`; the next lines of an item start with `indent`. */
 export function wrap(text: string, width: number, indent = ''): string[] {
   const out: string[] = [];

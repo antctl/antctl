@@ -372,7 +372,7 @@ export function helpLines(width: number): DrawnLine[] {
       ['click a row', 'pick that agent'],
       ['click a ▸ line', 'open or close it'],
       ['wheel', 'scroll'],
-      ['click ? or esc', 'in the last line: help, and go back'],
+      ['click a key', 'in the last line: the same as pressing it'],
       ['click what waits', 'go to what waits for you, on Work'],
     ]),
     ...heading('Marks'),
@@ -438,7 +438,7 @@ function header(view: SetupView, narrow: boolean): DrawnLine {
   };
 }
 
-/** The last line: only the keys that work now; `esc back` and `? help` can be clicked. */
+/** The last line: only the keys that work now; each can be clicked. */
 function keys(view: SetupView, narrow: boolean): DrawnLine {
   const move = view.side === 'list' ? 'pick' : narrow ? 'scroll' : 'line';
   const hints: [string, string, ButtonId?][] = view.help
@@ -448,10 +448,10 @@ function keys(view: SetupView, narrow: boolean): DrawnLine {
       ]
     : [
         ['↑↓', move],
-        ['enter', 'open'],
+        ['enter', 'open', 'enter'],
         ['esc', 'back', 'back'],
         ['?', 'help', 'help'],
-        ['q', 'close'],
+        ['q', 'close', 'close'],
       ];
   const line: Line = [{ t: ' ' }];
   const areas: ClickArea[] = [];
@@ -460,6 +460,10 @@ function keys(view: SetupView, narrow: boolean): DrawnLine {
     line.push({ t: key, tone: 'accent', bold: true }, { t: ` ${label}`, tone: 'muted' });
     // The mouse does what the keys do: help opens, and everything goes back, by a click too.
     if (id) areas.push({ from, to: lineWidth(line), target: { kind: 'button', id } });
+    if (key === '↑↓') {
+      areas.push({ from, to: from + 1, target: { kind: 'button', id: 'up' } });
+      areas.push({ from: from + 1, to: from + 2, target: { kind: 'button', id: 'down' } });
+    }
     line.push({ t: '   ' });
   }
   return { line: fitLine(line, view.cols), areas };

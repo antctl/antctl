@@ -1,6 +1,6 @@
 // The Setup screen (P56): keeps what you picked, opened and scrolled, reads the facts, and takes
 // your keys and mouse. The lines come from draw.ts, the moving from move.ts. It only reads.
-import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
+import { Box, Text, useApp, useInput, useWindowSize, type Key } from 'ink';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { Lines } from '../draw-lines.js';
 import { isWheel, type TerminalEvent } from '../mouse.js';
@@ -292,7 +292,8 @@ export function Setup(props: SetupProps) {
     props.onWork();
   };
 
-  useInput((input, key) => {
+  /** A key pressed, or clicked in the last line. */
+  const press = (input: string, key: Partial<Key>): void => {
     if (key.ctrl && input === 'c') return exit();
     if (key.tab) return props.onWork();
     const s = state.current;
@@ -343,12 +344,13 @@ export function Setup(props: SetupProps) {
     const cursor = nearLine(lines, from + by, dir);
     // Past the last line with text one way, the lines beyond it come into view.
     update({ cursor, rightTop: followCursor(lines, s.rightTop, cursor, area.h) });
-  });
+  };
+  useInput(press);
 
   // The mouse listener reads what was drawn last from here.
   const screen = useRef<DrawnLine[]>([]);
-  const live = useRef({ small, props, back });
-  live.current = { small, props, back };
+  const live = useRef({ small, props, back, press });
+  live.current = { small, props, back, press };
   useEffect(() => {
     if (!mouse) return;
     const handle = (event: TerminalEvent): void => {
@@ -378,6 +380,10 @@ export function Setup(props: SetupProps) {
       if (target.id === 'waiting') return live.current.props.onWaiting();
       if (target.id === 'back') return live.current.back();
       if (target.id === 'help') return update({ help: true, helpTop: 0 });
+      if (target.id === 'up') return live.current.press('', { upArrow: true });
+      if (target.id === 'down') return live.current.press('', { downArrow: true });
+      if (target.id === 'enter') return live.current.press('', { return: true });
+      if (target.id === 'close') return live.current.press('q', {});
       update({ side: 'list', help: false }, true);
     };
     return mouse.on((event) => queueMicrotask(() => handle(event)));
