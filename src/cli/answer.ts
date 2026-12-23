@@ -11,12 +11,13 @@ import { resolveId, shortId } from './ids.js';
 import { startHelperFor } from './helper.js';
 import { withLedger } from './open.js';
 import { callingSession } from './session.js';
+import { noteOf } from './text-option.js';
 
 async function run(
   ctx: Context,
   idText: string,
   answer: string | undefined,
-  options: { up: boolean; why: string | undefined },
+  options: { up: boolean; why: string | undefined; note: string | undefined },
 ): Promise<void> {
   if (options.up && answer !== undefined) {
     throw new UsageError('--up passes the question on; it takes no answer', {
@@ -39,7 +40,7 @@ async function run(
       ) {
         const flow = await ledger.flowRun(idText.trim().toLowerCase());
         if (flow) {
-          const done = await ledger.answerFlowStep(flow.id, answer!);
+          const done = await ledger.answerFlowStep(flow.id, answer!, undefined, options.note);
           return {
             // A run that goes on has work for the background helper (P42 point 6).
             daemon: {
@@ -71,7 +72,18 @@ async function run(
           } as unknown,
         };
       }
-      const request = await ledger.answerRequest(id, answer!, options.why, undefined, 'answer');
+      // A flow's step takes one of its answers and hands the note on; another asker reads both.
+      const asked = (await ledger.request(id))?.task;
+      const step = asked ? await ledger.flowEntryOfTask(asked) : undefined;
+      const whole = step || options.note === undefined ? answer! : `${answer!}\n\n${options.note}`;
+      const request = await ledger.answerRequest(
+        id,
+        whole,
+        options.why,
+        undefined,
+        'answer',
+        step ? options.note : undefined,
+      );
       const lines = [`request ${shortId(request.id)} is answered`];
       let taskState: string | null = null;
       let goesOn = false;
@@ -118,7 +130,8 @@ export const answerCommand: CommandSpec = {
       .argument('<id>', "the question's id (6 or more of its last characters)")
       .argument('[answer]', 'the answer; leave it out with --up')
       .option('--up', 'pass the question on to the agent that started you (a session at the top)')
-      .option('--why <text>', 'why, recorded with the answer');
+      .option('--why <text>', 'why, recorded with the answer')
+      .option('--note <text>', "more to say, e.g. what to change: a flow's next step gets it");
   },
   async run(ctx, args, options) {
     // An answer to a flow's `you` step moves its flow run on: the step after it needs its lane.
@@ -126,6 +139,7 @@ export const answerCommand: CommandSpec = {
     await run(ctx, String(args[0]), typeof args[1] === 'string' ? args[1] : undefined, {
       up: options.up === true,
       why: typeof options.why === 'string' ? options.why : undefined,
+      note: noteOf(options),
     });
   },
 };

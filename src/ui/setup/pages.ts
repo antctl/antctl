@@ -98,10 +98,13 @@ class Page {
       facts.flatMap((f) =>
         hangSpans(
           [{ t: pad(oneLine(f.label), space), tone: 'muted' }],
-          linked(
-            [{ t: f.value, ...(f.to === undefined ? {} : { to: f.to }) }],
-            f.bad ? 'bad' : undefined,
-          ),
+          [
+            ...linked(
+              [{ t: f.value, ...(f.to === undefined ? {} : { to: f.to }) }],
+              f.bad ? 'bad' : undefined,
+            ),
+            ...(f.side ? [{ t: `  ${oneLine(f.side)}`, tone: 'muted' as const }] : []),
+          ],
           this.width,
         ),
       ),
@@ -249,6 +252,7 @@ function stepPage(page: Page, flow: SetupFlow, index: number): void {
   page.gap();
   const label = (text: string): Line => [{ t: pad(text, 11), tone: 'muted' }];
   page.block(hangSpans(label('Who'), linked(step.whoLong), width));
+  page.facts(step.models);
   if (step.does !== '') {
     const first = firstOf(step.does);
     const whole = first === oneLine(step.does).trim();

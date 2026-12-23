@@ -159,6 +159,8 @@ export interface Settings {
   disk: {
     /** Build output untouched this long is stale, and the cleanup job deletes it (ADR-0013 §8). */
     staleOutputMs: number;
+    /** What a flow run's steps printed or were given as files is kept this long after it ended. */
+    flowFilesMs: number;
     /** Tries at removing a final task's worktree before it's left to the cleanup job. */
     removeTries: number;
     /** The total disk budget for `work/` and `browser/_tmp/`, in bytes; none unless set (§9). */
@@ -299,7 +301,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   scorecard: { streak: 3, minTasks: 5, strongPass: 0.8, weakPass: 0.5 },
   polling: { reposMs: 120_000, pullRequestsMs: 120_000 },
-  disk: { staleOutputMs: 7 * DAY_MS, removeTries: 3, budgetBytes: null },
+  disk: { staleOutputMs: 7 * DAY_MS, flowFilesMs: 30 * DAY_MS, removeTries: 3, budgetBytes: null },
   context: { softLimitTokens: 30_000 },
   sync: { firstDays: 90, maxSessions: 20, budgetTokens: 200_000, perVendor: false },
   ui: { scrollback: 5_000, refreshMs: 5_000 },
@@ -429,6 +431,7 @@ export const SettingsFileSchema = v.object({
   disk: v.optional(
     v.object({
       stale_output_days: v.optional(positive),
+      flow_files_days: v.optional(positive),
       remove_tries: v.optional(count),
       disk_budget_gb: v.optional(positive),
     }),
@@ -548,6 +551,10 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
         file.disk?.stale_output_days === undefined
           ? defaults.disk.staleOutputMs
           : Math.round(file.disk.stale_output_days * DAY_MS),
+      flowFilesMs:
+        file.disk?.flow_files_days === undefined
+          ? defaults.disk.flowFilesMs
+          : Math.round(file.disk.flow_files_days * DAY_MS),
       removeTries: file.disk?.remove_tries ?? defaults.disk.removeTries,
       budgetBytes:
         file.disk?.disk_budget_gb === undefined

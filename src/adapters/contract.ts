@@ -320,6 +320,9 @@ export const ToolStepsSchema = v.object({
   files: v.optional(v.pipe(v.array(SessionFilesSchema), v.maxLength(5))),
 });
 
+/** A command that tells whether a session is there, and the text it prints when it isn't. */
+export const SessionCheckSchema = v.object({ command: DetectCommandSchema, gone: text });
+
 /** What the harness hands to `parseUsage` from `afterTurn`'s steps. */
 export interface AfterTurnInput {
   outputs: Record<string, CommandOutput>;
@@ -558,6 +561,7 @@ export type TurnCommand = v.InferOutput<typeof TurnCommandSchema>;
 export type InteractiveCommand = v.InferOutput<typeof InteractiveCommandSchema>;
 export type ParsedTurn = v.InferOutput<typeof ParsedTurnSchema>;
 export type ReportText = v.InferOutput<typeof ReportTextSchema>;
+export type SessionCheck = v.InferOutput<typeof SessionCheckSchema>;
 export type ToolSteps = v.InferOutput<typeof ToolStepsSchema>;
 export type ReportedWindow = v.InferOutput<typeof ReportedWindowSchema>;
 export type Usage = v.InferOutput<typeof UsageSchema>;
@@ -581,6 +585,10 @@ export const ADAPTER_FUNCTIONS = {
       'argv with the model and effort, stdin, setting variables, config files, the session id',
   },
   resumeCommand: { returns: 'the same for the next turn of the same session' },
+  sessionCheck: {
+    returns:
+      'how to tell that a session to go on in is gone, when the tool makes a new one silently',
+  },
   interactiveCommand: {
     returns:
       "argv, variables and files for the tool's interactive mode on a session, or a first turn first",
@@ -631,6 +639,11 @@ export interface AdapterModule {
   testModel(models: string[]): string | null;
   startCommand(run: RunSpec): TurnCommand;
   resumeCommand(run: RunSpec, session: string, message: string): TurnCommand;
+  /**
+   * Optional: for a tool that silently makes a new session when the one to go on in is gone. The
+   * harness runs `command` before the first resumed turn, and `gone` in what it printed says so.
+   */
+  sessionCheck?(run: RunSpec, session: string): SessionCheck;
   /**
    * Optional: an adapter without it opens no desk, and makes `take` only stop the run (ADR-0019).
    */

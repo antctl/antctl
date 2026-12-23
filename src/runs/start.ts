@@ -583,7 +583,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   );
   // The checks of point 0.5 again, since limits change (ADR-0027 point 2).
   const problems = await assignmentProblems(
-    { ledger, lanes, agents, loader: deps.loader },
+    { ledger, home: deps.home, lanes, agents, loader: deps.loader },
     {
       // A flow's entry has the engine for its assigner, which holds no limits: it is you here.
       assigner: (flowOfAssigner(task.assigner) === undefined ? task.assigner : 'you') as CreatorRef,

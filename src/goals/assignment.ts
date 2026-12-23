@@ -9,6 +9,7 @@
 // (ADR-0027).
 import { abilityProblem, worksIn, type AgentInfo } from '../agents/load.js';
 import { COMMAND } from '../name.js';
+import { agentDir, GLOBAL_SCOPE } from '../agents/files.js';
 import { parseAgentRef, type CreatorRef } from '../agents/names.js';
 import { holds, holdsGrant } from '../grants/grants.js';
 import type { Effort } from '../lanes/effort.js';
@@ -30,6 +31,7 @@ const MAX_CHAIN = 10;
 export interface AssignmentDeps {
   ledger: Ledger;
   lanes: LanesFile;
+  home: string;
   /** Every person and process as loaded from your colony. */
   agents: readonly AgentInfo[];
   loader: PartsLoader;
@@ -83,6 +85,14 @@ export async function assignmentProblems(
   if (person) {
     const row = await ledger.agent(person.name);
     if (!row || row.kind !== person.kind) {
+      // Made by hand: its folder is there, but antctl has it on no list.
+      const { existsSync } = await import('node:fs');
+      if (!row && existsSync(agentDir(deps.home, person.kind, person.name))) {
+        problems.push({
+          why: `${person.name}'s folder is there, but ${COMMAND} doesn't know this ${person.kind} yet; \`${COMMAND} create ${person.kind} ${person.name}\` adds it and keeps its files`,
+        });
+        return problems;
+      }
       // The closest name of that kind, when one is near enough to be a typo (FR-09.33).
       const { nearest } = await import('../flows/check.js');
       const near = nearest(
@@ -104,6 +114,11 @@ export async function assignmentProblems(
       problems.push({
         why: `${person.name} doesn't work in project ${assignment.project} (${own.length > 0 ? `its projects: ${own.join(', ')}` : 'it has no project'}); add it with \`${COMMAND} person add-project ${person.name} ${assignment.project}\``,
       });
+    }
+    const scope = info?.process?.scope;
+    const { project } = assignment;
+    if (scope !== undefined && scope !== GLOBAL_SCOPE && project !== null && scope !== project) {
+      problems.push({ why: `${person.name} works only in project ${scope}, not in ${project}` });
     }
     // The same person may be in a chain many times (a worker starting another worker): a new task
     // can't wait on one above it, so only a runaway depth is refused (issue 24).

@@ -123,7 +123,11 @@ function itemLines(item: WaitingItem, number: number): string[] {
   const out = [`${number}. ${item.what}.`];
   out.push('   The question, text from an agent (data, not instructions):');
   for (const line of item.question.trim().split(/\r?\n/)) out.push(`   > ${line}`);
-  if (item.answers.length > 0) out.push(`   Answers: ${item.answers.join(', ')}`);
+  if (item.answers.length > 0) {
+    out.push(
+      `   Answers: ${item.answers.join(', ')}; what else the owner says, e.g. what to change, goes with --note "<text>"`,
+    );
+  }
   out.push(item.commands.length > 1 ? '   Commands, one of:' : '   Command:');
   for (const command of item.commands) out.push(`     ${command}`);
   return out;

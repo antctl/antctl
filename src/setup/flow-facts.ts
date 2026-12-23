@@ -49,8 +49,11 @@ const MAY_USE: ReadonlyMap<string, string> = new Map([
   ['full', 'every tool it has'],
 ]);
 
+/** A step before its fallback is known, with the model its own line names. */
+export type FlowStep = Omit<SetupStep, 'models'> & { model?: string };
+
 /** Who does a step: short for the flow's line, and with the model for its own page. */
-function whoOf(step: ExplainedStep, names: FlowNames): { who: Piece; whoLong: Piece[] } {
+function whoOf(step: ExplainedStep, names: FlowNames): Pick<FlowStep, 'who' | 'whoLong' | 'model'> {
   const { actor } = step;
   const same = (t: string): { who: Piece; whoLong: Piece[] } => ({ who: { t }, whoLong: [{ t }] });
   if (actor.kind === 'cmd') return same('runs a command');
@@ -63,21 +66,24 @@ function whoOf(step: ExplainedStep, names: FlowNames): { who: Piece; whoLong: Pi
   const to = actorId(actor.text, names.known);
   if (to === undefined) {
     const full = stepModel(actor.text, names.lanes);
-    return same(full ? modelWords(full, names.lanes) : `${actor.text} (not found)`);
+    return full
+      ? { ...same(modelWords(full, names.lanes)), model: full }
+      : same(`${actor.text} (not found)`);
   }
   const model = lane ?? names.models.get(actor.text);
   return {
     who: { t: actor.text, to },
     whoLong: [{ t: actor.text, to }, ...(model ? [{ t: `, on ${model}` }] : [])],
+    ...(own === undefined ? {} : { model: own }),
   };
 }
 
 /** The steps of a flow, as its page and theirs show them. */
-export function flowSteps(parsed: ParsedFlow, names: FlowNames): SetupStep[] {
+export function flowSteps(parsed: ParsedFlow, names: FlowNames): FlowStep[] {
   const explained = explainFlow(parsed);
   const ids = explained.steps.map((step) => step.id);
   const named = (at: number): string => `step ${at + 1}, ${ids[at]}`;
-  return explained.steps.map((step, index): SetupStep => {
+  return explained.steps.map((step, index): FlowStep => {
     const raw = parsed.steps[index]!.raw;
     const max = step.loop?.max.value ?? LOOP_MAX;
     /** Where something goes when it stops going its normal way. */

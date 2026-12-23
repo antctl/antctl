@@ -27,6 +27,10 @@ import {
   type TaskRow,
   WORK_EVENTS,
 } from '../ledger/ledger.js';
+import { AppError } from '../errors.js';
+import { readLanes } from '../lanes/lanes-file.js';
+import { planShort, readPlanStates } from '../quota/plan-words.js';
+import { bareName } from '../setup/words.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { usageTokens } from '../scorecard/tokens.js';
@@ -182,6 +186,10 @@ export interface TreeNode {
   blocked?: true;
   /** A task, a flow run, or a step of one (P40 point 3). A step's `parent` is its run's id. */
   kind: NodeKind;
+  /** How much of its model's plan is used, while it runs. */
+  plan?: string;
+  /** It runs, or ran, on a fallback: which one, the model it was given, and why not that one. */
+  insteadOf?: { ran: string; model: string; why: string };
   /** The root it hangs under (a `TreeRoot` id), from the top of its parent chain. */
   root: string;
   /** For a flow run or step; none for a task. */
@@ -324,6 +332,38 @@ export function modelOf(node: TreeNode): string {
   const model = node.model.toLowerCase();
   const name = node.agent.toLowerCase();
   return model.includes(name) || name.includes(model) ? '' : node.model;
+}
+
+/** Why a model was passed over, as a person reads it. */
+function skippedWords(why: string): string {
+  if (/is out of quota$|^it is out-of-quota$/.test(why)) return 'its plan is used up';
+  return why.replace(/^it is unchecked$/, 'it wasn’t checked').replace(/^it is /, 'it was ');
+}
+
+/** A model with its version, and its tool when that isn't the vendor's own. */
+function fullName(lane: string): string {
+  const name = bareName(lane);
+  return lane.startsWith('antigravity/') && name.startsWith('Claude')
+    ? `${name} by Antigravity`
+    : name;
+}
+
+/** Tells how much of the plan of each of `lanes` is used; reads nothing when there are none. */
+async function plansOf(
+  ledger: Ledger,
+  home: string,
+  lanes: readonly string[],
+): Promise<(lane: string) => string> {
+  if (lanes.length === 0) return () => '';
+  try {
+    const { file } = await readLanes(home);
+    const pools = [...new Set(lanes.flatMap((lane) => file.lanes[lane]?.pool ?? []))];
+    const plans = await readPlanStates(ledger, file, pools);
+    return (lane) => planShort(plans.get(file.lanes[lane]?.pool ?? ''));
+  } catch (error) {
+    if (error instanceof AppError) return () => '';
+    throw error;
+  }
 }
 
 /** The name a person or process, or a bare run, goes by. */
@@ -500,11 +540,20 @@ export async function buildTree(
   ].sort()[0];
   const rows = since === undefined ? [] : await ledger.history({ since });
   const stoppedOnPurpose = new Set<string>();
+  /** The first model skipped for each run on a fallback, with why. */
+  const skippedFor = new Map<string, { lane: string; why: string }>();
   /** How each run ended, and what each flow step's error answer said. */
   const runEnds = new Map<string, { why: unknown; reason: unknown }>();
   const answerWhy = new Map<string, unknown>();
   for (const row of rows) {
     const b = (row.body ?? {}) as Record<string, unknown>;
+    if (row.type === WORK_EVENTS.runStarted && typeof b.run === 'string') {
+      const first = Array.isArray(b.skipped) ? (b.skipped[0] as unknown) : undefined;
+      const { lane, why } = (first ?? {}) as { lane?: unknown; why?: unknown };
+      if (typeof lane === 'string' && lane !== b.lane) {
+        skippedFor.set(b.run, { lane, why: skippedWords(String(why ?? '')) });
+      }
+    }
     if (row.type === WORK_EVENTS.runEnded && typeof b.run === 'string') {
       runEnds.set(b.run, { why: b.why, reason: b.reason });
     }
@@ -554,6 +603,12 @@ export async function buildTree(
   const parents = new Map(tasks.map((task) => [task.id, parentTask(task, workingThen, firedFrom)]));
   const withParts = new Set([...parents.values()].filter((one) => one !== null));
   const held = await ledger.holdActive();
+  const live = [...runsOf.values()].flat().filter((run) => run.state === 'running');
+  const planOf = await plansOf(
+    ledger,
+    deps.home,
+    live.map((run) => run.lane),
+  );
   /** When each row began, for ordering and for each root's newest work. */
   const stamp = new Map<string, string>();
   /** A flow run's folder and branch: those of its latest step that had a worktree. */
@@ -613,6 +668,13 @@ export async function buildTree(
       root: 'none',
       flow: null,
     };
+    const plan = live === undefined ? '' : planOf(live.lane);
+    if (plan !== '') node.plan = plan;
+    const skipped = run === undefined ? undefined : skippedFor.get(run.id);
+    if (skipped !== undefined) {
+      const ran = fullName(run!.lane);
+      node.insteadOf = { ran, model: fullName(skipped.lane), why: skipped.why };
+    }
     stamp.set(task.id, task.createdAt);
     const entry = facts.entryOfTask.get(task.id);
     const flowRun = entry === undefined ? undefined : runById.get(entry.run);

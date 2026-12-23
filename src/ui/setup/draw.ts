@@ -3,14 +3,14 @@
 // the right side shows of a picked item is in pages.ts.
 import { fit, fitLine, lineWidth, pad } from '../lines.js';
 import { NARROW, type Line } from '../model.js';
-import { spotsOf } from './move.js';
+import { othersOf, spotsOf } from './move.js';
 import { clean, drawn, hang, oneLine, paragraphs } from './text.js';
 import {
   MODELS,
-  OTHERS,
   type ButtonId,
   type ClickArea,
   type DrawnLine,
+  type OthersId,
   type SetupGeometry,
   type SetupList,
   type SetupRow,
@@ -63,7 +63,7 @@ const selected = (line: Line): Line => line.map((s) => ({ ...s, selected: true }
 export function listLines(
   list: SetupList,
   sel: string,
-  othersOpen: boolean,
+  othersOpen: ReadonlySet<OthersId>,
   width: number,
 ): DrawnLine[] {
   const all = [...list.byItself, ...list.agents, ...list.flows, ...list.jobs, ...list.others];
@@ -94,41 +94,46 @@ export function listLines(
       r.id,
     );
   };
-  const group = (title: string, rows: readonly SetupRow[]): DrawnLine[] => [
+  /** The same kind in other projects, behind one line at the end of its group. */
+  const more = (id: OthersId): DrawnLine[] => {
+    const rows = othersOf(list, id);
+    if (rows.length === 0) return [];
+    const open = othersOpen.has(id);
+    const text = `${open ? '▾' : '▸'} ${rows.length} more in other projects`;
+    return [
+      pick([mark(id), { t: text, tone: 'muted' }], id),
+      ...(open ? rows.map((r) => row(r, 2)) : []),
+    ];
+  };
+  const group = (title: string, rows: readonly SetupRow[], others?: OthersId): DrawnLine[] => [
     drawn([{ t: `${title} (${rows.length})`, tone: 'accent', bold: true }], width),
     ...rows.map((r) => row(r, 0)),
+    ...(others === undefined ? [] : more(others)),
     drawn([], width),
   ];
 
-  const out: DrawnLine[] = [
+  return [
     ...(list.byItself.length > 0 ? group('Runs by itself', list.byItself) : []),
-    ...group('Agents', list.agents),
+    ...group('Agents', list.agents, 'others:agent'),
     ...group('Flows', list.flows),
-    ...group('Jobs', list.jobs),
+    ...group('Jobs', list.jobs, 'others:job'),
     pick([mark(MODELS), { t: 'Models and plans', bold: sel === MODELS }], MODELS),
   ];
-  if (list.others.length > 0) {
-    out.push(drawn([], width));
-    out.push(
-      pick(
-        [
-          mark(OTHERS),
-          { t: `${othersOpen ? '▾' : '▸'} ${list.others.length} more in other projects` },
-        ],
-        OTHERS,
-      ),
-    );
-    if (othersOpen) out.push(...list.others.map((r) => row(r, 2)));
-  }
-  return out;
 }
 
-/** What the right side says for the row `▸ N more in other projects`. */
-export function othersLines(count: number, open: boolean, width: number): DrawnLine[] {
+/** What the right side says for a row `▸ N more in other projects`. */
+export function othersLines(
+  list: SetupList,
+  id: OthersId,
+  open: boolean,
+  width: number,
+): DrawnLine[] {
+  const count = othersOf(list, id).length;
   const one = count === 1;
+  const kind = id === 'others:agent' ? 'agent' : 'job';
   return paragraphs(
     [
-      `${count} agent${one ? ' or job works' : 's and jobs work'} only in other projects.`,
+      `${count} ${kind}${one ? ' works' : 's work'} only in other projects.`,
       `enter or a click ${open ? 'hides' : 'shows'} ${one ? 'it' : 'them'}.`,
     ],
     width,

@@ -36,11 +36,12 @@ import { capOf, capWords, isCapped } from '../lanes/caps.js';
 import { reviewLaneLines, reviewLanes, type ReviewLanes } from '../lanes/review.js';
 
 export interface AssignDeps extends AssignmentDeps {
-  home: string;
   settings: Settings;
+  /** The lane a named process runs on when none is given: its own, or one of its tier. */
+  laneOfProcess?: string | undefined;
 }
 
-/** Who gets the task: a person by name, or a bare lane. */
+/** Who gets the task: a person by name (or a process as `process:<name>`), or a bare lane. */
 export type Assignee = { person: string } | { bare: true };
 
 export interface NewAssignment {
@@ -320,7 +321,11 @@ function ownerAndLane(
   }
   const owner = personOwner(to.person);
   const name = owner.slice(owner.indexOf(':') + 1);
-  const chosen = lane ?? deps.agents.find((agent) => agent.name === name)?.person?.default_lane;
+  const chosen =
+    lane ??
+    (owner.startsWith('process:')
+      ? deps.laneOfProcess
+      : deps.agents.find((agent) => agent.name === name)?.person?.default_lane);
   // An unknown person has no lane; the checks refuse it before the lane matters.
   return { owner, lane: chosen ?? '' };
 }

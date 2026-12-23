@@ -310,7 +310,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     const effort: Effort = task.effort ?? settings.runs.effort;
     // 2. The assignment's limits, again, since limits change.
     const problems = await assignmentProblems(
-      { ledger, lanes: facts.lanes, agents, loader: deps.loader },
+      { ledger, home: deps.home, lanes: facts.lanes, agents, loader: deps.loader },
       {
         // A flow's entry has the engine for its assigner, which holds no limits: it is you here.
         assigner: (flowOfAssigner(task.assigner) === undefined

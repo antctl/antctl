@@ -1891,6 +1891,9 @@ function isTaskOwner(value: unknown): value is TaskOwner {
   );
 }
 
+/** The longest note an answer to a flow's step takes. */
+const FLOW_NOTE_CHARS = 2000;
+
 const FINAL_TASKS_SQL = FINAL_TASK_STATES.map((state) => `'${state}'`).join(', ');
 
 /**
@@ -5329,6 +5332,7 @@ export class Ledger {
     why?: string,
     share?: LessonMove,
     command: 'decide' | 'answer' = 'decide',
+    note?: string,
   ): Promise<RequestRow> {
     const text = typeof answer === 'string' ? answer.trim() : '';
     if (text === '') throw new UsageError('an answer needs its text');
@@ -5387,7 +5391,7 @@ export class Ledger {
       this.laneAnswerInside(id, text);
       if (request.task !== null && purpose.purpose === FLOW_YOU_PURPOSE) {
         // A flow's `you` step: `decide` answers it as `flow answer` does (P26 point 8).
-        this.flowYouAnswerInside(request.task, text, by ?? actorOf(this.caller));
+        this.flowYouAnswerInside(request.task, text, by ?? actorOf(this.caller), note);
       } else if (request.task !== null) {
         const task = this.db.prepare('SELECT state FROM tasks WHERE id = ?').get(request.task);
         if (task?.state === 'waiting-decision' && !this.openRequestInside(request.task)) {
@@ -10847,6 +10851,19 @@ export class Ledger {
       .map(toFlowEntry);
   }
 
+  /** The note you gave with the answer that led to this entry; none when a step for you didn't. */
+  async flowNote(entry: FlowEntryRow, flow: FlowSnapshot): Promise<string | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT e.step, a.raw FROM flow_entries e JOIN flow_answers a ON a.entry = e.id
+         WHERE e.id = ? AND a.source = 'report'`,
+      )
+      .get(entry.fromEntry);
+    const from = flow.steps.find((one) => one.id === String(raw?.step));
+    const note = String(raw?.raw ?? '');
+    return from?.actor.kind === 'you' && note !== '' ? note : undefined;
+  }
+
   /** One entry by its id. */
   async flowEntry(id: string): Promise<FlowEntryRow | undefined> {
     const raw = this.db
@@ -11666,17 +11683,28 @@ export class Ledger {
   }
 
   /** `flow answer` or `decide` for a `you` step: validates the answer, finishes the task, moves on. Inside a write. */
-  private flowYouAnswerInside(task: string, value: string, by: string): void {
+  private flowYouAnswerInside(
+    task: string,
+    value: string,
+    by: string,
+    note: string | undefined,
+  ): void {
     const entry = this.flowEntryOfTaskInside(task);
     if (!entry) return;
-    this.flowYouAnswerEntryInside(entry, value, by);
+    this.flowYouAnswerEntryInside(entry, value, by, note);
   }
 
   private flowYouAnswerEntryInside(
     entry: Record<string, unknown>,
     value: string,
     by: string,
+    note: string | undefined,
   ): void {
+    if (note !== undefined && note.length > FLOW_NOTE_CHARS) {
+      throw new UsageError(`a note has at most ${FLOW_NOTE_CHARS} characters, not ${note.length}`, {
+        fix: 'put the long text in a file and name the file in the note',
+      });
+    }
     const run = this.flowRunInside(String(entry.run))!;
     if (run.state !== 'running') {
       throw new RefusedError(
@@ -11708,17 +11736,19 @@ export class Ledger {
       byFlow: true,
     });
     if (moved instanceof Refusal) throw new RefusedError(moved.message);
-    this.flowAnswerInside(String(entry.id), answer, 'report', { by });
+    this.flowAnswerInside(String(entry.id), answer, 'report', { by, raw: note, why: answer });
   }
 
   /**
    * `flow answer <run> <answer>`: answers the `you` step the run waits at, or, for a held run, goes
-   * on at the step named (`end` ends it; see `resumeFlow`). By you or the flow's starter.
+   * on at the step named (`end` ends it; see `resumeFlow`). By you or the flow's starter. The next
+   * step gets `note`.
    */
   async answerFlowStep(
     runRef: string,
     value: string,
     by?: string,
+    note?: string,
   ): Promise<{ run: FlowRunRow; entry: FlowEntryRow | undefined }> {
     const found = await this.flowRun(runRef);
     if (!found) throw new UsageError(`there's no flow run ${runRef}`);
@@ -11726,7 +11756,14 @@ export class Ledger {
     this.checkFlowCaller(found, 'answer');
     await this.loadFlowModule();
     const who = by ?? this.callerRef() ?? actorOf(this.caller);
-    if (found.state === 'held') return this.resumeFlow(found.id, value.trim(), who);
+    if (found.state === 'held') {
+      if (note !== undefined) {
+        throw new UsageError(`flow run ${found.id} is held, and going on takes no note`, {
+          fix: `go on without one, then \`${COMMAND} message <agent> --task <id> "…"\` tells the step's agent`,
+        });
+      }
+      return this.resumeFlow(found.id, value.trim(), who);
+    }
     this.db.write(`answer flow ${found.id}`, () => {
       const run = this.flowRunInside(found.id)!;
       const open = this.db
@@ -11749,7 +11786,7 @@ export class Ledger {
             : `flow run ${run.id} waits at no step for you`,
         );
       }
-      this.flowYouAnswerEntryInside(open[0]!, value, who);
+      this.flowYouAnswerEntryInside(open[0]!, value, who, note);
     });
     return { run: (await this.flowRun(found.id))!, entry: undefined };
   }

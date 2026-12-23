@@ -80,10 +80,14 @@ A click selects a row. A click on an arrow or a group row folds it. Older sessio
 Setup is a second screen, for looking at what you have set up. Open it with `tab` or the `[ Setup ]` button. The list is on the left, and what you pick shows on the right:
 
 - **Runs by itself:** jobs that start on a schedule or on an event, the next one first. The group shows only when there is one.
-- **Agents:** the model, what it takes when that model is busy, where it works, its limits, how often it was used, its rules, what it can do, and the flows that use it.
+- **Agents:** the model and the ones it falls back to, each with how much of its plan is used, where it works, its limits, how often it was used, its rules, what it can do, and the flows that use it.
 - **Flows:** every step in order, who does it, and where it can go back or end. Click a step to see what it is told, what it gets and gives, and what happens when it takes too long.
 - **Jobs:** how a job starts, its model, where it works and who it reports to.
 - **Models and plans:** how much of each plan is used, and who uses which model.
+
+Agents and jobs that work only in other projects are behind `▸ N more in other projects` at the end of their group.
+
+An agent takes a fallback when its own model can't be used, for example because its plan is used up. `picked by antctl` means the agent names no fallback, so antctl takes another model of the same vendor. On the work screen, the first line of such an agent says which model it runs on and why.
 
 Setup only reads. To change something, tell your session.
 

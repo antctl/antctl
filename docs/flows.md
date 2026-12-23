@@ -14,11 +14,13 @@ antctl flow start <name>          # start a run (--dry-run shows what a start wo
 antctl flow runs                  # your flow runs, newest first
 antctl flow show <run>            # each step's state, answer, cost and outputs
 antctl flow wait <run>            # wait until the run is done or needs a decision
-antctl flow answer <run> <text>   # answer a step that is for you
+antctl flow answer <run> <text>   # answer a step that is for you; --note "<text>" tells the next step more
 antctl flow output <run> [name]   # a run's latest output of that name
 antctl flow stop <run>            # stop a run
 antctl flow schema                # a flow file's keys and what they mean
 ```
+
+Files a run leaves behind (long outputs and what its commands printed) are deleted 30 days after it ended. `flow_files_days` under `[disk]` in `antctl.toml` changes that.
 
 A flow run shows in the UI under the session that started it, with one row per step. A step that waits for you shows as `waits for you`.
 

@@ -77,7 +77,7 @@ import { pollHostTriggers } from './host-triggers.js';
 import { serveMerge } from '../merge/serve.js';
 import { runCheckTurn } from '../quota/check-turn.js';
 import { anyUiOpen } from '../ui/presence.js';
-import { dropWrongSizes } from '../quota/observe.js';
+import { dropWrongSizes, dropWrongWeights } from '../quota/observe.js';
 import { refreshLimits } from '../quota/refresh.js';
 import { checkThresholds } from '../quota/windows.js';
 import { changeLine, dailyStrengths } from '../scorecard/strengths.js';
@@ -914,6 +914,11 @@ export class Daemon {
         for (const one of await dropWrongSizes({ ledger, home, settings })) {
           log(
             `took back the learned size of ${one.pool}'s ${one.window} window: ${one.size} is less than one run used (${one.largest})`,
+          );
+        }
+        for (const one of await dropWrongWeights({ ledger, home, settings })) {
+          log(
+            `set the learned weight of ${one.lane} back from ${one.weight} to 1: a cheaper model never weighs more than a stronger one`,
           );
         }
       }

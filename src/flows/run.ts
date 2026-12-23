@@ -175,6 +175,9 @@ export interface EntryPlan {
   hashes: Record<string, string>;
 }
 
+/** What a step's brief calls the note you gave with your answer. */
+const NOTE_INPUT = 'What the owner said with the answer';
+
 /** The levels from least to most a run may do. */
 const LEVEL_RANK: readonly ToolLevel[] = ['none', 'read', 'edit', 'shell', 'full'];
 
@@ -216,6 +219,12 @@ export async function entryPlan(
       ? await flowChanges(ledger, home, options.git, task)
       : NO_CHANGES;
   const inputs = await stepInputs(ledger, run, step, { changes });
+  // What you said with your answer, for the step it led to, whether its `gets` names it or not.
+  const note = await ledger.flowNote(entry, flow);
+  if (note !== undefined) {
+    const bytes = Buffer.byteLength(note, 'utf8');
+    inputs.unshift({ name: NOTE_INPUT, kind: 'text', value: note, bytes });
+  }
   const hashes = inputHashes(inputs);
   // A text input that won't be inlined is given as a file the step reads.
   const flags = inlineFlags(inputs, INLINE_MAX_BYTES);

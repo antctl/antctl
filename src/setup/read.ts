@@ -30,13 +30,15 @@ import { checkFlow } from '../flows/check.js';
 import { knownActors } from '../flows/load.js';
 import { parseFlow, type ParsedFlow } from '../flows/parse.js';
 import { holds } from '../grants/grants.js';
+import { anyVendorOf } from '../lanes/fallback.js';
 import { lanesPath, readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
+import { heldLimits } from '../limits/check-data.js';
 import { limitsOf, treeLimits } from '../limits/limits.js';
 import { LedgerGuard, partFiles } from '../mods/guard.js';
 import { PartsLoader } from '../mods/loader.js';
 import { COMMAND } from '../name.js';
-import { readPoolViews } from '../quota/windows.js';
+import { readPlanStates } from '../quota/plan-words.js';
 import { folderWithin } from '../sessions/outside.js';
 import type {
   SetupAgent,
@@ -60,6 +62,7 @@ import {
   stepModel,
   type FlowNames,
 } from './flow-facts.js';
+import { modelLines } from './fallbacks.js';
 import { modelFacts, type ModelUse } from './model-facts.js';
 import { atText, startWords } from './starts.js';
 import {
@@ -303,24 +306,34 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     return limits.length > 0 ? limits.join('; ') : 'none';
   };
 
+  /** Tells the models one uses and falls back to, a line each; without `info`, a bare model's. */
+  const modelsOf = async (
+    lanes: LanesFile,
+  ): Promise<(model: string, info?: AgentInfo) => Promise<SetupFact[]>> => {
+    const states = await ledger.laneStates();
+    const plans = await readPlanStates(ledger, lanes);
+    const setting = (await ctx.settings()).runs.fallbackAnyVendor;
+    return async (model, info) =>
+      modelLines({
+        lanes,
+        states,
+        plans,
+        model,
+        named: info?.person?.fallback_lanes ?? [],
+        anyVendor: anyVendorOf(undefined, info?.person?.fallback_any_vendor, setting),
+        limits: await heldLimits(ledger, info?.ref ?? 'bare'),
+      });
+  };
+
   /** The facts about an agent's models, projects, limits and use. */
   const factsOf = async (info: AgentInfo, env: LoadEnv): Promise<SetupFact[]> => {
     const { lanes } = env;
     const facts: SetupFact[] = [];
-    const known = (model: string): boolean => lanes.lanes[model] !== undefined;
-    const words = (model: string): string =>
-      known(model) ? modelWords(model, lanes) : `${model} (not found)`;
     const fact = (label: string, value: string, bad: boolean): void => {
       facts.push({ label, value, ...(bad ? { bad } : {}) });
     };
     if (info.person) {
-      const { default_lane: model, fallback_lanes: others } = info.person;
-      fact('Uses', words(model), !known(model));
-      fact(
-        'If busy',
-        others.length > 0 ? others.map(words).join(', then ') : 'nothing else: it waits',
-        others.some((one) => !known(one)),
-      );
+      facts.push(...(await (await modelsOf(lanes))(info.person.default_lane, info)));
       fact(
         'Works in',
         info.everywhere ? 'every project' : (info.projects ?? []).join(', '),
@@ -470,9 +483,10 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     itemSeen = seen;
     if (!found) return undefined;
     const { parsed, text } = found;
-    const { lanes, models } = await everyone();
+    const { lanes, models, infos } = await everyone();
     const known = await knownActors(ctx, ledger);
     const names: FlowNames = { known, lanes, models };
+    const linesOf = await modelsOf(lanes);
     const errors = checkFlow(parsed, known).filter((one) => one.level === 'error');
     const said = errors.slice(0, 3).map((one): SetupNotice => {
       const at = [
@@ -493,7 +507,14 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
       about: flowAbout(text),
       starts: parsed.syntax ? '' : flowStarts(parsed),
       notices: said,
-      steps: flowSteps(parsed, names),
+      steps: await Promise.all(
+        flowSteps(parsed, names).map(async ({ model, ...step }) => {
+          const info = infos.find((one) => step.who.to?.endsWith(`:${one.name}`));
+          const own = model ?? info?.person?.default_lane ?? info?.process?.lane;
+          const there = own !== undefined && lanes.lanes[own] !== undefined;
+          return { ...step, models: there ? await linesOf(own, info) : [] };
+        }),
+      ),
       used: usedWords(runs[0] && { count: runs.length, last: runs[0].startedAt }),
       input: inputText(parsed),
     };
@@ -558,16 +579,9 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
         seen.helper = await helperRuns();
         if (!seen.helper) helperOff = `${COMMAND} daemon --detach`;
       }
-      const missing = settings.lane !== undefined && lanes.lanes[settings.lane] === undefined;
-      facts.push({
-        label: 'Uses',
-        value: missing
-          ? `${settings.lane} (not found)`
-          : settings.lane !== undefined
-            ? modelWords(settings.lane, lanes)
-            : tierWords(settings.tier ?? 'cheap'),
-        ...(missing ? { bad: true } : {}),
-      });
+      if (settings.lane === undefined) {
+        facts.push({ label: 'Uses', value: tierWords(settings.tier ?? 'cheap') });
+      } else facts.push(...(await (await modelsOf(lanes))(settings.lane, info)));
       const { scope } = settings;
       facts.push({
         label: 'Works in',
@@ -635,18 +649,8 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
         use(model, { t: text, to: `flow:${name}` }, true);
       }
     }
-    const now = new Date();
-    const windows = await readPoolViews(ledger, lanes, now.getTime());
-    const out = [...(await ledger.poolStates()).values()].filter((one) => one.state === 'out');
     itemSeen = seen;
-    return modelFacts({
-      lanes,
-      states: await ledger.laneStates(),
-      windows: new Map([...windows].map(([pool, view]) => [pool, view.windows])),
-      out: new Map(out.map((one) => [one.pool, one.until ?? undefined])),
-      uses,
-      now,
-    });
+    return modelFacts({ lanes, plans: await readPlanStates(ledger, lanes), uses });
   };
 
   const item = async (id: string): Promise<SetupItem | undefined> => {

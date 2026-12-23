@@ -27,7 +27,7 @@ export const toolName = (tool: string): string => TOOLS[tool] ?? cap(tool);
 const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The model's own name from a `<tool>/<model>` name, without the tool it runs through. */
-function bareName(model: string): string {
+export function bareName(model: string): string {
   const id = model.slice(model.lastIndexOf('/') + 1);
   const family = /(opus|sonnet|haiku|fable)/i.exec(id)?.[1];
   if (family) {

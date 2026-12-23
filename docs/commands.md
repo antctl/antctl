@@ -15,7 +15,7 @@ These options work on every command:
 
 | Command                | What it does                                                        |
 | ---------------------- | ------------------------------------------------------------------- |
-| `assign`               | Give a job to an agent: in plain words, to a person or to a model.  |
+| `assign`               | Give a job to an agent: in plain words, to a person, a process or a model. |
 | `task <id> [decision]` | Show a task, or decide on one: `retry`, `accept`, `fail` or `drop`. |
 | `wait <id>`            | Wait until a task, goal or flow run is done or needs someone.       |
 | `goal`                 | Add a goal, set its priority, cancel it or close it.                |
@@ -28,6 +28,10 @@ These options work on every command:
 | `watch`                | Follow an agent live.                                               |
 
 `assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--waits-for` and `--worktree`. By default a job works in the project's folder. `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
+
+A process given a job with `assign` does it for whoever asked: the report goes to them. Without `--task` it does its usual job.
+
+`answer` and `flow answer` take `--note "<text>"`: when a flow's step waits for you, the next step gets your note too, for example what to change.
 
 While a task runs, `task <id>` shows what its agent does now and did last. `watch <task> --last <n>` also lists what it did in the turn it is in, and the commands still running.
 

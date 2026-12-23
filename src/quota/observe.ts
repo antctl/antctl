@@ -5,7 +5,8 @@
 // share has moved by 2 points, the pair is an observation with the tokens each lane used between the
 // two. A limit error on a window the tool doesn't report is one too: the window reached 100% with
 // the usage in its span. One limit error never sets a size, and a size below the pool's largest
-// single run is never believed. A write edits only its own line of lanes.toml, under the file-history
+// single run is never believed, nor a weight that makes a cheaper model heavier than a stronger one.
+// Nothing is learned from a time a session of yours on the same tool was open. A write edits only its own line of lanes.toml, under the file-history
 // lease, as the harness, with a `quota.learned` row; a value you set by hand is never overwritten.
 import { AppError } from '../errors.js';
 import { removeTomlValue, setTomlValue } from '../files/toml-edit.js';
@@ -136,41 +137,78 @@ function asObservation(row: HistoryRow): Observation & { id: string } {
   return { id: row.id, window: body.window, delta: body.delta, tokens: body.tokens };
 }
 
+/** Whether somebody may have used `pool`'s tool themselves between two times (ms). */
+type OutsideUse = (from: number, to: number) => boolean;
+
+/**
+ * Tells the times when a session of yours on one of the pool's tools was open: it moves the same
+ * share as antctl's runs, and nobody counts its tokens, so nothing is learned from them.
+ */
+async function outsideUse(ledger: Ledger, lanes: LanesFile, pool: string): Promise<OutsideUse> {
+  const tools = Object.values(lanes.lanes)
+    .filter((lane) => lane.pool === pool)
+    .map((lane) => lane.tool);
+  const open = (await ledger.sessions())
+    // A session's tool is its program's name, e.g. `claude` for the tool `claude-code`.
+    .filter((one) => tools.some((tool) => tool === one.tool || tool.startsWith(`${one.tool}-`)))
+    .map((one) => ({
+      from: Date.parse(one.startedAt),
+      to: one.endedAt === null ? Infinity : Date.parse(one.endedAt),
+    }));
+  return (from, to) => open.some((one) => one.from <= to && one.to >= from);
+}
+
+/** True when an observation row spans a time of outside use; one with no start counts as such. */
+function spoilt(row: HistoryRow, outside: OutsideUse): boolean {
+  const { from, to } = row.body as { from?: { at?: string }; to?: { at?: string } };
+  const [start, end] = [Date.parse(from?.at ?? ''), Date.parse(to?.at ?? row.at)];
+  return !Number.isFinite(start) || outside(start, end);
+}
+
 /** Writes one observation, with the pool's solve over its latest ones after it. */
 async function observe(
   deps: LearnDeps,
   lanes: LanesFile,
   pool: string,
-  observation: Observation & { kind: 'report' | 'limit'; from?: unknown; to?: unknown },
+  observation: Observation & {
+    kind: 'report' | 'limit';
+    from: { at: string; used?: number };
+    to: { at: string; used?: number };
+  },
 ): Promise<void> {
+  const outside = await outsideUse(deps.ledger, lanes, pool);
+  const spoiltNow = outside(Date.parse(observation.from.at), Date.parse(observation.to.at));
   const current = currentOf(lanes, pool);
   const cached = cacheReadWeight(lanes, pool);
   const earlier = (
     await deps.ledger.poolRows(pool, [QUOTA_EVENTS.observation], { limit: SOLVE_OVER - 1 })
   )
-    .filter((row) => countedAs(row, cached))
+    .filter((row) => countedAs(row, cached) && !spoilt(row, outside))
     .map(asObservation);
-  const all = [...earlier, { id: 'new', ...observation }];
+  const all = [...earlier, ...(spoiltNow ? [] : [{ id: 'new', ...observation }])];
   const outliers = all.filter((one) => isOutlier(one, current)).map((one) => one.id);
-  const solution = solve(
-    all.filter((one) => !outliers.includes(one.id)),
-    baseLane(lanes, pool),
-    current,
-  );
+  const solution = spoiltNow
+    ? null
+    : solve(
+        all.filter((one) => !outliers.includes(one.id)),
+        baseLane(lanes, pool),
+        current,
+      );
   await deps.ledger.append({
     type: QUOTA_EVENTS.observation,
     body: {
       pool,
       window: observation.window,
       kind: observation.kind,
-      ...(observation.from === undefined ? {} : { from: observation.from }),
-      ...(observation.to === undefined ? {} : { to: observation.to }),
+      from: observation.from,
+      to: observation.to,
       delta: round(observation.delta, 4),
       tokens: observation.tokens,
       cache_read_weight: cached,
       ...(solution ? { solution } : {}),
       // Left out of the solve: spoilt by outside use (P10 point 0.3).
-      ...(outliers.includes('new') ? { left_out: true } : {}),
+      ...(spoiltNow || outliers.includes('new') ? { left_out: true } : {}),
+      ...(spoiltNow ? { outside: true } : {}),
       ...(outliers.some((id) => id !== 'new')
         ? { outliers: outliers.filter((id) => id !== 'new') }
         : {}),
@@ -325,8 +363,9 @@ async function edits(
   }
   // Sizes and weights the last solutions agree on.
   const cached = cacheReadWeight(lanes, pool);
-  const observed = (await ledger.poolRows(pool, [QUOTA_EVENTS.observation])).filter((row) =>
-    countedAs(row, cached),
+  const outside = await outsideUse(ledger, lanes, pool);
+  const observed = (await ledger.poolRows(pool, [QUOTA_EVENTS.observation])).filter(
+    (row) => countedAs(row, cached) && !spoilt(row, outside),
   );
   const solutions = observed
     .slice(-settings.quota.learnAfter)
@@ -395,9 +434,28 @@ async function edits(
       settings.quota.learnAfter,
       tolerance,
     );
+    if (value !== undefined && !believable(lanes, name, value)) continue;
     await consider(`weight:${name}`, lane.weight, value, ['lanes', name, 'weight'], { lane: name });
   }
   return { edits: out, yours };
+}
+
+/** The tiers a weight is held against, cheapest first. */
+const BY_COST: readonly string[] = ['cheap', 'mid', 'strong'];
+
+/**
+ * False for a weight that would make a model of a cheaper tier heavier than one of a stronger tier in
+ * the same pool, or a stronger one lighter than a cheaper one: use nobody counted explains it better.
+ */
+function believable(lanes: LanesFile, name: string, weight: number): boolean {
+  const lane = lanes.lanes[name]!;
+  const rank = BY_COST.indexOf(lane.tier);
+  if (rank < 0) return true;
+  return Object.entries(lanes.lanes).every(([other, one]) => {
+    const theirs = BY_COST.indexOf(one.tier);
+    if (other === name || one.pool !== lane.pool || theirs < 0) return true;
+    return theirs > rank ? weight <= one.weight : theirs < rank ? weight >= one.weight : true;
+  });
 }
 
 /** Makes the edits in lanes.toml as one recorded change, each with its `quota.learned` row. */
@@ -528,6 +586,7 @@ export async function learnFromLimit(
       window: window.name,
       delta: 1,
       tokens,
+      from: { at: new Date(start).toISOString() },
       to: { used: 1, at: new Date(now).toISOString() },
     });
     let usedText = text;
@@ -599,6 +658,47 @@ export async function dropWrongSizes(
           previous: one.size,
           observations: [],
           why: `one run alone used ${one.largest}, more than that`,
+        },
+      });
+    }
+    return dropped;
+  });
+  return result ?? [];
+}
+
+/**
+ * Sets each weight antctl learned that can't be true (`believable`) back to 1, with a
+ * `quota.learned` row that says so. A weight you set by hand stays. Returns what it set back.
+ */
+export async function dropWrongWeights(
+  deps: LearnDeps,
+): Promise<{ lane: string; weight: number }[]> {
+  const result = await underLease(deps, async (lanes, text) => {
+    const dropped: { lane: string; pool: string; weight: number }[] = [];
+    let next = text;
+    // The heaviest first, held against what is left: one wrong weight doesn't drag others with it.
+    const order = Object.entries(lanes.lanes).sort(([, a], [, b]) => b.weight - a.weight);
+    for (const [name, lane] of order) {
+      const { weight, pool } = lane;
+      if (weight <= 1 || believable(lanes, name, weight)) continue;
+      if ((await lastWritten(deps.ledger, pool, `weight:${name}`)) !== weight) continue;
+      next = setTomlValue(next, ['lanes', name, 'weight'], 1, 'lanes.toml');
+      lane.weight = 1;
+      dropped.push({ lane: name, pool, weight });
+    }
+    if (dropped.length === 0) return dropped;
+    await writeLanesHeld(deps.ledger, deps.home, next);
+    for (const one of dropped) {
+      await deps.ledger.append({
+        type: QUOTA_EVENTS.learned,
+        body: {
+          pool: one.pool,
+          lane: one.lane,
+          key: `weight:${one.lane}`,
+          value: 1,
+          previous: one.weight,
+          observations: [],
+          why: 'a cheaper model never weighs more than a stronger one of its pool',
         },
       });
     }

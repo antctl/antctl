@@ -3,9 +3,10 @@
 // retired person's reused one once its task moved) and the browser copies of final tasks; at most
 // hourly, or when a budget is used up, it also deletes stale build output (the recipe's
 // `build_output` folders untouched for `[disk] stale_output_days`) and runs `git worktree prune` in
-// each project. A worktree it can't remove is tried again later, and the first time it's told to a
+// each project, and deletes the files of flow runs that ended `[disk] flow_files_days` ago
+// (`runs/flows/<run>/`). A worktree it can't remove is tried again later, and the first time it's told to a
 // person with the `disk-cleanup` ability who works in that project, else to you. It only ever
-// deletes inside `work/` and `browser/_tmp/` of your colony.
+// deletes inside `work/`, `browser/_tmp/` and `runs/flows/` of your colony.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -57,6 +58,8 @@ export interface Cleaned {
   browser: string[];
   /** Stale build output folders deleted, as `<worktree>/<folder>`. */
   output: string[];
+  /** Flow runs whose files were deleted. */
+  flows: string[];
   /** Projects whose repository's worktree entries were pruned. */
   pruned: string[];
   /** Worktrees it couldn't remove, with why. */
@@ -195,6 +198,29 @@ async function staleOutput(deps: CleanupDeps, now: number, out: Cleaned): Promis
 }
 
 /**
+ * Deletes the files of each flow run that ended longer ago than the setting. One whose sessions are
+ * still to be cleaned (`kept/`) stays until they are; one the ledger doesn't know isn't touched.
+ */
+async function oldFlowFiles(deps: CleanupDeps, now: number, out: Cleaned): Promise<void> {
+  const root = path.join(deps.home, 'runs', 'flows');
+  for (const id of await readdir(root).catch(() => [] as string[])) {
+    const run = await deps.ledger.flowRun(id);
+    if (run?.id !== id || run.endedAt === null) continue;
+    if (now - Date.parse(run.endedAt) < deps.settings.disk.flowFilesMs) continue;
+    const dir = path.join(root, id);
+    if ((await readdir(path.join(dir, 'kept')).catch(() => [])).length > 0) continue;
+    const bytes = await bytesUnder(dir);
+    try {
+      await rm(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+      out.flows.push(id);
+      out.freed += bytes;
+    } catch {
+      // A file held open: the next full pass tries again.
+    }
+  }
+}
+
+/**
  * One pass of the job: the removable worktrees and final tasks' browser copies always, the full job
  * (stale output, pruning) when `full` or an hour has passed. Records what it removed.
  */
@@ -210,6 +236,7 @@ export async function cleanUpDisk(
     worktrees: [],
     browser: [],
     output: [],
+    flows: [],
     pruned: [],
     failed: [],
     told: [],
@@ -281,14 +308,16 @@ export async function cleanUpDisk(
   if ((options.full && now - state.full >= 60_000) || now - state.full >= FULL_EVERY_MS) {
     state.full = now;
     await staleOutput(deps, now, out);
+    await oldFlowFiles(deps, now, out);
     out.pruned = await pruneWorktrees({ ledger, home: deps.home, git: deps.git }).catch(() => []);
   }
   if (JSON.stringify(state) !== before) await ledger.setCursor(CURSOR, JSON.stringify(state));
-  if (out.worktrees.length + out.browser.length + out.output.length > 0) {
+  if (out.worktrees.length + out.browser.length + out.output.length + out.flows.length > 0) {
     await ledger.recordHarness(DISK_EVENTS.cleaned, {
       worktrees: out.worktrees,
       browser: out.browser,
       output: out.output,
+      flows: out.flows,
       pruned: out.pruned,
       freed: out.freed,
     });

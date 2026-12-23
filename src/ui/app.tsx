@@ -1415,7 +1415,10 @@ function liveOf(a: LiveArgs): LiveBody {
     [
       {
         t: [
-          node.model,
+          node.insteadOf
+            ? `${node.insteadOf.ran} instead of ${node.insteadOf.model} (${node.insteadOf.why})`
+            : node.model,
+          node.plan === undefined ? '' : `plan: ${node.plan}`,
           `${spanClock(node.started, node.ended, data.now)} by ${startedBy(data, node)}`.trim(),
           node.path,
           node.guessed ? 'session guessed from the time it started' : '',

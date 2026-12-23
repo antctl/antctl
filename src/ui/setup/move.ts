@@ -1,17 +1,40 @@
 // Moving, scrolling and finding a click on the Setup screen (P56): pure functions over drawn lines.
-import { MODELS, OTHERS } from './types.js';
-import type { ClickArea, ClickTarget, DrawnLine, FoldId, SetupList } from './types.js';
+import { MODELS } from './types.js';
+import type {
+  ClickArea,
+  ClickTarget,
+  DrawnLine,
+  FoldId,
+  OthersId,
+  SetupList,
+  SetupRow,
+} from './types.js';
+
+/** Whether a row's id is that of a `▸ N more in other projects` line. */
+export const isOthers = (id: string): id is OthersId => id.startsWith('others:');
+
+/** The rows behind a `▸ N more in other projects` line. */
+export const othersOf = (list: SetupList, id: OthersId): SetupRow[] =>
+  list.others.filter((row) => row.id.startsWith(id.slice('others:'.length)));
 
 /** The ids of the list's rows, top to bottom. */
-export function rowIds(list: SetupList, othersOpen: boolean): string[] {
-  const { byItself, agents, flows, jobs, others } = list;
-  const ids: string[] = [...byItself, ...agents, ...flows, ...jobs].map((row) => row.id);
-  ids.push(MODELS);
-  if (others.length > 0) {
-    ids.push(OTHERS);
-    if (othersOpen) ids.push(...others.map((row) => row.id));
-  }
-  return ids;
+export function rowIds(list: SetupList, othersOpen: ReadonlySet<OthersId>): string[] {
+  const { byItself, agents, flows, jobs } = list;
+  const others = (id: OthersId): string[] => {
+    const rows = othersOf(list, id);
+    if (rows.length === 0) return [];
+    return [id, ...(othersOpen.has(id) ? rows.map((row) => row.id) : [])];
+  };
+  const ids = (rows: readonly SetupRow[]): string[] => rows.map((row) => row.id);
+  return [
+    ...ids(byItself),
+    ...ids(agents),
+    ...others('others:agent'),
+    ...ids(flows),
+    ...ids(jobs),
+    ...others('others:job'),
+    MODELS,
+  ];
 }
 
 /** The name in a row's id: `flow:talk` is `talk`. */

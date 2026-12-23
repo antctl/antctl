@@ -45,6 +45,7 @@ import type { CommandSpec, Context } from './context.js';
 import { shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
 import { sinceTime } from './since.js';
+import { noteOf } from './text-option.js';
 
 const FILE_OPTION = '-f, --file <file>';
 const FILE_HELP = 'a flow file instead of a name; - reads stdin';
@@ -934,9 +935,11 @@ const answerCommand: CommandSpec = {
       .argument(
         '<answer>',
         "one of the step's answers; for a held run, the step to go on at, or end",
-      );
+      )
+      .option('--note <text>', 'what to tell the step that comes next, e.g. what to change');
   },
-  async run(ctx, args) {
+  async run(ctx, args, options) {
+    const note = noteOf(options);
     await guarded(ctx, async () => {
       const { installFlowLaneResolver } = await import('../flows/run.js');
       const { withLedger } = await import('./open.js');
@@ -947,7 +950,7 @@ const answerCommand: CommandSpec = {
         async (ledger) => {
           installFlowLaneResolver(ctx.home.dir);
           const run = await runOf(ledger, String(args[0]));
-          const done = await ledger.answerFlowStep(run.id, String(args[1]));
+          const done = await ledger.answerFlowStep(run.id, String(args[1]), undefined, note);
           return { done, running: (await daemonAlive(ctx.home.dir, ledger)).alive };
         },
         { poke: true },
@@ -1092,7 +1095,7 @@ async function rawOutput(ctx: Context, runArg: string, step: string): Promise<vo
         if (raw && source) return { run, entry: entry.id, source: source.id, raw };
       }
       throw new UsageError(`step ${step} of flow run ${shortId(run.id)} kept no output`, {
-        fix: 'a command that printed nothing keeps none',
+        fix: 'a command that printed nothing keeps none, and what an old run printed is deleted after `[disk] flow_files_days`',
       });
     }
     let scrubbed = false;

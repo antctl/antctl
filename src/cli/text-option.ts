@@ -36,3 +36,9 @@ export function asFileText(text: string): string {
   const lf = text.replace(/\r\n/g, '\n');
   return lf.endsWith('\n') ? lf : `${lf}\n`;
 }
+
+/** The `--note` given; none when it is left out or empty. */
+export function noteOf(options: Record<string, unknown>): string | undefined {
+  const note = typeof options.note === 'string' ? options.note.trim() : '';
+  return note === '' ? undefined : note;
+}

@@ -19,6 +19,7 @@ import {
   follow as scrollTo,
   followCursor,
   foldLine,
+  isOthers,
   nameOf,
   nearLine,
   rowIds,
@@ -27,11 +28,12 @@ import {
   startLine,
   targetAt,
 } from './move.js';
-import { MODELS, OTHERS } from './types.js';
+import { MODELS } from './types.js';
 import type {
   ClickTarget,
   DrawnLine,
   FoldId,
+  OthersId,
   SetupGeometry,
   SetupItem,
   SetupList,
@@ -59,7 +61,7 @@ interface State {
   listProblem: string | undefined;
   /** The picked row's id; empty for none. */
   sel: string;
-  othersOpen: boolean;
+  othersOpen: ReadonlySet<OthersId>;
   /** What is known of the picked row; never of another. */
   item: SetupItem | undefined;
   itemProblem: string | undefined;
@@ -84,7 +86,7 @@ const START: State = {
   list: undefined,
   listProblem: undefined,
   sel: '',
-  othersOpen: false,
+  othersOpen: new Set(),
   item: undefined,
   itemProblem: undefined,
   gone: false,
@@ -129,7 +131,7 @@ const problemText = (error: unknown): string =>
 /** What is shown, by name, for the header of a narrow window. */
 function titleOf(s: State): string {
   if (s.sel === MODELS) return 'Models and plans';
-  if (s.sel === '' || s.sel === OTHERS) return '';
+  if (s.sel === '' || isOthers(s.sel)) return '';
   const step =
     s.item?.kind === 'flow' && s.step !== undefined ? s.item.flow.steps[s.step] : undefined;
   return `${nameOf(s.sel)}${step ? ` › step ${s.step! + 1}, ${step.id}` : ''}`;
@@ -140,7 +142,7 @@ function sideLines(s: State, g: SetupGeometry): DrawnLine[] {
   const width = g.right.w;
   if (s.listProblem !== undefined) return messageLines(s.listProblem, true, width);
   if (!s.list) return messageLines('Reading…', false, width);
-  if (s.sel === OTHERS) return othersLines(s.list.others.length, s.othersOpen, width);
+  if (isOthers(s.sel)) return othersLines(s.list, s.sel, s.othersOpen.has(s.sel), width);
   if (s.sel === '') return emptyLines(width);
   if (s.itemProblem !== undefined) return messageLines(s.itemProblem, true, width);
   if (s.item) {
@@ -246,7 +248,7 @@ export function Setup(props: SetupProps) {
       }
       picks.current += 1;
       update({ ...FRESH, ...patch, sel: id }, true);
-      if (id !== '' && id !== OTHERS) void load(id);
+      if (id !== '' && !isOthers(id)) void load(id);
     },
     [load, update],
   );
@@ -264,7 +266,10 @@ export function Setup(props: SetupProps) {
         return update({ ...STEP_START, step: to.step, past: kept, side: 'right' });
       }
       if (to.id === sel && step === undefined) return;
-      const others = s.list?.others.some((row) => row.id === to.id) ? { othersOpen: true } : {};
+      const behind: OthersId = to.id.startsWith('job:') ? 'others:job' : 'others:agent';
+      const others = s.list?.others.some((row) => row.id === to.id)
+        ? { othersOpen: new Set([...s.othersOpen, behind]) }
+        : {};
       if (to.id === sel) return update({ ...STEP_START, step: undefined, past, side: 'right' });
       select(to.id, { past, side: 'right', ...others });
     },
@@ -298,7 +303,7 @@ export function Setup(props: SetupProps) {
     const found = { list, listProblem: undefined };
     if (s.sel !== '' && ids.includes(s.sel)) {
       update(found);
-      if (s.sel !== OTHERS) await load(s.sel);
+      if (!isOthers(s.sel)) await load(s.sel);
       return;
     }
     // Nothing picked yet, or the picked row went: the one now in its place, else the first agent.
@@ -363,12 +368,16 @@ export function Setup(props: SetupProps) {
     [update],
   );
 
-  const toggleOthers = useCallback(() => {
-    const s = state.current;
-    if (!s.list) return;
-    const othersOpen = !s.othersOpen;
-    select(OTHERS, { othersOpen, side: 'list', help: false });
-  }, [select]);
+  const toggleOthers = useCallback(
+    (id: OthersId) => {
+      const s = state.current;
+      if (!s.list) return;
+      const othersOpen = new Set(s.othersOpen);
+      if (!othersOpen.delete(id)) othersOpen.add(id);
+      select(id, { othersOpen, side: 'list', help: false });
+    },
+    [select],
+  );
 
   /** Does what a `▸` line, a name or a step on the right side is for. */
   const follow = useCallback(
@@ -414,7 +423,7 @@ export function Setup(props: SetupProps) {
     else if (key.end) by = Infinity;
     else if (key.return && !s.help) {
       if (s.side === 'list') {
-        if (s.sel === OTHERS) return toggleOthers();
+        if (isOthers(s.sel)) return toggleOthers(s.sel);
         // A narrow window opens the agent anew, so it starts at its top.
         const top = geometry.current.narrow ? { rightTop: 0 } : {};
         return s.sel === '' ? undefined : update({ side: 'right', ...top });
@@ -471,7 +480,7 @@ export function Setup(props: SetupProps) {
         return follow(target);
       }
       if (target.kind === 'row') {
-        if (target.id === OTHERS) return toggleOthers();
+        if (isOthers(target.id)) return toggleOthers(target.id);
         return select(target.id, {
           ...(now.narrow ? { side: 'right', rightTop: 0 } : { side: 'list' }),
           help: false,

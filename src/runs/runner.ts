@@ -19,6 +19,7 @@ import {
   ParsedTurnSchema,
   PermissionFlagsSchema,
   ReportTextSchema,
+  SessionCheckSchema,
   ToolStepsSchema,
   TurnCommandSchema,
   UsageSchema,
@@ -1279,6 +1280,42 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     let kind: PromptKind = resumed ? 'resume' : 'brief';
     /** It started fresh once because its session was gone; never twice. */
     let startedFresh = false;
+    /** The same run starts once more, with a fresh session and the whole brief. */
+    const startFresh = (turn: number): void => {
+      startedFresh = true;
+      const line = 'its earlier session is gone, so it starts fresh';
+      log.line(turn, 'err', `${COMMAND}: ${line}`);
+      launcher?.show([`── ${line}`]);
+      deps.notice?.(`note: run ${run.id.slice(-8)}: ${line}`);
+      delete outcome.session;
+      delete spec.session;
+      spec.uuid = randomUUID();
+      spec.prompt = resumed?.prompt ?? request.prompt;
+      previousTotals = null;
+      message = undefined;
+      kind = 'brief';
+    };
+    /** Whether the tool would silently make a new session in place of the one to go on in. */
+    const sessionLost = async (session: string): Promise<boolean> => {
+      try {
+        const check = await callChecked(
+          host,
+          part,
+          'sessionCheck',
+          [spec, session],
+          SessionCheckSchema,
+        );
+        const steps = { commands: [check.command] };
+        const { outputs } = await readToolSteps(steps, spec, yours, program);
+        const said = outputs[check.command.id];
+        return `${said?.stdout ?? ''}\n${said?.stderr ?? ''}`.includes(check.gone);
+      } catch (error) {
+        // Its adapter has no such check: the tool says so itself, or nobody can tell.
+        if (error instanceof HostCallError) return false;
+        throw error;
+      }
+    };
+    if (resumed && (await sessionLost(resumed.session))) startFresh(1);
     for (;;) {
       const result = await turnOnce(message, kind);
       kind = 'message';
@@ -1288,21 +1325,9 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         return end(result.refused);
       }
       const { output, parsed } = result;
-      // The session it resumed isn't there (e.g. its run was cut off before the tool saved it): the
-      // same run starts once more, with a fresh session and the whole brief.
+      // The session it resumed isn't there, e.g. its run was cut off before the tool saved it.
       if (parsed.sessionGone && message !== undefined && !startedFresh && !signal.aborted) {
-        startedFresh = true;
-        const line = 'its earlier session is gone, so it starts fresh';
-        log.line(result.turn, 'err', `${COMMAND}: ${line}`);
-        launcher?.show([`── ${line}`]);
-        deps.notice?.(`note: run ${run.id.slice(-8)}: ${line}`);
-        delete outcome.session;
-        delete spec.session;
-        spec.uuid = randomUUID();
-        spec.prompt = resumed?.prompt ?? request.prompt;
-        previousTotals = null;
-        message = undefined;
-        kind = 'brief';
+        startFresh(result.turn);
         continue;
       }
       // 1. A report handed in with the command ends the run, whatever came after it.

@@ -26,6 +26,7 @@ import type {
   ReportText,
   RunNeeds,
   RunSpec,
+  SessionCheck,
   SessionRecordInput,
   Supports,
   ToolLevel,
@@ -637,6 +638,15 @@ export function parseUsage(output: TurnOutput): Usage {
     amounts.cost_usd! += part!.cost ?? 0;
   }
   return { unit: 'tokens', source: 'reported', amounts };
+}
+
+/**
+ * `--session` makes a new session of that very id when there is none, and says nothing, so whether
+ * it is there is asked first.
+ */
+export function sessionCheck(run: RunSpec, session: string): SessionCheck {
+  const command = sessionRecord(run, session).commands![0]!;
+  return { command: { ...command, id: 'session' }, gone: 'Session not found' };
 }
 
 /** A provider's limit, as OpenCode names it; plain rate limits are retried by OpenCode itself. */

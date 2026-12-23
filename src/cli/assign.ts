@@ -11,12 +11,13 @@
 // a new task's. A new task with no `--goal` or `--part-of` gets a one-off goal named after it, in
 // the project `--project` names, else the one whose folder holds the current folder (none when no
 // project's folder holds it); the goal is done when its task is final. The caller is the assigner;
-// refusals exit 3 and are recorded. A process's name is a mistake in the command: it exits 2 and
-// nothing is recorded. With no daemon running it says the task waits for one. `--expect <time>` says
+// refusals exit 3 and are recorded. A process takes a task too, for work of the caller's own: its
+// report goes to the caller, and with no `--task` it does its usual job. With no daemon running it says the task waits for one. `--expect <time>` says
 // how long the job should take, so its assigner is told when it runs far longer.
 import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
+import { processLane } from '../daemon/fire.js';
 import { assignmentProblems } from '../goals/assignment.js';
 import { briefFileInput, partKey, type BriefInput } from '../briefs/render.js';
 import { TOOL_LEVELS, type Base } from '../adapters/contract.js';
@@ -315,6 +316,9 @@ export async function oneOffProject(
   return name;
 }
 
+/** What a process is told when its assigner says nothing more. */
+const USUAL_JOB = 'Do your job, as your own steps say.';
+
 /** True when `text` names a person: `ana` or `person:ana` (P19 point 3). */
 function isPerson(agents: AssignDeps['agents'], text: string): boolean {
   const ref = parseAgentRef(text);
@@ -543,7 +547,6 @@ async function run(
     ctx,
     async (ledger): Promise<AssignResult> => {
       const assign = await deps(ctx, ledger);
-      // A process isn't given tasks: say what does give it a job, before anything is written.
       const found =
         options.bare || person === undefined ? undefined : processNamed(assign.agents, person);
       if (found !== undefined) {
@@ -553,12 +556,13 @@ async function run(
             fix: 'give the job to a person or a model',
           });
         }
-        throw new UsageError(`${name} is a process, and a process isn't given tasks`, {
-          fix:
-            found.process?.when?.messages === true
-              ? `\`${COMMAND} message ${name} "<job>"\` gives it the job`
-              : `\`${COMMAND} fire ${name}\` runs it`,
-        });
+        to = { person: found.ref };
+        // With nothing said, it does what its own steps say.
+        if (options.task === undefined && !fromFile) options = { ...options, task: USUAL_JOB };
+        if (options.lane === undefined && found.process !== undefined) {
+          const lane = processLane(found, await readPickFacts(ledger, ctx.home.dir))?.lane;
+          assign.laneOfProcess = lane;
+        }
       }
       // A short form of a lane's name is the full name from here on (P50).
       if (options.lane !== undefined) {
@@ -576,7 +580,7 @@ async function run(
           fix: `give the job as plain text (\`${COMMAND} assign "<job>"\`), or name a person with --task (\`${COMMAND} assign <person> --task "<job>"\`)`,
         });
       }
-      if (mayBeJob) {
+      if (mayBeJob && found === undefined) {
         if (isPerson(assign.agents, person!)) {
           if (!fromFile) needsTask();
         } else {
@@ -824,6 +828,7 @@ const ASSIGN_EXAMPLES = [
   'Examples:',
   `  ${COMMAND} assign "sum up notes.md in SUMMARY.md"    a job in plain words`,
   `  ${COMMAND} assign ana --task "fix the login bug"      give it to a person`,
+  `  ${COMMAND} assign look-check --task "check the new page"   give it to a process; you get the report`,
   `  ${COMMAND} assign --bare --lane claude-code/haiku --task "list the TODOs"    give it to a model`,
   '',
   'Models are named <tool>/<model>, for example claude-code/haiku, claude-code/sonnet or',

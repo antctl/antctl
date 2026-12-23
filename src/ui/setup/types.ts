@@ -48,10 +48,12 @@ export interface SetupNotice {
   tell: string;
 }
 
-/** One line of facts: `Uses`, `If busy`, `Works in`, `Limits` or `Used`. */
+/** One line of facts, without a label one more of the line before: `Uses`, `Fallback`, `Works in`, `Limits` or `Used`. */
 export interface SetupFact {
   label: string;
   value: string;
+  /** Said beside the value, muted: how much of a model's plan is used. */
+  side?: string;
   /** The value is the name of this one, and leads to it. */
   to?: ItemId;
   /** The fact at fault. */
@@ -97,6 +99,8 @@ export interface SetupStep {
   who: Piece;
   /** Who does it and on which model, for the step's own page. */
   whoLong: Piece[];
+  /** `Uses` and `Fallback`, a line for each model; none for a step no model does. */
+  models: SetupFact[];
   /** The ways other than going on, short: `fail → back to 5, once`. */
   ways: string;
   /** What it is told, the command it runs, or the question for you; whole. */
@@ -192,8 +196,8 @@ export type ButtonId =
   | 'enter'
   | 'close';
 
-/** The list row `▸ N more in other projects`. */
-export const OTHERS = 'others';
+/** A list row `▸ N more in other projects`: one ends the agents, one the jobs. */
+export type OthersId = 'others:agent' | 'others:job';
 /** The list row `Models and plans`. */
 export const MODELS = 'models';
 

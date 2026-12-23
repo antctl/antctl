@@ -1,10 +1,8 @@
 // Who uses which model, by the plan that pays for it (P56, screen 8): the plans' usage as `status`
 // works it out, and who names each model. Pure: the facts are given.
-import type { LaneStateRow } from '../ledger/ledger.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
-import type { WindowState } from '../quota/windows.js';
+import type { PlanState } from '../quota/plan-words.js';
 import type { Piece, SetupModels, SetupPlan } from '../ui/setup/types.js';
-import { atText, weekdayText } from './starts.js';
 import { modelWords, ownTool, toolName } from './words.js';
 
 /** Who names a model: as its first choice, or to fall back to. */
@@ -34,40 +32,10 @@ function planName(pool: string, lanes: LanesFile): string {
     : `${said}, by ${toolName(tools[0]!)}`;
 }
 
-const PERIODS: readonly [string, string][] = [
-  ['5h', '5 hours'],
-  ['daily', 'day'],
-  ['weekly', 'week'],
-  ['monthly', 'month'],
-];
-
-/** How much of a plan is used: one share per length of window, the fullest one of each. */
-function usageWords(windows: readonly WindowState[], now: Date): { state: string; resets: string } {
-  const known = windows.filter((window) => window.known);
-  const parts: string[] = [];
-  let resets = '';
-  for (const [period, word] of PERIODS) {
-    const same = known.filter((window) => window.period === period);
-    if (same.length === 0) continue;
-    parts.push(`${word} ${Math.round(Math.max(...same.map((window) => window.used)) * 100)}%`);
-    const at = Math.max(...same.map((window) => window.resetsAt ?? 0));
-    if (at > now.getTime()) {
-      const iso = new Date(at).toISOString();
-      resets = `resets ${period === '5h' ? atText(iso, now) : weekdayText(new Date(at))}`;
-    }
-  }
-  return { state: parts.join(' · ') || 'how much is used isn’t known yet', resets };
-}
-
 export interface ModelFacts {
   lanes: LanesFile;
-  states: ReadonlyMap<string, LaneStateRow>;
-  /** The windows of each plan. */
-  windows: ReadonlyMap<string, readonly WindowState[]>;
-  /** The plans that are used up, with when they are expected back. */
-  out: ReadonlyMap<string, string | undefined>;
+  plans: ReadonlyMap<string, PlanState>;
   uses: readonly ModelUse[];
-  now: Date;
 }
 
 /** `helper, manager; coder falls back to it`, each name a link. */
@@ -88,7 +56,7 @@ function usersOf(uses: readonly ModelUse[]): Piece[] {
 
 /** Every plan with its used models, and the models nobody uses. */
 export function modelFacts(facts: ModelFacts): SetupModels {
-  const { lanes, states, now } = facts;
+  const { lanes } = facts;
   const pools = [...new Set(Object.values(lanes.lanes).map((lane) => lane.pool))];
   const unused: SetupModels['unused'] = [];
   const plans = pools.map((pool): SetupPlan & { users: number } => {
@@ -106,19 +74,7 @@ export function modelFacts(facts: ModelFacts): SetupModels {
       if (uses.length > 0) models.push({ name: short, users: usersOf(uses) });
       else unused.push({ name: words, plan: name });
     }
-    const rows = own.map((model) => states.get(model));
-    const every = (test: (row: LaneStateRow) => boolean): boolean =>
-      rows.length > 0 && rows.every((row) => row !== undefined && test(row));
-    let { state, resets } = usageWords(facts.windows.get(pool) ?? [], now);
-    let bad = true;
-    if (every((row) => row.pauses.length > 0)) [state, resets] = ['off (paused)', ''];
-    else if (every((row) => row.installed === false)) {
-      [state, resets] = ['not ready: its tool isn’t installed or logged in', ''];
-    } else if (facts.out.has(pool)) {
-      const until = facts.out.get(pool);
-      state = `used up${until === undefined ? '' : ` until ${atText(until, now)}`}`;
-      resets = '';
-    } else bad = false;
+    const { state, resets, bad } = facts.plans.get(pool)!;
     return { name, state, resets, bad, models, users: models.length };
   });
   // The plans in use first, in the file's order.

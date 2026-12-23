@@ -153,7 +153,10 @@ export function hasSpare(facts: PickFacts, pool: string): boolean {
  * switching vendors is allowed (FR-13.20), other vendors'; `strong` ones only for a task that ran
  * on a strong lane (FR-13.21).
  */
-export function fallbackOrder(facts: PickFacts, request: PickRequest): string[] {
+export function fallbackOrder(
+  facts: Pick<PickFacts, 'lanes'>,
+  request: Pick<PickRequest, 'lane' | 'ranOn' | 'fallbacks' | 'anyVendor'>,
+): string[] {
   if (request.fallbacks.length > 0) return [...request.fallbacks];
   const own = facts.lanes.lanes[request.lane];
   const base = own ? TIER_RANK[own.tier] : 0;
