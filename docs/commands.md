@@ -35,6 +35,23 @@ A process given a job with `assign` does it for whoever asked: the report goes t
 
 While a task runs, `task <id>` shows what its agent does now and did last. `watch <task> --last <n>` also lists what it did in the turn it is in, and the commands still running.
 
+### Agents that stay on
+
+A person normally starts fresh for each task and message. One that is **on** keeps one conversation and goes on in it. Nothing runs and nothing is spent while it waits.
+
+```sh
+antctl on coder --project shop          # one conversation, until you turn it off
+antctl message coder "how does the login work?"
+antctl sleep coder                      # keeps the conversation; what comes waits
+antctl off coder                        # ends it; the agent, its rules and its memory stay
+```
+
+- `antctl assign coder --goal <id> --stay --task "…"` keeps it on after the task, until the goal ends. Two agents that are on in the same goal know of each other and talk by message.
+- `antctl assign coder --fresh --task "…"` starts a conversation of its own, for a job beside it.
+- `antctl status` shows who is on.
+- Two agents that send each other more than 20 messages with no task, report or file change are put to sleep, and you are asked (`talk_turns` under `[watch]`; 0 turns it off).
+- An agent that gave out work waits with `antctl wait <id>[,<id>…] --end-turn`: its turn ends, nothing runs, and it goes on in the same conversation when a helper has news.
+
 ### Helpers that look odd
 
 A helper is a task that another task or session started. It looks odd when one command runs for over 5 minutes, the same command or error comes 3 times, or it takes twice its expected time (without `--expect`, twice what the helpers started beside it took). Whoever started it is told, and `wait` comes back with exit code 1 and `looks odd`.

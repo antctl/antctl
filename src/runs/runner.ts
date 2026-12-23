@@ -688,6 +688,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
 
   /** What a flow step's turn gave, recorded before the run ends so the next step's `gets` find it. */
   let flowOutputs: ReadOutput[] = [];
+  /** The helpers it waits for with its turn over (P57). */
+  let rests: string[] = [];
 
   /** Ends the run with `reason`, records its usage, and returns the outcome. */
   const end = async (
@@ -745,6 +747,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       report: outcome.report?.report,
       interruptionsInARow: settings.runs.interruptionsInARow,
       stop: stopAsked()?.stop,
+      rests: reason === 'waiting' && rests.length > 0,
       ...(deps.pickLane ? { pickLane: deps.pickLane } : {}),
     });
     const body: Record<string, unknown> = { ...detail };
@@ -768,15 +771,23 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       );
     }
     // A run without a task (a wake run) moves none (ADR-0022).
-    await ledger.endRun(run.id, { reason, ...(after ? { task: after } : {}), detail: body });
+    await ledger.endRun(run.id, {
+      reason,
+      ...(after ? { task: after } : {}),
+      ...(after === 'blocked' && rests.length > 0
+        ? { waits: { kind: 'helpers', value: rests.join(',') } }
+        : {}),
+      detail: body,
+    });
     // Work this run gave out that waits for its decision climbs one level once the run is over
     // (issues 1, 9; P38): only what this run's task started, since the agent's other runs may still
     // decide on theirs. A wake run's, once none of the agent's runs is live. A task that goes to a
     // process nothing wakes does the same at once.
     try {
       if (request.agent && request.agent !== 'bare') {
-        if (taskId !== null) await ledger.passUpStuckChildren(request.agent, taskId);
-        else if (!(await ledger.runningRuns()).some((other) => other.agent === request.agent)) {
+        if (taskId !== null) {
+          if (after !== 'blocked') await ledger.passUpStuckChildren(request.agent, taskId);
+        } else if (!(await ledger.runningRuns()).some((other) => other.agent === request.agent)) {
           await ledger.passUpStuckChildren(request.agent);
         }
       }
@@ -1341,6 +1352,12 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       const asked = receiver.requested?.(run.id);
       if (asked !== undefined) {
         outcome.why = `it raised request ${asked} and waits for the answer`;
+        return end('waiting');
+      }
+      // It waits for its helpers with its turn over (P57): news of one starts its next run.
+      rests = await ledger.restsOf(run.id);
+      if (rests.length > 0) {
+        outcome.why = `it waits for ${rests.length === 1 ? 'its helper' : `its ${rests.length} helpers`}`;
         return end('waiting');
       }
       // A flow step's answer, from the command (it wins) or the reply's block (P26 point 6).

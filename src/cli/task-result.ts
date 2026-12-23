@@ -222,6 +222,7 @@ async function taskOutcome(
       return { outcome: 'needs-you', why: 'it waits for a review' };
     case 'blocked': {
       const on = task.blockedOn;
+      if (on?.kind === 'helpers') return { outcome: 'working', why: 'it waits for its helpers' };
       if (on?.kind === 'task' || on?.kind === 'time') {
         return { outcome: 'working', why: `it waits for ${on.kind} ${on.value}` };
       }

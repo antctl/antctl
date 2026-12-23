@@ -93,7 +93,7 @@ async function describe(
   const notes: string[] = [];
   const lines = [
     `task ${shortId(task.id)}: ${task.title}`,
-    `  state: ${task.state}${task.blockedOn ? ` (waits for ${task.blockedOn.kind} ${task.blockedOn.value})` : ''}`,
+    `  state: ${task.state}${task.blockedOn ? ` (waits for ${task.blockedOn.kind === 'helpers' ? 'its helpers' : `${task.blockedOn.kind} ${task.blockedOn.value}`})` : ''}`,
   ];
   if (task.goal) lines.push(`  goal: ${shortId(task.goal)}${task.key ? ` (key ${task.key})` : ''}`);
   if (task.owner) lines.push(`  owner: ${task.owner}`);

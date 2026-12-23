@@ -61,7 +61,16 @@ import type { ProcessId } from '../proc/start-time.js';
 import { REPORT_USAGE } from '../reports/report.js';
 import { loadOutputTypes } from '../reports/types.js';
 import { cleanUpTask, removeSessions, type RunToClean } from './cleanup.js';
-import { endKept, keptOfTask, keptSession, keptSoFar, saveKept } from './kept.js';
+import { newsLines, seeOdd } from './rest.js';
+import {
+  endKept,
+  keptItems,
+  keptOfTask,
+  keptSession,
+  keptSoFar,
+  othersOn,
+  saveKept,
+} from './kept.js';
 import { removeRunDir, runDirs } from './folder.js';
 import { runTask, type RunOutcome, type RunRequest, type RunnerDeps } from './runner.js';
 import { entryPlan, flowReportLines, flowSlimPrompt, raisedToRead } from '../flows/run.js';
@@ -787,11 +796,19 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   let resumedFrom: string | undefined;
   /** The folder a flow entry's resumed session lives in, when it isn't the task's own (P27 point 5). */
   let resumeFolder: string | undefined;
-  const items = await ledger.itemsForTask(task.id);
-  const answers = await answerLines(deps, task.id);
-  const messages = await itemLines(deps, items);
   // A person that is on takes the task in its kept conversation (P57), as that session's next turn.
   const kept = await keptOfTask(ledger, task);
+  /** What came for the task, and for the conversation it goes on in. */
+  const waiting = async (): Promise<InboxItem[]> => [
+    ...(await ledger.itemsForTask(task.id)),
+    ...(kept ? await keptItems(ledger, kept) : []),
+  ];
+  const items = await waiting();
+  const answers = await answerLines(deps, task.id);
+  const messages = await itemLines(deps, items);
+  const rested = previous ? await ledger.restsOf(previous.id) : [];
+  const news = await newsLines(ledger, rested, task.id);
+  await seeOdd(ledger, rested, task.id);
   const goesOn = kept ? await keptSession(ledger, deps.home, kept, laneName) : undefined;
   /** Another task's turn in the same conversation: it gets this task's whole brief. */
   const newTask = goesOn !== undefined && 'run' in goesOn && previous?.id !== goesOn.run;
@@ -820,6 +837,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         message: [
           'Your task goes on in this session; your brief is unchanged.',
           '',
+          ...section('News of your helpers', news),
           ...changeSections(deps.home, before, context, changed),
           ...section('Answers to your requests', answers),
           ...section('Messages for you', messages),
@@ -897,7 +915,9 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       brief.trimEnd(),
       '',
       ...section('What you did so far, in an earlier session', resumed ? [] : soFar),
+      ...section('Who else is on', kept ? await othersOn(ledger, kept) : []),
       ...section('What earlier runs of this task did', resumed ? [] : earlier),
+      ...section('News of your helpers', resumed ? [] : news),
       ...section('Answers to your requests', resumed ? [] : answers),
       ...section('Messages for you', resumed ? [] : messages),
       ...section(
@@ -1218,10 +1238,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       nextMessage: async () => {
         if (!started) return undefined;
         // The task's own items and those sent to this run (P33 point 3).
-        const more = [
-          ...(await ledger.itemsForTask(task.id)),
-          ...(await ledger.itemsForRun(started.id)),
-        ];
+        const more = [...(await waiting()), ...(await ledger.itemsForRun(started.id))];
         if (more.length === 0) return undefined;
         await ledger.deliverItems(
           started.id,
@@ -1517,6 +1534,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
     }
     prompt = [
       ...section('What you did so far, in an earlier session', await keptSoFar(ledger, kept)),
+      ...section('Who else is on', await othersOn(ledger, kept)),
       asked,
     ].join('\n');
     if (resume) resume.prompt = prompt;
@@ -1575,7 +1593,10 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       // hands in no report, so it is told to handle them, not to carry on a task.
       nextMessage: async () => {
         if (!started) return undefined;
-        const more = await ledger.itemsForRun(started.id);
+        const more = [
+          ...(await ledger.itemsForRun(started.id)),
+          ...(kept ? await keptItems(ledger, kept) : []),
+        ];
         if (more.length === 0) return undefined;
         await ledger.deliverItems(
           started.id,

@@ -79,7 +79,13 @@ async function turnOn(
         });
       }
       const project = row?.project ?? options.project ?? null;
-      const { kept, was } = await ledger.turnOn({ agent, goal, project, until: 'off' });
+      const { kept, was } = await ledger.turnOn({
+        agent,
+        goal,
+        project,
+        // What an agent turns on for a goal ends with it, so it leaves nothing behind.
+        until: goal !== null && ledger.callerRun() !== undefined ? 'goal' : 'off',
+      });
       return { kept, was, running: (await daemonAlive(ctx.home.dir, ledger)).alive };
     },
     { poke: true },
@@ -91,7 +97,7 @@ async function turnOn(
       ? `${who} is on already`
       : was === 'sleeping'
         ? `${who} is on again; it goes on with what waited for it`
-        : `${who} is on: it keeps one conversation until \`${COMMAND} off ${nameOf(kept)}\`. Tell it something with \`${COMMAND} message ${nameOf(kept)} "<text>"\``;
+        : `${who} is on: it keeps one conversation until ${kept.until === 'goal' ? 'its goal ends' : `\`${COMMAND} off ${nameOf(kept)}\``}. Tell it something with \`${COMMAND} message ${nameOf(kept)} "<text>"\``;
   ctx.io.stdout(ctx.json ? `${JSON.stringify({ ...kept, was })}\n` : `${line}\n`);
   await startHelperFor(ctx, { running: out.running, work: true });
 }

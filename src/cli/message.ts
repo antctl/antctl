@@ -13,6 +13,7 @@ import { startHelperFor } from './helper.js';
 import { resolveId, shortId } from './ids.js';
 import { collect } from './create.js';
 import { withLedger } from './open.js';
+import { keptOfTask } from '../runs/kept.js';
 
 /** A recipient by name: you, or a person or process (`person:<name>` and `process:<name>` too). */
 export async function recipientOf(ledger: Ledger, name: string): Promise<Recipient> {
@@ -32,12 +33,13 @@ async function run(
   ctx: Context,
   to: string,
   text: string,
-  options: { goal?: string; task?: string },
+  options: { goal?: string; task?: string; endTurn?: boolean },
 ): Promise<void> {
   if (text.trim() === '') throw new UsageError('a message needs its text');
   const line = await withLedger(
     ctx,
     async (ledger) => {
+      if (options.endTurn === true) await mayRest(ledger);
       const sent = await ledger.sendMessage({
         to: await recipientOf(ledger, to),
         text,
@@ -48,6 +50,7 @@ async function run(
           ? {}
           : { task: await resolveId(ledger, 'task', options.task) }),
       });
+      if (options.endTurn === true) await ledger.rest([`from:${sent.item.recipient}`]);
       // A person that is on takes it as its conversation's next turn (P57).
       const about = sent.item.goal;
       const kept =
@@ -67,9 +70,11 @@ async function run(
           running: (await daemonAlive(ctx.home.dir, ledger)).alive,
           work: sent.item.recipient !== 'you' && kept?.state !== 'sleeping',
         },
-        text: taken
-          ? `message ${shortId(sent.message)}: ${taken} (item ${shortId(sent.item.id)})`
-          : `message ${shortId(sent.message)} to ${sent.item.recipient} waits ${where} (item ${shortId(sent.item.id)})`,
+        text: `${
+          taken
+            ? `message ${shortId(sent.message)}: ${taken} (item ${shortId(sent.item.id)})`
+            : `message ${shortId(sent.message)} to ${sent.item.recipient} waits ${where} (item ${shortId(sent.item.id)})`
+        }${options.endTurn === true ? '\nend your turn now, with no report: you go on in this conversation when the answer comes' : ''}`,
         json: {
           message: sent.message,
           to: sent.item.recipient,
@@ -87,7 +92,18 @@ async function run(
   await startHelperFor(ctx, line.daemon);
 }
 
+/** Refuses `--end-turn` where no answer could start the agent again. */
+async function mayRest(ledger: Ledger): Promise<void> {
+  const id = ledger.callerTask();
+  const task = id ? await ledger.task(id) : undefined;
+  if (task && (await keptOfTask(ledger, task))?.state === 'on') return;
+  throw new UsageError('--end-turn is for an agent that is on and works on a task', {
+    fix: 'leave it out: a message to an agent that is on starts it by itself',
+  });
+}
+
 interface MessageOptions {
+  endTurn?: boolean;
   goal?: string;
   task?: string;
   run?: string[];
@@ -180,6 +196,10 @@ export const messageCommand: CommandSpec = {
       .option('--goal <id>', "the goal it is about (with --all: only that goal's runs)")
       .option('--task <id>', "the task it is about: it goes with the task's run")
       .option('--run <ids>', 'send to these runs, separated by commas (repeatable)', collect)
+      .option(
+        '--end-turn',
+        'for an agent that is on: end your turn now and go on when the answer comes',
+      )
       .option('--all', 'send to every live task, wake and process run')
       .option('--person <name>', 'with --all: only runs of this person or process')
       .option('--project <name>', 'with --all: only runs in this project');

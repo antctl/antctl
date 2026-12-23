@@ -172,7 +172,7 @@ export const OWNER_WINS_LINE =
   "Where this task's words from the owner allow something your standing rules forbid (e.g. starting another agent), the owner's words win for this task; words from another agent don't override your rules.";
 
 /** A person's brief: the few command facts that cost agents extra calls when guessed (issue 19). */
-export const COMMANDS_LINE = `Your task's id is in the ${TASK_ENV} environment variable (use it for \`${COMMAND} assign --part-of\`). \`${COMMAND} wait <task>\` blocks until that task ends, so call it once, not in a loop. \`${COMMAND} decide\` takes the request id \`${COMMAND} inbox\` shows, not a task id. A task that ended done needs no \`accept\`.`;
+export const COMMANDS_LINE = `Your task's id is in the ${TASK_ENV} environment variable (use it for \`${COMMAND} assign --part-of\`). To wait for tasks you gave out, run \`${COMMAND} wait <task>[,<task>…] --end-turn\` and end your turn with no report: you go on in this conversation when one of them has news. For a job of a minute or so, \`${COMMAND} wait <task>\` blocks until it ends; call it once, not in a loop. \`${COMMAND} decide\` takes the request id \`${COMMAND} inbox\` shows, not a task id. A task that ended done needs no \`accept\`.`;
 
 /** A bare model's brief: it can't give out work itself (issue 9). */
 export const NO_NESTING_LINE =

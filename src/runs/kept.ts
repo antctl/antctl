@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { RunSpec } from '../adapters/contract.js';
 import { shortId } from '../cli/ids.js';
-import type { KeptRow, Ledger, TaskRow } from '../ledger/ledger.js';
+import type { InboxItem, KeptRow, Ledger, TaskRow } from '../ledger/ledger.js';
+import { COMMAND } from '../name.js';
 import { removeRunDir, runDirs } from './folder.js';
 
 /** What cleaning a kept conversation needs, kept in its folder. */
@@ -65,6 +66,38 @@ export async function keptSession(
   if (run.lane !== lane) return { fresh: `it ran on ${run.lane} before` };
   if (!existsSync(runDirs(home, kept.id).dir)) return { fresh: 'its folder is gone' };
   return { run: run.id, session: run.session };
+}
+
+/** What waits in the inbox for a kept conversation, oldest first. */
+export async function keptItems(ledger: Ledger, kept: KeptRow): Promise<InboxItem[]> {
+  const out: InboxItem[] = [];
+  for (const item of await ledger.pendingItems()) {
+    if (item.recipient !== kept.agent || item.route !== null) continue;
+    if (await ledger.itemWaitsForStarter(item.id)) continue;
+    // Written by a run of its own: it's settled without anyone reading it.
+    if (item.byRun !== null && (await ledger.run(item.byRun))?.agent === kept.agent) continue;
+    const goal = item.goal !== null && (await ledger.oneOffGoal(item.goal)) ? null : item.goal;
+    if ((await ledger.keptFor(kept.agent, goal))?.id === kept.id) out.push(item);
+  }
+  return out;
+}
+
+/** Who else is on where `kept` is, and how to talk to them, as prompt lines; empty when nobody. */
+export async function othersOn(ledger: Ledger, kept: KeptRow): Promise<string[]> {
+  const others = (await ledger.kept()).filter(
+    (one) => one.agent !== kept.agent && one.goal === kept.goal && one.project === kept.project,
+  );
+  if (others.length === 0) return [];
+  const about = kept.goal === null ? '' : ` --goal ${shortId(kept.goal)}`;
+  const names = others.map((one) => {
+    const name = one.agent.slice(one.agent.indexOf(':') + 1);
+    return `- ${name}${one.state === 'sleeping' ? ' (sleeps: what you write waits)' : ''}`;
+  });
+  return [
+    ...names,
+    '',
+    `Each keeps its conversation, so just go on where you were. Write with \`${COMMAND} message <name> "<text>"${about}\`. To wait for the answer, add \`--end-turn\` and end your turn: you go on here when it comes.`,
+  ];
 }
 
 /** The most runs a new session is told of. */

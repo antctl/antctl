@@ -33,6 +33,7 @@ import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, parallelInput } from '../limits/check-data.js';
 import { checkReset } from '../quota/pools.js';
 import { keptOfTask, keptWait } from '../runs/kept.js';
+import { wakeRested } from '../runs/rest.js';
 import {
   refuseStart,
   startTask,
@@ -182,6 +183,8 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   }
   // Blocked tasks whose time has come are queued first (FR-09.27).
   await ledger.arriveTimes(new Date(now).toISOString());
+  // Parents that ended their turn go on once a helper has news (P57).
+  await wakeRested(ledger);
   // Each adapter's kinds of need, asked once a pass when something is to start: a lane that lacks
   // one is never picked (FR-08.16).
   let supports: Map<string, string[]> | undefined;

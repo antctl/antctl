@@ -104,6 +104,8 @@ export interface Settings {
     expectedTimes: number;
     /** How long whoever was told has to react. */
     reactMs: number;
+    /** Messages two agents may send each other with no task, report or file change; 0 for no limit. */
+    talkTurns: number;
   };
   messages: {
     /** Times an item is handed out before it counts as failed and its sender is told (FR-10.15). */
@@ -292,6 +294,7 @@ export const DEFAULT_SETTINGS: Settings = {
     repeatMinMs: 30_000,
     expectedTimes: 2,
     reactMs: 5 * 60_000,
+    talkTurns: 20,
   },
   messages: { deliveryAttempts: 3 },
   quota: {
@@ -399,6 +402,9 @@ export const SettingsFileSchema = v.object({
       repeat_min_seconds: v.optional(positive),
       expected_times: v.optional(v.pipe(v.number(), v.minValue(1, 'must be 1 or more'))),
       react_minutes: v.optional(positive),
+      talk_turns: v.optional(
+        v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(0, 'must be 0 or more')),
+      ),
     }),
   ),
   messages: v.optional(v.object({ delivery_attempts: v.optional(count) })),
@@ -529,6 +535,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       repeatMinMs: seconds(file.watch?.repeat_min_seconds, defaults.watch.repeatMinMs),
       expectedTimes: file.watch?.expected_times ?? defaults.watch.expectedTimes,
       reactMs: minutes(file.watch?.react_minutes, defaults.watch.reactMs),
+      talkTurns: file.watch?.talk_turns ?? defaults.watch.talkTurns,
     },
     messages: {
       deliveryAttempts: file.messages?.delivery_attempts ?? defaults.messages.deliveryAttempts,

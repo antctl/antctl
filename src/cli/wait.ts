@@ -66,6 +66,7 @@ interface WaitOptions {
   timeout?: string;
   every?: string;
   full?: boolean;
+  endTurn?: boolean;
 }
 
 /**
@@ -511,6 +512,40 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
   }
 }
 
+/** `--end-turn` (P57): the calling run rests until one of its helpers has news. */
+async function endTurn(ctx: Context, given: string): Promise<void> {
+  const { newsLines } = await import('../runs/rest.js');
+  const ids = given
+    .split(',')
+    .map((one) => one.trim())
+    .filter((one) => one !== '');
+  const flows = new Set<string>();
+  for (const id of ids) if (await isFlowRun(ctx, id)) flows.add(id);
+  const line = await withLedger(ctx, async (ledger) => {
+    const me = ledger.callerTask();
+    if (!me) {
+      throw new UsageError('--end-turn is for an agent that works on a task', {
+        fix: `wait without it: \`${COMMAND} wait ${given}\``,
+      });
+    }
+    const refs: string[] = [];
+    for (const id of ids) {
+      if (flows.has(id)) refs.push(`flow:${(await ledger.flowRun(id.toLowerCase()))!.id}`);
+      else {
+        const found = await taskOrGoal(ledger, id);
+        refs.push('task' in found ? `task:${found.task}` : `goal:${found.goal}`);
+      }
+    }
+    // Their taps so far are seen: waiting again lets them be.
+    await leaveSeen(ledger, `task:${me}`, new Date().toISOString());
+    const news = await newsLines(ledger, refs, me);
+    if (news.length > 0) return `there is news already, so go on:\n${news.join('\n')}`;
+    await ledger.rest(refs);
+    return 'end your turn now, with no report: you go on in this conversation as soon as one of them reports, asks, fails or looks odd';
+  });
+  ctx.io.stdout(`${line}\n`);
+}
+
 export const waitCommand: CommandSpec = {
   name: 'wait',
   summary:
@@ -529,9 +564,14 @@ export const waitCommand: CommandSpec = {
       )
       .option('--timeout <time>', 'stop waiting after this long: 90s, 5m, 2h (default: no limit)')
       .option('--every <time>', `how often to look (default: ${WAIT_EVERY_MS / 1000}s)`)
-      .option('--full', 'with --json: everything, not the short result');
+      .option('--full', 'with --json: everything, not the short result')
+      .option(
+        '--end-turn',
+        'for an agent: end your turn now and go on when it has news; more ids, separated by commas',
+      );
   },
   async run(ctx, args, options) {
+    if ((options as WaitOptions).endTurn === true) return endTurn(ctx, String(args[0]));
     await run(ctx, String(args[0]), options as WaitOptions);
   },
 };

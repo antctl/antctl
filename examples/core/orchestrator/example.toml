@@ -4,7 +4,7 @@
 schema = 1
 name = "orchestrator"
 kind = "person"
-version = "1.0.0"
+version = "1.1.0"
 {{command}} = ">=0.0.0"
 description = "Splits goals into tasks, writes briefs, picks lanes, answers agents' questions and writes a daily summary"
 

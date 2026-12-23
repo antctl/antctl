@@ -633,7 +633,12 @@ export const KEPT_EVENTS = {
   run: 'kept.run',
   slept: 'kept.slept',
   off: 'kept.off',
+  /** Two that only talked were put to sleep, and who turned them on is asked (P57). */
+  talked: 'kept.talked',
 } as const;
+
+/** A run ends its turn and waits for news of its helpers (P57): written by the run itself. */
+export const RUN_RESTS = 'run.rests';
 
 /** A kept conversation: a person that is on, or sleeps, in a goal or outside every goal. */
 export interface KeptRow {
@@ -1232,6 +1237,7 @@ const HARNESS_ONLY: ReadonlySet<string> = new Set([
   ...Object.values(INBOX_EVENTS),
   ...Object.values(SESSION_EVENTS),
   KEPT_EVENTS.run,
+  KEPT_EVENTS.talked,
   ...Object.values(PROCESS_EVENTS),
   ...Object.values(TRIGGER_EVENTS),
   ...Object.values(QUOTA_EVENTS),
@@ -1358,10 +1364,12 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [FLOW_EVENTS.side]: ['run'],
   [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch'],
   [FLOW_EVENTS.notStarted]: ['flow', 'why'],
+  [RUN_RESTS]: ['run', 'task', 'on'],
   [KEPT_EVENTS.on]: ['kept', 'agent', 'goal', 'project', 'until', 'by'],
   [KEPT_EVENTS.run]: ['kept', 'run', 'by'],
   [KEPT_EVENTS.slept]: ['kept', 'agent', 'by'],
   [KEPT_EVENTS.off]: ['kept', 'agent', 'by', 'why'],
+  [KEPT_EVENTS.talked]: ['agents', 'messages', 'goal', 'why'],
   [WORKTREE_EVENTS.created]: ['path', 'project', 'kind', 'agent', 'task', 'branch', 'base', 'repo'],
   [WORKTREE_EVENTS.handover]: ['path', 'from', 'to', 'branch', 'base', 'why'],
   [WORKTREE_EVENTS.removed]: ['path', 'task', 'why'],
@@ -1725,9 +1733,12 @@ const CHAIN_ORDER = 'ORDER BY machine, seq';
  */
 export type TaskOwner = `person:${string}` | `process:${string}` | `bare:${string}`;
 
-/** What a `blocked` task waits for (FR-09.27): a task, a request, a message from someone, a time. */
+/**
+ * What a `blocked` task waits for (FR-09.27): a task, a request, a message from someone, a time, or
+ * news of its helpers (P57; `value` lists them, `task:<id>,flow:<id>`).
+ */
 export interface BlockedOn {
-  kind: 'task' | 'request' | 'message' | 'time';
+  kind: 'task' | 'request' | 'message' | 'time' | 'helpers';
   value: string;
 }
 
@@ -6095,6 +6106,8 @@ export class Ledger {
            JOIN tasks p ON p.id = coalesce(t.started_by, t.parent)
            JOIN runs r ON r.task = p.id AND r.agent = i.recipient
            WHERE i.id = ? AND ${helperEndSql('i')} AND (r.state = 'running'
+             OR (p.state = 'blocked' AND p.owner = i.recipient
+               AND json_extract(p.blocked_on, '$.kind') = 'helpers')
              OR (p.state = 'queued' AND p.owner = i.recipient AND r.end_reason <> 'report'
                AND r.id = (SELECT id FROM runs WHERE task = p.id
                  ORDER BY started_at DESC, id DESC LIMIT 1)))
@@ -6369,6 +6382,29 @@ export class Ledger {
     return out;
   }
 
+  /** What a run said it waits for with its turn's end (P57); empty when it didn't. */
+  async restsOf(run: string): Promise<string[]> {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.on') AS waits FROM history
+         WHERE type = ? AND json_extract(body, '$.run') = ? ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(RUN_RESTS, run);
+    return raw ? (JSON.parse(String(raw.waits)) as string[]) : [];
+  }
+
+  /** Records that the calling run ends its turn and waits for `on`. */
+  async rest(on: readonly string[]): Promise<void> {
+    const caller = this.caller;
+    if (caller.kind !== 'run' || caller.task === null) {
+      throw new UsageError('only an agent with a task ends its turn to wait');
+    }
+    await this.append({
+      type: RUN_RESTS,
+      body: { run: caller.run, task: caller.task, on: [...on] },
+    });
+  }
+
   /** The kept conversations that are on or sleep, the longest on first (P57). */
   async kept(): Promise<KeptRow[]> {
     const out = new Map<string, KeptRow>();
@@ -6439,11 +6475,38 @@ export class Ledger {
     const found = (await this.kept()).find(
       (one) => one.agent === input.agent && one.goal === input.goal,
     );
-    if (found?.state === 'on' && found.until === input.until) return { kept: found, was: 'on' };
+    // One that stays until it's turned off isn't ended by a goal later.
+    const until = found?.until === 'off' ? 'off' : input.until;
+    if (found?.state === 'on' && found.until === until) return { kept: found, was: 'on' };
     const id = found?.id ?? uuidv7();
-    await this.keptRow(KEPT_EVENTS.on, { kept: id, ...input }, `turn on ${input.agent}`);
+    await this.keptRow(KEPT_EVENTS.on, { kept: id, ...input, until }, `turn on ${input.agent}`);
     const kept = (await this.kept()).find((one) => one.id === id)!;
     return { kept, was: found?.state ?? 'new' };
+  }
+
+  /**
+   * How many messages two agents sent each other since either last did something else (P57): was
+   * turned on, handed in a report, gave out a task, or changed a file.
+   */
+  async talkOf(a: string, b: string): Promise<number> {
+    const did = this.db
+      .prepare(
+        `SELECT max(h.rowid) AS at FROM history h WHERE
+           (h.type = '${KEPT_EVENTS.on}' AND json_extract(h.body, '$.agent') IN (?, ?))
+           OR (h.type = '${WORK_EVENTS.taskCreated}' AND json_extract(h.body, '$.assigner') IN (?, ?))
+           OR (h.type IN ('${WORK_EVENTS.report}', 'run.turn')
+             AND (h.type <> 'run.turn' OR json_array_length(h.body, '$.writes') > 0)
+             AND (SELECT agent FROM runs WHERE id = json_extract(h.body, '$.run')) IN (?, ?))`,
+      )
+      .get(a, b, a, b, a, b);
+    const raw = this.db
+      .prepare(
+        `SELECT count(*) AS n FROM history WHERE type = ? AND rowid > ?
+         AND ((json_extract(body, '$.from') = ? AND json_extract(body, '$.to') = ?)
+           OR (json_extract(body, '$.from') = ? AND json_extract(body, '$.to') = ?))`,
+      )
+      .get(INBOX_EVENTS.message, Number(did?.at ?? 0), a, b, b, a);
+    return Number(raw?.n ?? 0);
   }
 
   /** Lets a kept conversation sleep: it stays, and takes nothing until it's on again. */
@@ -9437,7 +9500,7 @@ export class Ledger {
         if (taskMove instanceof Refusal) return taskMove;
         // A flow's blocked entry waits for nothing: it's dropped below, and the flow holds.
         const waits =
-          end.task === 'blocked' && flowEntry === undefined
+          end.task === 'blocked' && (flowEntry === undefined || end.waits !== undefined)
             ? (end.waits ?? this.reportWaitsInside(run))
             : undefined;
         if (waits) {
@@ -9465,7 +9528,9 @@ export class Ledger {
         .run(end.reason, row.at, run);
       this.commitOutputInside(row);
       // The harness's commit is an output of the report now, so the next step sees it (P26 point 5).
-      if (flowEntry !== undefined && current.task !== null && end.task !== undefined) {
+      // One that waits for its helpers isn't over: it goes on later, in the same entry (P57).
+      const rests = end.waits?.kind === 'helpers';
+      if (flowEntry !== undefined && current.task !== null && end.task !== undefined && !rests) {
         this.flowRunEndedInside(current, end, flowEntry);
       }
       return row;

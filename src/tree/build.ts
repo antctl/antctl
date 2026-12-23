@@ -423,6 +423,7 @@ export function nodeState(
     case 'waiting-decision':
       return 'asking';
     case 'blocked':
+      if (task.blockedOn?.kind === 'helpers') return 'working';
       if (task.blockedOn?.kind === 'request' || facts.open) return 'asking';
       return facts.parts ? 'working' : 'queued';
     case 'queued':

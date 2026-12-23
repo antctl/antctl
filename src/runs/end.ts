@@ -36,6 +36,8 @@ export interface EndFacts {
   interruptionsInARow: number;
   /** For `stopped`: `antctl stop <task>` or `stop --all`. */
   stop?: StopKind | undefined;
+  /** For `waiting`: it waits for its helpers, not for an answer (P57). */
+  rests?: boolean | undefined;
   /** For `out-of-quota` and `adapter-failure`: the lane picker found a lane the task can use now. */
   laneFound?: boolean;
 }
@@ -70,7 +72,7 @@ export function taskAfterEnd(facts: EndFacts): TaskState | undefined {
           return 'awaiting-assigner';
       }
     case 'waiting':
-      return 'waiting-decision';
+      return facts.rests === true ? 'blocked' : 'waiting-decision';
     case 'out-of-quota':
       return facts.laneFound ? 'queued' : 'waiting-quota';
     case 'adapter-failure':
@@ -108,6 +110,7 @@ export const NO_LANE: LanePicker = () => Promise.resolve(undefined);
 export interface EndOptions {
   report?: Pick<Report, 'status' | 'outputs'> | undefined;
   stop?: StopKind | undefined;
+  rests?: boolean | undefined;
   interruptionsInARow: number;
   pickLane?: LanePicker;
 }
@@ -145,6 +148,7 @@ export async function endTask(
     interruptedBefore,
     interruptionsInARow: options.interruptionsInARow,
     stop: options.stop,
+    rests: options.rests,
     laneFound,
   });
 }

@@ -18,8 +18,15 @@ import { howToAnswer, itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
 import type { Effort } from '../lanes/effort.js';
 import { pickLane, type PickFacts, type Picked } from '../lanes/pick.js';
-import type { GoalRow, InboxItem, KeptRow, Ledger } from '../ledger/ledger.js';
+import {
+  KEPT_EVENTS,
+  type GoalRow,
+  type InboxItem,
+  type KeptRow,
+  type Ledger,
+} from '../ledger/ledger.js';
 import { keptWait } from '../runs/kept.js';
+import { restingTask } from '../runs/rest.js';
 import { PRIORITIES, isFinalTask, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, heldLimits, parallelInput } from '../limits/check-data.js';
@@ -104,6 +111,9 @@ export async function scanWakes(
     const first = items[0]!;
     const kept = keptOf.get(key);
     const goalId = kept ? kept.goal : first.goal;
+    if (kept?.state === 'on' && (await onlyTalk(deps, kept, items))) continue;
+    // Its task that waits for news takes what comes, in its next run.
+    if (kept && (await restingTask(ledger, kept))) continue;
     // One thing at a time in a kept conversation, and nothing while it sleeps.
     if (kept ? await keptWait(ledger, kept) : busy(first.recipient, goalId)) continue;
     // Another holds the goal's claim (a dead holder's is freed before each pass).
@@ -135,6 +145,44 @@ export async function scanWakes(
     });
   }
   return scan;
+}
+
+/**
+ * Two agents that are on and only talk (P57): past `[watch] talk_turns` messages with no task, report
+ * or file change both sleep, and whoever turned this one on is asked. True when they were stopped.
+ */
+async function onlyTalk(
+  { ledger, settings }: { ledger: Ledger; settings: Settings },
+  kept: KeptRow,
+  items: readonly InboxItem[],
+): Promise<boolean> {
+  const most = settings.watch.talkTurns;
+  if (most === 0) return false;
+  for (const from of new Set(items.map((item) => item.sender))) {
+    if (parseAgentRef(from)?.kind !== 'person' || from === kept.agent) continue;
+    const messages = await ledger.talkOf(kept.agent, from);
+    if (messages <= most) continue;
+    const both = [kept, await ledger.keptFor(from, kept.goal)].filter((one) => one !== undefined);
+    for (const one of both) if (one.state === 'on') await ledger.sleepKept(one);
+    const names = both.map((one) => one.agent.slice(one.agent.indexOf(':') + 1));
+    const goal = kept.goal === null ? '' : ` --goal ${shortId(kept.goal)}`;
+    await ledger.recordHarness(
+      KEPT_EVENTS.talked,
+      {
+        agents: both.map((one) => one.agent),
+        messages,
+        goal: kept.goal,
+        why: `${names.join(' and ')} sent each other ${messages} messages with no task, report or file change, so they sleep now; \`${COMMAND} on ${names[0]}${goal}\` lets one go on, \`${COMMAND} off ${names[0]}${goal}\` ends it`,
+      },
+      {
+        project: kept.project,
+        tell: parseAgentRef(kept.by)?.kind === 'person' ? (kept.by as `person:${string}`) : 'you',
+        kind: 'alert',
+      },
+    );
+    return true;
+  }
+  return false;
 }
 
 /** How to act on an item in a wake run: `howToAnswer`, without dismissing (handled at the end). */

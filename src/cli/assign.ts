@@ -54,6 +54,7 @@ import { WORKTREE_CHOICES, choiceOf, worktreeDir } from '../worktrees/worktrees.
 import { loadEnv } from './agents-status.js';
 import { callingSession } from './session.js';
 import { openUiNow, uiToOpen, type UiOpen } from '../ui/auto-open.js';
+import type { KeptRow } from '../ledger/ledger.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
@@ -80,6 +81,7 @@ interface AssignOptions {
   credential: string[];
   worktree?: string;
   fresh?: boolean;
+  stay?: boolean;
   reviews?: string;
   fallback?: boolean;
   tools?: string;
@@ -691,6 +693,7 @@ async function run(
       for (const wait of options.waitsFor) waitsFor.push(await resolveId(ledger, 'task', wait));
       // From outside every run, the task belongs to the calling session (P38 point 2, P46 point 1).
       const noted = await callingSession(ctx, ledger, { join: true });
+      const stays = options.stay === true ? await stayOn(ledger, to, options, notes) : undefined;
       const task = await assignTask(assign, {
         to,
         ...(noted ? { session: noted.session.id } : {}),
@@ -728,6 +731,10 @@ async function run(
             }),
         onNote: (line: string) => notes.push(line),
         why: options.why,
+      }).catch(async (error: unknown) => {
+        // The task wasn't given, so nobody stays on for it.
+        if (stays) await ledger.turnOff(stays, 'its task was refused');
+        throw error;
       });
       uiFolder = await uiToOpen(ctx, ledger, noted?.session, task);
       // The tool can't do what was asked (P22): said now, from the lane known now.
@@ -838,6 +845,39 @@ const ASSIGN_EXAMPLES = [
   `Then \`${COMMAND} wait <id>\` waits for the result.`,
 ].join('\n');
 
+/**
+ * `--stay` (P57): turns the person on before its task, so the task is its conversation's next turn.
+ * Returns the conversation when it's new, to end it should the task be refused.
+ */
+async function stayOn(
+  ledger: Ledger,
+  to: Parameters<typeof assignTask>[1]['to'],
+  options: AssignOptions,
+  notes: string[],
+): Promise<KeptRow | undefined> {
+  const found = 'person' in to ? await ledger.agent(to.person.replace(/^\w+:/, '')) : undefined;
+  const agent = found?.ref;
+  if (agent === undefined || found?.kind !== 'person') {
+    throw new UsageError('--stay is for a person: a model or a process keeps no conversation');
+  }
+  if (options.fresh === true) throw new UsageError("--stay can't be used with --fresh");
+  const goal =
+    options.goal !== undefined
+      ? await resolveId(ledger, 'goal', options.goal)
+      : options.partOf !== undefined
+        ? ((await ledger.task(await resolveId(ledger, 'task', options.partOf)))?.goal ?? null)
+        : null;
+  const project =
+    goal === null ? (options.project ?? null) : ((await ledger.goal(goal))?.project ?? null);
+  const until = goal === null ? 'off' : 'goal';
+  const { kept, was } = await ledger.turnOn({ agent, goal, project, until });
+  const name = agent.slice('person:'.length);
+  notes.push(
+    `${name} stays on after it, until ${until === 'goal' ? 'the goal ends' : `\`${COMMAND} off ${name}\``}`,
+  );
+  return was === 'new' ? kept : undefined;
+}
+
 export const assignCommand: CommandSpec = {
   name: 'assign',
   summary: 'give a job to an agent: in plain words, to a person or to a model; or move a task',
@@ -892,6 +932,10 @@ export const assignCommand: CommandSpec = {
       .option(
         '--worktree <which>',
         `a separate copy of your folder to work in instead: ${WORKTREE_CHOICES} (by default it works in the project's folder itself)`,
+      )
+      .option(
+        '--stay',
+        'the person stays on after the task, with its conversation: until its goal ends, or until `off` when it is for no goal',
       )
       .option(
         '--fresh',
