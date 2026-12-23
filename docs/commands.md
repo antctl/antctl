@@ -47,6 +47,7 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 
 | Setting              | Default | What it sets                                                                        |
 | -------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `enabled`            | true    | `false` turns the warnings off: nobody is told when an agent looks odd.             |
 | `command_minutes`    | 5       | Minutes one command may run.                                                        |
 | `repeat_times`       | 3       | Times the same command or error comes before it counts as a loop (2 or more).       |
 | `repeat_min_seconds` | 30      | Seconds each run takes, at least, for commands that are only much the same.         |

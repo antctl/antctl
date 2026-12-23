@@ -93,6 +93,8 @@ export interface Settings {
   };
   /** When a helper's run looks odd, so whoever started it is told. */
   watch: {
+    /** Whether anyone is told at all. */
+    enabled: boolean;
     /** How long one command may run. */
     commandMs: number;
     /** Times the same command, or the same error, comes before it counts. */
@@ -280,6 +282,7 @@ export const DEFAULT_SETTINGS: Settings = {
     idleStopMinutes: 30,
   },
   watch: {
+    enabled: true,
     commandMs: 5 * 60_000,
     repeatTimes: 3,
     repeatMinMs: 30_000,
@@ -387,6 +390,7 @@ export const SettingsFileSchema = v.object({
   ),
   watch: v.optional(
     v.object({
+      enabled: v.optional(v.boolean()),
       command_minutes: v.optional(positive),
       repeat_times: v.optional(
         v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(2, 'must be 2 or more')),
@@ -512,6 +516,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       idleStopMinutes: file.daemon_idle_stop ?? defaults.daemon.idleStopMinutes,
     },
     watch: {
+      enabled: file.watch?.enabled ?? defaults.watch.enabled,
       commandMs: minutes(file.watch?.command_minutes, defaults.watch.commandMs),
       repeatTimes: file.watch?.repeat_times ?? defaults.watch.repeatTimes,
       repeatMinMs: seconds(file.watch?.repeat_min_seconds, defaults.watch.repeatMinMs),

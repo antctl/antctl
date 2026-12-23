@@ -61,6 +61,7 @@ export class OddWatcher {
   async check(): Promise<void> {
     const now = this.now();
     this.noteSleep(now);
+    if (!this.deps.settings().watch.enabled) return;
     const followed = this.deps.followed();
     const live = new Set(followed.map((one) => one.run.id));
     for (const run of this.recorded.keys()) {
