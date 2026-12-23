@@ -631,6 +631,10 @@ export const SESSION_EVENTS = {
 export const KEPT_EVENTS = {
   on: 'kept.on',
   run: 'kept.run',
+  /** Its next turn starts a new session, from the handover note it carries. */
+  renewed: 'kept.renewed',
+  /** It was due to look around by itself, or for work, with what was found. */
+  checked: 'kept.checked',
   slept: 'kept.slept',
   off: 'kept.off',
   /** Two that only talked were put to sleep, and who turned them on is asked (P57). */
@@ -639,6 +643,18 @@ export const KEPT_EVENTS = {
 
 /** A run ends its turn and waits for news of its helpers (P57): written by the run itself. */
 export const RUN_RESTS = 'run.rests';
+
+/** What a person that is on does by itself (P57); with none of it, it only waits. */
+export interface KeptCheck {
+  /** How often it looks around (ms), and at what. */
+  every?: number;
+  what?: string;
+  /** A command that says whether there's anything new: exit 0 is yes. */
+  if?: string;
+  /** It goes on finding work, until it used `budget` tokens in a day. */
+  findWork?: boolean;
+  budget?: number;
+}
 
 /** A kept conversation: a person that is on, or sleeps, in a goal or outside every goal. */
 export interface KeptRow {
@@ -654,6 +670,12 @@ export interface KeptRow {
   since: string;
   /** The runs that went on in it, oldest first. */
   runs: string[];
+  /** What it does by itself. */
+  check?: KeptCheck;
+  /** When it was last due by itself, and whether there was something. */
+  checked?: { at: string; kind: 'check' | 'work'; found: boolean };
+  /** Its last renewal: after `run` a new session starts, from `note`. */
+  renewed?: { run: string; why: string; note: string; at: string };
 }
 
 /** How an item reached a session (P42 point 4). */
@@ -1237,6 +1259,8 @@ const HARNESS_ONLY: ReadonlySet<string> = new Set([
   ...Object.values(INBOX_EVENTS),
   ...Object.values(SESSION_EVENTS),
   KEPT_EVENTS.run,
+  KEPT_EVENTS.renewed,
+  KEPT_EVENTS.checked,
   KEPT_EVENTS.talked,
   ...Object.values(PROCESS_EVENTS),
   ...Object.values(TRIGGER_EVENTS),
@@ -1367,6 +1391,8 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [RUN_RESTS]: ['run', 'task', 'on'],
   [KEPT_EVENTS.on]: ['kept', 'agent', 'goal', 'project', 'until', 'by'],
   [KEPT_EVENTS.run]: ['kept', 'run', 'by'],
+  [KEPT_EVENTS.renewed]: ['kept', 'agent', 'run', 'why', 'note'],
+  [KEPT_EVENTS.checked]: ['kept', 'agent', 'kind', 'found', 'text'],
   [KEPT_EVENTS.slept]: ['kept', 'agent', 'by'],
   [KEPT_EVENTS.off]: ['kept', 'agent', 'by', 'why'],
   [KEPT_EVENTS.talked]: ['agents', 'messages', 'goal', 'why'],
@@ -6416,7 +6442,8 @@ export class Ledger {
       const row = out.get(id);
       if (raw.type === KEPT_EVENTS.on) {
         const until = body.until === 'goal' ? 'goal' : 'off';
-        if (row) Object.assign(row, { state: 'on', until });
+        const check = body.check as KeptCheck | undefined;
+        if (row) Object.assign(row, { state: 'on', until, check });
         else {
           out.set(id, {
             id,
@@ -6428,11 +6455,20 @@ export class Ledger {
             by: String(body.by),
             since: String(raw.at),
             runs: [],
+            ...(check ? { check } : {}),
           });
         }
       } else if (raw.type === KEPT_EVENTS.off) out.delete(id);
       else if (row && raw.type === KEPT_EVENTS.slept) row.state = 'sleeping';
       else if (row && raw.type === KEPT_EVENTS.run) row.runs.push(String(body.run));
+      else if (row && raw.type === KEPT_EVENTS.checked) {
+        const kind = body.kind === 'work' ? 'work' : 'check';
+        row.checked = { at: String(raw.at), kind, found: body.found === true };
+      } else if (row && raw.type === KEPT_EVENTS.renewed) {
+        const text = (key: string): string => (typeof body[key] === 'string' ? body[key] : '');
+        const at = String(raw.at);
+        row.renewed = { run: text('run'), why: text('why'), note: text('note'), at };
+      }
     }
     return [...out.values()];
   }
@@ -6471,17 +6507,74 @@ export class Ledger {
     goal: string | null;
     project: string | null;
     until: KeptRow['until'];
+    /** What it does by itself; as it was when absent, nothing for null. */
+    check?: KeptCheck | null;
   }): Promise<{ kept: KeptRow; was: 'new' | 'sleeping' | 'on' }> {
     const found = (await this.kept()).find(
       (one) => one.agent === input.agent && one.goal === input.goal,
     );
     // One that stays until it's turned off isn't ended by a goal later.
     const until = found?.until === 'off' ? 'off' : input.until;
-    if (found?.state === 'on' && found.until === until) return { kept: found, was: 'on' };
+    const { check: asked, ...place } = input;
+    const check = asked === undefined ? found?.check : (asked ?? undefined);
+    const same = JSON.stringify(check) === JSON.stringify(found?.check);
+    if (found?.state === 'on' && found.until === until && same) return { kept: found, was: 'on' };
     const id = found?.id ?? uuidv7();
-    await this.keptRow(KEPT_EVENTS.on, { kept: id, ...input, until }, `turn on ${input.agent}`);
+    const body = { kept: id, ...place, until, ...(check ? { check } : {}) };
+    await this.keptRow(KEPT_EVENTS.on, body, `turn on ${input.agent}`);
     const kept = (await this.kept()).find((one) => one.id === id)!;
     return { kept, was: found?.state ?? 'new' };
+  }
+
+  /** How big a run's conversation was at its end, in tokens, when its tool tells (P57). */
+  async contextOf(run: string): Promise<number | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(h.body, '$.context') AS context FROM usage u
+         JOIN history h ON h.id = u.history_id WHERE u.run = ?`,
+      )
+      .get(run);
+    return typeof raw?.context === 'number' ? raw.context : undefined;
+  }
+
+  /** The last messages to and from `agent` about `goal` (none: outside goals) after `since`. */
+  async messagesOf(
+    agent: string,
+    goal: string | null,
+    since: string,
+    most: number,
+  ): Promise<{ at: string; from: string; to: string; text: string }[]> {
+    return this.db
+      .prepare(
+        `SELECT at, json_extract(body, '$.from') AS sender, json_extract(body, '$.to') AS recipient,
+           json_extract(body, '$.text') AS text FROM history
+         WHERE type = ? AND at >= ? AND ? IN (json_extract(body, '$.from'), json_extract(body, '$.to'))
+           AND json_extract(body, '$.goal') IS ? ORDER BY rowid DESC LIMIT ?`,
+      )
+      .all(INBOX_EVENTS.message, since, agent, goal, most)
+      .map((raw) => ({
+        at: String(raw.at),
+        from: String(raw.sender),
+        to: String(raw.recipient),
+        text: String(raw.text),
+      }))
+      .reverse();
+  }
+
+  /** True when `agent` did something after `since`: wrote a file, gave work, reported or wrote to someone. */
+  async didSince(agent: string, since: string): Promise<boolean> {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 AS found FROM history h WHERE h.at > ? AND (
+             (h.type = '${WORK_EVENTS.taskCreated}' AND json_extract(h.body, '$.assigner') = ?)
+             OR (h.type = '${INBOX_EVENTS.message}' AND json_extract(h.body, '$.from') = ?)
+             OR (h.type IN ('${WORK_EVENTS.report}', 'run.turn')
+               AND (h.type <> 'run.turn' OR json_array_length(h.body, '$.writes') > 0)
+               AND (SELECT agent FROM runs WHERE id = json_extract(h.body, '$.run')) = ?)) LIMIT 1`,
+        )
+        .get(since, agent, agent, agent) !== undefined
+    );
   }
 
   /**
@@ -6787,6 +6880,8 @@ export class Ledger {
       tell?: Recipient | 'assigner';
       kind?: ItemKind;
       external?: boolean;
+      /** The goal the item is about, when the row names no task. */
+      goal?: string | null;
     } = {},
   ): Promise<HistoryRow> {
     if (this.caller.kind !== 'core') throw new RefusedError(`only the harness records ${type}`);
@@ -6818,7 +6913,7 @@ export class Ledger {
           kind: options.kind ?? 'notice',
           about: row,
           from: 'core',
-          goal: typeof task?.goal === 'string' ? task.goal : null,
+          goal: typeof task?.goal === 'string' ? task.goal : (options.goal ?? null),
           task: task ? taskId : null,
         });
       }

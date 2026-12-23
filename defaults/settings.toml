@@ -58,6 +58,15 @@ react_minutes = 5
 # sleep and whoever turned them on is asked whether they go on. 0 means no limit.
 talk_turns = 20
 
+[on]
+# Tokens past which the conversation of a person that is on (`{{command}} on`) starts anew: it writes a note of what
+# was agreed, what is open and which files matter, and goes on from that. 0 means never.
+renew_tokens = 150000
+# Whether a person that an agent keeps on for a goal turns off by itself when the goal ends.
+ends_with_goal = true
+# Minutes a person that finds work by itself (`--find-work`) waits after it found nothing to do.
+look_again_minutes = 60
+
 [runs]
 # The effort a run gets when whoever starts it names none: low, medium, high, xhigh or max. Each agent tool runs it
 # at the nearest level its model offers.

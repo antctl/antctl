@@ -357,6 +357,8 @@ export interface RunRequest {
    * came meanwhile (FR-10.15), as its next turn's text; none, and the run goes on as before.
    */
   nextMessage?: () => Promise<string | undefined>;
+  /** For a run without a task: its last reply comes back with the outcome (P57). */
+  readReply?: boolean;
   /**
    * Once its launcher has connected, before the first turn: e.g. a wake run's goal claim, held by
    * the launcher (P06 point 0.17). A throw ends the run `interrupted`.
@@ -399,6 +401,8 @@ export interface RunOutcome {
   failure?: 'adapter' | 'login' | 'other';
   limit?: Limit;
   usage?: NonNullable<Usage>;
+  /** The last reply's text, when the request asked for it (`readReply`). */
+  reply?: string;
   session?: string;
   /** An adapter failure paused the lane now (FR-08.19). */
   paused?: boolean;
@@ -472,6 +476,7 @@ function addUsage(
   if (totals) merged.totals = totals;
   const windows: ReportedWindow[] | undefined = turn.windows ?? total.windows;
   if (windows) merged.windows = windows;
+  if (turn.context !== undefined) merged.context = turn.context;
   return merged;
 }
 
@@ -739,6 +744,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           amounts: usage?.amounts ?? { runs: 1 },
           ...(usage?.windows ? { windows: usage.windows } : {}),
           ...(usage?.totals ? { totals: usage.totals } : {}),
+          ...(usage?.context === undefined ? {} : { context: usage.context }),
         },
       });
       usageRecorded = true;
@@ -1418,6 +1424,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           message = next;
           continue;
         }
+        if (request.readReply) outcome.reply = (await textOf(output)) ?? '';
         return end('finished');
       }
       // 5. No command: a report in the last output (the fallback, ADR-0025 point 2). A flow step's

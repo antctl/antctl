@@ -27,12 +27,12 @@ import {
   taskLanePicker,
   type PickFacts,
 } from '../lanes/pick.js';
-import { flowOfAssigner, type RunRow, type TaskRow } from '../ledger/ledger.js';
+import { flowOfAssigner, type KeptRow, type RunRow, type TaskRow } from '../ledger/ledger.js';
 import { PRIORITIES, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, parallelInput } from '../limits/check-data.js';
 import { checkReset } from '../quota/pools.js';
-import { keptOfTask, keptWait } from '../runs/kept.js';
+import { HANDOVER_PROMPT, keptOfTask, keptWait, noteRenewal, renewalDue } from '../runs/kept.js';
 import { wakeRested } from '../runs/rest.js';
 import {
   refuseStart,
@@ -108,6 +108,8 @@ export interface DispatchResult {
   runtimeWait?: string;
   /** Wake runs started (FR-09.25), each with the items it took. */
   woken: { person: string; goal: string | null; run: string; lane: string; items: string[] }[];
+  /** Kept conversations that start anew: the run that writes each one's note (P57). */
+  renewing: { agent: string; run: string; why: string }[];
   /** Persons' groups of items that wait this pass, with why. */
   sleeping: { person: string; goal: string | null; why: string }[];
   /** When a group of items still collecting, or work held by the start rate, is due (ms). */
@@ -170,6 +172,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     asked: [],
     done: [],
     woken: [],
+    renewing: [],
     sleeping: [],
   };
   const hold = await ledger.holdActive();
@@ -247,6 +250,41 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   const processesStarted = new Set<string>();
   /** The kept conversations a run started in this pass goes on in (P57). */
   const keptTaken = new Set<string>();
+  /**
+   * Has a kept conversation's last session write its handover note, when the next has to be a new
+   * one: it got long, or (with `lane`) goes on on another lane or by other rules. True when the note
+   * is being written, and what waits goes on after it. A lane that can't run now writes none: the
+   * new session gets the last messages and reports instead.
+   */
+  const renewFirst = async (kept: KeptRow | undefined, lane?: string): Promise<boolean> => {
+    if (!kept || keptTaken.has(kept.id)) return false;
+    const next = lane === undefined ? undefined : { lane };
+    const due = await renewalDue(ledger, deps.home, kept, settings.on.renewTokens, next);
+    const pool = due && facts.lanes.lanes[due.lane]?.pool;
+    const state = pool === undefined ? undefined : facts.pools.get(pool)?.state;
+    if (!due || pool === undefined || state === 'out' || state === 'probing') return false;
+    if (rate.full(due.lane)) return false;
+    try {
+      const { run, done } = await wakeStart({
+        person: kept.agent.slice(kept.agent.indexOf(':') + 1),
+        goal: kept.goal,
+        prompt: HANDOVER_PROMPT,
+        items: [],
+        lane: due.lane,
+        why: `writes a note for its new session: ${due.why}`,
+        kept,
+        handover: due.why,
+      });
+      result.done.push(done.catch(() => undefined));
+      rate.take(due.lane);
+      keptTaken.add(kept.id);
+      result.renewing.push({ agent: kept.agent, run: run.id, why: due.why });
+      return true;
+    } catch {
+      await noteRenewal(ledger, kept, kept.runs.at(-1)!, due.why, '');
+      return false;
+    }
+  };
   /** The person worktrees a run started in this pass takes (P08 point 0.8). */
   const worktreesTaken = new Set<string>();
   /** Whether this pass ran the cleanup job for a budget already. */
@@ -254,6 +292,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   // A task that waited for disk and isn't queued any more waits no longer.
   for (const id of await diskWaits(ledger)) {
     if ((await ledger.task(id))?.state !== 'queued') await endDiskWait(ledger, id);
+  }
+  // A conversation that got long is renewed at once, while its tool still has it at hand.
+  for (const kept of await ledger.kept()) {
+    if (kept.state !== 'on' || pausedWhy(kept.agent) || (await keptWait(ledger, kept))) continue;
+    await renewFirst(kept);
   }
   while (candidates.length > 0) {
     // Queue order (point 0.15), worked out again after each start so goals take turns.
@@ -270,7 +313,8 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       facts = await factsFor(waking?.person?.abilities ?? []);
       const pass = { facts, agents, now, start: wakeStart, result, rate, wakeAt };
       if (next.wake.kept && keptTaken.has(next.wake.kept.id)) continue;
-      if (await wakeOne(deps, next.wake, pass)) {
+      const { kept } = next.wake;
+      if (await wakeOne(deps, next.wake, { ...pass, renew: (lane) => renewFirst(kept, lane) })) {
         if (next.wake.kept) keptTaken.add(next.wake.kept.id);
         if (next.goal !== null) lastStarts.set(next.goal, new Date(now).toISOString());
       }
@@ -454,6 +498,10 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       continue;
     }
     if (task.state === 'waiting-quota') await ledger.moveTask(task.id, 'queued', 'quota back');
+    if (await renewFirst(kept, picked.lane)) {
+      result.held.push({ task: task.id, why: `${owner} writes a note for its new session first` });
+      continue;
+    }
     const fresh = (await ledger.task(task.id))!;
     await endDiskWait(ledger, task.id);
     try {
@@ -588,6 +636,8 @@ async function wakeOne(
     result: DispatchResult;
     rate: StartRate;
     wakeAt: (at: number) => void;
+    /** Starts the person's handover note first, when its conversation has to start anew (P57). */
+    renew: (lane: string) => Promise<boolean>;
   },
 ): Promise<boolean> {
   const goal = wake.goal?.id ?? null;
@@ -602,6 +652,7 @@ async function wakeOne(
     pass.wakeAt(full.until);
     return false;
   }
+  if (await pass.renew(checked.lane)) return true;
   try {
     const { run, done } = await pass.start({
       person: wake.person,

@@ -350,6 +350,8 @@ export const UsageSchema = v.nullable(
     amounts: v.record(v.string(), v.number()),
     /** Running totals of the session, for the next turn's difference (Codex, Antigravity). */
     totals: v.optional(v.record(v.string(), v.number())),
+    /** How big the conversation is now: the tokens of the turn's last model call (P57). */
+    context: v.optional(v.number()),
     windows: v.optional(v.array(ReportedWindowSchema)),
   }),
 );

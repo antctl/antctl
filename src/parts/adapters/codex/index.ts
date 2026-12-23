@@ -683,6 +683,20 @@ function windowsFrom(content: string): ReportedWindow[] {
   return windows;
 }
 
+/** The conversation's size: the last model call's tokens in a session file's `token_count` lines. */
+function contextFrom(content: string): number | undefined {
+  const line = content.split('\n').findLast((one) => one.includes('"last_token_usage"'));
+  if (line === undefined) return undefined;
+  try {
+    const event = JSON.parse(line) as {
+      payload?: { info?: { last_token_usage?: { total_tokens?: number } } };
+    };
+    return event.payload?.info?.last_token_usage?.total_tokens;
+  } catch {
+    return undefined;
+  }
+}
+
 const TOTALS: Record<string, string> = {
   input: 'input_tokens',
   cache_read: 'cached_input_tokens',
@@ -706,11 +720,13 @@ export function parseUsage(
     totals[name] = completed.usage[key] ?? 0;
     amounts[name] = Math.max(0, totals[name]! - (previous?.[name] ?? 0));
   }
+  const context = file ? contextFrom(file.content) : undefined;
   return {
     unit: 'tokens',
     source: 'reported',
     amounts,
     totals,
+    ...(context === undefined ? {} : { context }),
     ...(windows.length > 0 ? { windows } : {}),
   };
 }

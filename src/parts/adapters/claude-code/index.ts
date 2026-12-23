@@ -726,11 +726,26 @@ export function parseUsage(
         Object.entries(totals).map(([key, value]) => [key, value - (previous[key] ?? 0)]),
       )
     : totals;
+  // The turn's last model call holds the whole conversation; its own helpers' calls don't count.
+  const calls = all as {
+    type?: string;
+    parent_tool_use_id?: string | null;
+    message?: { usage?: Record<string, number> };
+  }[];
+  const last = calls.findLast(
+    (e) => e.type === 'assistant' && !e.parent_tool_use_id && e.message?.usage,
+  )?.message?.usage;
+  const context =
+    (last?.input_tokens ?? 0) +
+    (last?.cache_read_input_tokens ?? 0) +
+    (last?.cache_creation_input_tokens ?? 0) +
+    (last?.output_tokens ?? 0);
   return {
     unit: 'tokens',
     source: 'reported',
     amounts,
     totals,
+    ...(context > 0 ? { context } : {}),
     ...(windows.length > 0 ? { windows } : {}),
   };
 }

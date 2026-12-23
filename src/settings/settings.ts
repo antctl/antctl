@@ -107,6 +107,14 @@ export interface Settings {
     /** Messages two agents may send each other with no task, report or file change; 0 for no limit. */
     talkTurns: number;
   };
+  on: {
+    /** Tokens past which the conversation of a person that is on starts anew from its note; 0: never. */
+    renewTokens: number;
+    /** Whether one an agent turned on for a goal turns off when the goal ends. */
+    endsWithGoal: boolean;
+    /** How long one that finds work by itself waits after it found none. */
+    lookAgainMs: number;
+  };
   messages: {
     /** Times an item is handed out before it counts as failed and its sender is told (FR-10.15). */
     deliveryAttempts: number;
@@ -296,6 +304,7 @@ export const DEFAULT_SETTINGS: Settings = {
     reactMs: 5 * 60_000,
     talkTurns: 20,
   },
+  on: { renewTokens: 150_000, endsWithGoal: true, lookAgainMs: 60 * 60_000 },
   messages: { deliveryAttempts: 3 },
   quota: {
     resetCheckMinutes: [5, 15, 30, 60],
@@ -405,6 +414,15 @@ export const SettingsFileSchema = v.object({
       talk_turns: v.optional(
         v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(0, 'must be 0 or more')),
       ),
+    }),
+  ),
+  on: v.optional(
+    v.object({
+      renew_tokens: v.optional(
+        v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(0, 'must be 0 or more')),
+      ),
+      ends_with_goal: v.optional(v.boolean()),
+      look_again_minutes: v.optional(positive),
     }),
   ),
   messages: v.optional(v.object({ delivery_attempts: v.optional(count) })),
@@ -536,6 +554,11 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       expectedTimes: file.watch?.expected_times ?? defaults.watch.expectedTimes,
       reactMs: minutes(file.watch?.react_minutes, defaults.watch.reactMs),
       talkTurns: file.watch?.talk_turns ?? defaults.watch.talkTurns,
+    },
+    on: {
+      renewTokens: file.on?.renew_tokens ?? defaults.on.renewTokens,
+      endsWithGoal: file.on?.ends_with_goal ?? defaults.on.endsWithGoal,
+      lookAgainMs: minutes(file.on?.look_again_minutes, defaults.on.lookAgainMs),
     },
     messages: {
       deliveryAttempts: file.messages?.delivery_attempts ?? defaults.messages.deliveryAttempts,

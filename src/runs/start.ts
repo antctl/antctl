@@ -19,7 +19,6 @@ import { playwrightDriver } from '../browser/driver.js';
 import { needKinds, type Needs } from '../abilities/needs.js';
 import { DetectPlanSchema, SupportsSchema, type ToolLevel } from '../adapters/contract.js';
 import { runCredentials } from '../credentials/run.js';
-import { AGENT_FOLDERS } from '../agents/files.js';
 import { loadAgents, type AgentInfo } from '../agents/load.js';
 import { parseAgentRef, type AgentRef, type CreatorRef } from '../agents/names.js';
 import type { RunKind } from '../cli/caller.js';
@@ -68,7 +67,9 @@ import {
   keptOfTask,
   keptSession,
   keptSoFar,
+  noteRenewal,
   othersOn,
+  rulesFiles,
   saveKept,
 } from './kept.js';
 import { removeRunDir, runDirs } from './folder.js';
@@ -435,18 +436,14 @@ export function changedSince(
   now: { files: readonly LoadedFile[]; notes: readonly Note[]; briefHash: string },
   person: string | undefined,
   project: string | undefined,
+  kept = false,
 ): { files: LoadedFile[]; notes: Note[] } | undefined {
   if (!before || before.brief_hash !== now.briefHash) return undefined;
   const old = new Map(keptOf(before).map((file) => [`${file.from}:${file.path}`, file.hash]));
-  const fixed = ['team/rules.md'];
-  if (project !== undefined) fixed.push(`team/projects/${project}/rules.md`);
-  if (person !== undefined) {
-    const root = `${AGENT_FOLDERS.person}/${person}`;
-    fixed.push(`${root}/person.md`, `${root}/rules.md`);
-    if (project !== undefined) fixed.push(`${root}/projects/${project}/rules.md`);
-  }
-  for (const file of fixed) {
+  for (const file of rulesFiles(person, project)) {
     const was = old.get(`folder:${file}`);
+    // A kept conversation that comes to another project gets that project's rules now.
+    if (kept && was === undefined) continue;
     const is = now.files.find((one) => one.from === 'folder' && one.path === file)?.hash;
     if (was !== is) return undefined;
   }
@@ -904,6 +901,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       { files: context.files, notes: context.notes, briefHash: given },
       await personOf(deps, agent),
       project,
+      true,
     );
     if (keptChanged === undefined) freshWhy = 'its rules changed';
   } else if (goesOn && 'fresh' in goesOn && !resume) freshWhy = goesOn.fresh;
@@ -1431,6 +1429,8 @@ export interface WakeStart {
   why?: string | undefined;
   /** The kept conversation it goes on in, for a person that is on (P57). */
   kept?: KeptRow | undefined;
+  /** Why that conversation starts anew after this run, which only writes its handover note. */
+  handover?: string | undefined;
   onStarted?: ((run: RunRow) => void) | undefined;
 }
 
@@ -1490,9 +1490,15 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
   );
   if ('refused' in given) throw new AppError(`${input.person} can't be woken: ${given.refused}`);
   // A goal's events come with the goal's digest, filtered by the lane's vendor (ADR-0008 point 9).
-  const digest = goal
-    ? await writeGoalDigest(ledger, deps.home, goal, new Visible(ledger, lane.vendor.toLowerCase()))
-    : undefined;
+  const digest =
+    goal && !input.handover
+      ? await writeGoalDigest(
+          ledger,
+          deps.home,
+          goal,
+          new Visible(ledger, lane.vendor.toLowerCase()),
+        )
+      : undefined;
   const asked = digest ? `${input.prompt.trimEnd()}\n\n${digest}` : input.prompt;
   const folder = project === undefined ? undefined : await projectFolder(ledger, project);
   const context = await buildContext(ledger, {
@@ -1522,13 +1528,16 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
         { files: context.files, notes: context.notes, briefHash: String(before?.brief_hash) },
         input.person,
         project,
+        true,
       );
-      if (changed) {
+      if (changed || input.handover) {
         resumedFrom = goesOn.run;
+        const news =
+          changed && !input.handover ? changeSections(deps.home, before, context, changed) : [];
         resume = {
           session: goesOn.session,
           totals: await ledger.usageTotals(goesOn.run),
-          message: [...changeSections(deps.home, before, context, changed), asked].join('\n'),
+          message: [...news, asked].join('\n'),
         };
       }
     }
@@ -1537,11 +1546,13 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       ...section('Who else is on', await othersOn(ledger, kept)),
       asked,
     ].join('\n');
-    if (resume) resume.prompt = prompt;
+    // A session that is gone has nothing to hand over.
+    if (resume) resume.prompt = input.handover ? 'Reply with only the word NONE.\n' : prompt;
   }
+  if (input.handover && !resume) throw new AppError('there is no session to write a note');
   // A goal's wake run holds the goal's claim, its launcher the holder, so two never plan one goal
   // at once (ADR-0028, P06 point 0.17). One that is on and plans nothing there holds none.
-  const plans = kept === undefined || goal?.planner === info.ref;
+  const plans = !input.handover && (kept === undefined || goal?.planner === info.ref);
   const claim = input.goal === null || !plans ? undefined : `goal:${input.goal}`;
   let holder: ProcessId | undefined;
   let started: RunRow | undefined;
@@ -1557,7 +1568,8 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
         pool: lane.pool,
         efforts: lane.efforts,
       },
-      effort: settings.runs.effort,
+      effort: input.handover ? 'low' : settings.runs.effort,
+      ...(input.handover ? { readReply: true } : {}),
       part: tool.part,
       program: tool.program,
       why: input.why ?? `${input.person}'s default lane`,
@@ -1592,7 +1604,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       // Messages sent to this run while it works are its next turn (P33 point 3); a wake run
       // hands in no report, so it is told to handle them, not to carry on a task.
       nextMessage: async () => {
-        if (!started) return undefined;
+        if (!started || input.handover) return undefined;
         const more = [
           ...(await ledger.itemsForRun(started.id)),
           ...(kept ? await keptItems(ledger, kept) : []),
@@ -1627,6 +1639,10 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
         spec: outcome.spec,
         toolEnv: outcome.toolEnv,
       });
+      if (input.handover) {
+        const note = outcome.reason === 'finished' ? (outcome.reply ?? '').trim() : '';
+        await noteRenewal(ledger, kept, outcome.run.id, input.handover, note);
+      }
       return { run: outcome.run, outcome };
     }
     // A wake run starts fresh each time: its folder and session leave with it (ADR-0020).

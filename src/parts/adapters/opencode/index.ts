@@ -637,7 +637,15 @@ export function parseUsage(output: TurnOutput): Usage {
     amounts.cache_write! += tokens.cache?.write ?? 0;
     amounts.cost_usd! += part!.cost ?? 0;
   }
-  return { unit: 'tokens', source: 'reported', amounts };
+  const last = steps.at(-1)!.part!.tokens!;
+  const context =
+    (last.input ?? 0) + (last.cache?.read ?? 0) + (last.cache?.write ?? 0) + (last.output ?? 0);
+  return {
+    unit: 'tokens',
+    source: 'reported',
+    amounts,
+    ...(context > 0 ? { context } : {}),
+  };
 }
 
 /**

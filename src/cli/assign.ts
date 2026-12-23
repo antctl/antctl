@@ -693,7 +693,10 @@ async function run(
       for (const wait of options.waitsFor) waitsFor.push(await resolveId(ledger, 'task', wait));
       // From outside every run, the task belongs to the calling session (P38 point 2, P46 point 1).
       const noted = await callingSession(ctx, ledger, { join: true });
-      const stays = options.stay === true ? await stayOn(ledger, to, options, notes) : undefined;
+      const stays =
+        options.stay === true
+          ? await stayOn(ledger, to, options, notes, assign.settings.on.endsWithGoal)
+          : undefined;
       const task = await assignTask(assign, {
         to,
         ...(noted ? { session: noted.session.id } : {}),
@@ -854,6 +857,7 @@ async function stayOn(
   to: Parameters<typeof assignTask>[1]['to'],
   options: AssignOptions,
   notes: string[],
+  endsWithGoal: boolean,
 ): Promise<KeptRow | undefined> {
   const found = 'person' in to ? await ledger.agent(to.person.replace(/^\w+:/, '')) : undefined;
   const agent = found?.ref;
@@ -869,7 +873,7 @@ async function stayOn(
         : null;
   const project =
     goal === null ? (options.project ?? null) : ((await ledger.goal(goal))?.project ?? null);
-  const until = goal === null ? 'off' : 'goal';
+  const until = goal !== null && endsWithGoal ? 'goal' : 'off';
   const { kept, was } = await ledger.turnOn({ agent, goal, project, until });
   const name = agent.slice('person:'.length);
   notes.push(

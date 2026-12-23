@@ -8,6 +8,9 @@ import { giverText, holds, type GrantEntry } from '../grants/grants.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { nextFiring } from '../daemon/fire.js';
 import type { AgentPause, Ledger } from '../ledger/ledger.js';
+import { keptTokens, nextOwn } from '../runs/kept-own.js';
+import { tokensPhrase } from '../scorecard/tokens.js';
+import { DEFAULT_SETTINGS, loadSettings } from '../settings/settings.js';
 import { mismatchOf, type CopyDifference } from '../limits/copies.js';
 import { limitText, type LimitValue } from '../limits/keys.js';
 import { limitsOf, treeLimits, type LimitEntry } from '../limits/limits.js';
@@ -102,6 +105,10 @@ export interface KeptStatus {
   since: string;
   by: string;
   turns: number;
+  /** The tokens it used so far. */
+  tokens: number;
+  /** When it looks around or for work by itself next. */
+  next?: string;
 }
 
 /** A kept conversation in a line: `on in goal ab12cd34, waiting; 4 turns since 10:02, by you`. */
@@ -113,7 +120,8 @@ export function keptLine(kept: KeptStatus, time: (iso: string) => string): strin
         ? ` in project ${kept.project}`
         : '';
   const what = kept.state === 'sleeping' ? `sleeps${place}` : `on${place}, ${kept.state}`;
-  return `${what}; ${kept.turns} turn${kept.turns === 1 ? '' : 's'} since ${time(kept.since)}, turned on by ${kept.by}`;
+  const next = kept.next ? `, looks by itself next ${time(kept.next)}` : '';
+  return `${what}${next}; ${kept.turns} turn${kept.turns === 1 ? '' : 's'}, ${tokensPhrase(kept.tokens)} since ${time(kept.since)}, turned on by ${kept.by}`;
 }
 
 export interface GrantStatus {
@@ -247,24 +255,33 @@ export async function agentStatuses(ctx: Context, ledger: Ledger): Promise<Agent
   );
   const pauses = await ledger.pauses();
   const kept = await ledger.kept();
+  const settings = kept.some((one) => one.check)
+    ? (await loadSettings(ctx.home.dir)).settings
+    : DEFAULT_SETTINGS;
   const live = new Set((await ledger.runningRuns()).map((run) => run.id));
   for (const status of known) {
     const ref = `${status.kind}:${status.name}`;
     const on = kept.filter((one) => one.agent === ref);
     if (on.length > 0) {
-      status.kept = on.map((one) => ({
-        goal: one.goal,
-        project: one.project,
-        state:
-          one.state === 'sleeping'
-            ? 'sleeping'
-            : one.runs.some((run) => live.has(run))
-              ? 'working'
-              : 'waiting',
-        since: one.since,
-        by: one.by,
-        turns: one.runs.length,
-      }));
+      status.kept = [];
+      for (const one of on) {
+        const next = await nextOwn(ledger, one, settings, Date.now());
+        status.kept.push({
+          goal: one.goal,
+          project: one.project,
+          state:
+            one.state === 'sleeping'
+              ? 'sleeping'
+              : one.runs.some((run) => live.has(run))
+                ? 'working'
+                : 'waiting',
+          since: one.since,
+          by: one.by,
+          turns: one.runs.length,
+          tokens: await keptTokens(ledger, one),
+          ...(next ? { next: new Date(next.at).toISOString() } : {}),
+        });
+      }
       if (status.state === 'ready') {
         status.state = kept.some((one) => one.agent === ref && one.state === 'on')
           ? 'on'

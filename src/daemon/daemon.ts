@@ -16,6 +16,7 @@
 // them too, since each launcher ends its agent when the pipe closes (FR-11.11). It owns the
 // terminal host (`terminals/`, ADR-0032): live terminals that the UI attaches to over its pipe, for
 // watching only; they end when it stops.
+import { ownChecks } from './kept-checks.js';
 import type { BrowserDriver } from '../browser/driver.js';
 import { removeStaleCopies } from '../browser/copies.js';
 import type { BrowserTool, PinnedBrowser } from '../browser/pinned.js';
@@ -759,6 +760,21 @@ export class Daemon {
     }
     const keptOver = await step('ending kept conversations', () => endKeptOf(this.deps, settings));
     for (const line of keptOver ?? []) log(`turned off ${line}`);
+    // What persons that are on do by themselves (P57).
+    const own = await step('checks of persons that are on', () =>
+      ownChecks(
+        {
+          ledger,
+          settings,
+          env: this.deps.env,
+          asking: this.askingKept,
+          done: () => this.poke(),
+          log,
+        },
+        now,
+      ),
+    );
+    if (own?.nextAt !== undefined) due = Math.min(due ?? Infinity, own.nextAt);
     // Finished terminals whose task has become final (P07 point 0.7).
     const tidied = await step('removing finished terminals', () =>
       this.runtimes.tidy(ledger, home),
@@ -816,6 +832,9 @@ export class Daemon {
     this.logDispatched(result);
     return result;
   }
+
+  /** The kept conversations whose `--check-if` command runs now (P57). */
+  private readonly askingKept = new Set<string>();
 
   /** The limit check going now, if one is (P32); the next waits for it. */
   private checkingLimits: Promise<void> | undefined;
@@ -1063,6 +1082,9 @@ export class Daemon {
 
   private logDispatched(result: DispatchResult): void {
     const { log } = this.deps;
+    for (const one of result.renewing) {
+      log(`${one.agent} writes a note for its new session: ${one.why} (run ${short(one.run)})`);
+    }
     for (const one of result.woken) {
       log(
         `woke ${one.person}${one.goal ? ` for goal ${short(one.goal)}` : ''}: run ${short(one.run)} on ${one.lane}, ${one.items.length} item(s)`,

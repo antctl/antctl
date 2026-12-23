@@ -119,6 +119,7 @@ function keepLines(): string[] {
     'Keep it on when several turns are expected (build and review, a debate, an interview), when follow-up questions are likely, or when many small tasks share the same context. Two that are on in the same goal are told of each other and talk by message.',
     `Start fresh (\`--fresh\` for a person that is on) for a job on its own, for parallel work, and for a second opinion that shouldn't know the first.`,
     `Before you give work to a new agent, look in \`${COMMAND} status\` whether one that knows the subject is on already.`,
+    `It only waits unless told otherwise: \`--check-every 15m --check "…"\` makes it look around, \`--check-if "<command>"\` skips a look at no cost when there's nothing new, and \`--find-work --budget 500k\` lets it go on finding work up to that many tokens a day.`,
     `When its part is over, turn it off: \`${COMMAND} off <person>\`. One kept on for a goal with \`--stay\` ends with the goal by itself. \`${COMMAND} sleep <person>\` keeps the conversation and lets everything wait.`,
   ];
 }
