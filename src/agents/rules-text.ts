@@ -33,6 +33,18 @@ export function ruleItems(text: string): string[] {
   );
 }
 
+/** What the file says outside its `- ` rules, a paragraph a line: agents read it too. No headings. */
+export function plainRules(text: string): string[] {
+  const lines = linesOf(text.replace(/<!--[\s\S]*?-->/g, ''));
+  for (const [start, end] of ranges(lines)) lines.fill('', start, end);
+  return lines
+    .map((line) => (/^#{1,6}\s/.test(line) ? '' : line.trim()))
+    .join('\n')
+    .split(/\n{2,}/)
+    .map((part) => part.trim().replace(/\n/g, ' '))
+    .filter((part) => part !== '');
+}
+
 /** The text with one more rule at the end of the rules, or in a new `# Rules` file. */
 export function addRule(text: string, rule: string): string {
   const [first = '', ...rest] = rule

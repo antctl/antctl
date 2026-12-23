@@ -21,7 +21,7 @@ import {
   agentDir,
 } from '../agents/files.js';
 import type { AgentKind } from '../agents/names.js';
-import { ruleItems } from '../agents/rules-text.js';
+import { plainRules, ruleItems } from '../agents/rules-text.js';
 import type { Context } from '../cli/context.js';
 import { nextFiring } from '../daemon/fire.js';
 import { AppError } from '../errors.js';
@@ -438,7 +438,8 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
       return undefined;
     }
     const description = await textOf(files.about);
-    const rules = ruleItems(await textOf(files.rules));
+    const rulesOf = (text: string): string[] => [...ruleItems(text), ...plainRules(text)];
+    const rules = rulesOf(await textOf(files.rules));
     const groups = [{ title: 'For everyone', file: files.everyone }];
     if (shared && inProject(info, project)) {
       groups.push(
@@ -448,7 +449,7 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     }
     const otherRules: SetupAgent['otherRules'] = [];
     for (const { title, file } of groups) {
-      const found = ruleItems(await textOf(file));
+      const found = rulesOf(await textOf(file));
       if (found.length > 0) otherRules.push({ title, rules: found });
     }
     const out: SetupAgent = {

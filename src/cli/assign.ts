@@ -362,8 +362,8 @@ async function projectToBe(
 }
 
 /**
- * The lane a plain job runs on (P19 point 3, point 13): the first lane, cheap tier before mid before
- * strong, that no cap closes and that passes the checks an assignment gets (the caller's and the
+ * The lane a plain job runs on (P19 point 3, point 13): the first lane, cheap tier before mid and never
+ * a strong one or one with no tier (FR-13.21), that no cap closes and that passes the checks an assignment gets (the caller's and the
  * project's allowed lanes and vendors); a ready one first. A disabled or paused lane is never taken,
  * and when none can run the job is refused with the fix.
  */
@@ -374,13 +374,13 @@ async function cheapestLane(
   options: { project: string | undefined; effort: Effort; emptiest: boolean },
 ): Promise<string> {
   const facts = await readPickFacts(ledger, ctx.home.dir);
-  const order = ['cheap', 'mid', 'strong', 'unconfirmed'];
+  const order = ['cheap', 'mid'];
   const project = await projectToBe(ctx, ledger, options.project);
   const assigner = ledger.callerRef() ?? 'you';
   const open: string[] = [];
   const refused: string[] = [];
   const byTier = Object.entries(facts.lanes.lanes)
-    .filter(([name]) => !isCapped(facts.lanes, name))
+    .filter(([name, lane]) => order.includes(lane.tier) && !isCapped(facts.lanes, name))
     .filter(([name]) => {
       const state = facts.states.get(name)?.state;
       return state === undefined || state === 'ready';
@@ -405,9 +405,7 @@ async function cheapestLane(
   if (found === undefined) {
     const why = refused.length > 0 ? `${refused.join('; ')}; ` : '';
     throw new AppError('no model can take the job', {
-      fix: options.emptiest
-        ? `${why}a job for later takes a cheap or mid model by itself; name a strong one with --lane`
-        : `${why}\`${COMMAND} doctor\` shows which agent tools are ready`,
+      fix: `${why}a job with no model named takes a cheap or mid one that is ready; name any other with --lane (\`${COMMAND} status --lanes\` lists them)`,
     });
   }
   return found;

@@ -10,7 +10,7 @@ Name the model in the job:
 antctl assign --bare --lane claude-code/haiku --tools read --task "List the TODOs in this project."
 ```
 
-Or name none. `antctl assign "list the TODOs in this project"` takes the cheapest model that is ready: one with the tier `cheap`, else `mid`, and a `strong` one only when nothing cheaper is ready. `antctl status --lanes` shows each model's tier, and `antctl lane tier <model> cheap` changes it.
+Or name none. `antctl assign "list the TODOs in this project"` takes the cheapest model that is ready: one with the tier `cheap`, else `mid`. It never takes a `strong` one by itself: name that with `--lane`. `antctl status --lanes` shows each model's tier, and `antctl lane tier <model> cheap` changes it.
 
 To use only cheap models until you say otherwise, for example near the end of the week:
 

@@ -9,7 +9,7 @@ import {
   setPersonEverywhere,
   type PersonChange,
 } from '../agents/person-projects.js';
-import { ruleItems } from '../agents/rules-text.js';
+import { plainRules, ruleItems } from '../agents/rules-text.js';
 import { assertProject, fixedLane, shownRules, shownRulesLines } from '../context/show.js';
 import { UsageError } from '../errors.js';
 import { formatTomlValue, type TomlEditValue } from '../files/toml-edit.js';
@@ -157,10 +157,13 @@ const showCommand: CommandSpec = {
     });
     const p = part.value;
     const rules = ruleItems(p.rules ?? '');
+    const plain = plainRules(p.rules ?? '');
     if (ctx.json) {
       const held = grants.map((one) => ({ kind: one.kind, name: one.name }));
       const more = shown ? { context: shown } : {};
-      ctx.io.stdout(`${JSON.stringify({ ...p, ruleList: rules, grants: held, ...more })}\n`);
+      ctx.io.stdout(
+        `${JSON.stringify({ ...p, ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
+      );
       return;
     }
     const where =
@@ -175,9 +178,13 @@ const showCommand: CommandSpec = {
       `  limits: ${limitsText(p.limits)}`,
       `  grants: ${grants.map((one) => `${one.kind} ${one.name}`).join(', ') || 'none'}`,
       ...textBlock('person.md', p.text),
-      ...(rules.length === 0
+      ...(rules.length + plain.length === 0
         ? ['rules: (none)']
-        : ['rules:', ...rules.map((rule, at) => `  ${at + 1}. ${rule}`)]),
+        : [
+            'rules:',
+            ...rules.map((rule, at) => `  ${at + 1}. ${rule}`),
+            ...plain.map((one) => `  ${one}`),
+          ]),
       ...(shown ? shownRulesLines(shown) : []),
       `change it with \`${COMMAND} person set ${name} …\` or \`${COMMAND} rule add|rm ${name} …\``,
     ];

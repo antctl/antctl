@@ -3,7 +3,7 @@
 // goes through `person set`'s checks, rights and recording; a project's and everyone's are yours
 // alone to change (`agents/shared-rules.ts`).
 import { currentPart } from '../agents/change-part.js';
-import { addRule, removeRule, ruleItems } from '../agents/rules-text.js';
+import { addRule, plainRules, removeRule, ruleItems } from '../agents/rules-text.js';
 import {
   changeSharedRules,
   readSharedRules,
@@ -100,14 +100,16 @@ const listCommand: CommandSpec = {
         : ((await currentPart(ctx.home.dir, ledger, 'person', name)).value.rules ?? ''),
     );
     const rules = ruleItems(text);
+    const plain = plainRules(text);
     if (ctx.json) {
-      ctx.io.stdout(`${JSON.stringify({ ...(target ?? { person: name }), rules })}\n`);
+      const found = { ...(target ?? { person: name }), rules, plainRules: plain };
+      ctx.io.stdout(`${JSON.stringify(found)}\n`);
       return;
     }
     const lines =
-      rules.length === 0
+      rules.length + plain.length === 0
         ? [`${noRules(name, target)}; add one with \`${COMMAND} rule add ${name} "<rule>"\``]
-        : rules.map((rule, at) => `${at + 1}. ${rule}`);
+        : [...rules.map((rule, at) => `${at + 1}. ${rule}`), ...plain];
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
   },
 };
