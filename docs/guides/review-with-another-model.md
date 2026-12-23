@@ -96,7 +96,7 @@ That run used 84,000 tokens across the two plans, for a change of a few lines. A
 
 ## Good to know
 
-- To let GPT review, set `who = "codex/<model>"` in the review step. On Windows, Codex can't read files with `tools = "read"` in 0.4.0, so keep `changes` in `gets`, which puts the diff in its brief, or give the review to another tool.
+- To let GPT review, set `who = "codex/<model>"` in the review step.
 - The reviewer doesn't run anything with `tools = "read"`. That is why the tests are a step of their own.
 - `antctl status --lanes` lists the models you can name in `who`.
 
