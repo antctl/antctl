@@ -41,6 +41,8 @@ export interface Io {
    * point 13). Wired by `processIo()` for real runs; unset (a no-op) in the test helpers.
    */
   startDaemon?: (ctx: Context) => Promise<void>;
+  /** Reads a link (`fleet apply -f https://…`); the real one unless a test gives its own. */
+  fetch?: typeof fetch;
   /**
    * Opens `antctl ui <folder>` in a window of its own (P38 point 7, P46 point 5), for a session
    * that starts work with no UI open for its project; `session` is the one it starts for. Wired by

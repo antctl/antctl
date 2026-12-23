@@ -2,7 +2,7 @@
 // 13): a whole fleet as one file. Apply checks everything and writes all of it or none; `--dry-run`
 // shows the fleet in words and writes nothing. Save reads your colony back into one file.
 import { setupPath } from '../files/setup-path.js';
-import { EXIT, QuietExit, UsageError } from '../errors.js';
+import { AppError, EXIT, QuietExit, RefusedError, UsageError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
 import {
   applyFleet,
@@ -14,6 +14,7 @@ import {
   type FleetPlan,
 } from '../fleets/apply.js';
 import { parseFleet } from '../fleets/file.js';
+import { applyLines, fleetHash, harmLines, isLink, readLink, toldLines } from '../fleets/link.js';
 import { buildFleet, saveFleet } from '../fleets/save.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { COMMAND } from '../name.js';
@@ -29,6 +30,7 @@ async function readFleetSource(
   ctx: Context,
   file: string,
 ): Promise<{ text: string; origin: string }> {
+  if (isLink(file)) return readLink(file, ctx.io.fetch);
   if (file === '-') {
     if (!ctx.io.readAll) throw new UsageError("this command can't read stdin here");
     return { text: await ctx.io.readAll(), origin: 'stdin' };
@@ -37,17 +39,40 @@ async function readFleetSource(
   return { text: await readTextFile(resolved), origin: resolved };
 }
 
-async function runApply(ctx: Context, options: { file?: string; dryRun?: boolean }): Promise<void> {
+async function runApply(
+  ctx: Context,
+  options: { file?: string; dryRun?: boolean; hash?: string },
+): Promise<void> {
   if (options.file === undefined) {
     throw new UsageError('give the fleet file', {
       fix: `\`${COMMAND} fleet apply -f <file>\`, or \`-f -\` for stdin`,
     });
   }
   const source = await readFleetSource(ctx, options.file);
+  const link = isLink(options.file) ? options.file : undefined;
+  const hash = fleetHash(source.text);
+  if (link !== undefined && options.dryRun !== true) {
+    // What was shown is what is written: the hash in the preview names that exact text.
+    if (options.hash === undefined) {
+      throw new UsageError('a fleet from a link is looked at first', {
+        fix: `\`${COMMAND} fleet apply -f ${link} --dry-run\` shows it, with the command that applies it`,
+      });
+    }
+  }
+  if (options.hash !== undefined && options.hash.toLowerCase() !== hash) {
+    throw new AppError('the fleet file is not the one that was shown: it changed since', {
+      fix: `look at it again: \`${COMMAND} fleet apply -f ${options.file} --dry-run\``,
+    });
+  }
   const fleet = parseFleet(source.text, source.origin);
   const { file: lanes } = await readLanes(ctx.home.dir);
   const dryRun = options.dryRun === true;
   const apply = async (ledger: Ledger): Promise<{ plan: FleetPlan; applied?: FleetApplied }> => {
+    if (link !== undefined && !dryRun && ledger.callerRun() !== undefined) {
+      throw new RefusedError("an agent can't apply a fleet from a link", {
+        fix: "that is the owner's to decide: ask them in a session",
+      });
+    }
     const env: FleetEnv = {
       home: ctx.home.dir,
       lanes,
@@ -74,11 +99,16 @@ async function runApply(ctx: Context, options: { file?: string; dryRun?: boolean
     ? await withReadLedger(ctx, apply)
     : await withLedger(ctx, apply, { record: true, snapshot: true });
   const { plan, applied } = done;
+  const harm =
+    link === undefined || !dryRun
+      ? undefined
+      : harmLines(fleet, plan, (await ctx.settings()).runs.tools);
   if (ctx.json) {
     ctx.io.stdout(
       `${JSON.stringify(
         {
           ...planJson(plan),
+          ...(harm ? { harm, hash } : {}),
           dryRun,
           ...(applied
             ? { applied: { wrote: applied.wrote, limits: applied.limits } }
@@ -89,11 +119,20 @@ async function runApply(ctx: Context, options: { file?: string; dryRun?: boolean
       )}\n`,
     );
   } else if (applied === undefined) {
-    ctx.io.stdout(
-      `${planLines(plan)
-        .map((line) => `${line}\n`)
-        .join('')}`,
-    );
+    const lines =
+      harm === undefined || link === undefined
+        ? planLines(plan)
+        : [
+            harm.length > 0
+              ? 'what in it can do harm:'
+              : 'nothing in it runs a command or starts by itself',
+            ...harm.map((one) => `  ! ${one}`),
+            '',
+            ...planLines(plan),
+            ...toldLines(fleet),
+            ...(plan.errors === 0 ? applyLines(link, hash) : []),
+          ];
+    ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
   } else {
     const lines = [
       ...applied.added.map((one) => `added ${one}`),
@@ -114,12 +153,27 @@ async function runApply(ctx: Context, options: { file?: string; dryRun?: boolean
   if (plan.errors > 0) throw new QuietExit(EXIT.failed);
 }
 
-async function runSave(ctx: Context, name: string, options: { out?: string }): Promise<void> {
+/** What to look at in a fleet to share before it is posted. */
+function readFirst(read: readonly string[] | undefined): string[] {
+  if (read === undefined) return [];
+  return [
+    `nothing was sent anywhere; read the file before you post it${read.length > 0 ? ', these lines first:' : ''}`,
+    ...read.map((line) => `  ${line}`),
+  ];
+}
+
+async function runSave(
+  ctx: Context,
+  name: string,
+  options: { out?: string; share?: boolean },
+): Promise<void> {
+  const share = options.share ? { lanes: (await readLanes(ctx.home.dir)).file } : undefined;
   // `-o -` prints it: nothing is written anywhere.
   if (options.out === '-') {
     const built = await withReadLedger(ctx, (ledger) =>
-      buildFleet({ home: ctx.home.dir, ledger }, name),
+      buildFleet({ home: ctx.home.dir, ledger, share }, name),
     );
+    for (const line of readFirst(built.read)) ctx.io.stderr(`${line}\n`);
     ctx.io.stdout(built.text.endsWith('\n') ? built.text : `${built.text}\n`);
     return;
   }
@@ -129,7 +183,7 @@ async function runSave(ctx: Context, name: string, options: { out?: string }): P
       : setupPath(ctx, options.out, `${COMMAND} fleet save -o`, 'write');
   const saved = await withLedger(
     ctx,
-    (ledger) => saveFleet({ home: ctx.home.dir, ledger }, name, out),
+    (ledger) => saveFleet({ home: ctx.home.dir, ledger, share }, name, out),
     { record: true },
   );
   if (ctx.json) {
@@ -141,6 +195,7 @@ async function runSave(ctx: Context, name: string, options: { out?: string }): P
           ...saved.counts,
           notCaptured: saved.left,
           skipped: saved.skipped,
+          ...(saved.read ? { readBeforePosting: saved.read } : {}),
         },
         null,
         2,
@@ -155,7 +210,9 @@ async function runSave(ctx: Context, name: string, options: { out?: string }): P
         : []),
       'not captured:',
       ...saved.left.map((line) => `  ${line}`),
-      `apply it with \`${COMMAND} fleet apply -f ${saved.file}\``,
+      ...(saved.read
+        ? readFirst(saved.read)
+        : [`apply it with \`${COMMAND} fleet apply -f ${saved.file}\``]),
     ];
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
   }
@@ -175,17 +232,22 @@ const applyCommand: CommandSpec = {
     command
       .requiredOption(
         '-f, --file <file>',
-        '- to read the fleet from stdin, or a file in your colony or a temporary folder',
+        '- to read the fleet from stdin, a file in your colony or a temporary folder, or an https link',
       )
       .option(
         '--dry-run',
         'show the fleet in words: each part added, changed or the same, the steps to look at and every error',
+      )
+      .option(
+        '--hash <hash>',
+        'apply only the file that --dry-run showed; needed for one from a link',
       );
   },
   async run(ctx, _args, options) {
     await runApply(ctx, {
       ...(typeof options.file === 'string' ? { file: options.file } : {}),
       dryRun: options.dryRun === true,
+      ...(typeof options.hash === 'string' ? { hash: options.hash } : {}),
     });
   },
 };
@@ -200,11 +262,16 @@ const saveCommand: CommandSpec = {
       .option(
         '-o, --out <file>',
         'where to write it: fleets/<name>.toml by default, a temporary folder, or - to print it',
+      )
+      .option(
+        '--share',
+        'to post it: without your projects, folders and models only you have, known secrets hidden',
       );
   },
   async run(ctx, args, options) {
     await runSave(ctx, String(args[0]), {
       ...(typeof options.out === 'string' ? { out: options.out } : {}),
+      share: options.share === true,
     });
   },
 };

@@ -182,6 +182,17 @@ A job that needs its own copy of the project works in a git worktree. New worktr
 | `fleet` | Apply or save a whole fleet as one file.                             |
 | `guide` | One page for agents: how to turn a request into a flow or a fleet.   |
 
+### Share a fleet
+
+```sh
+antctl fleet save my-team --share                        # writes a file you can post
+antctl fleet apply -f https://…/my-team.toml --dry-run   # shows one from a link
+```
+
+`--share` leaves out your settings, your projects and their folders, and models only your computer has. It hides known secrets and lists the lines to read before you post the file. antctl sends nothing anywhere.
+
+A fleet from a link is shown first, starting with what can do harm: the commands it runs, agents that can do anything, what starts by itself, and the credentials and sites it asks for. Then comes everything its agents are told. The preview ends with the command that applies exactly that file. If the file changed since, antctl refuses it. Links must be https, and a file is at most 256 KB.
+
 ## Used by agents
 
 `report`, `request`, `escalate` and `lesson` are for the agents antctl runs: they hand in a report, ask for a decision, pass a problem up, or write a lesson.

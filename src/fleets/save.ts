@@ -21,15 +21,19 @@ import { writeTextFile } from '../files/write.js';
 import { writeRecorded } from '../history/recorder.js';
 import { limitToml, tomlKey } from '../limits/keys.js';
 import { currentLimits } from '../limits/limits.js';
+import type { LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger, RecordedFile } from '../ledger/ledger.js';
 import { SETTINGS_FILE } from '../name.js';
 import { settingsDifferingFromDefaults } from '../settings/fleet.js';
+import { commonLane, machineOnly, readyToShare } from './share.js';
 import { FLEETS_FOLDER, FLOWS_FOLDER } from './apply.js';
 
 export interface SaveEnv {
   home: string;
   /** As the verified caller. */
   ledger: Ledger;
+  /** To post it somewhere (P55): what others can't use or shouldn't see is left out. */
+  share?: { lanes: LanesFile } | undefined;
 }
 
 export interface SavedFleet {
@@ -41,6 +45,8 @@ export interface SavedFleet {
   left: string[];
   /** Why a part was left out, when it couldn't be read. */
   skipped: string[];
+  /** For one to share: what to read before posting it. */
+  read?: string[];
 }
 
 type Table = Record<string, unknown>;
@@ -96,6 +102,16 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
   const projects = new Set<string>();
   const counts = { persons: 0, processes: 0, flows: 0, settings: 0 };
   const withContent: string[] = [];
+  const { share } = env;
+  const replaced: string[] = [];
+  /** The model to write for `name`: one others have, in a fleet to share. */
+  const laneFor = (name: string, who: string): string => {
+    if (!share || !machineOnly(share.lanes, name)) return name;
+    const other = commonLane(share.lanes, name);
+    if (other === undefined) return name;
+    replaced.push(`${who} runs on ${name}, which only this computer has: the file says ${other}`);
+    return other;
+  };
 
   const limitsOf = async (ref: string): Promise<string[]> => {
     const own = [...(await currentLimits(env.ledger, ref)).values()].filter(
@@ -110,19 +126,20 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
     try {
       const settings = parsePersonToml(await readTextFile(file), file);
       const places = await personPlaces(env.home, agent.name);
-      const lines = [
-        '[[person]]',
-        valueLine('name', agent.name),
-        valueLine('lane', settings.default_lane),
-      ];
-      lanes.add(settings.default_lane);
-      for (const lane of settings.fallback_lanes) lanes.add(lane);
-      if (settings.fallback_lanes.length > 0)
-        lines.push(valueLine('fallbacks', settings.fallback_lanes));
+      const lane = laneFor(settings.default_lane, agent.name);
+      const fallbacks = share
+        ? settings.fallback_lanes.filter((one) => !machineOnly(share.lanes, one))
+        : settings.fallback_lanes;
+      const lines = ['[[person]]', valueLine('name', agent.name), valueLine('lane', lane)];
+      for (const one of [lane, ...fallbacks]) lanes.add(one);
+      if (fallbacks.length > 0) lines.push(valueLine('fallbacks', fallbacks));
       if (settings.abilities.length > 0) lines.push(valueLine('abilities', settings.abilities));
-      if (places.projects.length > 0) lines.push(valueLine('projects', places.projects));
       for (const project of places.projects) projects.add(project);
-      lines.push(valueLine('everywhere', places.everywhere));
+      if (places.projects.length > 0 && !share) {
+        lines.push(valueLine('projects', places.projects));
+      }
+      // Without its projects it would work nowhere.
+      lines.push(valueLine('everywhere', share !== undefined || places.everywhere));
       if (settings.tools !== undefined) lines.push(valueLine('tools', settings.tools));
       const text = await readOptional(path.join(dir, 'person.md'));
       const rules = await readOptional(path.join(dir, 'rules.md'));
@@ -159,12 +176,13 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
       }
       if (settings.when?.messages === true) lines.push(valueLine('messages', true));
       if (settings.lane !== undefined) {
-        lines.push(valueLine('lane', settings.lane));
-        lanes.add(settings.lane);
+        const lane = laneFor(settings.lane, agent.name);
+        lines.push(valueLine('lane', lane));
+        lanes.add(lane);
       }
       if (settings.tier !== undefined) lines.push(valueLine('tier', settings.tier));
       if (settings.abilities.length > 0) lines.push(valueLine('abilities', settings.abilities));
-      lines.push(valueLine('scope', settings.scope));
+      lines.push(valueLine('scope', share ? 'global' : settings.scope));
       if (settings.scope !== 'global') projects.add(settings.scope);
       const skip = skipIfCheck(settings.skip_if);
       if (skip !== undefined) lines.push(valueLine('skip_if', skip.check));
@@ -201,6 +219,28 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
         // Named by its file, as `fleet apply` writes it back, whatever its own `name` says.
         const rest = { ...table };
         delete rest.name;
+        if (share && typeof rest.when === 'object' && rest.when !== null) {
+          const when = { ...(rest.when as Table) };
+          if (typeof when.project === 'string') projects.add(when.project);
+          delete when.project;
+          rest.when = when;
+        }
+        if (share && Array.isArray(rest.step)) {
+          const swap = (value: unknown): unknown =>
+            Array.isArray(value)
+              ? value.map(swap)
+              : typeof value === 'string' && share.lanes.lanes[value]
+                ? laneFor(value, `flow ${flow}`)
+                : value;
+          rest.step = (rest.step as Table[]).map((step) =>
+            Object.fromEntries(
+              Object.entries(step).map(([key, value]) => [
+                key,
+                key === 'who' || key === 'lane' ? swap(value) : value,
+              ]),
+            ),
+          );
+        }
         out.push(flowLines({ name: flow, ...rest }).join('\n'));
         counts.flows += 1;
       } catch (error) {
@@ -210,7 +250,9 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
   }
 
   const settingsFile = path.join(env.home, SETTINGS_FILE);
-  if (existsSync(settingsFile)) {
+  if (share) {
+    if (existsSync(settingsFile)) left.push('your settings');
+  } else if (existsSync(settingsFile)) {
     try {
       const differing = settingsDifferingFromDefaults(parse(await readTextFile(settingsFile)));
       if (Object.keys(differing).length > 0) {
@@ -230,7 +272,8 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
       `the lanes (${[...lanes].sort().join(', ')}): lanes.toml is this machine's, so check they exist where the file is applied`,
     );
   }
-  if (projects.size > 0) {
+  if (share) left.push(...replaced);
+  if (projects.size > 0 && !share) {
     left.push(
       `the projects' folders (${[...projects].sort().join(', ')}): add each project on the other machine first`,
     );
@@ -249,7 +292,14 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
     valueLine('name', name),
   ];
   const text = `${[head.join('\n'), ...out].join('\n\n')}\n`;
-  return { text, counts, left, skipped };
+  if (!share) return { text, counts, left, skipped };
+  const known = await env.ledger.projects();
+  const ready = readyToShare(text, {
+    projects: known.map((one) => one.name),
+    folders: known.map((one) => one.path).filter((one) => one !== null),
+    hidden: env.ledger.hiddenValues(),
+  });
+  return { text: ready.text, counts, left, skipped, read: ready.read };
 }
 
 export interface SaveResult extends SavedFleet {
