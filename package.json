@@ -1,7 +1,7 @@
 {
   "name": "antctl",
   "version": "0.4.0",
-  "description": "A harness for agent fleets.",
+  "description": "Run your coding agents as one team: Claude Code, Codex, Antigravity and OpenCode, on the subscriptions you already pay for.",
   "keywords": [
     "ai",
     "agents",
@@ -14,7 +14,7 @@
     "orchestration",
     "terminal"
   ],
-  "homepage": "https://github.com/antctl/antctl#readme",
+  "homepage": "https://antctl.com",
   "bugs": {
     "url": "https://github.com/antctl/antctl/issues"
   },
