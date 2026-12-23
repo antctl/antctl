@@ -10,7 +10,7 @@ Name the model in the job:
 antctl assign --bare --lane claude-code/haiku --tools read --task "List the TODOs in this project."
 ```
 
-Or name none. `antctl assign "list the TODOs in this project"` picks a model with the tier `cheap` or `mid`, never a `strong` one. `antctl status --lanes` shows each model's tier, and `antctl lane tier <model> cheap` changes it.
+Or name none. `antctl assign "list the TODOs in this project"` takes the cheapest model that is ready: one with the tier `cheap`, else `mid`, and a `strong` one only when nothing cheaper is ready. `antctl status --lanes` shows each model's tier, and `antctl lane tier <model> cheap` changes it.
 
 To use only cheap models until you say otherwise, for example near the end of the week:
 
@@ -27,9 +27,9 @@ In a [flow](../flows.md), give each step the model it needs: a strong one to pla
 antctl later "List the functions in price.js that no test covers."
 ```
 
-The job starts when a plan has room, on the plan with the most of it, the one that expires soonest first. A plan counts as spare while less than 70% of it is used; in the last day of a weekly or monthly limit, that is 90%. So what you need yourself stays free.
+The job starts when a plan has room, on a cheap or mid model of the plan with the most of it, the one that expires soonest first. A plan counts as spare while less than 70% of it is used; in the last day of a weekly or monthly limit, that is 90%. So what you need yourself stays free.
 
-It works in a copy of your folder, on a branch, so nothing changes under your hands. `antctl later` lists what is left and why each job waits:
+It works in a copy of your folder, on a branch, so nothing changes under your hands. In a folder without git, add `--tools read` or `--in-place`. `antctl later` lists what is left and why each job waits:
 
 ```
 backlog, last 24 hours: 1 done; used 12k tokens on antigravity

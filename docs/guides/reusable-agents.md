@@ -4,6 +4,8 @@ If you keep typing the same instructions for a reviewer or a tester, make it onc
 
 ## Make a reviewer
 
+Use a model you have; `antctl status --lanes` lists them.
+
 ```sh
 antctl create person reviewer --lane antigravity/gemini-4-hydrogen --about "Finds bugs and says how bad each one is."
 antctl rule add reviewer "Report at most three findings, worst first."
@@ -51,5 +53,5 @@ It keeps its name, rules and limits, and its open tasks move too. That is handy 
 
 ## Good to know
 
-- It remembers nothing between jobs, unless you let it learn: `antctl person set reviewer --ability learning`.
+- It remembers nothing between jobs, unless you let it learn: `antctl person set reviewer --ability learning` (this replaces the abilities it has).
 - `antctl retire person reviewer` retires it.

@@ -4,7 +4,9 @@ Two agents in the same folder edit over each other. The usual cure is a git work
 
 ## Start them
 
-Commit your work first: a new copy starts from what is committed on your main branch. Then give each job its own copy with `--worktree fresh`:
+Commit your work first, and push it if the project has a remote called `origin`: a new copy starts from the main branch there, so it doesn't have what you haven't pushed. Without a remote it starts from your last commit.
+
+Then give each job its own copy with `--worktree fresh`. Use models you have; `antctl status --lanes` lists them:
 
 ```sh
 antctl assign --bare --lane claude-code/sonnet --worktree fresh --task "Add a function removeItem(items, name) to price.js, with a test."
@@ -38,9 +40,11 @@ antctl diff <task>
 antctl merge <task>
 ```
 
+This merges the commit into the main branch on your machine and pushes nothing. When a job handed in a pull request instead, it is merged on GitHub.
+
 In our run all three were merged one after the other. Two of them had changed the same two files in different places, which git put together, and all six tests passed afterwards. Run your tests after the last merge: each agent only tested its own copy.
 
-If two jobs changed the same lines, nothing is merged and you are told. `antctl merge <task> --undo` takes a merge back.
+If two jobs changed the same lines, nothing is merged and you are told. `antctl merge <task> --undo` takes back a merge made on your machine.
 
 ## Good to know
 
