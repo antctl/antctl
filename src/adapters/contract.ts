@@ -409,6 +409,8 @@ export const TrimSchema = v.object({
   baseAtFull: v.optional(v.boolean()),
   /** Levels that run with every tool on this platform, so a request for them isn't honoured. */
   allTools: v.optional(v.array(v.picklist(TOOL_LEVELS))),
+  /** False when a level without a shell can only open files it's told of: it gets the list of them. */
+  lists: v.optional(v.boolean()),
 });
 export type Trim = v.InferOutput<typeof TrimSchema>;
 

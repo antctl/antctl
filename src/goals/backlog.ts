@@ -32,6 +32,8 @@ export async function backlogWhy(ledger: Ledger, task: TaskRow): Promise<string>
     }
     case 'awaiting-assigner':
       return 'stopped short: accept it, retry it or drop it';
+    case 'blocked':
+      return task.blockedOn === null ? 'says it is blocked: retry it or drop it' : 'waits';
     case 'waiting-decision':
       return 'asks a question';
     case 'in-review':
@@ -51,7 +53,8 @@ export async function backlogLine(ledger: Ledger, now = Date.now()): Promise<str
   if (lately.length === 0) return undefined;
   const count = (what: (task: TaskRow) => boolean): number => lately.filter(what).length;
   const decide = (task: TaskRow): boolean =>
-    ['awaiting-assigner', 'waiting-decision', 'in-review'].includes(task.state);
+    ['awaiting-assigner', 'waiting-decision', 'in-review'].includes(task.state) ||
+    (task.state === 'blocked' && task.blockedOn === null);
   const parts = [
     [count((task) => task.state === 'done'), 'done'],
     [count((task) => isFinalTask(task.state) && task.state !== 'done'), 'dropped or failed'],

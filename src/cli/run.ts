@@ -134,6 +134,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
     [
       'assign',
       'later',
+      'ask',
       'task',
       'wait',
       'goal',

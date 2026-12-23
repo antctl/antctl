@@ -6563,6 +6563,17 @@ export class Ledger {
     return { kept, was: found?.state ?? 'new' };
   }
 
+  /** A run's fullest reply, for a run whose reply is its result (P55, `antctl ask`). */
+  async replyOf(run: string): Promise<string | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.reply') AS reply FROM history
+         WHERE type = ? AND json_extract(body, '$.run') = ? ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(WORK_EVENTS.runEnded, run);
+    return typeof raw?.reply === 'string' ? raw.reply : undefined;
+  }
+
   /** How big a run's conversation was at its end, in tokens, when its tool tells (P57). */
   async contextOf(run: string): Promise<number | undefined> {
     const raw = this.db

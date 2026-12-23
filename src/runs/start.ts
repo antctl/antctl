@@ -60,6 +60,7 @@ import type { ProcessId } from '../proc/start-time.js';
 import { REPORT_USAGE } from '../reports/report.js';
 import { loadOutputTypes } from '../reports/types.js';
 import { cleanUpTask, removeSessions, type RunToClean } from './cleanup.js';
+import { fileListLines } from './file-list.js';
 import { newsLines, seeOdd } from './rest.js';
 import {
   endKept,
@@ -645,7 +646,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   if (problems.length > 0) return refuse(problems.map((problem) => problem.why).join('; '));
   const tool = await toolOf(deps, lane!);
   if (typeof tool === 'string') return refuse(`lane ${laneName} can't run: ${tool}`);
-  let used = usedOf(wanted, await trimOf(deps.host, tool.part));
+  const trim = await trimOf(deps.host, tool.part);
+  let used = usedOf(wanted, trim);
   // A step given its inputs as files must be able to read them: raised to read (P26 point 4).
   if (plan?.brief.raisedToRead === true && raisedToRead(used.tools) !== used.tools) {
     used = { ...used, tools: raisedToRead(used.tools) };
@@ -907,6 +909,10 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   } else if (goesOn && 'fresh' in goesOn && !resume) freshWhy = goesOn.fresh;
   /** What a new session of a kept conversation is told of the one before it. */
   const soFar = kept && !resume && keptChanged === undefined ? await keptSoFar(ledger, kept) : [];
+  const files =
+    trim.lists === false && (used.tools === 'read' || used.tools === 'edit') && project
+      ? await fileListLines(gitEnvOf(deps), worktree?.dir ?? inFolder?.folder ?? '')
+      : [];
   /** The first prompt: of a resumed session, without what that session holds. */
   const promptFor = async (resumed: boolean): Promise<string> =>
     `${[
@@ -937,6 +943,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
               ? scratchLines(runDirs(deps.home, task.id).work)
               : [],
       ),
+      ...section('The files', resumed ? [] : files),
       // How to end, on every first prompt at every level and base (P22).
       ...section(
         'How to report',
@@ -1147,6 +1154,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       ...(worktree ? { cwd: worktree.dir, env: { ...LONG_PATHS_ENV, ...made?.env } } : {}),
       ...(inFolder ? { cwd: inFolder.folder } : {}),
       ...(worktree || inFolder ? { atEnd, workSeen } : {}),
+      ...(task.kind === 'ask' ? { readReply: true } : {}),
       ...(inFolder?.versionControl
         ? {
             afterTurn: async (_run: RunRow, turn: number) => {

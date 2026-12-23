@@ -239,7 +239,7 @@ function taskLines(task: TaskRow, hints: readonly string[]): string[] {
   ];
 }
 
-async function deps(ctx: Context, ledger: Ledger): Promise<AssignDeps> {
+export async function assignDeps(ctx: Context, ledger: Ledger): Promise<AssignDeps> {
   const env = await loadEnv(ctx, ledger);
   return {
     ledger,
@@ -563,7 +563,7 @@ export async function assignWith(
   const result = await withLedger(
     ctx,
     async (ledger): Promise<AssignResult> => {
-      const assign = await deps(ctx, ledger);
+      const assign = await assignDeps(ctx, ledger);
       const found =
         options.bare || person === undefined ? undefined : processNamed(assign.agents, person);
       if (found !== undefined) {

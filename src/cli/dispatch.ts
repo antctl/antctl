@@ -55,6 +55,7 @@ const LOADERS: Readonly<Record<string, CommandLoader>> = {
   stop: () => import('./stop.js').then((m) => m.stopCommand),
   resume: () => import('./stop.js').then((m) => m.resumeCommand),
   pause: () => import('./pause.js').then((m) => m.pauseCommand),
+  ask: () => import('./ask.js').then((m) => m.askCommand),
   later: () => import('./later.js').then((m) => m.laterCommand),
   on: () => import('./on.js').then((m) => m.onCommand),
   sleep: () => import('./on.js').then((m) => m.sleepCommand),

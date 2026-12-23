@@ -323,6 +323,9 @@ function permissions(run: RunSpec, resume: boolean): string[] {
     ...(resume ? ['-c', `sandbox_mode=${toml(sandbox)}`] : ['-s', sandbox]),
     '-c',
     `approval_policy=${toml('never')}`,
+    // Without a sandbox of its own there, a read-only run on Windows is refused every command, even
+    // listing a folder. This one needs no set-up and still denies every write (0.172.0).
+    ...(run.platform === 'win32' ? ['-c', `windows.sandbox=${toml('unelevated')}`] : []),
   ];
 }
 

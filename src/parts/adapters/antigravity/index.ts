@@ -359,7 +359,7 @@ const join = (run: RunSpec, ...parts: string[]): string =>
  */
 export function trim(): Trim {
   // Its slim base is the agent file, which must name its tools, so not at `full`: `agent()`.
-  return { base: true, tools: 'exact', baseAtFull: false };
+  return { base: true, tools: 'exact', baseAtFull: false, lists: false };
 }
 
 /**

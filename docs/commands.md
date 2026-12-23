@@ -52,6 +52,18 @@ antctl later drop <id>                      # not any more
 - `antctl here` and `antctl status` say what it did in the last day.
 - The computer has to be awake. `keep_awake = true` under `[later]` in `antctl.toml` keeps it from going to sleep while a job can run, on mains power.
 
+### Ask several models
+
+`antctl ask "<question>"` sends one question to one model of each vendor at once and prints their answers with their tokens. They can read the project's files and change nothing. Your session then compares the answers for you.
+
+```sh
+antctl ask "is the login safe against replay?"
+antctl ask "which of these two designs?" --lanes claude-code/opus,codex/gpt-6-sol
+antctl ask "which of these two designs?" --judge claude-code/opus   # a model compares them
+```
+
+By default it asks the cheapest ready model of each vendor that may see the project. After 5 minutes it prints what came and names what didn't.
+
 ### Agents that stay on
 
 A person normally starts fresh for each task and message. One that is **on** keeps one conversation and goes on in it. Nothing runs and nothing is spent while it waits.

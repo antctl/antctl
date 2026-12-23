@@ -357,7 +357,7 @@ export interface RunRequest {
    * came meanwhile (FR-10.15), as its next turn's text; none, and the run goes on as before.
    */
   nextMessage?: () => Promise<string | undefined>;
-  /** For a run without a task: its last reply comes back with the outcome (P57). */
+  /** Its fullest reply comes back with the outcome (P57), and is kept with a task's run's end (P55). */
   readReply?: boolean;
   /**
    * Once its launcher has connected, before the first turn: e.g. a wake run's goal claim, held by
@@ -401,7 +401,7 @@ export interface RunOutcome {
   failure?: 'adapter' | 'login' | 'other';
   limit?: Limit;
   usage?: NonNullable<Usage>;
-  /** The last reply's text, when the request asked for it (`readReply`). */
+  /** Its fullest reply, when the request asked for it (`readReply`). */
   reply?: string;
   session?: string;
   /** An adapter failure paused the lane now (FR-08.19). */
@@ -457,6 +457,9 @@ function fileSize(file: string): number {
     return 0;
   }
 }
+
+/** The most of a reply kept with a run's end. */
+const REPLY_CHARS = 60_000;
 
 /** Adds `usage` to the run's total so far. */
 function addUsage(
@@ -759,6 +762,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     const body: Record<string, unknown> = { ...detail };
     if (runtimeWhy !== undefined) body.runtime_why = runtimeWhy;
     if (outcome.why !== undefined) body.why = outcome.why;
+    if (taskId !== null && outcome.reply) body.reply = outcome.reply.slice(0, REPLY_CHARS);
     if (outcome.failure !== undefined) body.failure = outcome.failure;
     // A flow step's outputs, before the end that moves the flow run on (P26 point 5).
     if (request.flow && reason === 'report' && flowOutputs.length > 0) {
@@ -1342,6 +1346,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         return end(result.refused);
       }
       const { output, parsed } = result;
+      // The fullest reply: one asked again for its report may answer with only that.
+      if (request.readReply) {
+        const text = (await textOf(output)) ?? '';
+        if (text.length > (outcome.reply ?? '').length) outcome.reply = text;
+      }
       // The session it resumed isn't there, e.g. its run was cut off before the tool saved it.
       if (parsed.sessionGone && message !== undefined && !startedFresh && !signal.aborted) {
         startFresh(result.turn);
@@ -1424,7 +1433,6 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           message = next;
           continue;
         }
-        if (request.readReply) outcome.reply = (await textOf(output)) ?? '';
         return end('finished');
       }
       // 5. No command: a report in the last output (the fallback, ADR-0025 point 2). A flow step's
