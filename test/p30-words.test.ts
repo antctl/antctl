@@ -168,17 +168,18 @@ describe('assign says finished sentences (FR-09.34, P30 point 3)', () => {
 });
 
 describe('help and refusals that name the choices (FR-09.36, P30 point 3)', () => {
-  it('assign --help has three examples (plain text, a person, a model) and the models’ names', async () => {
+  it('assign --help has four examples (plain text, a person, a process, a model) and the models’ names', async () => {
     const home = await fleet(['ana']);
     const help = (await withGit(home, ['assign', '--help'])).stdout;
     const examples = help
       .slice(help.indexOf('Examples:'))
       .split('\n')
       .filter((line) => /^ {2}antctl assign /.test(line));
-    expect(examples).toHaveLength(3);
+    expect(examples).toHaveLength(4);
     expect(examples[0]).toMatch(/assign "[^"]+"\s+a job in plain words/);
     expect(examples[1]).toMatch(/assign ana --task /);
-    expect(examples[2]).toMatch(/--bare --lane claude-code\/haiku --task /);
+    expect(examples[2]).toMatch(/assign [a-z-]+ --task /);
+    expect(examples[3]).toMatch(/--bare --lane claude-code\/haiku --task /);
     expect(help).toContain('claude-code/haiku');
     expect(help).toContain('claude-code/sonnet');
     expect(help).toContain('claude-code/opus');

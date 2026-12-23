@@ -143,7 +143,7 @@ async function checkedFolder(
   );
   if (made) {
     throw new UsageError(
-      `${folder} is in a worktree antctl made (${worktreeDir(home, made.path)}), and antctl removes those when their task ends, so it can't be a project's folder`,
+      `${folder} is in a worktree ${COMMAND} made (${worktreeDir(home, made.path)}), and ${COMMAND} removes those when their task ends, so it can't be a project's folder`,
       {
         fix: "give a worktree you made yourself, or the project's own folder, e.g. its repo",
       },

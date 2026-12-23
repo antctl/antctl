@@ -17,7 +17,6 @@
 import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
-import { processLane } from '../daemon/fire.js';
 import { assignmentProblems } from '../goals/assignment.js';
 import { briefFileInput, partKey, type BriefInput } from '../briefs/render.js';
 import { TOOL_LEVELS, type Base } from '../adapters/contract.js';
@@ -560,6 +559,7 @@ async function run(
         // With nothing said, it does what its own steps say.
         if (options.task === undefined && !fromFile) options = { ...options, task: USUAL_JOB };
         if (options.lane === undefined && found.process !== undefined) {
+          const { processLane } = await import('../daemon/fire.js');
           const lane = processLane(found, await readPickFacts(ledger, ctx.home.dir))?.lane;
           assign.laneOfProcess = lane;
         }
@@ -586,7 +586,7 @@ async function run(
         } else {
           // One word close to a person's name is a typo of it, not a job.
           if (!/\s/.test(person!.trim())) {
-            const { nearest, editDistance } = await import('../flows/check.js');
+            const { nearest, editDistance } = await import('../files/nearest.js');
             const persons = assign.agents
               .filter((one) => one.kind === 'person')
               .map((one) => one.name);

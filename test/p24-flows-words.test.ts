@@ -387,8 +387,8 @@ const withKeys = (...keys: string[]): string =>
 
 const NOT_RUN = {
   when: {
-    what: "`when` isn't run yet: nothing starts this flow by itself",
-    fix: 'remove `when` and start it by hand: `antctl flow start <name>`',
+    what: 'only a schedule starts a flow by itself, and this `when` has none, so nothing starts it',
+    fix: 'write `when = { schedule = "0 7 * * 1-5", project = "<name>" }`, or start it by hand: `antctl flow start <name>`',
   },
   watchers: {
     what: "`watchers` isn't run yet: nobody is woken by this flow",
@@ -480,10 +480,10 @@ describe("a saved flow with keys that aren't run yet", () => {
     expect(saved.code, saved.stderr).toBe(0);
 
     const listed = await ok(home, ['flow', 'list']);
-    expect(listed).toMatch(/^ {2}unrun: 1 step, .*; starts by hand; its `when` isn't run yet$/m);
+    expect(listed).toMatch(/^ {2}unrun: 1 step, .*; starts by hand$/m);
 
     const lines = (await ok(home, ['flow', 'explain', 'unrun'])).split('\n');
-    expect(lines).toContain("  starts: by hand; its `when` isn't run yet");
+    expect(lines).toContain('  starts: by hand');
     expect(lines).toContain('  driver: other (not run yet)');
     expect(lines).toContain('  watchers: ana (not run yet)');
     expect(lines).toContain('  caps: { cost = 5 } (not run yet)');
@@ -740,19 +740,18 @@ describe('flow schema lists the key table (P24 point 2)', () => {
     }
   });
 
-  it('marks `when`, `watchers` and `caps` of the flow keys as sketches, and not `driver`', async () => {
+  it('marks `watchers` and `caps` of the flow keys as sketches, and not `when` or `driver`', async () => {
     const home = await colony();
     const text = await ok(home, ['flow', 'schema']);
     const flowPart = text.slice(0, text.indexOf('Step keys'));
     const marked = [...flowPart.matchAll(/^ {2}(\S+) \(sketch\)/gm)].map((one) => one[1]);
-    expect(marked).toEqual(['when', 'watchers', 'caps']);
+    expect(marked).toEqual(['watchers', 'caps']);
     expect(flowPart).toMatch(/^ {2}driver {2}/m);
 
     const json = JSON.parse(await ok(home, ['flow', 'schema', '--json'])) as ReturnType<
       typeof schemaJson
     >;
     expect(json.flow.filter((key) => key.sketch === true).map((key) => key.name)).toEqual([
-      'when',
       'watchers',
       'caps',
     ]);

@@ -165,7 +165,7 @@ describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
       // goal with `antctl plan`, and the fake reads it and does so.
       script(f, [
         {
-          when: ['# Plan a goal', 'Compare three static site tools'],
+          when: ['plan-a-goal.md: Plan a goal', 'Compare three static site tools'],
           run: [['plan', goal, '--file', plan, '--why', 'first plan']],
         },
       ]);

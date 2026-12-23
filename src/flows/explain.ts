@@ -2,7 +2,7 @@
 // the text. Pure: it reads only the parsed flow.
 import { scheduleWords } from '../setup/starts.js';
 import { answersOf, nextEdges } from './check.js';
-import { flowSchedule } from './schedule.js';
+import { flowSchedule } from './when.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
 import { EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT, ON_WORKER_ERROR_DEFAULT } from './schema.js';
 

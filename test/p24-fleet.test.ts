@@ -430,9 +430,8 @@ describe('procedures live in persons/<name>/procedures/ and old flows/ folders s
         expect.objectContaining({ path: 'persons/x/flows/deploy.md', title: 'Deploy the site' }),
       ]),
     );
-    expect(context.text).toMatch(/### Procedures/);
-    expect(context.text).toContain('persons/x/flows/deploy.md: Deploy the site');
-    expect(context.text).toContain('persons/x/procedures/release.md: Cut a release');
+    expect(context.text).toContain('persons/x/flows/deploy.md: Deploy the site (procedure');
+    expect(context.text).toContain('persons/x/procedures/release.md: Cut a release (procedure');
   });
 
   it('doctor notes an older flows/ folder with the one move that fixes it, and nothing for procedures/', async () => {

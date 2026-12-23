@@ -335,6 +335,7 @@ describe('the contract (ADR-0017)', () => {
       'testModel',
       'startCommand',
       'resumeCommand',
+      'sessionCheck',
       'interactiveCommand',
       'abilityConfig',
       'permissionFlags',
@@ -358,7 +359,7 @@ describe('the contract (ADR-0017)', () => {
     ]);
   });
 
-  it('every shipped adapter has every function and turns on every kind of ability need (NFR-07)', async () => {
+  it('every shipped adapter has every function (`sessionCheck` only where it is needed) and turns on every kind of ability need (NFR-07)', async () => {
     // Everything the harness does goes through these functions and the `antctl` command, so a
     // feature that works on one shipped agent tool works on each.
     for (const tool of ['claude-code', 'codex', 'opencode', 'antigravity']) {
@@ -369,7 +370,8 @@ describe('the contract (ADR-0017)', () => {
       const missing = Object.keys(ADAPTER_FUNCTIONS).filter(
         (name) => typeof adapter[name] !== 'function',
       );
-      expect(missing, tool).toEqual([]);
+      // Only OpenCode makes a new session silently when the one to go on in is gone.
+      expect(missing, tool).toEqual(tool === 'opencode' ? [] : ['sessionCheck']);
       expect((adapter.supports as () => string[])().sort(), tool).toEqual([...NEED_KINDS].sort());
     }
   });

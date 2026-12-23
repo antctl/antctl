@@ -332,7 +332,7 @@ describe('the actions, yours only (FR-02.10, FR-03.23)', () => {
         instructionFiles: [],
       }),
     );
-    const byPath = new Map(context.files.map((file) => [file.path, file]));
+    const byPath = new Map(context.notes.map((file) => [file.path, file]));
     expect(byPath.get(old.file)?.author).toBe('yours');
     expect(byPath.get(newer.file)?.author).toBe('learned');
     expect(byPath.get(old.file)!.date < byPath.get(newer.file)!.date).toBe(true);

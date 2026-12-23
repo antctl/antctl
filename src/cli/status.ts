@@ -4,7 +4,7 @@ import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { daemonAlive } from '../daemon/alive.js';
 import { homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { snapshotFiles } from '../ledger/backups.js';
-import { unknownSettings } from '../doctor/settings.js';
+import { unknownSettings } from '../settings/unknown.js';
 import { unknownKeyText } from '../files/unknown-keys.js';
 import { COMMAND } from '../name.js';
 import { agoText, localTime } from '../ui/ago.js';

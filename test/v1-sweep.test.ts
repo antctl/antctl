@@ -153,7 +153,13 @@ describe('what the harness never does (FR-12.23, FR-15.08, NFR-01)', () => {
   it('installs no agent tool: no package manager is run, and doctor says how to add one (FR-15.08)', () => {
     const installers =
       /(['"`])(npm|npx|pnpm|yarn|winget|brew|choco|scoop|apt|apt-get|pip|pip3|curl|wget)\1/;
-    expect(sources.filter(({ text }) => installers.test(text)).map(({ file }) => file)).toEqual([]);
+    // `runs/doing.ts` only reads the commands agents ran, and starts no program.
+    expect(sources.filter(({ text }) => installers.test(text)).map(({ file }) => file)).toEqual([
+      'runs/doing.ts',
+    ]);
+    expect(sources.find(({ file }) => file === 'runs/doing.ts')!.text).not.toContain(
+      'child_process',
+    );
     // Each shipped tool's adapter says how to install it, for doctor's line (P03).
     for (const tool of ['claude-code', 'codex', 'opencode', 'antigravity']) {
       const text = readFileSync(

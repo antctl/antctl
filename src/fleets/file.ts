@@ -5,7 +5,7 @@
 import { parse, TomlError } from 'smol-toml';
 import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
 import { PROCESS_MODES } from '../agents/files.js';
-import { nearest } from '../flows/check.js';
+import { nearest } from '../files/nearest.js';
 import { scanFlowLines, type LineSource } from '../flows/parse.js';
 import type { Finding } from '../flows/schema.js';
 import type { SettingsTable } from '../settings/fleet.js';

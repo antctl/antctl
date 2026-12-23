@@ -94,7 +94,7 @@ export async function assignmentProblems(
         return problems;
       }
       // The closest name of that kind, when one is near enough to be a typo (FR-09.33).
-      const { nearest } = await import('../flows/check.js');
+      const { nearest } = await import('../files/nearest.js');
       const near = nearest(
         person.name,
         deps.agents.filter((agent) => agent.kind === person.kind).map((agent) => agent.name),

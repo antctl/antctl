@@ -124,7 +124,10 @@ export class FolderReader {
 
 /** What a text is about, on one line: a lesson's title, else its first line without marks. */
 function titleOf(entry: LoadedFile, text: string): string {
-  const first = text.split('\n').find((line) => line.trim() !== '') ?? '';
+  // A header, of a lesson or of another tool, says nothing about the text.
+  const body = text.replace(/^\s*(\+\+\+|---)[ \t]*\n[^]*?\n\1[ \t]*(?:\n|$)/, '');
+  const first =
+    (body.trim() === '' ? text : body).split('\n').find((line) => line.trim() !== '') ?? '';
   const title = (entry.lesson?.title ?? first.replace(/^#+\s*/, '')).replace(/\s+/g, ' ').trim();
   if (title === '') return '(empty)';
   return title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS - 1).trimEnd()}…` : title;

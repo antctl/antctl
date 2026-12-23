@@ -14,6 +14,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { indexEntries, indexText } from '../abilities/index.js';
 import { agentRef } from '../agents/names.js';
+import { importsOnly } from '../files/imports-only.js';
 import { parseLesson, type LessonStatus } from '../lessons/file.js';
 import { holds } from '../grants/grants.js';
 import { recordFolder } from '../history/recorder.js';
@@ -446,19 +447,6 @@ export function renderFile(entry: LoadedFile, text: string, withLayer = false): 
 
 const sameName = (a: string, b: string): boolean =>
   process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-
-/**
- * The paths a file imports, when every non-blank line of it is an `@<path>` import (relative to its
- * own folder); undefined when it says anything else, or nothing.
- */
-export function importsOnly(text: string): string[] | undefined {
-  const lines = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
-  if (lines.length === 0 || !lines.every((line) => /^@\S/.test(line))) return undefined;
-  return lines.map((line) => line.slice(1));
-}
 
 /** The file called `name` in `dir`, if it's there. */
 function fileIn(dir: string, name: string): string | undefined {

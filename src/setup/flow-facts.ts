@@ -6,7 +6,7 @@ import type { ParsedFlow } from '../flows/parse.js';
 import { LOOP_MAX } from '../flows/schema.js';
 import { resolveLane } from '../lanes/resolve.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
-import { flowSchedule } from '../flows/schedule.js';
+import { flowSchedule } from '../flows/when.js';
 import { scheduleWords } from './starts.js';
 import type { ItemId, Piece, SetupStep, SetupWay } from '../ui/setup/types.js';
 import { modelWords } from './words.js';

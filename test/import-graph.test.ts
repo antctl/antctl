@@ -85,17 +85,20 @@ function loaded(args: string[]): { urls: string[]; code: number | null } {
 const BUDGETS: { name: string; args: string[]; today: number; budget: number }[] = [
   { name: '--help', args: ['--help'], today: 5, budget: 8 },
   { name: '--version', args: ['--version'], today: 4, budget: 7 },
-  { name: 'status', args: ['status'], today: 119, budget: 131 },
+  // P58: it says that a settings file has a key nothing reads.
+  { name: 'status', args: ['status'], today: 134, budget: 142 },
   { name: 'inbox', args: ['inbox'], today: 61, budget: 68 },
   { name: 'task <id>', args: ['task', 'abcd1234'], today: 112, budget: 124 },
-  { name: 'wait', args: ['wait'], today: 107, budget: 118 },
+  // P57: it says when a helper looks odd, from what the helper's run is doing.
+  { name: 'wait', args: ['wait'], today: 119, budget: 124 },
   {
     name: 'assign',
     args: ['assign', 'ana', '--task', 'x', '--done-when', 'y'],
     today: 136,
     budget: 150,
   },
-  { name: 'doctor', args: ['doctor'], today: 159, budget: 175 },
+  // P58: it checks the settings files for keys nothing reads, and hand-written limits.
+  { name: 'doctor', args: ['doctor'], today: 185, budget: 196 },
   // The bundle counts as one module, so the UI's whole path is small.
   { name: 'ui (entry)', args: ['ui'], today: 49, budget: 55 },
 ];

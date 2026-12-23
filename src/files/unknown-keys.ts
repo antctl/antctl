@@ -2,7 +2,7 @@
 // without a word, so its setting never holds. Found by walking the file's table beside its schema,
 // each with its line and the nearest right name. Pure.
 import type * as v from 'valibot';
-import { nearest } from '../flows/check.js';
+import { nearest } from './nearest.js';
 import { scanTomlLines } from './toml-lines.js';
 import type { TomlTable } from './toml.js';
 

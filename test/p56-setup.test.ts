@@ -1,0 +1,178 @@
+// P56 (FR-17.40–FR-17.51): the Setup screen. Which models an agent uses and falls back to, with how
+// much of each plan is used; a schedule in words; the list with its groups and what it is in other
+// projects; and the facts read from a colony.
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { Context } from '../src/cli/context.js';
+import { parseLanes } from '../src/lanes/lanes-file.js';
+import type { LaneStateRow } from '../src/ledger/ledger.js';
+import type { PlanState } from '../src/quota/plan-words.js';
+import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
+import { modelLines, type FallbackFacts } from '../src/setup/fallbacks.js';
+import { setupReader } from '../src/setup/read.js';
+import { atText, scheduleWords, startWords } from '../src/setup/starts.js';
+import { listLines } from '../src/ui/setup/draw.js';
+import { itemLines } from '../src/ui/setup/pages.js';
+import type { DrawnLine, SetupList, SetupRow } from '../src/ui/setup/types.js';
+import { LANES, fleet, ok, withCore } from './goal-helpers.js';
+import { projectFolder } from './work-helpers.js';
+
+const text = (lines: DrawnLine[]): string[] =>
+  lines.map((one) =>
+    one.line
+      .map((seg) => seg.t)
+      .join('')
+      .trimEnd(),
+  );
+
+const MORE = `${LANES}
+[lanes."claude-code/sonnet"]
+tool = "claude-code"
+model = "sonnet"
+vendor = "anthropic"
+pool = "claude-plan"
+tier = "mid"
+`;
+
+describe('the models it uses (P56)', () => {
+  const ready = (lane: string, extra: Partial<LaneStateRow> = {}): [string, LaneStateRow] => [
+    lane,
+    { lane, installed: true, pauses: [], ...extra } as unknown as LaneStateRow,
+  ];
+  const plan = (state: string): PlanState => ({ state, resets: '', bad: false, known: true });
+  const facts = (extra: Partial<FallbackFacts> = {}): FallbackFacts => ({
+    lanes: parseLanes(MORE),
+    states: new Map([ready('claude-code/haiku'), ready('claude-code/sonnet'), ready('codex/luna')]),
+    plans: new Map([
+      ['claude-plan', plan('week 51%')],
+      ['codex-plan', plan('week 7%')],
+    ]),
+    model: 'claude-code/haiku',
+    named: [],
+    anyVendor: true,
+    limits: [],
+    ...extra,
+  });
+
+  it('shows the fallbacks it names, in order, the same plan as such', () => {
+    const lines = modelLines(facts({ named: ['claude-code/sonnet', 'codex/luna'] }));
+    expect(lines.map((one) => one.label)).toEqual(['Uses', 'Fallback', '']);
+    expect(lines[1]!.side).toBe('same plan');
+    expect(lines[2]!.side).toContain('7%');
+  });
+
+  it('shows the ones antctl takes by itself when it names none, never "it waits"', () => {
+    const lines = modelLines(facts());
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines[1]).toMatchObject({ label: 'Fallback' });
+    expect(lines[1]!.side).toContain('picked by antctl');
+    expect(lines.some((one) => one.value.includes('it waits'))).toBe(false);
+  });
+
+  it('says it waits only when no other model is left', () => {
+    const lines = modelLines(facts({ states: new Map([ready('claude-code/haiku')]) }));
+    expect(lines.at(-1)).toMatchObject({ label: 'Fallback', value: 'no other model: it waits' });
+  });
+
+  it("marks a model that isn't there", () => {
+    expect(modelLines(facts({ named: ['codex/gone'] }))[1]).toMatchObject({
+      value: 'codex/gone (not found)',
+      bad: true,
+    });
+  });
+});
+
+describe('when it starts, in words (P56)', () => {
+  it('says a schedule short and in full', () => {
+    expect(scheduleWords('* * * * *').short).toBe('every minute');
+    expect(scheduleWords('0 7 * * *')).toEqual({
+      short: 'daily 07:00',
+      long: 'every day at 07:00',
+    });
+    expect(scheduleWords('0 7 * * 1-5').long).toBe('Monday to Friday at 07:00');
+    expect(scheduleWords('*/15 * * * *').short).toBe('every 15 min');
+    expect(scheduleWords('no').short).toBe('on a schedule');
+    expect(startWords({ events: ['repo.commit'], messages: true }).long).toBe(
+      'when a commit is made, or when someone asks it',
+    );
+    expect(startWords({}).short).toBe('never');
+  });
+
+  it('says a time as a day near now', () => {
+    const now = new Date(2026, 11, 23, 12);
+    const at = (day: number): string => atText(new Date(2026, 11, day, 7).toISOString(), now);
+    expect(at(23)).toBe('today at 07:00');
+    expect(at(24)).toMatch(/^tomorrow, .* at 07:00$/);
+    expect(at(22)).toBe('yesterday at 07:00');
+  });
+});
+
+describe('the list (P56)', () => {
+  const row = (kind: 'agent' | 'flow' | 'job', name: string): SetupRow => ({
+    id: `${kind}:${name}`,
+    name,
+    note: 'note',
+    wrong: false,
+  });
+  const list: SetupList = {
+    project: 'web',
+    byItself: [row('job', 'nightly')],
+    agents: [row('agent', 'ana')],
+    flows: [row('flow', 'ship')],
+    jobs: [row('job', 'check')],
+    others: [row('agent', 'zed'), row('agent', 'yan'), row('job', 'far')],
+  };
+
+  it('ends the agents and the jobs with their own of other projects', () => {
+    const lines = text(listLines(list, 'agent:ana', new Set(), 38));
+    const at = (part: string): number => lines.findIndex((one) => one.includes(part));
+    expect(at('2 more in other projects')).toBe(at('ana') + 1);
+    expect(at('1 more in other projects')).toBe(at('check') + 1);
+    expect(at('Runs by itself (1)')).toBe(0);
+    expect(lines.join('\n')).not.toContain('zed');
+    expect(text(listLines(list, '', new Set(['others:agent']), 38)).join('\n')).toContain('zed');
+  });
+});
+
+describe("a colony's setup (P56)", () => {
+  it('lists what works here, and shows an agent, a flow and a scheduled flow', async () => {
+    const home = await fleet(['ana']);
+    appendFileSync(path.join(home, 'lanes.toml'), MORE.slice(LANES.length));
+    const web = projectFolder(home, 'web');
+    await ok(home, ['project', 'add', 'web', web]);
+    await ok(home, ['project', 'add', 'api', projectFolder(home, 'api')]);
+    await ok(home, ['create', 'person', 'zed', '--lane', 'codex/luna', '--project', 'api']);
+    mkdirSync(path.join(home, 'flows'), { recursive: true });
+    const step = '\n[[step]]\nid = "look"\nwho = "ana"\ndoes = "Look."\n';
+    writeFileSync(path.join(home, 'flows', 'ship.toml'), `# Ships it.${step}`);
+    writeFileSync(
+      path.join(home, 'flows', 'tick.toml'),
+      `# Looks each day.\nwhen = { schedule = "0 7 * * *", project = "web" }\n${step}`,
+    );
+    await withCore(home, async (ledger) => {
+      const ctx = {
+        home: { dir: home },
+        safe: false,
+        settings: () => Promise.resolve(DEFAULT_SETTINGS),
+        io: { env: {} },
+      } as unknown as Context;
+      const setup = setupReader(ctx, ledger, web);
+      const list = await setup.list();
+      expect(list.project).toBe('web');
+      expect(list.agents.map((one) => one.name)).toContain('ana');
+      expect(list.others.map((one) => one.id)).toEqual(['agent:zed']);
+      expect(list.flows.map((one) => one.name)).toEqual(['ship']);
+      expect(list.byItself).toMatchObject([{ id: 'flow:tick', note: 'daily 07:00', wrong: false }]);
+
+      const page = async (id: string): Promise<string> =>
+        text(itemLines((await setup.item(id))!, undefined, new Set(), 80)).join('\n');
+      expect(await page('agent:ana')).toMatch(/Uses\s+Claude Haiku/);
+      expect(await page('flow:ship')).toContain('started by hand');
+      const tick = await page('flow:tick');
+      expect(tick).toContain('starts every day at 07:00');
+      expect(tick).toMatch(/Works in\s+web/);
+      expect(await setup.item('agent:nobody')).toBeUndefined();
+    });
+  });
+});

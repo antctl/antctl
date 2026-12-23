@@ -6,27 +6,13 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { FLOWS_FOLDER } from '../agents/files.js';
-import { nextTime, scheduleProblem } from '../agents/schedule.js';
+import { nextTime } from '../agents/schedule.js';
 import { AppError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
 import { FLOW_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { parseFlow } from './parse.js';
-
-/** When a flow starts by itself, and the project it works in; none works outside every project. */
-export interface FlowSchedule {
-  schedule: string;
-  project: string | null;
-}
-
-/** The schedule in a flow's `when`: a cron text, or a table with one; undefined for anything else. */
-export function flowSchedule(when: unknown): FlowSchedule | undefined {
-  const table = typeof when === 'string' ? { schedule: when } : when;
-  if (typeof table !== 'object' || table === null) return undefined;
-  const { schedule, project } = table as { schedule?: unknown; project?: unknown };
-  if (typeof schedule !== 'string' || scheduleProblem(schedule) !== undefined) return undefined;
-  return { schedule, project: typeof project === 'string' ? project : null };
-}
+import { flowSchedule, type FlowSchedule } from './when.js';
 
 /** What a flow's schedule counts from, and what it did last. */
 interface Kept {

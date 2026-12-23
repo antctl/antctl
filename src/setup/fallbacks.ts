@@ -5,6 +5,7 @@ import type { LanesFile } from '../lanes/lanes-file.js';
 import { fallbackOrder } from '../lanes/pick.js';
 import type { LaneStateRow } from '../ledger/ledger.js';
 import { checkLane, type HeldLimit } from '../limits/check.js';
+import { COMMAND } from '../name.js';
 import { planShort, type PlanState } from '../quota/plan-words.js';
 import type { SetupFact } from '../ui/setup/types.js';
 import { modelWords } from './words.js';
@@ -35,7 +36,7 @@ export function modelLines(facts: FallbackFacts): SetupFact[] {
       one !== model && lane.pool === own?.pool
         ? 'same plan'
         : planShort(facts.plans.get(lane.pool)),
-      picked ? 'picked by antctl' : '',
+      picked ? `picked by ${COMMAND}` : '',
     ];
     return {
       label,

@@ -1,8 +1,9 @@
 // The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
 // and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
 import { scheduleProblem } from '../agents/schedule.js';
+import { nearest } from '../files/nearest.js';
 import { COMMAND } from '../name.js';
-import { flowSchedule } from './schedule.js';
+import { flowSchedule } from './when.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
 import {
   ACTOR_KEYS,
@@ -42,37 +43,6 @@ function isStrings(value: unknown): value is string[] {
 
 function isCount(value: unknown, min: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min;
-}
-
-/** The number of single-character edits that turn one text into the other. */
-export function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      row.push(
-        Math.min((previous[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (previous[j - 1] ?? 0) + cost),
-      );
-    }
-    previous = row;
-  }
-  return previous[b.length] ?? 0;
-}
-
-/** The candidate nearest to the word, when one is near enough to be a likely typo. */
-export function nearest(word: string, candidates: readonly string[]): string | undefined {
-  const limit = Math.max(2, Math.floor(word.length / 3));
-  let best: string | undefined;
-  let bestDistance = limit + 1;
-  for (const candidate of candidates) {
-    const distance = editDistance(word.toLowerCase(), candidate.toLowerCase());
-    if (distance < bestDistance) {
-      best = candidate;
-      bestDistance = distance;
-    }
-  }
-  return best;
 }
 
 /** How many errors and warnings a check found. */

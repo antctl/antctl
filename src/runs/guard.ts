@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { importsOnly } from '../context/build.js';
+import { importsOnly } from '../files/imports-only.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { expand } from '../proc/resolve.js';
 

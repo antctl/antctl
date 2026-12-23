@@ -163,21 +163,16 @@ describe('learning end to end (FR-02.03, FR-02.07, FR-02.09)', () => {
     expect(request).toMatchObject({ addressee: 'person:rev', asker: 'core' });
     // bo's run before the share doesn't get it.
     expect((await runTask(f, 'bo', 'fake/report', 'before')).context).not.toContain(
-      'marker-SHARED',
+      'lesson-SHARED',
     );
     // rev is woken, and shares it.
     await wakeRev(f);
     expect((await f.ledger.request(request!.id))?.answer).toBe('share');
     const shared = (await f.ledger.lesson(lesson!.id))!;
     expect(shared.path).toMatch(/^team\/knowledge\//);
-    // bo's next run has it in the team layer, as learned text.
+    // bo's next run has it in its list, as learned.
     const after = (await runTask(f, 'bo', 'fake/report', 'after')).context;
-    expect(after).toContain('marker-SHARED');
-    const label = after.indexOf(`### ${shared.path} (learned, `);
-    expect(label).toBeGreaterThan(0);
-    expect(after.slice(label)).toMatch(/^[^\n]*: lesson "lesson-SHARED", unreviewed/);
-    const section = after.slice(0, label).split('\n## ').at(-1)!;
-    expect(section).toMatch(/^Layer 2|team knowledge/i);
+    expect(after).toContain(`- ${shared.path}: lesson-SHARED (learned `);
 
     // The same with a lesson learned in acme, which only fakeco may see.
     await runTask(f, 'ana', 'fake/report', 'fake:lesson=CLOSED fake:propose work', 'acme');
@@ -185,9 +180,9 @@ describe('learning end to end (FR-02.03, FR-02.07, FR-02.09)', () => {
     const closed = (await f.ledger.lessons()).find((one) => one.title === 'lesson-CLOSED')!;
     expect(closed).toMatchObject({ project: 'acme' });
     expect(closed.path).toMatch(/^team\/knowledge\//);
-    expect((await runTask(f, 'bo', 'fake/report', 'fakeco')).context).toContain('marker-CLOSED');
+    expect((await runTask(f, 'bo', 'fake/report', 'fakeco')).context).toContain('lesson-CLOSED');
     const other = (await runTask(f, 'cy', 'fake/other', 'otherco')).context;
-    expect(other).toContain('marker-SHARED');
-    expect(other).not.toContain('marker-CLOSED');
+    expect(other).toContain('lesson-SHARED');
+    expect(other).not.toContain('lesson-CLOSED');
   }, 180_000);
 });

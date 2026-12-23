@@ -377,11 +377,11 @@ describe('withdrawal and staying personal (FR-02.07, FR-02.08)', () => {
             })
           ).text,
       );
-    expect(await bo()).not.toContain('Team tip body');
+    expect(await bo()).not.toContain('Team tip');
     const [request] = await openRequests(home);
     const rev = await liveRun(home, REV);
     await ok(home, ['decide', request!.id, 'keep'], rev.env);
-    expect(await bo()).not.toContain('Team tip body');
+    expect(await bo()).not.toContain('Team tip');
     await ok(
       home,
       ['lesson', 'propose', (await withCore(home, (l) => l.lessons()))[0]!.id.slice(-8)],
@@ -389,6 +389,6 @@ describe('withdrawal and staying personal (FR-02.07, FR-02.08)', () => {
     );
     const [again] = await openRequests(home);
     await ok(home, ['decide', again!.id, 'share'], rev.env);
-    expect(await bo()).toContain('Team tip body');
+    expect(await bo()).toMatch(/- team\/knowledge\/\S+: Team tip \(learned /);
   });
 });

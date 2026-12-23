@@ -371,7 +371,7 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
   });
 });
 
-describe("a process isn't given tasks", () => {
+describe('a process and `assign`', () => {
   /** A colony with one person, a task of theirs in a goal, and the process `name`. */
   async function withProcess(name: string, args: string[]) {
     const home = await fleet(['ana']);
@@ -427,30 +427,21 @@ describe("a process isn't given tasks", () => {
     }
   }
 
-  it('says that a message gives a process that takes messages its job', async () => {
-    const made = await withProcess('triage', ['--messages']);
-    await refusesEveryForm(
-      made,
-      'triage',
-      "triage is a process, and a process isn't given tasks",
-      (stderr) => {
-        expect(stderr).toContain('`antctl message triage "<job>"` gives it the job');
-        expect(stderr).not.toContain('antctl fire');
-      },
-    );
-  });
-
-  it('says that firing runs a process that takes no messages', async () => {
-    const made = await withProcess('sweep', ['--schedule', '0 * * * *']);
-    await refusesEveryForm(
-      made,
-      'sweep',
-      "sweep is a process, and a process isn't given tasks",
-      (stderr) => {
-        expect(stderr).toContain('`antctl fire sweep` runs it');
-        expect(stderr).not.toContain('antctl message');
-      },
-    );
+  it('gives a process a job, or its usual one, and the report goes to who asked', async () => {
+    for (const args of [['--messages'], ['--schedule', '0 * * * *']]) {
+      const { home } = await withProcess('sweep', args);
+      const given = await assigned(home, ['sweep', '--task', 'sweep the floor']);
+      expect(given).toMatchObject({
+        lane: 'claude-code/haiku',
+        task: { owner: 'process:sweep', title: 'sweep the floor' },
+      });
+      await withCore(home, async (ledger) => {
+        expect((await ledger.task(given.id))?.assigner).toBe('you');
+      });
+      const usual = await assigned(home, ['process:sweep']);
+      expect(usual.task.owner).toBe('process:sweep');
+      expect(usual.task.title).toContain('Do your job, as your own steps say');
+    }
   });
 
   it('says that a retired process is retired, and offers neither a message nor a firing', async () => {

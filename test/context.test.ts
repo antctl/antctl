@@ -1,7 +1,7 @@
 // P05 phase 10: the start-up context (FR-01.05, FR-01.09–FR-01.11, FR-01.14, FR-02.01, FR-02.09,
 // FR-08.25, FR-15.06; ADR-0008 points 1–3 and 8, ADR-0018 point 3, ADR-0020): the five layers in
-// order with the precedence statement first, each file's layer, author class and date, a person's
-// flows listed, the repo's own instruction files once, lessons of a restricted project hidden from
+// order with the precedence statement first, each file's layer, author class and date; knowledge,
+// lessons and procedures listed and not loaded (FR-01.12); the repo's own instruction files once, lessons of a restricted project hidden from
 // other vendors, and each adapter turning its tool's own loading of instruction files off.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -126,7 +126,7 @@ function inOrder(text: string, markers: string[]): boolean {
 }
 
 describe('the layers (FR-01.10, FR-15.06, FR-01.14, NFR-17)', () => {
-  it('loads 1 to 5 in order, precedence first, flows listed, the repo files once', async () => {
+  it('loads the rules in order, precedence first, lists the rest, the repo files once', async () => {
     const { home, repo: code } = await fleet();
     const context = await build(home, {
       agent: { kind: 'person', name: 'ana' },
@@ -140,24 +140,32 @@ describe('the layers (FR-01.10, FR-15.06, FR-01.14, NFR-17)', () => {
         '## Layer 1: the person (ana)',
         'ANA-PERSON',
         'ANA-RULES',
-        'ANA-KNOW',
-        'ANA-MEM',
-        'persons/ana/flows/deploy.md: Deploy the site',
-        '## Layer 2: team knowledge',
-        'TEAM-KNOW',
         '## Layer 3: the project (web)',
         'WEB-RULES',
-        'WEB-KNOW',
         'REPO-AGENTS',
         'REPO-SUB-CLAUDE',
         '## Layer 4: the person in the project (ana in web)',
         'ANA-WEB-RULES',
-        'ANA-WEB-KNOW',
+        '## What you can open',
         '## Layer 5: the brief',
         'THE-BRIEF',
       ]),
     ).toBe(true);
     expect(text).toContain(PRECEDENCE);
+    // The rest is a line each: the project's first, then the procedures, then the others.
+    const lines = text.split('\n').filter((line) => /^- \S+\.md: /.test(line));
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(0, 2).sort()).toEqual([
+      '- persons/ana/projects/web/knowledge/x.md: ANA-WEB-KNOW',
+      '- team/projects/web/knowledge/k.md: WEB-KNOW',
+    ]);
+    expect(lines[2]).toBe('- persons/ana/flows/deploy.md: Deploy the site (procedure)');
+    expect(lines.slice(3).sort()).toEqual([
+      '- persons/ana/knowledge/b.md: ANA-KNOW',
+      '- persons/ana/memory/a.md: ANA-MEM',
+      '- team/knowledge/t.md: TEAM-KNOW',
+    ]);
+    expect(context.files.some((file) => /knowledge|memory|flows/.test(file.path))).toBe(false);
     // A flow is listed, not loaded whole; a file that isn't UTF-8 text is named as left out.
     expect(text).not.toContain('ANA-FLOW-STEPS');
     expect(context.notes).toContainEqual(
@@ -189,7 +197,7 @@ describe('the layers (FR-01.10, FR-15.06, FR-01.14, NFR-17)', () => {
     expect(context.size).toEqual({ chars: text.length, tokens: Math.ceil(text.length / 4) });
   });
 
-  it('a task with no project loads layers 1, 2 and 5', async () => {
+  it('a task with no project loads layer 1 and the brief, and lists its own and the team', async () => {
     const { home, repo: code } = await fleet();
     const { text } = await build(home, { agent: { kind: 'person', name: 'ana' }, repo: code });
     expect(inOrder(text, ['ANA-PERSON', 'TEAM-KNOW', 'THE-BRIEF'])).toBe(true);
@@ -220,7 +228,7 @@ describe('who gets which layer (FR-01.05, FR-02.01, FR-01.09)', () => {
     put(home, 'persons/ana/projects/api/rules.md', 'ANA-API-RULES\n');
     const api = (await build(home, { agent: { kind: 'person', name: 'ana' }, project: 'api' }))
       .text;
-    expect(inOrder(api, ['ANA-KNOW', 'API-RULES', 'ANA-API-RULES', 'ANA-API-KNOW'])).toBe(true);
+    expect(inOrder(api, ['API-RULES', 'ANA-API-RULES', 'ANA-API-KNOW', 'ANA-KNOW'])).toBe(true);
     for (const marker of ['WEB-RULES', 'WEB-KNOW', 'ANA-WEB']) {
       expect(api, marker).not.toContain(marker);
     }
@@ -230,7 +238,8 @@ describe('who gets which layer (FR-01.05, FR-02.01, FR-01.09)', () => {
     const { home } = await fleet();
     const bo = (await build(home, { agent: { kind: 'person', name: 'bo' }, project: 'web' })).text;
     // bo gets the team's and the project's knowledge, never ana's own or ana's per-project files.
-    expect(inOrder(bo, ['BO-KNOW', 'TEAM-KNOW', 'WEB-RULES', 'WEB-KNOW', 'THE-BRIEF'])).toBe(true);
+    expect(inOrder(bo, ['WEB-RULES', 'WEB-KNOW', 'BO-KNOW', 'THE-BRIEF'])).toBe(true);
+    expect(inOrder(bo, ['WEB-KNOW', 'TEAM-KNOW', 'THE-BRIEF'])).toBe(true);
     for (const marker of ['ANA-KNOW', 'ANA-MEM', 'ANA-RULES', 'ANA-WEB']) {
       expect(bo, marker).not.toContain(marker);
     }
@@ -262,20 +271,25 @@ describe('who gets which layer (FR-01.05, FR-02.01, FR-01.09)', () => {
     await process('sweep', []);
     const as = (await build(home, { agent: { kind: 'process', name: 'tidy' } })).text;
     expect(as).toMatch(/You are the process tidy, running as the person ana\./);
-    expect(
-      inOrder(as, ['ANA-PERSON', 'ANA-KNOW', 'ANA-MEM', 'TEAM-KNOW', 'TIDY-FLOW', 'THE-BRIEF']),
-    ).toBe(true);
+    for (const listed of ['ANA-KNOW', 'ANA-MEM', 'TEAM-KNOW']) {
+      expect(inOrder(as, ['ANA-PERSON', listed, 'TIDY-FLOW', 'THE-BRIEF']), listed).toBe(true);
+    }
     const alone = (await build(home, { agent: { kind: 'process', name: 'sweep' } })).text;
     expect(inOrder(alone, ['TIDY-FLOW', 'THE-BRIEF'])).toBe(true);
     for (const marker of ['ANA-', 'TEAM-KNOW']) expect(alone, marker).not.toContain(marker);
   });
 
-  it('a bare lane gets only the brief', async () => {
+  it('a bare lane gets the rules of where it works and the brief, and no list', async () => {
     const { home, repo: code } = await fleet();
     const bare = await build(home, { agent: { kind: 'bare' }, project: 'web', repo: code });
     expect(bare.text).toContain('THE-BRIEF');
-    expect(bare.files).toEqual([]);
-    for (const marker of ['ANA-', 'TEAM-', 'WEB-', 'REPO-']) {
+    expect(bare.files.map((file) => file.path)).toEqual([
+      'team/projects/web/rules.md',
+      'AGENTS.md',
+      'sub/CLAUDE.md',
+    ]);
+    expect(bare.notes).toEqual([]);
+    for (const marker of ['ANA-', 'TEAM-', 'WEB-KNOW', 'What you can open']) {
       expect(bare.text, marker).not.toContain(marker);
     }
   });
@@ -317,8 +331,8 @@ describe('precedence and authors (FR-01.11)', () => {
     const context = await build(home, { agent: { kind: 'person', name: 'ana' } });
     const today = new Date().toISOString().slice(0, 10);
     expect(context.text).toContain(`### persons/ana/rules.md (your owner's text, ${today})`);
-    expect(context.text).toContain(`### persons/ana/memory/lesson.md (learned, ${today})`);
-    expect(context.files.find((f) => f.path === 'persons/ana/memory/lesson.md')?.author).toBe(
+    expect(context.text).toContain(`- persons/ana/memory/lesson.md: ANA-LESSON (learned ${today})`);
+    expect(context.notes.find((f) => f.path === 'persons/ana/memory/lesson.md')?.author).toBe(
       'learned',
     );
     expect(context.text.indexOf(PRECEDENCE)).toBeLessThan(context.text.indexOf('ANA-PERSON'));
