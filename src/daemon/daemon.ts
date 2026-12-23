@@ -61,6 +61,7 @@ import {
 import { CommandRunner } from './commands.js';
 import { currentBuild, removeDaemonFile, writeDaemonFile } from './daemon-file.js';
 import { startScheduledFlows } from '../flows/schedule.js';
+import { endKeptOf } from '../runs/start.js';
 import { fireProcesses } from './fire.js';
 import { freeDeadLeases, reconcile, type Reconciled } from './reconcile.js';
 import { runHooks } from './hooks.js';
@@ -593,6 +594,8 @@ export class Daemon {
   private async quiet(): Promise<boolean> {
     const { ledger } = this.deps;
     if (this.scheduled) return false;
+    // One that is on waits for what comes next; one that sleeps doesn't need the helper (P57).
+    if ((await ledger.kept()).some((one) => one.state === 'on')) return false;
     if (this.served.size > 0 || this.terminals.list().length > 0) return false;
     if ((await ledger.runningRuns()).length > 0) return false;
     if ((await ledger.tasksIn(['queued', 'running'])).length > 0) return false;
@@ -754,6 +757,8 @@ export class Daemon {
     for (const at of [polled?.nextAt, hosted?.nextAt, fired?.nextAt, flows?.nextAt]) {
       if (at !== undefined) due = Math.min(due ?? Infinity, at);
     }
+    const keptOver = await step('ending kept conversations', () => endKeptOf(this.deps, settings));
+    for (const line of keptOver ?? []) log(`turned off ${line}`);
     // Finished terminals whose task has become final (P07 point 0.7).
     const tidied = await step('removing finished terminals', () =>
       this.runtimes.tidy(ledger, home),

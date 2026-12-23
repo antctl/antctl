@@ -79,6 +79,7 @@ interface AssignOptions {
   ability: string[];
   credential: string[];
   worktree?: string;
+  fresh?: boolean;
   reviews?: string;
   fallback?: boolean;
   tools?: string;
@@ -718,6 +719,7 @@ async function run(
         ...(options.worktree === undefined
           ? {}
           : { worktree: await worktreeOption(ledger, options.worktree) }),
+        ...(options.fresh === true ? { fresh: true } : {}),
         ...(options.reviews === undefined
           ? {}
           : {
@@ -890,6 +892,10 @@ export const assignCommand: CommandSpec = {
       .option(
         '--worktree <which>',
         `a separate copy of your folder to work in instead: ${WORKTREE_CHOICES} (by default it works in the project's folder itself)`,
+      )
+      .option(
+        '--fresh',
+        'a conversation of its own, for a person that is on: e.g. for work beside it',
       )
       .option(
         '--reviews <task>',

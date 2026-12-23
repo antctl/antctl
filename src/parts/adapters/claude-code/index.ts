@@ -453,6 +453,8 @@ interface Event {
   permission_denials?: { tool_name?: string; tool_input?: { command?: string } }[];
   total_cost_usd?: number;
   modelUsage?: Record<string, Record<string, number>>;
+  /** This turn's own tokens, without those of its own helpers. */
+  usage?: Record<string, number>;
   rate_limit_info?: {
     status?: string;
     resetsAt?: number;
@@ -673,7 +675,11 @@ const WINDOWS: Record<string, ReportedWindow['period']> = { five_hour: '5h', sev
 const iso = (seconds: number | undefined): string | undefined =>
   typeof seconds === 'number' ? new Date(seconds * 1000).toISOString() : undefined;
 
-export function parseUsage(output: TurnOutput): Usage {
+export function parseUsage(
+  output: TurnOutput,
+  _after?: AfterTurnInput,
+  previous?: Record<string, number> | null,
+): Usage {
   const all = events(output.stdout);
   const result = all.findLast((e) => e.type === 'result');
   const limits = all.findLast((e) => e.type === 'rate_limit_event')?.rate_limit_info;
@@ -688,24 +694,43 @@ export function parseUsage(output: TurnOutput): Usage {
     windows.push(reported);
   }
   if (!result) return null;
-  // `modelUsage` holds this turn's tokens per model (P02 T8); one process is one turn.
-  const amounts: Record<string, number> = {
+  // `modelUsage` has the tokens per model, those of its own helpers included (P02 T8). In a session
+  // that was resumed it is the session's running total, as `total_cost_usd` is; `usage` is always
+  // this turn's own, so what came before is taken off when the total holds it.
+  const totals: Record<string, number> = {
     input: 0,
     output: 0,
     cache_read: 0,
     cache_write: 0,
   };
   for (const model of Object.values(result.modelUsage ?? {})) {
-    amounts.input! += model.inputTokens ?? 0;
-    amounts.output! += model.outputTokens ?? 0;
-    amounts.cache_read! += model.cacheReadInputTokens ?? 0;
-    amounts.cache_write! += model.cacheCreationInputTokens ?? 0;
+    totals.input! += model.inputTokens ?? 0;
+    totals.output! += model.outputTokens ?? 0;
+    totals.cache_read! += model.cacheReadInputTokens ?? 0;
+    totals.cache_write! += model.cacheCreationInputTokens ?? 0;
   }
-  if (typeof result.total_cost_usd === 'number') amounts.cost_usd = result.total_cost_usd;
+  if (typeof result.total_cost_usd === 'number') totals.cost_usd = result.total_cost_usd;
+  const own: Record<string, number | undefined> = {
+    input: result.usage?.input_tokens,
+    output: result.usage?.output_tokens,
+    cache_read: result.usage?.cache_read_input_tokens,
+    cache_write: result.usage?.cache_creation_input_tokens,
+  };
+  const running =
+    previous != null &&
+    Object.entries(own).every(
+      ([key, value]) => (totals[key] ?? 0) >= (previous[key] ?? 0) + (value ?? 0),
+    );
+  const amounts = running
+    ? Object.fromEntries(
+        Object.entries(totals).map(([key, value]) => [key, value - (previous[key] ?? 0)]),
+      )
+    : totals;
   return {
     unit: 'tokens',
     source: 'reported',
     amounts,
+    totals,
     ...(windows.length > 0 ? { windows } : {}),
   };
 }

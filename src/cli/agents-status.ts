@@ -14,6 +14,7 @@ import { limitsOf, treeLimits, type LimitEntry } from '../limits/limits.js';
 import { examplesIndex, EXAMPLES_DIR } from '../example/index.js';
 import { agentCopies } from '../mods/update.js';
 import { COMMAND } from '../name.js';
+import { shortId } from './ids.js';
 import type { Context } from './context.js';
 import { guardedLoader } from './open.js';
 
@@ -58,6 +59,8 @@ export interface AgentStatus {
   grants: GrantStatus[];
   /** A process held because the person it ran as was retired (P05 point 0.13). */
   held?: { person: string; at: string };
+  /** Its kept conversations, for a person that is on or sleeps (P57). */
+  kept?: KeptStatus[];
   /** Who paused it, when and why (FR-11.32): it gets no new runs until it's resumed. */
   paused?: AgentPause;
   /** The credentials its runs were given, each with its last run (FR-07.11). */
@@ -90,6 +93,29 @@ export interface AgentStatus {
 }
 
 /** One grant as `status` shows it. */
+/** A kept conversation as `status` shows it (P57). */
+export interface KeptStatus {
+  goal: string | null;
+  project: string | null;
+  /** `waiting`, `working` or `sleeping`. */
+  state: 'waiting' | 'working' | 'sleeping';
+  since: string;
+  by: string;
+  turns: number;
+}
+
+/** A kept conversation in a line: `on in goal ab12cd34, waiting; 4 turns since 10:02, by you`. */
+export function keptLine(kept: KeptStatus, time: (iso: string) => string): string {
+  const place =
+    kept.goal !== null
+      ? ` in goal ${shortId(kept.goal)}`
+      : kept.project !== null
+        ? ` in project ${kept.project}`
+        : '';
+  const what = kept.state === 'sleeping' ? `sleeps${place}` : `on${place}, ${kept.state}`;
+  return `${what}; ${kept.turns} turn${kept.turns === 1 ? '' : 's'} since ${time(kept.since)}, turned on by ${kept.by}`;
+}
+
 export interface GrantStatus {
   kind: string;
   name: string;
@@ -220,8 +246,31 @@ export async function agentStatuses(ctx: Context, ledger: Ledger): Promise<Agent
     known.map((one) => `${one.kind}:${one.name}`),
   );
   const pauses = await ledger.pauses();
+  const kept = await ledger.kept();
+  const live = new Set((await ledger.runningRuns()).map((run) => run.id));
   for (const status of known) {
     const ref = `${status.kind}:${status.name}`;
+    const on = kept.filter((one) => one.agent === ref);
+    if (on.length > 0) {
+      status.kept = on.map((one) => ({
+        goal: one.goal,
+        project: one.project,
+        state:
+          one.state === 'sleeping'
+            ? 'sleeping'
+            : one.runs.some((run) => live.has(run))
+              ? 'working'
+              : 'waiting',
+        since: one.since,
+        by: one.by,
+        turns: one.runs.length,
+      }));
+      if (status.state === 'ready') {
+        status.state = kept.some((one) => one.agent === ref && one.state === 'on')
+          ? 'on'
+          : 'sleeping';
+      }
+    }
     status.limits = [...limits.get(ref)!.values()].map(limitStatus);
     const copy = copies.get(ref);
     if (copy) {
@@ -248,7 +297,7 @@ export async function agentStatuses(ctx: Context, ledger: Ledger): Promise<Agent
     const pause = pauses.get(ref);
     if (pause && status.state !== 'retired') {
       status.paused = pause;
-      if (status.state === 'ready' || status.state === 'held') status.state = 'paused';
+      if (['ready', 'held', 'on'].includes(status.state)) status.state = 'paused';
     }
     if (status.process && status.state !== 'retired' && status.state !== 'invalid') {
       const fired = status.process.mode === 'once' && (await ledger.processGoal(status.name));
@@ -384,6 +433,7 @@ export function agentLines(
     ...agent.problems.map((problem) => `${agent.name}: ${where(problem)}: ${problem.why}`),
     ...agent.mismatch.map((difference) => `${agent.name}: mismatch: ${mismatchLine(difference)}`),
     ...(agent.held ? [`${agent.name}: ${heldLine(agent.held)}`] : []),
+    ...(agent.kept ?? []).map((one) => `${agent.name}: ${keptLine(one, time)}`),
     ...(agent.paused ? [`${agent.name}: ${pausedLine(agent.name, agent.paused, time)}`] : []),
     ...(agent.process?.nextFiring && !agent.paused
       ? [`${agent.name}: fires next ${firingText(agent.process.nextFiring, time)}`]

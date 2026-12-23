@@ -76,6 +76,8 @@ export interface NewAssignment {
   /** Gets the review's lane list as `assign` prints it. */
   onReviewLanes?: (lines: string[]) => void;
   /** Its tool level and base (P22), kept on its `task.created` row; `file` comes with `baseFile`. */
+  /** A separate session, though its person is on (P57). */
+  fresh?: boolean | undefined;
   tools?: string | undefined;
   base?: string | undefined;
   baseFile?: string | undefined;
@@ -513,6 +515,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ...(input.abilities ? { abilities: [...input.abilities] } : {}),
           ...(input.credentials ? { credentials: [...input.credentials] } : {}),
           ...(worktree ? { worktree } : {}),
+          ...(input.fresh === true ? { fresh: true } : {}),
           ...(input.tools === undefined ? {} : { tools: input.tools }),
           ...(input.base === undefined ? {} : { base: input.base }),
           ...(input.baseFile === undefined ? {} : { base_file: input.baseFile }),

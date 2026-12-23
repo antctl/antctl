@@ -622,6 +622,35 @@ export const SESSION_EVENTS = {
   joined: 'session.joined',
 } as const;
 
+/**
+ * Persons that stay on (P57): `kept.on` opens a kept conversation of a person in a goal, or outside
+ * every goal, or wakes a sleeping one; `kept.run` names the run that goes on in it, whose session is
+ * the conversation's; `kept.slept` lets it take nothing until it's on again; `kept.off` ends it.
+ * Which ones there are is read from these rows (`Ledger.kept`).
+ */
+export const KEPT_EVENTS = {
+  on: 'kept.on',
+  run: 'kept.run',
+  slept: 'kept.slept',
+  off: 'kept.off',
+} as const;
+
+/** A kept conversation: a person that is on, or sleeps, in a goal or outside every goal. */
+export interface KeptRow {
+  id: string;
+  agent: AgentRef;
+  goal: string | null;
+  project: string | null;
+  state: 'on' | 'sleeping';
+  /** It ends when its goal does, or only when someone turns it off. */
+  until: 'goal' | 'off';
+  /** Who turned it on, and when. */
+  by: string;
+  since: string;
+  /** The runs that went on in it, oldest first. */
+  runs: string[];
+}
+
 /** How an item reached a session (P42 point 4). */
 export type ToldHow = 'delivered' | 'seen';
 
@@ -1202,6 +1231,7 @@ const HARNESS_ONLY: ReadonlySet<string> = new Set([
   ...Object.values(FLOW_EVENTS),
   ...Object.values(INBOX_EVENTS),
   ...Object.values(SESSION_EVENTS),
+  KEPT_EVENTS.run,
   ...Object.values(PROCESS_EVENTS),
   ...Object.values(TRIGGER_EVENTS),
   ...Object.values(QUOTA_EVENTS),
@@ -1274,6 +1304,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'quiet_minutes',
     'expect_minutes',
     'key',
+    'fresh',
     'worktree',
     'reviews',
     'same_vendor',
@@ -1327,6 +1358,10 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [FLOW_EVENTS.side]: ['run'],
   [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch'],
   [FLOW_EVENTS.notStarted]: ['flow', 'why'],
+  [KEPT_EVENTS.on]: ['kept', 'agent', 'goal', 'project', 'until', 'by'],
+  [KEPT_EVENTS.run]: ['kept', 'run', 'by'],
+  [KEPT_EVENTS.slept]: ['kept', 'agent', 'by'],
+  [KEPT_EVENTS.off]: ['kept', 'agent', 'by', 'why'],
   [WORKTREE_EVENTS.created]: ['path', 'project', 'kind', 'agent', 'task', 'branch', 'base', 'repo'],
   [WORKTREE_EVENTS.handover]: ['path', 'from', 'to', 'branch', 'base', 'why'],
   [WORKTREE_EVENTS.removed]: ['path', 'task', 'why'],
@@ -6332,6 +6367,104 @@ export class Ledger {
       });
     }
     return out;
+  }
+
+  /** The kept conversations that are on or sleep, the longest on first (P57). */
+  async kept(): Promise<KeptRow[]> {
+    const out = new Map<string, KeptRow>();
+    for (const raw of this.db
+      .prepare(`SELECT type, body, at FROM history WHERE type LIKE 'kept.%' ORDER BY rowid`)
+      .all()) {
+      const body = JSON.parse(String(raw.body)) as Record<string, unknown>;
+      const id = String(body.kept);
+      const row = out.get(id);
+      if (raw.type === KEPT_EVENTS.on) {
+        const until = body.until === 'goal' ? 'goal' : 'off';
+        if (row) Object.assign(row, { state: 'on', until });
+        else {
+          out.set(id, {
+            id,
+            agent: String(body.agent) as AgentRef,
+            goal: typeof body.goal === 'string' ? body.goal : null,
+            project: typeof body.project === 'string' ? body.project : null,
+            state: 'on',
+            until,
+            by: String(body.by),
+            since: String(raw.at),
+            runs: [],
+          });
+        }
+      } else if (raw.type === KEPT_EVENTS.off) out.delete(id);
+      else if (row && raw.type === KEPT_EVENTS.slept) row.state = 'sleeping';
+      else if (row && raw.type === KEPT_EVENTS.run) row.runs.push(String(body.run));
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * The kept conversation that what comes for `agent` about `goal` goes to: the one of that goal;
+   * for something about no goal the one outside goals, else the only one there is.
+   */
+  async keptFor(agent: string, goal: string | null): Promise<KeptRow | undefined> {
+    const mine = (await this.kept()).filter((one) => one.agent === agent);
+    const exact = mine.find((one) => one.goal === goal);
+    if (exact || goal !== null) return exact;
+    return mine.length === 1 ? mine[0] : undefined;
+  }
+
+  /** The kept conversations that were turned off, with their runs, for their cleanup. */
+  async keptOff(): Promise<{ id: string; runs: string[] }[]> {
+    return this.db
+      .prepare(
+        `SELECT json_extract(body, '$.kept') AS id, (SELECT json_group_array(json_extract(r.body, '$.run'))
+           FROM history r WHERE r.type = ? AND json_extract(r.body, '$.kept') = json_extract(h.body, '$.kept')) AS runs
+         FROM history h WHERE h.type = ?`,
+      )
+      .all(KEPT_EVENTS.run, KEPT_EVENTS.off)
+      .map((raw) => ({ id: String(raw.id), runs: JSON.parse(String(raw.runs)) as string[] }));
+  }
+
+  /** True when `goal` was made for one task given without a goal (FR-09.30). */
+  async oneOffGoal(goal: string): Promise<boolean> {
+    return this.oneOffGoalInside(goal);
+  }
+
+  /** Turns a person on in `goal`, or outside goals: a new kept conversation, or the sleeping one. */
+  async turnOn(input: {
+    agent: AgentRef;
+    goal: string | null;
+    project: string | null;
+    until: KeptRow['until'];
+  }): Promise<{ kept: KeptRow; was: 'new' | 'sleeping' | 'on' }> {
+    const found = (await this.kept()).find(
+      (one) => one.agent === input.agent && one.goal === input.goal,
+    );
+    if (found?.state === 'on' && found.until === input.until) return { kept: found, was: 'on' };
+    const id = found?.id ?? uuidv7();
+    await this.keptRow(KEPT_EVENTS.on, { kept: id, ...input }, `turn on ${input.agent}`);
+    const kept = (await this.kept()).find((one) => one.id === id)!;
+    return { kept, was: found?.state ?? 'new' };
+  }
+
+  /** Lets a kept conversation sleep: it stays, and takes nothing until it's on again. */
+  async sleepKept(kept: KeptRow): Promise<void> {
+    await this.keptRow(KEPT_EVENTS.slept, { kept: kept.id, agent: kept.agent }, 'sleep');
+  }
+
+  /** Ends a kept conversation; the person, its memory and its rules stay. */
+  async turnOff(kept: KeptRow, why: string): Promise<void> {
+    await this.keptRow(KEPT_EVENTS.off, { kept: kept.id, agent: kept.agent, why }, 'turn off');
+  }
+
+  /** Records that `run` goes on in a kept conversation. */
+  async keptRun(kept: KeptRow, run: string): Promise<void> {
+    await this.keptRow(KEPT_EVENTS.run, { kept: kept.id, run }, 'kept run');
+  }
+
+  private async keptRow(type: string, body: Record<string, unknown>, what: string): Promise<void> {
+    const by = this.callerRef() ?? actorOf(this.caller);
+    const prepared = this.prepareEvent({ type, body: { ...body, by } }, false);
+    this.db.write(what, () => this.insertRow(prepared));
   }
 
   /**

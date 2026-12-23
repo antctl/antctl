@@ -7,7 +7,9 @@
 import { AppError, UsageError } from '../errors.js';
 import type { Ledger, Recipient } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { daemonAlive } from '../daemon/alive.js';
 import type { CommandSpec, Context } from './context.js';
+import { startHelperFor } from './helper.js';
 import { resolveId, shortId } from './ids.js';
 import { collect } from './create.js';
 import { withLedger } from './open.js';
@@ -46,12 +48,28 @@ async function run(
           ? {}
           : { task: await resolveId(ledger, 'task', options.task) }),
       });
+      // A person that is on takes it as its conversation's next turn (P57).
+      const about = sent.item.goal;
+      const kept =
+        sent.item.route === null ? await ledger.keptFor(sent.item.recipient, about) : undefined;
+      const name = sent.item.recipient.slice(sent.item.recipient.indexOf(':') + 1);
+      const taken = !kept
+        ? undefined
+        : kept.state === 'on'
+          ? `${name} is on and takes it next`
+          : `${name} sleeps: it waits until \`${COMMAND} on ${name}\``;
       const where =
         sent.item.route === 'task'
           ? `with task ${shortId(sent.item.task!)}'s run`
           : `in ${sent.item.recipient === 'you' ? 'your' : `${sent.item.recipient}'s`} inbox`;
       return {
-        text: `message ${shortId(sent.message)} to ${sent.item.recipient} waits ${where} (item ${shortId(sent.item.id)})`,
+        daemon: {
+          running: (await daemonAlive(ctx.home.dir, ledger)).alive,
+          work: sent.item.recipient !== 'you' && kept?.state !== 'sleeping',
+        },
+        text: taken
+          ? `message ${shortId(sent.message)}: ${taken} (item ${shortId(sent.item.id)})`
+          : `message ${shortId(sent.message)} to ${sent.item.recipient} waits ${where} (item ${shortId(sent.item.id)})`,
         json: {
           message: sent.message,
           to: sent.item.recipient,
@@ -66,6 +84,7 @@ async function run(
   );
   // `--json`: what it did (FR-15.27).
   ctx.io.stdout(ctx.json ? `${JSON.stringify(line.json)}\n` : `${line.text}\n`);
+  await startHelperFor(ctx, line.daemon);
 }
 
 interface MessageOptions {

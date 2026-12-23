@@ -32,6 +32,7 @@ import { PRIORITIES, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, parallelInput } from '../limits/check-data.js';
 import { checkReset } from '../quota/pools.js';
+import { keptOfTask, keptWait } from '../runs/kept.js';
 import {
   refuseStart,
   startTask,
@@ -241,6 +242,8 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     return pause ? `${ref} is paused by ${pause.by}` : undefined;
   };
   const processesStarted = new Set<string>();
+  /** The kept conversations a run started in this pass goes on in (P57). */
+  const keptTaken = new Set<string>();
   /** The person worktrees a run started in this pass takes (P08 point 0.8). */
   const worktreesTaken = new Set<string>();
   /** Whether this pass ran the cleanup job for a budget already. */
@@ -263,7 +266,9 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       const waking = agents.find((one) => one.kind === 'person' && one.name === person);
       facts = await factsFor(waking?.person?.abilities ?? []);
       const pass = { facts, agents, now, start: wakeStart, result, rate, wakeAt };
+      if (next.wake.kept && keptTaken.has(next.wake.kept.id)) continue;
       if (await wakeOne(deps, next.wake, pass)) {
+        if (next.wake.kept) keptTaken.add(next.wake.kept.id);
         if (next.goal !== null) lastStarts.set(next.goal, new Date(now).toISOString());
       }
       continue;
@@ -302,6 +307,17 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       continue;
     }
     const owner = task.owner!;
+    // A person that is on does one thing at a time in its kept conversation, and none asleep (P57).
+    const kept = await keptOfTask(ledger, task);
+    if (kept) {
+      const wait = keptTaken.has(kept.id)
+        ? `${owner} is on and busy`
+        : await keptWait(ledger, kept);
+      if (wait) {
+        result.held.push({ task: task.id, why: wait });
+        continue;
+      }
+    }
     if (owner.startsWith('process:') && processesStarted.has(owner)) {
       result.held.push({ task: task.id, why: `another firing of ${owner} runs` });
       continue;
@@ -448,6 +464,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       });
       result.done.push(done.catch(() => undefined));
       if (owner.startsWith('process:')) processesStarted.add(owner);
+      if (kept) keptTaken.add(kept.id);
       const key = await worktreeKey(ledger, deps.home, task);
       if (key) worktreesTaken.add(key);
       if (run.endReason === 'refused') {
@@ -590,6 +607,7 @@ async function wakeOne(
       items: wake.items.map((item) => item.id),
       lane: checked.lane,
       why: checked.why,
+      kept: wake.kept,
     });
     pass.result.done.push(done.catch(() => undefined));
     pass.rate.take(checked.lane);

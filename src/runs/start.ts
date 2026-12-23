@@ -46,6 +46,7 @@ import {
   flowOfAssigner,
   WORK_EVENTS,
   type InboxItem,
+  type KeptRow,
   type RunRow,
   type TaskRow,
 } from '../ledger/ledger.js';
@@ -60,6 +61,7 @@ import type { ProcessId } from '../proc/start-time.js';
 import { REPORT_USAGE } from '../reports/report.js';
 import { loadOutputTypes } from '../reports/types.js';
 import { cleanUpTask, removeSessions, type RunToClean } from './cleanup.js';
+import { endKept, keptOfTask, keptSession, keptSoFar, saveKept } from './kept.js';
 import { removeRunDir, runDirs } from './folder.js';
 import { runTask, type RunOutcome, type RunRequest, type RunnerDeps } from './runner.js';
 import { entryPlan, flowReportLines, flowSlimPrompt, raisedToRead } from '../flows/run.js';
@@ -75,6 +77,7 @@ import {
   usedOf,
   wantedOf,
 } from './slim.js';
+import type { Settings } from '../settings/settings.js';
 import { LONG_PATHS_ENV, git as gitRun, gitEnvOf, gitOut, isGitRepo } from '../worktrees/git.js';
 import { diskUse } from '../disk/measure.js';
 import { ChatHistory } from '../desk/history.js';
@@ -787,7 +790,17 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   const items = await ledger.itemsForTask(task.id);
   const answers = await answerLines(deps, task.id);
   const messages = await itemLines(deps, items);
-  if (previous?.session && previous.lane === laneName) {
+  // A person that is on takes the task in its kept conversation (P57), as that session's next turn.
+  const kept = await keptOfTask(ledger, task);
+  const goesOn = kept ? await keptSession(ledger, deps.home, kept, laneName) : undefined;
+  /** Another task's turn in the same conversation: it gets this task's whole brief. */
+  const newTask = goesOn !== undefined && 'run' in goesOn && previous?.id !== goesOn.run;
+  if (
+    !newTask &&
+    !(goesOn && 'fresh' in goesOn) &&
+    previous?.session &&
+    previous.lane === laneName
+  ) {
     const before = await ledger.runContext(previous.id);
     const changed = changedSince(
       before,
@@ -862,11 +875,28 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     deps.notice?.(`note: step ${plan?.step.id ?? ''} starts fresh, not resumed: ${freshWhy}`);
   }
   const earlier = await earlierRuns(deps, task.id);
+  let keptBefore: Record<string, unknown> | undefined;
+  let keptChanged: ReturnType<typeof changedSince>;
+  if (kept && goesOn && 'run' in goesOn && newTask) {
+    keptBefore = await ledger.runContext(goesOn.run);
+    // The brief is another one each time, so only the files count.
+    const given = String(keptBefore?.brief_hash);
+    keptChanged = changedSince(
+      keptBefore,
+      { files: context.files, notes: context.notes, briefHash: given },
+      await personOf(deps, agent),
+      project,
+    );
+    if (keptChanged === undefined) freshWhy = 'its rules changed';
+  } else if (goesOn && 'fresh' in goesOn && !resume) freshWhy = goesOn.fresh;
+  /** What a new session of a kept conversation is told of the one before it. */
+  const soFar = kept && !resume && keptChanged === undefined ? await keptSoFar(ledger, kept) : [];
   /** The first prompt: of a resumed session, without what that session holds. */
   const promptFor = async (resumed: boolean): Promise<string> =>
     `${[
       brief.trimEnd(),
       '',
+      ...section('What you did so far, in an earlier session', resumed ? [] : soFar),
       ...section('What earlier runs of this task did', resumed ? [] : earlier),
       ...section('Answers to your requests', resumed ? [] : answers),
       ...section('Messages for you', resumed ? [] : messages),
@@ -899,6 +929,21 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       .trimEnd()}\n`;
   const prompt = await promptFor(resume !== undefined);
   if (resume) resume.prompt = await promptFor(false);
+  if (kept && goesOn && 'run' in goesOn && keptChanged) {
+    resumedFrom = goesOn.run;
+    resume = {
+      session: goesOn.session,
+      totals: await ledger.usageTotals(goesOn.run),
+      message: [
+        'A new task for you. What was said before in this conversation still holds; this task has its own brief, folder and report.',
+        '',
+        ...changeSections(deps.home, keptBefore, context, keptChanged),
+        prompt,
+      ].join('\n'),
+      prompt,
+    };
+  }
+  if (kept) resumeFolder = kept.id;
 
   let started: RunRow | undefined;
   // The worktree's owner lease, held by the run's launcher while it works there (FR-11.21).
@@ -1141,11 +1186,13 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       ...(resumeFolder === undefined ? {} : { folder: resumeFolder }),
       started: async (run) => {
         started = run;
+        if (kept) await ledger.keptRun(kept, run.id);
         await ledger.append({
           type: WORK_EVENTS.runContext,
           body: {
             run: run.id,
             task: task.id,
+            ...(kept ? { kept: kept.id } : {}),
             files: keptFiles(context),
             brief_hash: briefHash,
             abilities: runAbilities,
@@ -1192,6 +1239,14 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   }
   // A folder the run made with no shared copy yet is shared now (ADR-0013 §5).
   if (made) for (const line of settleDeps(made)) deps.notice?.(`note: ${line}`);
+  // A kept conversation outlives its tasks (P57): what its end needs is noted.
+  if (kept) {
+    saveKept(deps.home, kept.id, {
+      lane: laneName,
+      spec: outcome.spec,
+      toolEnv: outcome.toolEnv,
+    });
+  }
   // A final task's folder and session leave with it (ADR-0020, FR-11.25).
   if (outcome.taskState !== null && isFinalTask(outcome.taskState)) {
     // A `resume` step's session and folder stay while its flow run is live, for a loop back to resume
@@ -1205,6 +1260,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         spec: { ...outcome.spec, prompt: '', contextText: '' },
         toolEnv: outcome.toolEnv,
       });
+    } else if (kept) {
+      await removeRunDir(deps.home, task.id);
     } else {
       await cleanUpTask(
         {
@@ -1318,6 +1375,29 @@ export async function cleanFlowKept(
   rmSync(dir, { recursive: true, force: true });
 }
 
+/** Ends the kept conversations that are over, with their sessions and folders (P57). */
+export async function endKeptOf(
+  deps: Pick<StartDeps, 'ledger' | 'home' | 'host' | 'env' | 'loader'>,
+  settings: Settings,
+): Promise<string[]> {
+  return endKept({
+    ledger: deps.ledger,
+    home: deps.home,
+    remove: async ({ lane, spec, toolEnv }) => {
+      const known = (await readLanes(deps.home)).file.lanes[lane];
+      const tool = known === undefined ? undefined : await toolOf({ ...deps, settings }, known);
+      if (tool === undefined || typeof tool === 'string') return;
+      const env = allowedEnvironment(settings.runs.baseEnvironment, deps.env);
+      await removeSessions(
+        { home: deps.home, host: deps.host, env },
+        [{ spec, toolEnv }],
+        tool.part,
+        tool.program,
+      );
+    },
+  });
+}
+
 /** The logs folder of a wake run for events outside any goal (ADR-0019). */
 export const NO_GOAL = 'inbox';
 
@@ -1332,6 +1412,8 @@ export interface WakeStart {
   /** The person's `default_lane` unless the lane picker chose another. */
   lane?: string | undefined;
   why?: string | undefined;
+  /** The kept conversation it goes on in, for a person that is on (P57). */
+  kept?: KeptRow | undefined;
   onStarted?: ((run: RunRow) => void) | undefined;
 }
 
@@ -1362,13 +1444,15 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
   const tool = await toolOf(deps, lane);
   if (typeof tool === 'string') throw new AppError(`lane ${laneName} can't run: ${tool}`);
   const goal = input.goal === null ? undefined : await ledger.goal(input.goal);
+  const kept = input.kept;
+  const project = goal?.project ?? kept?.project ?? undefined;
   const needs = await prepareNeeds(
     {
       ledger,
       loader: deps.loader,
       env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
     },
-    { agent: info.ref, abilities: info.person.abilities, project: goal?.project ?? undefined },
+    { agent: info.ref, abilities: info.person.abilities, project },
   );
   if ('refused' in needs) throw new AppError(`${input.person} can't be woken: ${needs.refused}`);
   // A wake run has no task, so no copy of the profile: its browser is the clean one.
@@ -1385,32 +1469,62 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
   await deps.credentials?.refresh();
   const given = await runCredentials(
     { ledger, home: deps.home, values: deps.credentials },
-    { agent: info.ref, project: goal?.project ?? undefined, vendor: lane.vendor },
+    { agent: info.ref, project, vendor: lane.vendor },
   );
   if ('refused' in given) throw new AppError(`${input.person} can't be woken: ${given.refused}`);
   // A goal's events come with the goal's digest, filtered by the lane's vendor (ADR-0008 point 9).
   const digest = goal
     ? await writeGoalDigest(ledger, deps.home, goal, new Visible(ledger, lane.vendor.toLowerCase()))
     : undefined;
-  const prompt = digest ? `${input.prompt.trimEnd()}\n\n${digest}` : input.prompt;
-  const folder = goal ? await projectFolder(ledger, goal.project) : undefined;
+  const asked = digest ? `${input.prompt.trimEnd()}\n\n${digest}` : input.prompt;
+  const folder = project === undefined ? undefined : await projectFolder(ledger, project);
   const context = await buildContext(ledger, {
     home: deps.home,
     agent: { kind: 'person', name: input.person },
     ...(folder === undefined ? {} : { repo: repoOfFolder(folder) }),
-    ...(goal?.project ? { project: goal.project } : {}),
-    brief: prompt,
+    ...(project === undefined ? {} : { project }),
+    brief: asked,
     lane: { name: laneName, vendor: lane.vendor },
     instructionFiles: await declaredInstructionFiles(deps.loader),
     abilities: {
-      parts: await deps.loader.effective('ability', goal?.project ?? undefined),
+      parts: await deps.loader.effective('ability', project),
       own: info.person.abilities,
     },
     listLines: deps.settings.context.listLines,
   });
+  // A person that is on goes on in its kept conversation (P57), else starts one that stays.
+  const goesOn = kept ? await keptSession(ledger, deps.home, kept, laneName) : undefined;
+  let resume: RunRequest['resume'];
+  let resumedFrom: string | undefined;
+  let prompt = asked;
+  if (kept && goesOn) {
+    if ('run' in goesOn) {
+      const before = await ledger.runContext(goesOn.run);
+      const changed = changedSince(
+        before,
+        { files: context.files, notes: context.notes, briefHash: String(before?.brief_hash) },
+        input.person,
+        project,
+      );
+      if (changed) {
+        resumedFrom = goesOn.run;
+        resume = {
+          session: goesOn.session,
+          totals: await ledger.usageTotals(goesOn.run),
+          message: [...changeSections(deps.home, before, context, changed), asked].join('\n'),
+        };
+      }
+    }
+    prompt = [
+      ...section('What you did so far, in an earlier session', await keptSoFar(ledger, kept)),
+      asked,
+    ].join('\n');
+    if (resume) resume.prompt = prompt;
+  }
   // A goal's wake run holds the goal's claim, its launcher the holder, so two never plan one goal
-  // at once (ADR-0028, P06 point 0.17).
-  const claim = input.goal === null ? undefined : `goal:${input.goal}`;
+  // at once (ADR-0028, P06 point 0.17). One that is on and plans nothing there holds none.
+  const plans = kept === undefined || goal?.planner === info.ref;
+  const claim = input.goal === null || !plans ? undefined : `goal:${input.goal}`;
   let holder: ProcessId | undefined;
   let started: RunRow | undefined;
   try {
@@ -1432,14 +1546,20 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       prompt,
       context: context.text,
       goal: input.goal ?? NO_GOAL,
+      ...(resume ? { resume } : {}),
+      ...(kept ? { folder: kept.id } : {}),
+      ...(kept && folder !== undefined ? { cwd: folder } : {}),
       needs: needs.prepared,
       credentials: given.credentials,
       started: async (run) => {
         started = run;
+        if (kept) await ledger.keptRun(kept, run.id);
         await ledger.append({
           type: WORK_EVENTS.runContext,
           body: {
             run: run.id,
+            ...(kept ? { kept: kept.id } : {}),
+            ...(resumedFrom ? { resumed_from: resumedFrom, session: resume!.session } : {}),
             files: keptFiles(context),
             brief_hash: sha256(prompt),
             abilities: info.person?.abilities ?? [],
@@ -1480,6 +1600,14 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
           }
         : {}),
     });
+    if (kept) {
+      saveKept(deps.home, kept.id, {
+        lane: laneName,
+        spec: outcome.spec,
+        toolEnv: outcome.toolEnv,
+      });
+      return { run: outcome.run, outcome };
+    }
     // A wake run starts fresh each time: its folder and session leave with it (ADR-0020).
     await cleanUpTask(
       {

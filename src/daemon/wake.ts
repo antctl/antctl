@@ -18,7 +18,8 @@ import { howToAnswer, itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
 import type { Effort } from '../lanes/effort.js';
 import { pickLane, type PickFacts, type Picked } from '../lanes/pick.js';
-import type { GoalRow, InboxItem, Ledger } from '../ledger/ledger.js';
+import type { GoalRow, InboxItem, KeptRow, Ledger } from '../ledger/ledger.js';
+import { keptWait } from '../runs/kept.js';
 import { PRIORITIES, isFinalTask, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, heldLimits, parallelInput } from '../limits/check-data.js';
@@ -35,6 +36,8 @@ export interface WakeCandidate {
   priority: Priority;
   /** When the oldest item came. */
   oldest: string;
+  /** The kept conversation they go to, for a person that is on (P57). */
+  kept?: KeptRow;
 }
 
 /** What a scan of the pending items found and did. */
@@ -62,6 +65,7 @@ export async function scanWakes(
     return agents.get(run)!;
   };
   const groups = new Map<string, InboxItem[]>();
+  const keptOf = new Map<string, KeptRow>();
   for (const item of await ledger.pendingItems()) {
     // Handed out too often without being handled (FR-10.15).
     if (item.attempts >= settings.messages.deliveryAttempts) {
@@ -83,7 +87,11 @@ export async function scanWakes(
     if (item.route === 'task' || parseAgentRef(item.recipient)?.kind !== 'person') continue;
     // A helper's report or end, while the run that started the helper is there to take it.
     if (await ledger.itemWaitsForStarter(item.id)) continue;
-    const key = `${item.recipient}|${item.goal ?? ''}`;
+    // A one-off task's goal is no goal to a person that is on outside goals.
+    const about = item.goal !== null && (await ledger.oneOffGoal(item.goal)) ? null : item.goal;
+    const kept = await ledger.keptFor(item.recipient, about);
+    const key = kept ? kept.id : `${item.recipient}|${item.goal ?? ''}`;
+    if (kept) keptOf.set(key, kept);
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   await ledger.consumeItems(scan.settled);
@@ -92,17 +100,22 @@ export async function scanWakes(
   const live = await ledger.liveWakes();
   const busy = (recipient: string, goal: string | null): boolean =>
     live.some((wake) => wake.agent === recipient && (!wake.known || wake.goal === goal));
-  for (const items of groups.values()) {
+  for (const [key, items] of groups) {
     const first = items[0]!;
-    const goalId = first.goal;
-    if (busy(first.recipient, goalId)) continue;
+    const kept = keptOf.get(key);
+    const goalId = kept ? kept.goal : first.goal;
+    // One thing at a time in a kept conversation, and nothing while it sleeps.
+    if (kept ? await keptWait(ledger, kept) : busy(first.recipient, goalId)) continue;
     // Another holds the goal's claim (a dead holder's is freed before each pass).
-    if (goalId !== null && (await ledger.lease(`goal:${goalId}`))) continue;
+    const claimed = goalId !== null && (await ledger.lease(`goal:${goalId}`));
+    const plans = !kept || (goalId && (await ledger.goal(goalId))?.planner === kept.agent);
+    if (claimed && plans) continue;
     const oldest = items.reduce(
       (at, item) => (item.createdAt < at ? item.createdAt : at),
       first.createdAt,
     );
-    const due = Date.parse(oldest) + settings.daemon.wakeWindowMs;
+    // One that is on is there already: it answers at once.
+    const due = kept ? now : Date.parse(oldest) + settings.daemon.wakeWindowMs;
     if (due > now) {
       scan.nextAt = Math.min(scan.nextAt ?? due, due);
       continue;
@@ -118,6 +131,7 @@ export async function scanWakes(
       items,
       priority,
       oldest,
+      ...(kept ? { kept } : {}),
     });
   }
   return scan;
@@ -140,7 +154,7 @@ export async function wakePrompt(
   rules?: Pick<Settings, 'runs' | 'scorecard'>,
 ): Promise<string> {
   const lines = [
-    `You were woken for ${wake.items.length === 1 ? 'an item' : `${wake.items.length} items`} in your inbox${wake.goal ? ` about goal ${shortId(wake.goal.id)}` : ''}.`,
+    `${wake.kept ? 'There is something new for you:' : 'You were woken for'} ${wake.items.length === 1 ? 'an item' : `${wake.items.length} items`} in your inbox${wake.goal ? ` about goal ${shortId(wake.goal.id)}` : ''}.`,
     'Handle each one below, then end your turn. They count as handled when this turn ends; you hand in',
     `no report. A request you raise (\`${COMMAND} request …\`) ends your turn, and its answer wakes you again.`,
     '',
@@ -210,7 +224,7 @@ export async function wakeLane(
   const parallel = checkParallel(await parallelInput(ledger, ref));
   if (!parallel.allowed) return { held: parallel.why };
   const effort: Effort = deps.settings.runs.effort;
-  const project = wake.goal?.project ?? undefined;
+  const project = wake.goal?.project ?? wake.kept?.project ?? undefined;
   const abilities = info.person.abilities;
   const picked: Picked = pickLane(facts, {
     lane: info.person.default_lane,
