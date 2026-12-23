@@ -29,6 +29,7 @@ import { readTextFile } from '../files/text.js';
 import { checkFlow } from '../flows/check.js';
 import { knownActors } from '../flows/load.js';
 import { parseFlow, type ParsedFlow } from '../flows/parse.js';
+import { flowSchedule, nextFlowStart } from '../flows/schedule.js';
 import { holds } from '../grants/grants.js';
 import { anyVendorOf } from '../lanes/fallback.js';
 import { lanesPath, readLanes, type LanesFile } from '../lanes/lanes-file.js';
@@ -64,7 +65,7 @@ import {
 } from './flow-facts.js';
 import { modelLines } from './fallbacks.js';
 import { modelFacts, type ModelUse } from './model-facts.js';
-import { atText, startWords } from './starts.js';
+import { atText, scheduleWords, startWords } from './starts.js';
 import {
   dayText,
   firstSentence,
@@ -272,12 +273,21 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     const known = await knownActors(ctx, ledger);
     for (const { name, parsed } of await readFlows(seen)) {
       const steps = parsed.steps.length;
-      out.flows.push({
+      const itself = parsed.syntax ? undefined : flowSchedule(parsed.flow['when']);
+      const count = `${steps} step${steps === 1 ? '' : 's'}`;
+      const row: SetupRow = {
         id: `flow:${name}`,
         name,
-        note: parsed.syntax ? '' : `${steps} step${steps === 1 ? '' : 's'}`,
+        note: parsed.syntax ? '' : itself ? scheduleWords(itself.schedule).short : count,
         wrong: checkFlow(parsed, known).some((one) => one.level === 'error'),
-      });
+      };
+      if (itself && !row.wrong) {
+        const at = await nextFlowStart(ledger, name, itself);
+        if (at) next.set(row, Date.parse(at.at));
+        const { project: works } = itself;
+        row.wrong = works !== null && !(await ledger.project(works));
+      }
+      (itself ? out.byItself : out.flows).push(row);
     }
     const byName = (a: SetupRow, b: SetupRow): number =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
@@ -502,8 +512,24 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     const more = errors.length - said.length;
     if (more > 0) said.at(-1)!.text += ` And ${more} more.`;
     const runs = await ledger.flowRuns({ flow: name });
+    const itself = parsed.syntax ? undefined : flowSchedule(parsed.flow['when']);
+    const facts: SetupFact[] = [];
+    if (itself) {
+      const at = errors.length > 0 ? undefined : await nextFlowStart(ledger, name, itself);
+      if (at) facts.push({ label: 'Next', value: at.due ? 'now' : atText(at.at) });
+      const { project } = itself;
+      const missing = project !== null && !(await ledger.project(project));
+      facts.push({
+        label: 'Works in',
+        value: project === null ? 'no project' : missing ? `${project} (not found)` : project,
+        ...(missing ? { bad: true } : {}),
+      });
+      seen.helper = await helperRuns();
+    }
     return {
       name,
+      facts,
+      helperOff: itself && !seen.helper ? `${COMMAND} daemon --detach` : undefined,
       about: flowAbout(text),
       starts: parsed.syntax ? '' : flowStarts(parsed),
       notices: said,

@@ -64,6 +64,10 @@ async function runHere(ctx: Context, idleStop = false): Promise<void> {
               return loaded.settings;
             },
             log,
+            startFlow: async (name, project) => {
+              const { startFlowRun } = await import('../flows/run.js');
+              return (await startFlowRun(ctx, core, { name }, project)).run.id;
+            },
             ...(idleStop ? { idleStop: true } : {}),
           });
           ctx.io.stdout(

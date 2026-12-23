@@ -221,6 +221,19 @@ function stepRows(page: Page, steps: readonly SetupStep[]): void {
   });
 }
 
+/** That nothing starts by itself while the background helper is off, and how to turn it on. */
+function helperLine(page: Page, command: string): void {
+  page.gap();
+  page.block([
+    ...hang(
+      [{ t: '! ', tone: 'bad', bold: true }],
+      "The background helper is off, so it won't start.",
+      page.width,
+    ),
+    ...hang([{ t: '  ' }], `Turn it on: ${command}`, page.width),
+  ]);
+}
+
 function flowPage(page: Page, flow: SetupFlow): void {
   page.title(flow.name, flow.starts);
   page.notices(flow.notices);
@@ -228,7 +241,8 @@ function flowPage(page: Page, flow: SetupFlow): void {
   page.gap();
   stepRows(page, flow.steps);
   page.gap();
-  page.facts([{ label: 'Used', value: flow.used }]);
+  page.facts([...flow.facts, { label: 'Used', value: flow.used }]);
+  if (flow.helperOff !== undefined) helperLine(page, flow.helperOff);
   page.gap();
   if (flow.input !== '') {
     page.fold('input', 'What it starts from', () =>
@@ -301,17 +315,7 @@ function jobPage(page: Page, job: SetupJob): void {
   page.about(job.about);
   page.gap();
   page.facts(job.facts);
-  if (job.helperOff !== undefined) {
-    page.gap();
-    page.block([
-      ...hang(
-        [{ t: '! ', tone: 'bad', bold: true }],
-        "The background helper is off, so it won't start.",
-        page.width,
-      ),
-      ...hang([{ t: '  ' }], `Turn it on: ${job.helperOff}`, page.width),
-    ]);
-  }
+  if (job.helperOff !== undefined) helperLine(page, job.helperOff);
   page.gap();
   if (job.steps.trim() !== '') {
     page.fold('steps', 'What it does, step by step', () => prose(job.steps, page.width));

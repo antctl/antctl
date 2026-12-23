@@ -14,9 +14,19 @@ import { COMMAND, SETTINGS_FILE } from '../name.js';
 import { SettingsFileSchema } from '../settings/settings.js';
 import type { Finding } from './doctor.js';
 
+/** Keys an earlier `init` wrote that nothing reads any more: not a mistake of whoever has them. */
+const RETIRED = new Set(['ledger.keep_file_history', 'runs.start_rate', 'console']);
+
+/** A key nothing reads, and its file; `retired` for one antctl wrote itself, earlier. */
+export interface UnknownSetting {
+  file: string;
+  one: UnknownKey;
+  retired: boolean;
+}
+
 /** The keys of antctl.toml and lanes.toml that nothing reads; a file that doesn't parse has none here. */
-export async function unknownSettings(home: string): Promise<{ file: string; one: UnknownKey }[]> {
-  const out: { file: string; one: UnknownKey }[] = [];
+export async function unknownSettings(home: string): Promise<UnknownSetting[]> {
+  const out: UnknownSetting[] = [];
   for (const [file, schema] of [
     [SETTINGS_FILE, SettingsFileSchema],
     [LANES_FILE, LanesFileSchema],
@@ -26,7 +36,7 @@ export async function unknownSettings(home: string): Promise<{ file: string; one
     try {
       const text = await readTextFile(abs);
       const found = unknownKeys(schema, parseToml(text, abs), text);
-      out.push(...found.map((one) => ({ file, one })));
+      out.push(...found.map((one) => ({ file, one, retired: RETIRED.has(one.key) })));
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
     }
@@ -36,10 +46,12 @@ export async function unknownSettings(home: string): Promise<{ file: string; one
 
 /** The findings about unknown keys. */
 export async function checkSettings(home: string): Promise<Finding[]> {
-  return (await unknownSettings(home)).map(({ file, one }) => ({
+  return (await unknownSettings(home)).map(({ file, one, retired }) => ({
     check: 'settings',
-    level: 'warning',
-    message: unknownKeyText(file, one),
+    level: retired ? 'info' : 'warning',
+    message: retired
+      ? `${file}, line ${one.line ?? '?'}: \`${one.key}\` is no longer used`
+      : unknownKeyText(file, one),
     fix: one.near === undefined ? 'remove the line' : `did you mean \`${one.near}\`?`,
   }));
 }

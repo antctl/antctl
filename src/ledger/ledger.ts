@@ -463,6 +463,8 @@ export const FLOW_EVENTS = {
   warn: 'flow.warn',
   side: 'flow.side',
   driver: 'flow.driver',
+  /** A schedule's start that failed (P63). */
+  notStarted: 'flow.not-started',
 } as const;
 
 /** What a request to you for a flow's `you` step, or a held flow, is for (`purpose`). */
@@ -1324,6 +1326,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [FLOW_EVENTS.warn]: ['run', 'what'],
   [FLOW_EVENTS.side]: ['run'],
   [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch'],
+  [FLOW_EVENTS.notStarted]: ['flow', 'why'],
   [WORKTREE_EVENTS.created]: ['path', 'project', 'kind', 'agent', 'task', 'branch', 'base', 'repo'],
   [WORKTREE_EVENTS.handover]: ['path', 'from', 'to', 'branch', 'base', 'why'],
   [WORKTREE_EVENTS.removed]: ['path', 'task', 'why'],

@@ -1,6 +1,8 @@
 // `flow explain`: a flow in words (P24 point 5). A default that applied is marked, in the fields and in
 // the text. Pure: it reads only the parsed flow.
+import { scheduleWords } from '../setup/starts.js';
 import { answersOf, nextEdges } from './check.js';
+import { flowSchedule } from './schedule.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
 import { EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT, ON_WORKER_ERROR_DEFAULT } from './schema.js';
 
@@ -263,6 +265,14 @@ function routeText(step: ExplainedStep): string {
     .join('; ');
 }
 
+/** What starts a flow, in words, from its `when`. */
+export function startsText(when: unknown): string {
+  const one = flowSchedule(when);
+  if (one === undefined) return 'by hand';
+  const where = one.project === null ? 'outside any project' : `in project ${one.project}`;
+  return `${scheduleWords(one.schedule).long}, ${where}, or by hand`;
+}
+
 /** Ends the line of a key the file sets and nothing runs. */
 const NOT_RUN = ' (not run yet)';
 
@@ -270,11 +280,7 @@ const NOT_RUN = ' (not run yet)';
 export function explainLines(explained: Explained): string[] {
   const lines: string[] = [];
   lines.push(explained.name === undefined ? 'Flow' : `Flow ${explained.name}`);
-  lines.push(
-    explained.when === undefined
-      ? '  starts: by hand'
-      : "  starts: by hand; its `when` isn't run yet",
-  );
+  lines.push(`  starts: ${startsText(explained.when)}`);
   const driver = mark(explained.driver.value, explained.driver.default);
   lines.push(`  driver: ${driver}${explained.driver.value === 'harness' ? '' : NOT_RUN}`);
   if (explained.watchers.length > 0) {

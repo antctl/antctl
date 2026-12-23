@@ -2,7 +2,13 @@
 
 A flow is a set of steps. Each step says who does it. A flow can ask you for a decision along the way. antctl runs it in the background and records each step.
 
-A flow starts when you or an agent starts it. A schedule in its file (`when`) isn't run yet, and `antctl flow check` warns about it.
+A flow starts when you or an agent starts it, or by itself on a schedule in its file:
+
+```toml
+when = { schedule = "0 7 * * 1-5", project = "shop" }   # Monday to Friday at 07:00, in the project shop
+```
+
+The schedule has five fields: minute, hour, day of the month, month and day of the week, in your local time. The background helper starts the flow, so it has to run (`antctl daemon --detach`). A time missed while it was off starts the flow once. A new run waits until the one before has ended. To stop it, remove the line.
 
 Flows are files. antctl comes with examples (for instance `summary`, `nightly-check` and `plan-build-review`).
 

@@ -365,7 +365,9 @@ describe('the context size (ADR-0008 point 8, P09 point 0.11)', () => {
       { path: 'persons/ana/knowledge/big.md' },
       { path: 'team/knowledge/mid.md', chars: 20_000 },
     ]);
-    const findings = await withCore(home, (ledger) => checkKnowledge(ledger, home, { softLimitTokens: 30_000, longFileTokens: 2_000 }));
+    const findings = await withCore(home, (ledger) =>
+      checkKnowledge(ledger, home, { softLimitTokens: 30_000, longFileTokens: 2_000 }),
+    );
     expect(findings).toEqual([
       expect.objectContaining({
         check: 'knowledge',
@@ -375,7 +377,9 @@ describe('the context size (ADR-0008 point 8, P09 point 0.11)', () => {
         fix: expect.stringContaining('[context] soft_limit_tokens'),
       }),
     ]);
-    const under = await withCore(home, (ledger) => checkKnowledge(ledger, home, { softLimitTokens: 50_000, longFileTokens: 2_000 }));
+    const under = await withCore(home, (ledger) =>
+      checkKnowledge(ledger, home, { softLimitTokens: 50_000, longFileTokens: 2_000 }),
+    );
     expect(under).toEqual([expect.objectContaining({ level: 'ok' })]);
     // The key in the settings file sets it; the default file ships it at 30,000.
     expect(parseSettingsText({ context: { soft_limit_tokens: 50_000 } }).context).toEqual({

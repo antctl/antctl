@@ -1,6 +1,8 @@
 // The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
 // and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
+import { scheduleProblem } from '../agents/schedule.js';
 import { COMMAND } from '../name.js';
+import { flowSchedule } from './schedule.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
 import {
   ACTOR_KEYS,
@@ -106,8 +108,16 @@ function thenShape(allowed: readonly string[]): Validator {
 
 const FLOW_VALIDATORS: Record<string, Validator> = {
   name: nonEmpty,
-  when: (value) =>
-    typeof value === 'string' || isTable(value) ? undefined : 'a string or a table',
+  when: (value) => {
+    if (typeof value === 'string') return undefined;
+    if (!isTable(value)) return 'a schedule, or a table with one';
+    const { schedule, project } = value;
+    if (project !== undefined && typeof project !== 'string')
+      return "a project's name in `project`";
+    if (schedule === undefined || scheduleProblem(schedule as string) === undefined)
+      return undefined;
+    return 'a table whose `schedule` has five fields (minute, hour, day of the month, month, day of the week)';
+  },
   driver: nonEmpty,
   watchers: strings,
   input: (value) =>
@@ -383,12 +393,12 @@ function checkThen(
 function checkNotRun(c: Checker, flow: Table): void {
   const given = (key: string): boolean =>
     flow[key] !== undefined && FLOW_VALIDATORS[key]?.(flow[key]) === undefined;
-  if (given('when')) {
+  if (given('when') && flowSchedule(flow['when']) === undefined) {
     c.warn(
       undefined,
       'when',
-      "`when` isn't run yet: nothing starts this flow by itself",
-      `remove \`when\` and start it by hand: \`${COMMAND} flow start <name>\``,
+      'only a schedule starts a flow by itself, and this `when` has none, so nothing starts it',
+      `write \`when = { schedule = "0 7 * * 1-5", project = "<name>" }\`, or start it by hand: \`${COMMAND} flow start <name>\``,
     );
   }
   if (given('watchers')) {

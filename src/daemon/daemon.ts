@@ -60,6 +60,7 @@ import {
 } from './dispatch.js';
 import { CommandRunner } from './commands.js';
 import { currentBuild, removeDaemonFile, writeDaemonFile } from './daemon-file.js';
+import { startScheduledFlows } from '../flows/schedule.js';
 import { fireProcesses } from './fire.js';
 import { freeDeadLeases, reconcile, type Reconciled } from './reconcile.js';
 import { runHooks } from './hooks.js';
@@ -101,6 +102,8 @@ export interface DaemonDeps {
   settings: () => Promise<Settings>;
   /** A line for the daemon's log. */
   log: (line: string) => void;
+  /** Starts a flow as `flow start` does, for the flows with a schedule (P63); none in most tests. */
+  startFlow?: (name: string, project: string | null) => Promise<string>;
   /** How a process's liveness is judged (ADR-0028); for tests. */
   isAlive?: (process: ProcessId) => Promise<boolean>;
   /** How the pipe starts launchers; for tests. */
@@ -244,6 +247,8 @@ export class Daemon {
   private readonly native: Runtime;
   /** When a group of items still collecting is due (ms): the daemon wakes for it. */
   private nextAt: number | undefined;
+  /** A job or a flow has a schedule: the idle stop would keep it from starting. */
+  private scheduled = false;
   /** When this daemon started (ISO-8601): a `daemon stop` asked of its pid since is for it. */
   private startedAt = new Date().toISOString();
   private resolveFinished!: () => void;
@@ -564,7 +569,7 @@ export class Daemon {
   /**
    * The idle stop (P30 point 6): true, after stopping the daemon, when it was started with
    * `idleStop` and has been quiet for `daemon_idle_stop` minutes. Quiet means no running run (main sessions
-   * included), no queued or starting task, no open flow run and no live terminal; any of those, a
+   * included), no queued or starting task, no open flow run, no schedule and no live terminal; any of those, a
    * poke, a command on the pipe or a dispatch restarts the clock.
    */
   private async idleExpired(): Promise<boolean> {
@@ -584,9 +589,10 @@ export class Daemon {
     return true;
   }
 
-  /** True when nothing runs, waits to start, flows or holds a live terminal. */
+  /** True when nothing runs, waits to start, flows, has a schedule or holds a live terminal. */
   private async quiet(): Promise<boolean> {
     const { ledger } = this.deps;
+    if (this.scheduled) return false;
     if (this.served.size > 0 || this.terminals.list().length > 0) return false;
     if ((await ledger.runningRuns()).length > 0) return false;
     if ((await ledger.tasksIn(['queued', 'running'])).length > 0) return false;
@@ -737,7 +743,15 @@ export class Daemon {
       log(`fed ${hooked.fed} event(s) to step(s) ${hooked.ran.join(', ')}`);
     }
     const fired = await step('firing processes', () => fireProcesses({ ...parts, home }, now));
-    for (const at of [polled?.nextAt, hosted?.nextAt, fired?.nextAt]) {
+    // The flows whose schedule's time has come (P63).
+    const { startFlow } = this.deps;
+    const flows = startFlow
+      ? await step('starting scheduled flows', () =>
+          startScheduledFlows({ ledger, home, log, start: startFlow }, now),
+        )
+      : undefined;
+    this.scheduled = (fired?.nextAt ?? flows?.nextAt) !== undefined;
+    for (const at of [polled?.nextAt, hosted?.nextAt, fired?.nextAt, flows?.nextAt]) {
       if (at !== undefined) due = Math.min(due ?? Infinity, at);
     }
     // Finished terminals whose task has become final (P07 point 0.7).

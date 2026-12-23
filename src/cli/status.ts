@@ -1017,7 +1017,7 @@ export const statusCommand: CommandSpec = {
     const out: string[] = [];
     out.push(...since);
     out.push(daemonText(daemon));
-    const unknown = await unknownSettings(ctx.home.dir);
+    const unknown = (await unknownSettings(ctx.home.dir)).filter((one) => !one.retired);
     if (unknown.length > 0) {
       const [first] = unknown;
       const more = unknown.length > 1 ? `, and ${unknown.length - 1} more` : '';

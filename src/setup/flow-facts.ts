@@ -6,6 +6,8 @@ import type { ParsedFlow } from '../flows/parse.js';
 import { LOOP_MAX } from '../flows/schema.js';
 import { resolveLane } from '../lanes/resolve.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
+import { flowSchedule } from '../flows/schedule.js';
+import { scheduleWords } from './starts.js';
 import type { ItemId, Piece, SetupStep, SetupWay } from '../ui/setup/types.js';
 import { modelWords } from './words.js';
 
@@ -180,12 +182,10 @@ export const inputText = (parsed: ParsedFlow): string => {
   return typeof input === 'string' ? input.trim() : inlineValue(input);
 };
 
-/** How a flow is started; a `when` in its file starts nothing today. */
+/** How a flow is started. */
 export function flowStarts(parsed: ParsedFlow): string {
-  const when = parsed.flow['when'];
-  if (when === undefined) return 'started by hand';
-  const scheduled = typeof when === 'object' && when !== null && 'schedule' in when;
-  return `has a ${scheduled ? 'schedule' : 'start of its own'}, but antctl doesn't run it yet`;
+  const one = flowSchedule(parsed.flow['when']);
+  return one === undefined ? 'started by hand' : `starts ${scheduleWords(one.schedule).long}`;
 }
 
 /** The first comment line of a flow's file. */

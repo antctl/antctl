@@ -46,9 +46,8 @@ export const FLOW_KEYS: readonly KeyDef[] = [
     type: 'string | table',
     default: 'none: started by hand',
     meaning:
-      'What starts the flow, e.g. a task kind or a schedule; nothing runs it today, so you start the flow by hand.',
-    example: '{ task_kind = "A" }',
-    sketch: true,
+      'A schedule that starts the flow by itself (minute, hour, day of the month, month, day of the week; local time), and the project it works in.',
+    example: '{ schedule = "0 7 * * 1-5", project = "shop" }',
   },
   {
     name: 'driver',

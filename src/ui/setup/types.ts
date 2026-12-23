@@ -120,8 +120,12 @@ export interface SetupFlow {
   name: string;
   /** The first comment line of its file; empty when there is none. */
   about: string;
-  /** `started by hand`, or that its schedule isn't run. */
+  /** `started by hand`, or `starts every day at 07:00`. */
   starts: string;
+  /** When it starts next and where it works, for one with a schedule. */
+  facts: SetupFact[];
+  /** The command that starts the helper its schedule needs, while that doesn't run. */
+  helperOff: string | undefined;
   notices: SetupNotice[];
   steps: SetupStep[];
   used: string;
