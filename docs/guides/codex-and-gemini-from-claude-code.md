@@ -17,17 +17,30 @@ You work in Claude Code, and you also pay for ChatGPT or Google AI. With antctl 
 
 A session doesn't know about antctl until you say so. Name it in the request:
 
-> Use antctl to get two opinions on price.js: one from Codex and one from Gemini. Ask each for the one thing it would change first, read only. Then tell me where they agree.
+> Use antctl to ask Codex and Gemini which one thing in price.js they would change first. Then tell me where they agree.
 
 The first time, Claude Code may ask whether it may run `antctl` commands. If it doesn't know how to use antctl, tell it to run `antctl guide` first: one page for agents, with the commands and examples.
 
 ## What came back in a real run
 
-Claude Code gave the job to both, waited, and answered after a minute and a half:
+Claude Code put the question to both with `antctl ask`, compared the answers and checked them in the code. Shortened:
 
-> They agree: the first thing to change is to validate `item.qty` in `total()`, before it's multiplied at `price.js:9`.
+> They agree that the first fix belongs in `total()`'s input validation, but they pick different fields this time.
+>
+> - Codex: check `price` with `Number.isFinite`. `{price: Infinity, qty: 1}` returns `Infinity`.
+> - Gemini: validate `qty`. `[{price: 2, qty: 3}, {price: 5}]` returns `NaN`.
+>
+> My view: I'd do `qty` first, since a simple missing field breaks the whole total.
 
-It also said what went wrong on the way. With read-only tools, Codex couldn't open the file on Windows, so Claude Code pasted the file into a second job for Codex. It checked the finding in the code itself before it reported.
+Asked again, a model may answer differently, as Codex did here. That is a reason to ask more than one.
+
+## The same without a session
+
+```sh
+antctl ask "Which one thing in price.js would you change first, and why?"
+```
+
+`antctl ask` sends a question to one model of each vendor at once and prints their answers. They can read the project's files and change nothing. `--lanes` names the models, and `--judge <model>` lets one compare the answers.
 
 ## Requests that work well
 

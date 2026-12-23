@@ -43,7 +43,7 @@ A tool whose quota is used up is skipped, with the time it comes back.
 | Tool            | Good to know                                                                                                                                        |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code     | Follows the tool limits of a job closely: with `--tools read` it can only read.                                                                     |
-| Codex           | On Windows, `--tools edit` and `shell` run without Codex's own sandbox, and with `--tools read` it can't open files in 0.4.0. Give it writing work. |
+| Codex | On Windows, `--tools edit` and `shell` run without Codex's own sandbox. `--tools read` can't write there. |
 | Antigravity CLI | Runs the Gemini models. Its web tools are always on.                                                                                                |
 | OpenCode        | Only its own `opencode/...` models are added by themselves. Models of other providers you set up there are left out until you add them.             |
 
@@ -55,7 +55,7 @@ A tool whose quota is used up is skipped, with the time it comes back.
 antctl lane tier antigravity/gemini-4-hydrogen cheap
 ```
 
-To use only cheap models for everything: `antctl lane cap all cheap`.
+To use only cheap models for everything: `antctl lane cap all cheap`. More in [Use cheap models and spare quota](spare-quota.md).
 
 ## Leave one out
 

@@ -53,4 +53,3 @@ It keeps its name, rules and limits, and its open tasks move too. That is handy 
 
 - It remembers nothing between jobs, unless you let it learn: `antctl person set reviewer --ability learning`.
 - `antctl retire person reviewer` retires it.
-- On Windows, an agent on Codex can't read files with `--tools read` in 0.4.0. Use another tool for a reader.
