@@ -1907,6 +1907,18 @@ function withRunSql(a: string): string {
         OR (t.id IS NOT NULL AND t.state NOT IN (${FINAL_TASKS_SQL}))))))`;
 }
 
+/**
+ * SQL for an item (table alias `a`) that tells a person how a task it started went: the task's
+ * report, or the notice that it ended short (`awaiting-assigner`: stopped, failed). Not one that
+ * goes with a run (`--task`).
+ */
+function helperEndSql(a: string): string {
+  return `(${a}.route IS NULL AND ${a}.recipient LIKE 'person:%' AND (${a}.kind = 'report'
+    OR (${a}.kind = 'notice' AND EXISTS (SELECT 1 FROM history h WHERE h.id = ${a}.about
+      AND h.type = '${WORK_EVENTS.transition}'
+      AND json_extract(h.body, '$.to') = 'awaiting-assigner'))))`;
+}
+
 /** A run as the cache holds it. */
 export interface RunRow {
   id: string;
@@ -6028,6 +6040,29 @@ export class Ledger {
   }
 
   /**
+   * True while a helper's report or end waits for the run that started the helper (`startedBy`,
+   * else `parent`): a run of the recipient on that task is live, or ended short of a report and
+   * the task is queued to go on. That run gets it from `antctl wait`, so it wakes nobody.
+   */
+  async itemWaitsForStarter(item: string): Promise<boolean> {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 AS found FROM inbox i
+           JOIN tasks t ON t.id = i.task
+           JOIN tasks p ON p.id = coalesce(t.started_by, t.parent)
+           JOIN runs r ON r.task = p.id AND r.agent = i.recipient
+           WHERE i.id = ? AND ${helperEndSql('i')} AND (r.state = 'running'
+             OR (p.state = 'queued' AND p.owner = i.recipient AND r.end_reason <> 'report'
+               AND r.id = (SELECT id FROM runs WHERE task = p.id
+                 ORDER BY started_at DESC, id DESC LIMIT 1)))
+           LIMIT 1`,
+        )
+        .get(item) !== undefined
+    );
+  }
+
+  /**
    * Persons' and processes' items not yet handed to a run, or put back after one (ADR-0024, P06
    * point 0.9), not dismissed, oldest first: what the daemon wakes its recipients for.
    */
@@ -9223,6 +9258,7 @@ export class Ledger {
       // settling below, so items handed to it and put back on `interrupted` give no false notice.
       const unread = this.undeliveredForRunInside(run);
       this.settleDeliveredInside(run, end.reason);
+      if (end.reason === 'report') this.settleHelperEndsInside(current);
       // A probe's end frees its pool's gate; what it means for the pool comes after (ADR-0030).
       this.db.prepare('UPDATE pool_states SET probe_run = NULL WHERE probe_run = ?').run(run);
       if (end.task !== undefined) {
@@ -9273,6 +9309,28 @@ export class Ledger {
       }
       return row;
     });
+  }
+
+  /**
+   * A run that ends with its report had its helpers' reports and ends from `antctl wait`: those
+   * that came before its end are handled. One about a task still waiting for a decision isn't: it
+   * wakes the person after this. Inside a write.
+   */
+  private settleHelperEndsInside(run: RunRow): void {
+    if (run.task === null || run.agent === null) return;
+    const had = this.db
+      .prepare(
+        `SELECT i.id FROM inbox i
+         JOIN tasks t ON t.id = i.task
+         LEFT JOIN inbox_state s ON s.item = i.id
+         WHERE coalesce(t.started_by, t.parent) = ? AND i.recipient = ? AND ${helperEndSql('i')}
+           AND t.state IN (${FINAL_TASKS_SQL}) AND coalesce(s.state, 'pending') = 'pending'`,
+      )
+      .all(run.task, run.agent)
+      .map((raw) => String(raw.id));
+    if (had.length > 0) {
+      this.settleItemsInside(`id IN (${had.map(() => '?').join(', ')})`, had);
+    }
   }
 
   /** A run's still-undelivered items routed to it, with their senders. Inside a write. */

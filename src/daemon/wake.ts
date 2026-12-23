@@ -6,6 +6,10 @@
 // wait for the next one, while wake runs for different goals run side by side. An item written by
 // a run of its own recipient never wakes it: it's settled at once. An item handed out
 // `[messages] delivery_attempts` times without being handled is `failed`, and its sender is told.
+// A person's item about a task it started (the task's report, or its end short: stopped, failed)
+// wakes nobody while the run that started it is live, or is queued to go on after ending short of a
+// report: that run gets it from `antctl wait`, and its own report settles it (`endRun`) when the
+// task is final. Any other end of that run, or a task left undecided, leaves it to wake the person.
 // Items for you wait in your inbox; a process's items are its firings (P06 phase 11); an item that
 // goes with a task's run waits for that run.
 import { parseAgentRef } from '../agents/names.js';
@@ -77,6 +81,8 @@ export async function scanWakes(
       continue;
     }
     if (item.route === 'task' || parseAgentRef(item.recipient)?.kind !== 'person') continue;
+    // A helper's report or end, while the run that started the helper is there to take it.
+    if (await ledger.itemWaitsForStarter(item.id)) continue;
     const key = `${item.recipient}|${item.goal ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
