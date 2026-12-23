@@ -1,5 +1,7 @@
 # Commands
 
+antctl runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine. These are its commands. New here? Start with [Getting started](getting-started.md).
+
 `antctl --help` shows the start. `antctl --help all` lists every command. `antctl <command> --help` shows one.
 
 These options work on every command:
@@ -27,7 +29,7 @@ These options work on every command:
 | `outputs`              | List what tasks produced and where each output is.                  |
 | `watch`                | Follow an agent live.                                               |
 
-`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--waits-for` and `--worktree`. By default a job works in the project's folder. `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
+`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
 
 A process given a job with `assign` does it for whoever asked: the report goes to them. Without `--task` it does its usual job.
 
@@ -134,6 +136,7 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `pause`, `resume`   | Pause an agent, or let it run again.                 |
 | `fire <process>`    | Fire a process now.                                  |
 | `review`, `rate`    | Review lessons; rate a task.                         |
+| `analyze`           | Have an agent read the history and propose changes.  |
 | `knowledge find`    | Find notes by words: knowledge, lessons, procedures. |
 
 Every agent gets the rules for everyone, an agent working in a project also gets that project's, and a person gets its own, in general and in that project. When they disagree the job wins, then the person in that project, the project, the person and everyone, but a rule for everyone that starts with `always:` is never overridden. A rule is something an agent reads and follows, so what must never happen belongs in a limit or in the tools an agent gets.

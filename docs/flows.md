@@ -1,6 +1,77 @@
 # Flows
 
-A flow is a set of steps. Each step says who does it. A flow can ask you for a decision along the way. antctl runs it in the background and records each step.
+A flow is a set of steps for one request. Each step says who does it: a model of Claude Code, Codex, Antigravity CLI or OpenCode, a plain command, or you. So one vendor's model can build and another's can review. antctl runs the flow in the background, passes each step's result to the next, and records it.
+
+## An example: plan, build, test, review
+
+This flow has Claude plan a change, GPT build it and Gemini review it. In between it runs the tests, and at the end it asks you. Save it as `fix-and-review.toml`:
+
+```toml
+name = "fix-and-review"
+
+[[step]]
+id = "plan"
+who = "claude-code/sonnet"
+does = "Plan the change in at most five short lines: the files to touch and how to tell it works. Change nothing."
+gets = ["input"]
+gives = ["plan"]
+tools = "read"
+
+[[step]]
+id = "build"
+who = "codex/gpt-6-luna"
+does = "Build the change as planned, with tests. If a review is given, fix what it names first."
+gets = ["plan", "review"]
+gives = ["work"]
+tools = "edit"
+
+[[step]]
+id = "test"
+cmd = "npm test"
+next = { pass = "review", fail = "build" }
+loop = { max = 2 }
+
+[[step]]
+id = "review"
+who = "antigravity/gemini-4-hydrogen"
+does = "Review the changes against the plan. Answer pass when they do what the plan says; otherwise answer fail and name what to fix."
+gets = ["plan", "changes"]
+gives = ["review"]
+tools = "read"
+answers = ["pass", "fail"]
+next = { pass = "ship", fail = "build" }
+loop = { max = 2 }
+
+[[step]]
+id = "ship"
+who = "you"
+does = "The change is built, tested and reviewed. Keep it?"
+answers = ["yes", "no"]
+```
+
+What the lines mean:
+
+| Line               | What it says                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| `who`              | The model that does the step, or `you`. `antctl status --lanes` lists the models on your machine.  |
+| `cmd`              | A command instead of a model. It passes when it ends with exit code 0 and fails with 1.            |
+| `does`             | The job, in your words.                                                                            |
+| `gets`, `gives`    | What the step reads and what it hands on. `input` is your request, `changes` is the diff so far.   |
+| `tools`            | What the agent may do: `none`, `read`, `edit`, `shell` or `full`, as far as its tool allows.       |
+| `answers`, `next`  | The answers a step can give, and the step each one leads to. Without `next`, the next one follows. |
+| `loop`             | How often work may go back to the same step before you are asked. Here `test` and `review` share it. |
+
+Change the models to ones you have. Then save the flow, look at it and start it in your project's folder:
+
+```sh
+antctl create flow fix-and-review -f fix-and-review.toml
+antctl flow explain fix-and-review
+antctl flow start fix-and-review --input "Add a FRIEND5 code that takes 5% off"
+```
+
+A flow with several agents can use more tokens than one prompt. What you get for it is a plan, a test and a second opinion.
+
+## Starting a flow
 
 A flow starts when you or an agent starts it, or by itself on a schedule in its file:
 
@@ -9,6 +80,8 @@ when = { schedule = "0 7 * * 1-5", project = "shop" }   # Monday to Friday at 07
 ```
 
 The schedule has five fields: minute, hour, day of the month, month and day of the week, in your local time. The background helper starts the flow, so it has to run (`antctl daemon --detach`). A time missed while it was off starts the flow once. A new run waits until the one before has ended. To stop it, remove the line.
+
+## The commands
 
 Flows are files. antctl comes with examples (for instance `summary`, `nightly-check` and `plan-build-review`).
 
@@ -25,6 +98,8 @@ antctl flow output <run> [name]   # a run's latest output of that name
 antctl flow stop <run>            # stop a run
 antctl flow schema                # a flow file's keys and what they mean
 ```
+
+## While it runs, and after
 
 Files a run leaves behind (long outputs and what its commands printed) are deleted 30 days after it ended. `flow_files_days` under `[disk]` in `antctl.toml` changes that.
 
