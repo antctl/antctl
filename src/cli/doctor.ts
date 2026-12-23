@@ -341,7 +341,7 @@ async function knowledgeFindings(ctx: Context, settings: Settings): Promise<Find
   });
   try {
     if (ledger.schema.version < ledger.schema.latest) return [];
-    return await checkKnowledge(ledger, ctx.home.dir, settings.context.softLimitTokens);
+    return await checkKnowledge(ledger, ctx.home.dir, settings.context);
   } finally {
     await ledger.close();
   }

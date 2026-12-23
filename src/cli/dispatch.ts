@@ -60,6 +60,7 @@ const LOADERS: Readonly<Record<string, CommandLoader>> = {
   helpers: () => import('./helpers.js').then((m) => m.helpersCommand),
   diff: () => import('./diff.js').then((m) => m.diffCommand),
   merge: () => import('./merge.js').then((m) => m.mergeCommand),
+  knowledge: () => import('./knowledge.js').then((m) => m.knowledgeCommand),
   lesson: () => import('./lesson.js').then((m) => m.lessonCommand),
   review: () => import('./review.js').then((m) => m.reviewCommand),
   rate: () => import('./rate.js').then((m) => m.rateCommand),

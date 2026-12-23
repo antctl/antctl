@@ -169,6 +169,10 @@ export interface Settings {
   context: {
     /** A person's start-up context past this many tokens makes doctor warn (ADR-0008 point 8). */
     softLimitTokens: number;
+    /** The most lines the list of notes an agent may open has at its start (FR-01.12). */
+    listLines: number;
+    /** A rules file past this many tokens is named by doctor. */
+    longFileTokens: number;
   };
   sync: {
     /** How many days back a folder's first sync reads its agent tools' sessions (ADR-0034 point 2). */
@@ -302,7 +306,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scorecard: { streak: 3, minTasks: 5, strongPass: 0.8, weakPass: 0.5 },
   polling: { reposMs: 120_000, pullRequestsMs: 120_000 },
   disk: { staleOutputMs: 7 * DAY_MS, flowFilesMs: 30 * DAY_MS, removeTries: 3, budgetBytes: null },
-  context: { softLimitTokens: 30_000 },
+  context: { softLimitTokens: 30_000, listLines: 30, longFileTokens: 2_000 },
   sync: { firstDays: 90, maxSessions: 20, budgetTokens: 200_000, perVendor: false },
   ui: { scrollback: 5_000, refreshMs: 5_000 },
   uiAutoOpen: true,
@@ -436,7 +440,13 @@ export const SettingsFileSchema = v.object({
       disk_budget_gb: v.optional(positive),
     }),
   ),
-  context: v.optional(v.object({ soft_limit_tokens: v.optional(count) })),
+  context: v.optional(
+    v.object({
+      soft_limit_tokens: v.optional(count),
+      list_lines: v.optional(count),
+      long_file_tokens: v.optional(count),
+    }),
+  ),
   sync: v.optional(
     v.object({
       first_days: v.optional(count),
@@ -563,6 +573,8 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
     },
     context: {
       softLimitTokens: file.context?.soft_limit_tokens ?? defaults.context.softLimitTokens,
+      listLines: file.context?.list_lines ?? defaults.context.listLines,
+      longFileTokens: file.context?.long_file_tokens ?? defaults.context.longFileTokens,
     },
     sync: {
       firstDays: file.sync?.first_days ?? defaults.sync.firstDays,

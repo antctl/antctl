@@ -4,7 +4,8 @@
 // loaded file's layer, author class and date, the same on every agent tool, and the abilities'
 // short index before the brief (FR-04.02, P08 point 0.3). Every kind of agent gets the rules for
 // everyone and its project's rules, the repo's own files included; the other layers are a
-// person's. A lesson is labelled with its header's title, status, date and project, and one from
+// person's. Rules, and what an agent is, load whole; knowledge, lessons and procedures are a list of
+// one line each, which the agent opens when it needs one (FR-01.12, `on-demand.ts`). A lesson is labelled with its header's title, status, date and project, and one from
 // outside content is quoted (P09 point 0.8); a header that doesn't parse loads as plain text. It
 // returns the files it loaded, with their hashes, for a resume to see what changed, and its size.
 // Nothing here calls a model.
@@ -13,15 +14,21 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { indexEntries, indexText } from '../abilities/index.js';
 import { agentRef } from '../agents/names.js';
-import { parseMarkdown } from '../files/markdown.js';
-import { lessonDate, parseLesson, type LessonStatus } from '../lessons/file.js';
+import { parseLesson, type LessonStatus } from '../lessons/file.js';
 import { holds } from '../grants/grants.js';
 import { recordFolder } from '../history/recorder.js';
 import type { Ledger } from '../ledger/ledger.js';
-import { currentLimits } from '../limits/limits.js';
 import type { PartsLoader, Resolution } from '../mods/loader.js';
 import { instructionFilesOf } from '../mods/manifest.js';
 import { PRODUCT_NAME } from '../name.js';
+import {
+  FolderReader,
+  LIST_LINES,
+  notesSection,
+  readNotes,
+  type Note,
+  type Reach,
+} from './on-demand.js';
 import type { RepoPlace } from './repo.js';
 
 /** Whose context it is. */
@@ -53,6 +60,10 @@ export interface ContextRequest {
    * index after layer 4 (FR-04.02, P08 point 0.3); none for a bare lane.
    */
   abilities?: { parts: ReadonlyMap<string, Resolution>; own: readonly string[] };
+  /** What its tools let the agent do with files; `commands` when not given. */
+  reach?: Reach;
+  /** The most lines the list of notes has (`[context] list_lines`). */
+  listLines?: number;
   /** False records nothing, so a command that only reads can build a context. */
   record?: false;
 }
@@ -104,8 +115,8 @@ export interface LeftOut {
 export interface StartupContext {
   text: string;
   files: LoadedFile[];
-  /** A person's procedures (and an older flows/ folder), by path and first line, not loaded whole. */
-  flows: { path: string; firstLine: string }[];
+  /** What the agent opens when it needs it, the first ones in its list: knowledge, lessons, procedures. */
+  notes: Note[];
   leftOut: LeftOut[];
   /** Characters, and an estimate of tokens (ADR-0008 point 8). */
   size: { chars: number; tokens: number };
@@ -151,7 +162,7 @@ export async function declaredInstructionFiles(loader: PartsLoader): Promise<str
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /** A file's text, or why it isn't loaded: only UTF-8 text is (point 0.16). */
-function readText(file: string): { text: string } | { why: string } {
+export function readText(file: string): { text: string } | { why: string } {
   let bytes: Buffer;
   try {
     bytes = readFileSync(file);
@@ -166,14 +177,14 @@ function readText(file: string): { text: string } | { why: string } {
   }
 }
 
-const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+export const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** A layer's own `rules.md`: everyone's, a person's, a project's, a person's in a project. */
 const RULES_FILE =
   /^(team|persons\/[^/]+|team\/projects\/[^/]+|persons\/[^/]+\/projects\/[^/]+)\/rules\.md$/;
 
 /** Every file under `dir` (relative to `base`, forward slashes), by path; dot-files are skipped. */
-function filesUnder(base: string, dir: string): string[] {
+export function filesUnder(base: string, dir: string): string[] {
   const out: string[] = [];
   const walk = (folder: string): void => {
     let entries;
@@ -193,17 +204,6 @@ function filesUnder(base: string, dir: string): string[] {
   return out.sort();
 }
 
-/** The `project` in a lesson's TOML front matter (ADR-0018 point 2), if any. */
-function frontMatterProject(text: string, file: string): string | undefined {
-  // Broken front matter names none: the file-history row's label still applies.
-  try {
-    const project = parseMarkdown(text, file).data?.project;
-    return typeof project === 'string' ? project : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 const dateOf = (iso: string): string => iso.slice(0, 10);
 
 /**
@@ -217,19 +217,9 @@ export async function buildContext(
   const { home } = request;
   if (request.record !== false) await recordFolder(ledger, home);
   const files: LoadedFile[] = [];
-  const flows: StartupContext['flows'] = [];
   const leftOut: LeftOut[] = [];
   const sections: string[] = [];
-  const vendors = new Map<string, string[] | undefined>();
-
-  /** The vendors a project allows, or undefined when it doesn't limit them. */
-  const allowed = async (project: string): Promise<string[] | undefined> => {
-    if (!vendors.has(project)) {
-      const limit = (await currentLimits(ledger, `project:${project}`)).get('allowed_vendors');
-      vendors.set(project, limit ? (limit.value as string[]) : undefined);
-    }
-    return vendors.get(project);
-  };
+  const reader = new FolderReader(ledger, home, request.lane?.vendor);
 
   /** Loads the files `paths` (from your colony) into `layer`, filtered by their project tag. */
   const loadFolderFiles = async (
@@ -239,60 +229,15 @@ export async function buildContext(
     tagged?: string,
   ): Promise<void> => {
     for (const file of paths) {
-      const read = readText(path.join(home, ...file.split('/')));
+      const read = await reader.read(layer, file, tagged);
       if ('why' in read) {
         leftOut.push({ layer, path: file, why: read.why });
         continue;
       }
       // Rules that say nothing aren't a file to show.
       if (RULES_FILE.test(file) && read.text.trim() === '') continue;
-      const author = await ledger.fileAuthor(file);
-      const parsed = parseLesson(read.text, file);
-      const project = frontMatterProject(read.text, file) ?? author?.project ?? tagged;
-      if (project !== undefined && request.lane) {
-        const vendorsAllowed = await allowed(project);
-        if (vendorsAllowed && !vendorsAllowed.includes(request.lane.vendor)) {
-          leftOut.push({
-            layer,
-            path: file,
-            why: `hidden for project ${project}, whose allowed vendors leave out ${request.lane.vendor}`,
-          });
-          continue;
-        }
-      }
-      const date = author?.at ?? statSync(path.join(home, ...file.split('/'))).mtime.toISOString();
-      const entry: LoadedFile = {
-        layer,
-        path: file,
-        from: 'folder',
-        hash: sha256(read.text),
-        author: author?.text ?? 'yours',
-        date,
-        chars: read.text.length,
-      };
-      if (parsed.kind === 'lesson') {
-        const header = parsed.header;
-        entry.lesson = {
-          title: header.title,
-          status: header.status,
-          date: lessonDate(header.date),
-          ...(header.project === undefined ? {} : { project: header.project }),
-        };
-      }
-      if (parsed.kind === 'broken') entry.broken = true;
-      // Outside content (P09 point 0.4): read from the ledger, or from the header when it says so;
-      // your own last change makes it your text.
-      if (entry.author !== 'yours') {
-        const lesson = await ledger.lessonAt(file);
-        const external =
-          (parsed.kind === 'lesson' && parsed.header.origin === 'external') ||
-          (lesson
-            ? (await ledger.lessonOrigin(lesson)) === 'external'
-            : await ledger.writtenExternal(file));
-        if (external) entry.external = true;
-      }
-      files.push(entry);
-      parts.push(renderFile(entry, read.text));
+      files.push(read.entry);
+      parts.push(renderFile(read.entry, read.text));
     }
   };
 
@@ -366,79 +311,49 @@ export async function buildContext(
   const zero: string[] = [];
   const everyone = 'team/rules.md';
   await loadFolderFiles(0, isFile(home, everyone) ? [everyone] : [], zero);
-  if (zero.length > 0) sections.push(layerSection(0, undefined, zero));
+  sections.push(...layerSection(0, undefined, zero));
 
   if (person !== undefined) {
-    // Layer 1: person.md and rules.md first, then knowledge/ and memory/ by path (stable first).
+    // Layer 1: what the person is, and its rules.
     const root = `persons/${person}`;
     const parts: string[] = [];
     const own = [`${root}/person.md`, `${root}/rules.md`].filter((file) => isFile(home, file));
-    const knowledge = filesUnder(home, path.join(home, root, 'knowledge'));
-    const memory = filesUnder(home, path.join(home, root, 'memory'));
-    await loadFolderFiles(1, [...own, ...knowledge, ...memory], parts);
-    // Procedures in procedures/, and an older colony's flows/ folder too.
-    for (const folder of ['procedures', 'flows']) {
-      for (const file of filesUnder(home, path.join(home, root, folder))) {
-        const read = readText(path.join(home, ...file.split('/')));
-        const firstLine =
-          'text' in read ? (read.text.split('\n').find((line) => line.trim() !== '') ?? '') : '';
-        flows.push({ path: file, firstLine: firstLine.trim() });
-      }
-    }
-    if (flows.length > 0) {
-      parts.push(
-        [
-          '### Procedures',
-          '',
-          'Read a procedure when you follow it:',
-          ...flows.map((flow) => `- ${flow.path}: ${flow.firstLine}`),
-        ].join('\n'),
-      );
-    }
-    sections.push(layerSection(1, person, parts));
-
-    // Layer 2: team knowledge.
-    const two: string[] = [];
-    await loadFolderFiles(2, filesUnder(home, path.join(home, 'team', 'knowledge')), two);
-    sections.push(layerSection(2, undefined, two));
+    await loadFolderFiles(1, own, parts);
+    sections.push(...layerSection(1, person, parts));
   }
 
   if (request.project !== undefined) {
     const project = request.project;
-    // Layer 3: the project's rules.md, its knowledge/ for a person, then the repo's own
-    // instruction files.
-    const root = `team/projects/${project}`;
+    // Layer 3: the project's rules.md, then the repo's own instruction files.
+    const rules = `team/projects/${project}/rules.md`;
     const parts: string[] = [];
-    await loadFolderFiles(
-      3,
-      [
-        ...(isFile(home, `${root}/rules.md`) ? [`${root}/rules.md`] : []),
-        ...(person === undefined ? [] : filesUnder(home, path.join(home, root, 'knowledge'))),
-      ],
-      parts,
-      project,
-    );
+    await loadFolderFiles(3, isFile(home, rules) ? [rules] : [], parts, project);
     if (request.repo) loadRepoFiles(request.repo, parts);
-    sections.push(layerSection(3, project, parts));
+    sections.push(...layerSection(3, project, parts));
 
     if (person !== undefined) {
-      // Layer 4: the person in the project, rules.md first.
-      const mine = `persons/${person}/projects/${project}`;
-      const all = filesUnder(home, path.join(home, mine));
-      const rules = `${mine}/rules.md`;
+      // Layer 4: the person's rules in the project.
+      const mine = `persons/${person}/projects/${project}/rules.md`;
       const four: string[] = [];
-      await loadFolderFiles(
-        4,
-        [...all.filter((file) => file === rules), ...all.filter((file) => file !== rules)],
-        four,
-        project,
-      );
-      sections.push(layerSection(4, `${person} in ${project}`, four));
+      await loadFolderFiles(4, isFile(home, mine) ? [mine] : [], four, project);
+      sections.push(...layerSection(4, `${person} in ${project}`, four));
+    }
+  }
+
+  // Everything else a person may see, a line each; none for an agent that can't open files.
+  const reach = request.reach ?? 'commands';
+  let notes: Note[] = [];
+  if (person !== undefined && reach !== 'none') {
+    const found = await readNotes(reader, home, { person, project: request.project });
+    notes = found.notes;
+    leftOut.push(...found.leftOut);
+    if (notes.length > 0) {
+      sections.push(notesSection(home, notes, request.listLines ?? LIST_LINES, reach));
     }
   }
 
   // The abilities' short index, after the layers and before the brief (P08 point 0.3).
-  if (request.agent.kind !== 'bare' && request.abilities) {
+  if (request.agent.kind !== 'bare' && request.abilities && reach !== 'none') {
     const index = indexText(indexEntries(request.abilities.parts, request.abilities.own));
     if (index !== '') sections.push(index);
   }
@@ -450,7 +365,7 @@ export async function buildContext(
     await loadFolderFiles(5, isFile(home, file) ? [file] : [], five);
   }
   five.push(`### The brief\n\n${request.brief.trimEnd()}`);
-  sections.push(layerSection(5, undefined, five));
+  sections.push(...layerSection(5, undefined, five));
 
   if (leftOut.length > 0) {
     sections.push(
@@ -466,7 +381,7 @@ export async function buildContext(
   return {
     text,
     files,
-    flows,
+    notes,
     leftOut,
     size: { chars: text.length, tokens: Math.ceil(text.length / CHARS_PER_TOKEN) },
   };
@@ -480,9 +395,12 @@ function isFile(home: string, file: string): boolean {
   }
 }
 
-function layerSection(layer: Layer, about: string | undefined, parts: string[]): string {
-  const title = `## Layer ${layer}: ${LAYERS[layer]}${about ? ` (${about})` : ''}`;
-  return parts.length === 0 ? `${title}\n\nNothing here.` : `${title}\n\n${parts.join('\n\n')}`;
+/** A layer with its files; nothing for a layer without any. */
+function layerSection(layer: Layer, about: string | undefined, parts: string[]): string[] {
+  if (parts.length === 0) return [];
+  return [
+    [`## Layer ${layer}: ${LAYERS[layer]}${about ? ` (${about})` : ''}`, ...parts].join('\n\n'),
+  ];
 }
 
 /**

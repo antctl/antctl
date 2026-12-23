@@ -39,6 +39,8 @@ export interface ResumeBriefInput {
   /** Only the inputs that changed. */
   changed: readonly ResumeInput[];
   inlineMax: number;
+  /** What changed in the files it was given, as text; empty for nothing. */
+  files?: string;
   /** Lines to end with, e.g. how to hand the answer in by command. */
   reportLines?: readonly string[];
 }
@@ -61,6 +63,7 @@ export function resumeBrief(input: ResumeBriefInput): string {
     if (inlined.length > 0) parts.push(inlined.join('\n\n'));
     if (listed.length > 0) parts.push(['Read these files:', ...listed].join('\n'));
   }
+  if (input.files) parts.push(input.files);
   const allowed = [...new Set([...step.answers, ...RESERVED_ANSWERS])];
   parts.push(
     [

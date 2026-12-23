@@ -421,10 +421,13 @@ describe('procedures live in persons/<name>/procedures/ and old flows/ folders s
     );
     writeFileSync(path.join(home, 'persons', 'x', 'procedures', 'release.md'), 'Cut a release\n');
     const context = await contextOf(home, 'x');
-    expect(context.flows).toEqual(
+    expect(context.notes).toEqual(
       expect.arrayContaining([
-        { path: 'persons/x/procedures/release.md', firstLine: 'Cut a release' },
-        { path: 'persons/x/flows/deploy.md', firstLine: 'Deploy the site' },
+        expect.objectContaining({
+          path: 'persons/x/procedures/release.md',
+          title: 'Cut a release',
+        }),
+        expect.objectContaining({ path: 'persons/x/flows/deploy.md', title: 'Deploy the site' }),
       ]),
     );
     expect(context.text).toMatch(/### Procedures/);

@@ -33,6 +33,7 @@ import {
   type LoadedFile,
   type StartupContext,
 } from '../context/build.js';
+import { noteLine, type Note } from '../context/on-demand.js';
 import { repoOfFolder, repoOfWorktree } from '../context/repo.js';
 import { AppError } from '../errors.js';
 import { assignmentProblems } from '../goals/assignment.js';
@@ -381,16 +382,22 @@ interface KeptFile {
   hash: string;
   /** Its characters, for the biggest files past the soft limit (P09 point 0.11). */
   chars?: number;
+  /** Only listed, for the agent to open (FR-01.12). */
+  listed?: true;
 }
 
 function keptFiles(context: StartupContext): KeptFile[] {
-  return context.files.map((file) => ({
+  const kept = (file: LoadedFile): KeptFile => ({
     layer: file.layer,
     path: file.path,
     from: file.from,
     hash: file.hash,
     chars: file.chars,
-  }));
+  });
+  return [
+    ...context.files.map(kept),
+    ...context.notes.map((note): KeptFile => ({ ...kept(note), listed: true })),
+  ];
 }
 
 function keptOf(body: Record<string, unknown> | undefined): KeptFile[] {
@@ -406,17 +413,17 @@ function keptOf(body: Record<string, unknown> | undefined): KeptFile[] {
 }
 
 /**
- * The files of `now` that are new or changed since `before` (FR-09.09); undefined when the run
+ * The files and notes of `now` that are new or changed since `before` (FR-09.09); undefined when the run
  * starts fresh (P06 point 0.22): the brief changed, or one of these is new, gone or different:
  * everyone's or the project's `rules.md`, the person's `person.md` or `rules.md`, their
  * `rules.md` in the project.
  */
 export function changedSince(
   before: Record<string, unknown> | undefined,
-  now: { files: readonly LoadedFile[]; briefHash: string },
+  now: { files: readonly LoadedFile[]; notes: readonly Note[]; briefHash: string },
   person: string | undefined,
   project: string | undefined,
-): LoadedFile[] | undefined {
+): { files: LoadedFile[]; notes: Note[] } | undefined {
   if (!before || before.brief_hash !== now.briefHash) return undefined;
   const old = new Map(keptOf(before).map((file) => [`${file.from}:${file.path}`, file.hash]));
   const fixed = ['team/rules.md'];
@@ -431,7 +438,8 @@ export function changedSince(
     const is = now.files.find((one) => one.from === 'folder' && one.path === file)?.hash;
     if (was !== is) return undefined;
   }
-  return now.files.filter((file) => old.get(`${file.from}:${file.path}`) !== file.hash);
+  const changed = (file: LoadedFile): boolean => old.get(`${file.from}:${file.path}`) !== file.hash;
+  return { files: now.files.filter(changed), notes: now.notes.filter(changed) };
 }
 
 /**
@@ -440,9 +448,9 @@ export function changedSince(
  */
 export function removedSince(
   before: Record<string, unknown> | undefined,
-  now: { files: readonly LoadedFile[] },
+  now: { files: readonly LoadedFile[]; notes: readonly Note[] },
 ): KeptFile[] {
-  const is = new Set(now.files.map((file) => `${file.from}:${file.path}`));
+  const is = new Set([...now.files, ...now.notes].map((file) => `${file.from}:${file.path}`));
   return keptOf(before).filter((file) => !is.has(`${file.from}:${file.path}`));
 }
 
@@ -459,6 +467,33 @@ function fileText(home: string, file: LoadedFile): string {
 /** A section of a prompt, or nothing when it has no lines. */
 function section(title: string, lines: readonly string[]): string[] {
   return lines.length === 0 ? [] : [`## ${title}`, '', ...lines, ''];
+}
+
+/** What changed in what the agent was given since `before`, as prompt sections. */
+function changeSections(
+  home: string,
+  before: Record<string, unknown> | undefined,
+  context: StartupContext,
+  changed: { files: LoadedFile[]; notes: Note[] },
+): string[] {
+  // Dropped, shared or promoted lessons no longer apply; a moved one is new at its new path.
+  const removed = removedSince(before, context);
+  return [
+    ...section(
+      'Files that changed since your last run',
+      changed.files.flatMap((file) => [fileText(home, file), '']),
+    ),
+    ...section(
+      'Notes that are new or changed: open the ones your job touches',
+      changed.notes.length === 0
+        ? []
+        : [...changed.notes.map(noteLine), '', `They are in ${home}.`],
+    ),
+    ...section(
+      'Files that no longer apply',
+      removed.map((file) => `- no longer applies: ${file.path} (layer ${file.layer})`),
+    ),
+  ];
 }
 
 /** The answers to a task's requests since its last run (FR-10.19), as prompt lines. */
@@ -739,6 +774,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     ...(repo ? { repo } : {}),
     instructionFiles: await declaredInstructionFiles(deps.loader),
     abilities: { parts: await deps.loader.effective('ability', project), own: runAbilities },
+    reach: used.tools === 'none' ? 'none' : hasShell(used.tools) ? 'commands' : 'files',
+    listLines: settings.context.listLines,
   });
 
   // Resume or fresh (FR-09.09, P06 point 0.22).
@@ -754,13 +791,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     const before = await ledger.runContext(previous.id);
     const changed = changedSince(
       before,
-      { files: context.files, briefHash },
+      { files: context.files, notes: context.notes, briefHash },
       await personOf(deps, agent),
       project,
     );
     if (changed) {
-      // Dropped, shared or promoted lessons no longer apply; a moved one is new at its new path.
-      const removed = removedSince(before, context);
       resumedFrom = previous.id;
       // A retry of a flow entry that itself resumed a session keeps that session's folder.
       if (plan && typeof before?.folder === 'string' && before.folder !== task.id) {
@@ -772,14 +807,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         message: [
           'Your task goes on in this session; your brief is unchanged.',
           '',
-          ...section(
-            'Files that changed since your last run',
-            changed.flatMap((file) => [fileText(deps.home, file), '']),
-          ),
-          ...section(
-            'Files that no longer apply',
-            removed.map((file) => `- no longer applies: ${file.path} (layer ${file.layer})`),
-          ),
+          ...changeSections(deps.home, before, context, changed),
           ...section('Answers to your requests', answers),
           ...section('Messages for you', messages),
           carryOn(used.tools, plan !== undefined),
@@ -803,18 +831,30 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         freshWhy = "the earlier entry's folder is gone";
       } else {
         const was = (before?.flow_inputs ?? {}) as Record<string, string>;
-        resumeFolder = folder;
-        resumedFrom = last.id;
-        resume = {
-          session: last.session,
-          totals: await ledger.usageTotals(last.id),
-          message: resumeBrief({
-            step: plan.step,
-            changed: changedInputs(plan.inputs, plan.hashes, was),
-            inlineMax: INLINE_MAX_BYTES,
-            reportLines: flowReportLines(used.tools),
-          }),
-        };
+        // Its brief always differs, so only the files count (as for a retried task).
+        const given = String(before?.brief_hash);
+        const changed = changedSince(
+          before,
+          { files: context.files, notes: context.notes, briefHash: given },
+          await personOf(deps, agent),
+          project,
+        );
+        if (changed === undefined) freshWhy = 'its rules changed since the earlier entry';
+        else {
+          resumeFolder = folder;
+          resumedFrom = last.id;
+          resume = {
+            session: last.session,
+            totals: await ledger.usageTotals(last.id),
+            message: resumeBrief({
+              step: plan.step,
+              changed: changedInputs(plan.inputs, plan.hashes, was),
+              inlineMax: INLINE_MAX_BYTES,
+              files: changeSections(deps.home, before, context, changed).join('\n').trim(),
+              reportLines: flowReportLines(used.tools),
+            }),
+          };
+        }
       }
     }
   }
@@ -1366,6 +1406,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       parts: await deps.loader.effective('ability', goal?.project ?? undefined),
       own: info.person.abilities,
     },
+    listLines: deps.settings.context.listLines,
   });
   // A goal's wake run holds the goal's claim, its launcher the holder, so two never plan one goal
   // at once (ADR-0028, P06 point 0.17).

@@ -39,6 +39,7 @@ import { watchCommand } from './watch.js';
 import { helpersCommand } from './helpers.js';
 import { diffCommand } from './diff.js';
 import { mergeCommand } from './merge.js';
+import { knowledgeCommand } from './knowledge.js';
 import { lessonCommand } from './lesson.js';
 import { reviewCommand } from './review.js';
 import { rateCommand } from './rate.js';
@@ -117,6 +118,7 @@ export const COMMANDS: CommandSpec[] = [
   helpersCommand,
   diffCommand,
   mergeCommand,
+  knowledgeCommand,
   lessonCommand,
   reviewCommand,
   rateCommand,

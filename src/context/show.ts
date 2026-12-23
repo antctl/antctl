@@ -2,7 +2,6 @@
 // `person show` and `process show`. It builds the start-up context a run would get, with an empty
 // brief and nothing recorded, and reports its parts instead of its text. Nothing here calls a model.
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { indexEntries } from '../abilities/index.js';
 import { table } from '../cli/status.js';
 import { UsageError } from '../errors.js';
@@ -35,7 +34,8 @@ export interface ShownRules {
   }[];
   total: { chars: number; tokens: number };
   onDemand: {
-    procedures: { path: string; author: AuthorClass; firstLine: string; chars: number }[];
+    /** Knowledge, lessons and procedures, in the order they are listed. */
+    notes: { path: string; author: AuthorClass; title: string; chars: number }[];
     /** `from`: where the ability comes from, e.g. built in. */
     abilities: { name: string; from: string; path: string; chars: number }[];
   };
@@ -113,21 +113,17 @@ export async function shownRules(
   if (project !== undefined && folder === undefined) {
     leftOut.push({ path: "the repo's own files", why: `the folder of ${project} isn't there` });
   }
-  const procedures: ShownRules['onDemand']['procedures'] = [];
-  for (const flow of context.flows) {
-    procedures.push({
-      path: flow.path,
-      author: (await ledger.fileAuthor(flow.path))?.text ?? 'yours',
-      firstLine: flow.firstLine,
-      chars: sizeOf(path.join(home, ...flow.path.split('/'))),
-    });
-  }
   return {
     project: project ?? null,
     loaded,
     total: { chars, tokens: tokensOf(chars) },
     onDemand: {
-      procedures,
+      notes: context.notes.map(({ path, author, title, chars }) => ({
+        path,
+        author,
+        title,
+        chars,
+      })),
       abilities: indexEntries(parts, agent.abilities)
         .filter((entry) => entry.own)
         .map((entry) => ({
@@ -161,10 +157,10 @@ function sizedRows(rows: [string, string, number][]): string[] {
 /** The widest line the lists aim at, a plain terminal's. */
 const WIDTH = 80;
 
-/** What an agent opens when it needs it: a procedure's first line only as far as it fits. */
-function onDemandRows({ procedures, abilities }: ShownRules['onDemand']): string[] {
+/** What an agent opens when it needs it: what a note is about only as far as it fits. */
+function onDemandRows({ notes, abilities }: ShownRules['onDemand']): string[] {
   const rows = sizedRows([
-    ...procedures.map((one): [string, string, number] => [one.path, AUTHOR[one.author], one.chars]),
+    ...notes.map((one): [string, string, number] => [one.path, AUTHOR[one.author], one.chars]),
     ...abilities.map((one): [string, string, number] => [
       `ability ${one.name}`,
       one.from,
@@ -172,7 +168,7 @@ function onDemandRows({ procedures, abilities }: ShownRules['onDemand']): string
     ]),
   ]);
   return rows.map((row, at) => {
-    const about = procedures[at]?.firstLine.replace(/^#+\s*/, '') ?? '';
+    const about = notes[at]?.title ?? '';
     const room = WIDTH - row.length - 2;
     if (about === '' || room < 10) return row;
     return `${row}  ${about.length > room ? `${about.slice(0, room - 1).trimEnd()}…` : about}`;

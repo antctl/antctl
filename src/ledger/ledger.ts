@@ -7015,7 +7015,11 @@ export class Ledger {
       files: files
         .filter(
           (file): file is Record<string, unknown> =>
-            typeof file === 'object' && file !== null && typeof file.path === 'string',
+            typeof file === 'object' &&
+            file !== null &&
+            typeof file.path === 'string' &&
+            // Only listed, not loaded.
+            file.listed !== true,
         )
         .map((file) => ({
           path: String(file.path),
@@ -8924,6 +8928,11 @@ export class Ledger {
       if (agent) return agentRef(agent.kind, agent.name);
     }
     return undefined;
+  }
+
+  /** The caller's run, when the caller is one. */
+  callerRun(): string | undefined {
+    return this.caller.kind === 'run' ? this.caller.run : undefined;
   }
 
   /** The task the caller's run is working on, when the caller is a run on one. */

@@ -1,8 +1,9 @@
 // Doctor's knowledge check (ADR-0008 point 8, ADR-0005's risk; P09 points 0.8 and 0.11): knowledge
 // files whose header doesn't parse, which load as plain text, and each person whose latest
-// start-up context passes the soft limit, with its biggest files. Measure, don't trim: nothing is
+// start-up context passes the soft limit, with its biggest files; the files that load whole and are
+// long, and rules that count as learned (P58). Measure, don't trim: nothing is
 // cut or changed.
-import { readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { CHARS_PER_TOKEN } from '../context/build.js';
 import type { Ledger } from '../ledger/ledger.js';
@@ -82,13 +83,64 @@ export function oldProcedureFolders(home: string): Finding[] {
   return findings;
 }
 
-/** The findings: malformed knowledge files, and contexts past `softLimitTokens`. */
+/** The files of your colony that load whole: every `rules.md`, `person.md` and `process.md`. */
+function wholeFiles(home: string): string[] {
+  const names = (dir: string): string[] => {
+    try {
+      return readdirSync(path.join(home, ...dir.split('/')), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => `${dir}/${entry.name}`);
+    } catch {
+      return [];
+    }
+  };
+  const persons = names('persons');
+  return [
+    'team/rules.md',
+    ...names('team/projects').map((dir) => `${dir}/rules.md`),
+    ...persons.flatMap((dir) => [
+      `${dir}/person.md`,
+      `${dir}/rules.md`,
+      ...names(`${dir}/projects`).map((project) => `${project}/rules.md`),
+    ]),
+    ...names('processes').map((dir) => `${dir}/process.md`),
+  ].filter((file) => existsSync(path.join(home, ...file.split('/'))));
+}
+
+/** The files that load whole and are long, and the rules that count as learned though they're rules. */
+async function checkRules(ledger: Ledger, home: string, long: number): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  for (const file of wholeFiles(home)) {
+    const text = readFileSync(path.join(home, ...file.split('/')), 'utf8');
+    const tokens = Math.ceil(text.length / CHARS_PER_TOKEN);
+    if (tokens > long) {
+      findings.push({
+        check: 'knowledge',
+        level: 'warning',
+        message: `${file} is about ${number(tokens)} tokens, and every agent it is for loads all of it at each start`,
+        fix: `keep the rules and move explanations to a file in the knowledge/ folder beside it, which agents open when they need it; the limit is [context] long_file_tokens in ${SETTINGS_FILE} (${number(long)})`,
+      });
+    }
+    if (!file.endsWith('/rules.md') || text.trim() === '') continue;
+    if ((await ledger.fileAuthor(file))?.text !== 'learned') continue;
+    findings.push({
+      check: 'knowledge',
+      level: 'info',
+      message: `${file} counts as learned, since an agent was working when it was last changed: your own text wins over it`,
+      fix: `if the rules are yours, change them with \`${COMMAND} rule\`, or save the file again while no agent runs`,
+    });
+  }
+  return findings;
+}
+
+/** The findings: malformed knowledge files, contexts and files that are too long, learned rules. */
 export async function checkKnowledge(
   ledger: Ledger,
   home: string,
-  softLimitTokens: number,
+  limits: { softLimitTokens: number; longFileTokens: number },
 ): Promise<Finding[]> {
-  const findings: Finding[] = [];
+  const { softLimitTokens } = limits;
+  const findings: Finding[] = await checkRules(ledger, home, limits.longFileTokens);
   for (const file of malformedFiles(home)) {
     findings.push({
       check: 'knowledge',
@@ -112,11 +164,11 @@ export async function checkKnowledge(
     });
   }
   findings.push(...oldProcedureFolders(home));
-  if (findings.length === 0) {
+  if (!findings.some((one) => one.level === 'warning')) {
     findings.push({
       check: 'knowledge',
       level: 'ok',
-      message: `every knowledge file's header parses, and no person's start-up context passes the soft limit of ${number(softLimitTokens)} tokens`,
+      message: `every knowledge file's header parses, and nothing agents load at the start is too long`,
     });
   }
   return findings;

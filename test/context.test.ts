@@ -160,9 +160,9 @@ describe('the layers (FR-01.10, FR-15.06, FR-01.14, NFR-17)', () => {
     expect(text).toContain(PRECEDENCE);
     // A flow is listed, not loaded whole; a file that isn't UTF-8 text is named as left out.
     expect(text).not.toContain('ANA-FLOW-STEPS');
-    expect(context.flows).toEqual([
-      { path: 'persons/ana/flows/deploy.md', firstLine: 'Deploy the site' },
-    ]);
+    expect(context.notes).toContainEqual(
+      expect.objectContaining({ path: 'persons/ana/flows/deploy.md', title: 'Deploy the site' }),
+    );
     expect(context.leftOut).toContainEqual({
       layer: 1,
       path: 'persons/ana/knowledge/pic.png',
