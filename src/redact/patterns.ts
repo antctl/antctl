@@ -45,6 +45,30 @@ export function credentialPatterns(values: readonly HiddenValue[]): SecretPatter
   );
 }
 
+const escaped = (text: string): string => JSON.stringify(text).slice(1, -1);
+
+/**
+ * The ways each value can be written in what a run prints: as it is, its spaces and line breaks as
+ * one space, each of its lines, and each of these with JSON escapes (once, or twice for JSON inside
+ * JSON). The longest first.
+ */
+export function writtenForms(values: readonly HiddenValue[]): HiddenValue[] {
+  const forms = new Map<string, string>();
+  for (const { name, value } of values) {
+    const parts = [value.replace(/\s+/g, ' '), ...value.split('\n')]
+      .map((part) => part.trim())
+      .filter((part) => part.length >= MIN_HIDDEN_LENGTH);
+    for (const part of [value, ...parts]) {
+      for (const form of [part, escaped(part), escaped(escaped(part))]) {
+        if (form !== '' && !forms.has(form)) forms.set(form, name);
+      }
+    }
+  }
+  return [...forms]
+    .map(([value, name]) => ({ name, value }))
+    .sort((a, b) => b.value.length - a.value.length);
+}
+
 /**
  * The secret patterns redacted before anything is stored (ADR-0012 point 6, FR-07.10). This is the
  * list to edit. Credential values go before it (`credentialPatterns`). Order matters: a private key

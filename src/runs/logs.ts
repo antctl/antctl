@@ -8,13 +8,14 @@ import path from 'node:path';
 import { LEDGER_DIR } from '../home/home.js';
 import { COMMAND } from '../name.js';
 import {
+  MIN_HIDDEN_LENGTH,
   SECRET_PATTERNS,
-  credentialPatterns,
   valuePatterns,
+  writtenForms,
   type HiddenValue,
   type SecretPattern,
 } from '../redact/patterns.js';
-import { redactJson, redactText } from '../redact/redact.js';
+import { hideCutEnd, mapStrings, redactJson, redactText } from '../redact/redact.js';
 import { DoingTracker, writeDoing } from './doing.js';
 
 /**
@@ -38,6 +39,8 @@ export class RunLog {
   readonly tracker = new DoingTracker();
   private readonly secrets: { name: string; value: string }[] = [];
   private credentials: readonly HiddenValue[] = [];
+  /** Every known value, in each way it can be written. */
+  private known: readonly HiddenValue[] = [];
   private patterns: readonly SecretPattern[] = SECRET_PATTERNS;
 
   constructor(options: RunLogOptions) {
@@ -66,11 +69,11 @@ export class RunLog {
   }
 
   private update(): void {
-    this.patterns = [
-      ...valuePatterns(this.secrets),
-      ...credentialPatterns(this.credentials),
-      ...SECRET_PATTERNS,
-    ];
+    this.known = writtenForms([
+      ...this.secrets,
+      ...this.credentials.filter(({ value }) => value.length >= MIN_HIDDEN_LENGTH),
+    ]);
+    this.patterns = [...valuePatterns(this.known), ...SECRET_PATTERNS];
   }
 
   /** `text` with every known secret hidden. */
@@ -80,28 +83,32 @@ export class RunLog {
 
   /** One line the tool printed, with the turn it came from. */
   line(turn: number, stream: 'out' | 'err', text: string): void {
-    const line = text.includes(SESSION_TEXT_MARK) ? NOT_KEPT : this.redact(text);
+    const line = text.includes(SESSION_TEXT_MARK) ? NOT_KEPT : this.redactLine(text);
     this.append(this.full, { at: new Date().toISOString(), turn, stream, line });
     // A line that isn't kept may be a command's end, which would never be seen otherwise.
     this.track(() =>
-      line === NOT_KEPT
-        ? this.tracker.unread()
-        : this.tracker.line(turn, stream, this.readable(text)),
+      line === NOT_KEPT ? this.tracker.unread() : this.tracker.line(turn, stream, line),
     );
   }
 
   /**
-   * A printed line for the tracker, with secrets hidden in its texts as they read: one with a quote
-   * or a backslash in it is written with JSON escapes, which hiding in the line itself misses.
+   * A printed line with its secrets hidden, as printed when it holds none. A JSON line is searched
+   * in its texts as they read, however they are escaped, and written again if one holds a secret.
    */
-  private readable(text: string): string {
-    let event: unknown;
+  private redactLine(text: string): string {
     try {
-      event = JSON.parse(text);
+      const { value, redactions } = redactJson(JSON.parse(text) as unknown, this.patterns);
+      // The line itself is searched too, for what is no text in it, such as a number.
+      return this.redact(redactions.length > 0 ? JSON.stringify(value) : text);
     } catch {
       return this.redact(text);
     }
-    return JSON.stringify(redactJson(event, this.patterns).value);
+  }
+
+  /** `value` with secrets hidden in every text of it, also one that is cut short. */
+  private redactCut<T>(value: T): T {
+    const cut = mapStrings(value, (text) => hideCutEnd(text, this.known));
+    return redactJson(cut, this.patterns).value;
   }
 
   /** A turn ended: nothing of it is open or recent any more. Its actions are logged first. */
@@ -116,9 +123,9 @@ export class RunLog {
   private track(change: () => boolean): void {
     try {
       if (!change()) return;
-      // Hidden again: a message can arrive in pieces, and a secret in it show only once it is whole.
-      const { value } = redactJson(this.tracker.doing, this.patterns);
-      writeDoing(path.join(this.dir, 'doing.json'), value);
+      // Hidden again: a message can arrive in pieces, and a secret in it show only once it is whole,
+      // or cut short.
+      writeDoing(path.join(this.dir, 'doing.json'), this.redactCut(this.tracker.doing));
     } catch {
       // The state is only for watching: a run never fails for it.
     }
@@ -132,8 +139,8 @@ export class RunLog {
         JSON.stringify(value)?.includes(SESSION_TEXT_MARK) ? NOT_KEPT : value,
       ]),
     );
-    const { value } = redactJson(kept, this.patterns);
-    const entry = { at: new Date().toISOString(), turn, ...value } as LoggedAction;
+    // Adapters cut a long text before it gets here.
+    const entry = { at: new Date().toISOString(), turn, ...this.redactCut(kept) } as LoggedAction;
     this.append(this.actions, entry);
     return entry;
   }
