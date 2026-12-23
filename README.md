@@ -53,7 +53,7 @@ Now ask your agent session for something, or give a job from a terminal:
 antctl assign "sum up notes.md in SUMMARY.md"
 ```
 
-See [Getting started](docs/getting-started.md) for more.
+See [Getting started](https://antctl.com/docs/getting-started/) for more.
 
 ## Three agents at once
 
@@ -79,12 +79,12 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 | `antctl flow list`          | List your flows and the examples.                         |
 | `antctl lane cap all cheap` | Use only cheap models.                                    |
 
-`antctl --help all` lists every command. `antctl <command> --help` shows one. See [Commands](docs/commands.md).
+`antctl --help all` lists every command. `antctl <command> --help` shows one. See [Commands](https://antctl.com/docs/commands/).
 
 ## How it works
 
 - **Agents.** A person is an agent with a name, a model and rules. A process is a job that runs on its own, on a schedule or an event. Your session can create either from a plain request.
-- **Flows.** A flow is a set of steps and who does each one. You can check, explain and run them. See [Flows](docs/flows.md).
+- **Flows.** A flow is a set of steps and who does each one. You can check, explain and run them. See [Flows](https://antctl.com/docs/flows/).
 - **The background helper.** `antctl daemon --detach` starts it. It starts and watches the runs. Closing a terminal or the UI does not stop the work. `antctl daemon stop` stops it.
 - **The ledger.** antctl writes everything that happens to a local ledger, so you can look at it later: `antctl history`, `antctl ledger`, `antctl stats`.
 - **Limits.** `antctl lane` pauses a model or a whole tool. `antctl limit` sets a limit on a person, a process or a project. Nothing is limited until you ask.
@@ -98,10 +98,11 @@ Two dependencies are pre-releases on purpose. `playwright-core` is pinned to the
 ## More
 
 - [antctl.com](https://antctl.com): see it at work
-- [Getting started](docs/getting-started.md)
-- [The UI](docs/the-ui.md)
-- [Commands](docs/commands.md)
-- [Flows](docs/flows.md)
+- [Getting started](https://antctl.com/docs/getting-started/)
+- [The UI](https://antctl.com/docs/the-ui/)
+- [Commands](https://antctl.com/docs/commands/)
+- [Flows](https://antctl.com/docs/flows/)
+- [Guides](https://antctl.com/docs/#guides): another model reviews the work, several agents at once, an agent every night, and more
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 
