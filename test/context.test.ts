@@ -323,6 +323,8 @@ describe('precedence and authors (FR-01.11)', () => {
       });
       await recordFolder(ledger, home);
       await ledger.endRun(run.id, { reason: 'report' });
+      // A run that ended in the millisecond of the next look still counts as live then.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       await recordFolder(ledger, home);
     } finally {
       await ledger.close();
