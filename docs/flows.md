@@ -69,6 +69,8 @@ antctl flow explain fix-and-review
 antctl flow start fix-and-review --input "Add a FRIEND5 code that takes 5% off"
 ```
 
+A shorter one, where the review sends the work back, is in [Have another model review it](guides/review-with-another-model.md).
+
 A flow with several agents can use more tokens than one prompt. What you get for it is a plan, a test and a second opinion.
 
 ## Starting a flow
@@ -79,7 +81,7 @@ A flow starts when you or an agent starts it, or by itself on a schedule in its 
 when = { schedule = "0 7 * * 1-5", project = "shop" }   # Monday to Friday at 07:00, in the project shop
 ```
 
-The schedule has five fields: minute, hour, day of the month, month and day of the week, in your local time. The background helper starts the flow, so it has to run (`antctl daemon --detach`). A time missed while it was off starts the flow once. A new run waits until the one before has ended. To stop it, remove the line.
+The schedule has five fields: minute, hour, day of the month, month and day of the week, in your local time. The background helper starts the flow, so it has to run (`antctl daemon --detach`). A time missed while it was off starts the flow once. A new run waits until the one before has ended. To stop it, remove the line. [Run an agent every night](guides/nightly-agent.md) goes through one.
 
 ## The commands
 
