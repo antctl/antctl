@@ -38,6 +38,7 @@ import { usageTokens } from '../scorecard/tokens.js';
 import { sessionName } from '../sessions/names.js';
 import { folderWithin, sessionAlive, sessionOpen } from '../sessions/outside.js';
 import { routedQuestions } from '../sessions/route.js';
+import { keptNodes, type TreeKept } from './kept-rows.js';
 import {
   readFlowFacts,
   runState,
@@ -49,7 +50,17 @@ import {
   type FlowFacts,
 } from './flow-rows.js';
 
-export const NODE_STATES = ['working', 'asking', 'queued', 'done', 'failed', 'stopped'] as const;
+export const NODE_STATES = [
+  'working',
+  'asking',
+  'queued',
+  'done',
+  'failed',
+  'stopped',
+  // A person that is on and waits, or sleeps (P57).
+  'on',
+  'sleeping',
+] as const;
 export type NodeState = (typeof NODE_STATES)[number];
 
 export interface TreeSession {
@@ -68,8 +79,11 @@ export interface TreeSession {
   left: string | null;
 }
 
-/** What a row is (P40 point 3): an agent's task, a flow run, or one step entry of a flow run. */
-export type NodeKind = 'task' | 'flow-run' | 'flow-step';
+/**
+ * What a row is (P40 point 3): an agent's task, a flow run, one step entry of a flow run, or the one
+ * conversation of a person that is on (P57).
+ */
+export type NodeKind = 'task' | 'flow-run' | 'flow-step' | 'kept';
 
 /** A label and a value: the short summary of a flow run or a `you` step (P40 point 5). */
 export interface TreeSummary {
@@ -195,6 +209,8 @@ export interface TreeNode {
   root: string;
   /** For a flow run or step; none for a task. */
   flow: TreeFlowInfo | null;
+  /** For a person that is on (P57). */
+  kept?: TreeKept;
   /** An agent run or a command is in progress now; waiting on parts or on a question is not (P41). */
   running: boolean;
   /** It waits on you now: a question to you, a `you` step, a held run (P41). Never an agent's question. */
@@ -255,11 +271,12 @@ export interface TreeData {
 }
 
 /** The state groups under a root (P41 point 2), in the order shown. */
-export type GroupState = 'waits' | 'working' | 'done';
-export const GROUP_STATES: readonly GroupState[] = ['waits', 'working', 'done'];
+export type GroupState = 'waits' | 'working' | 'on' | 'done';
+export const GROUP_STATES: readonly GroupState[] = ['waits', 'working', 'on', 'done'];
 export const GROUP_LABEL: Record<GroupState, string> = {
   waits: 'waits for you',
   working: 'working now',
+  on: 'on, nothing to do',
   done: 'done',
 };
 
@@ -270,16 +287,18 @@ export const GROUP_LABEL: Record<GroupState, string> = {
  */
 export function groupOfBranch(top: TreeNode, kids: Map<string | null, TreeNode[]>): GroupState {
   let live = false;
+  let on = false;
   const seen = new Set<string>();
   const visit = (node: TreeNode): boolean => {
     if (seen.has(node.id)) return false;
     seen.add(node.id);
     if (node.waitsForYou) return true;
-    if (!['done', 'failed', 'stopped'].includes(node.state)) live = true;
+    if (node.state === 'on' || node.state === 'sleeping') on = true;
+    else if (!['done', 'failed', 'stopped'].includes(node.state)) live = true;
     return (kids.get(node.id) ?? []).some(visit);
   };
   if (visit(top)) return 'waits';
-  return live ? 'working' : 'done';
+  return live ? 'working' : on ? 'on' : 'done';
 }
 
 /** How many history lines a tree keeps. */
@@ -591,16 +610,18 @@ export async function buildTree(
   // never what that assigner works on now: yesterday's work doesn't hang under today's.
   const made = new Map(tasks.map((task) => [task.id, task.createdAt]));
   const nowIso = now.toISOString();
-  const workingThen = (assigner: string, id: string): string | undefined => {
-    const at = made.get(id);
-    if (at === undefined) return undefined;
+  const workingOn = (agent: string, at: string, not?: string): string | undefined => {
     for (const runs of runsOf.values()) {
       for (const run of runs) {
-        if (run.agent !== assigner || run.task === null || run.task === id) continue;
+        if (run.agent !== agent || run.task === null || run.task === not) continue;
         if (run.startedAt <= at && (run.endedAt ?? nowIso) >= at) return run.task;
       }
     }
     return undefined;
+  };
+  const workingThen = (assigner: string, id: string): string | undefined => {
+    const at = made.get(id);
+    return at === undefined ? undefined : workingOn(assigner, at, id);
   };
   const parents = new Map(tasks.map((task) => [task.id, parentTask(task, workingThen, firedFrom)]));
   const withParts = new Set([...parents.values()].filter((one) => one !== null));
@@ -982,7 +1003,18 @@ export async function buildTree(
   };
   // Other sessions of the folder show even with no work yet, open or ended.
   for (const one of sessions) rootFor(one.id, null);
-  const everyNode = [...nodes, ...runNodes];
+  // The persons that are on (P57).
+  const keptRows = await keptNodes(ledger, {
+    names,
+    ids,
+    now,
+    home: deps.home,
+    pathOf: (project) => (project === null ? undefined : projectPath.get(project)) ?? sessionPath,
+    modelOf: modelName,
+    workingAt: workingOn,
+  });
+  for (const node of keptRows) stamp.set(node.id, node.started ?? '');
+  const everyNode = [...nodes, ...runNodes, ...keptRows];
   const nodeById = new Map(everyNode.map((node) => [node.id, node]));
   const rootOfTop = (node: TreeNode): { id: string; guessed: boolean } => {
     if (node.kind === 'flow-run') {
@@ -996,6 +1028,7 @@ export async function buildTree(
         top?.createdAt ?? run.startedAt,
       );
     }
+    if (node.kind === 'kept') return rootFor(null, null, node.started);
     const task = byTask.get(node.id)!;
     const top = chainTop(task, byTask);
     return rootFor(task.session ?? top.session, top.assigner, top.createdAt);

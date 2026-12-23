@@ -304,7 +304,7 @@ export const DEFAULT_SETTINGS: Settings = {
     reactMs: 5 * 60_000,
     talkTurns: 20,
   },
-  on: { renewTokens: 150_000, endsWithGoal: true, lookAgainMs: 60 * 60_000 },
+  on: { renewTokens: 100_000, endsWithGoal: true, lookAgainMs: 60 * 60_000 },
   messages: { deliveryAttempts: 3 },
   quota: {
     resetCheckMinutes: [5, 15, 30, 60],

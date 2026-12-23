@@ -221,7 +221,7 @@ export function rowsOf(
   const withTops = data.roots.filter((r) => open(r) || topOf(r.id).length > 0);
   const busy = (r: TreeRoot): boolean => {
     const b = rootBadges(data, r.id);
-    return b.waits > 0 || b.working > 0;
+    return b.waits > 0 || b.working > 0 || b.on > 0;
   };
   const rest = withTops.filter((r) => !open(r) && !busy(r));
   const ordered = [
@@ -501,6 +501,13 @@ export const STATE_WORDS: { icon: string; word: string; tone: Tone; means: strin
     means: 'needs your answer; it went to the session its work came from',
   },
   { icon: '!', word: 'held', tone: 'wait', means: 'a flow run held until you go on or stop it' },
+  { icon: '◌', word: 'on', tone: 'accent', means: 'stays on: it waits, and nothing runs' },
+  {
+    icon: '◌',
+    word: 'sleeping',
+    tone: 'muted',
+    means: 'stays on, but takes nothing until it is on again',
+  },
   { icon: '✓', word: 'done', tone: 'ok', means: 'ended well' },
   { icon: '×', word: 'failed', tone: 'bad', means: 'ended short of its goal' },
   { icon: '■', word: 'stopped', tone: 'stopped', means: 'stopped by you or an agent' },
@@ -546,6 +553,10 @@ export function lookOf(data: TreeData, row: Row): Look {
         tone: 'run',
         text: n.kind === 'flow-run' ? `at ${flow?.step ?? 'start'}` : '',
       };
+    case 'on':
+      return { ...ic('on'), word: 'on', tone: 'accent', text: 'on, waiting' };
+    case 'sleeping':
+      return { ...ic('sleeping'), word: 'sleeping', tone: 'dim', text: 'sleeping' };
     case 'asking': {
       if (n.waitsForYou) {
         if (n.kind === 'flow-run') {
@@ -606,20 +617,24 @@ export function askerOf(data: TreeData, id: string): string {
 
 /** The tokens of the rows under a root (a flow run's row repeats its steps, so it adds none). */
 export function rootTokens(data: TreeData, id: string): number {
-  return below(data, id).reduce((sum, n) => sum + (n.kind === 'flow-run' ? 0 : n.tokens), 0);
+  return below(data, id).reduce((sum, n) => sum + ownTokens(n), 0);
 }
+
+/** The tokens a row adds to a sum: a flow run repeats its steps', a person that is on its tasks'. */
+export const ownTokens = (n: TreeNode): number =>
+  n.kind === 'flow-run' ? 0 : (n.kept?.own ?? n.tokens);
 
 /** What a root has waiting for you, working, and under it, counted by top row (P41 point 5). */
 export function rootBadges(
   data: TreeData,
   id: string,
-): { waits: number; working: number; total: number } {
+): { waits: number; working: number; on: number; total: number } {
   const kids = childrenOf(data);
   const known = new Set(data.roots.map((r) => r.id));
   const tops = (kids.get(null) ?? []).filter((n) => rootIdOf(known, n) === id);
   const by = (state: GroupState): number =>
     tops.filter((top) => groupOfBranch(top, kids) === state).length;
-  return { waits: by('waits'), working: by('working'), total: tops.length };
+  return { waits: by('waits'), working: by('working'), on: by('on'), total: tops.length };
 }
 
 /**
@@ -662,6 +677,7 @@ export function secondLine(data: TreeData, row: Row): string {
           : []),
       ...(badges.waits > 0 ? [`${badges.waits} wait for you`] : []),
       ...(badges.working > 0 ? [`${badges.working} working`] : []),
+      ...(badges.on > 0 ? [`${badges.on} on`] : []),
       ...(row.folded || s === null || (badges.waits === 0 && badges.working === 0)
         ? [`${badges.total} in all`]
         : []),
@@ -687,6 +703,14 @@ export function secondLine(data: TreeData, row: Row): string {
     const starter = startedBy(data, n);
     return starter === rootStarter ? [] : [`by ${starter}`];
   };
+  if (n.kept) {
+    return [
+      `on since ${at(n.kept.since)}`,
+      `${n.kept.turns} turn${n.kept.turns === 1 ? '' : 's'}`,
+      ...(n.kept.next === null || n.state !== 'on' ? [] : [`next look ${at(n.kept.next)}`]),
+      ...by(),
+    ].join(' · ');
+  }
   if (n.kind === 'flow-run') {
     // Most important first, so a narrow window cuts only the id or the result.
     return [
@@ -768,7 +792,7 @@ export function headerFacts(data: TreeData): HeaderFacts {
     working: parts.filter((n) => n.running).length,
     queued: parts.filter((n) => n.state === 'queued').length,
     waiting: data.nodes.filter(waitsNow).length,
-    tokens: parts.reduce((sum, n) => sum + n.tokens, 0),
+    tokens: parts.reduce((sum, n) => sum + ownTokens(n), 0),
   };
 }
 
@@ -911,6 +935,7 @@ function underText(nodes: readonly TreeNode[]): string {
     ['working', by('working')],
     ['asking', by('asking')],
     ['queued', by('queued')],
+    ['on', by('on', 'sleeping')],
     ['done', by('done')],
     ['ended early', by('failed', 'stopped')],
   ]
@@ -986,7 +1011,7 @@ export function stopScope(
   id: string,
 ): { node: TreeNode; under: number } | undefined {
   const node = data.nodes.find((n) => n.id === id);
-  if (!node || !isLive(node)) return undefined;
+  if (!node || !isLive(node) || node.kind === 'kept') return undefined;
   return { node, under: below(data, id).filter(isLive).length };
 }
 

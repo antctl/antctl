@@ -61,7 +61,7 @@ talk_turns = 20
 [on]
 # Tokens past which the conversation of a person that is on (`{{command}} on`) starts anew: it writes a note of what
 # was agreed, what is open and which files matter, and goes on from that. 0 means never.
-renew_tokens = 150000
+renew_tokens = 100000
 # Whether a person that an agent keeps on for a goal turns off by itself when the goal ends.
 ends_with_goal = true
 # Minutes a person that finds work by itself (`--find-work`) waits after it found nothing to do.

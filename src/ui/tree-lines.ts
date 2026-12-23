@@ -11,6 +11,7 @@ import {
   GROUP_LABEL,
   below,
   lookOf,
+  ownTokens,
   rootName,
   rootBadges,
   rootTokens,
@@ -251,8 +252,8 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
     const tokens = g.items.reduce(
       (sum, id) =>
         sum +
-        below(data, id).reduce((s, n) => s + (n.kind === 'flow-run' ? 0 : n.tokens), 0) +
-        (data.nodes.find((n) => n.id === id && n.kind !== 'flow-run')?.tokens ?? 0),
+        below(data, id).reduce((s, n) => s + ownTokens(n), 0) +
+        data.nodes.filter((n) => n.id === id).reduce((s, n) => s + ownTokens(n), 0),
       0,
     );
     return [
@@ -286,7 +287,7 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
       : [{ t: `${look.icon} `, tone: look.iconTone, bold: look.tone === 'wait' }];
   const seq = node.flow?.seq;
   // An agent's row has nothing in the who column: its name part takes that room too.
-  const agent = node.kind === 'task';
+  const agent = node.kind === 'task' || node.kind === 'kept';
   const nameW = agent && c.whoW > 0 ? c.mainW + 1 + c.whoW : c.mainW;
   const title = node.title.replace(/^goal:\s*/i, '');
   const id = shortId(node.id);

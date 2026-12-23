@@ -604,7 +604,13 @@ export function Ui(props: UiProps) {
     });
   }, []);
   const askStop = useCallback(() => {
-    if (data && stopScope(data, sel)) setConfirm(sel);
+    const on = data?.nodes.find((n) => n.id === sel && n.kept);
+    if (on) {
+      const goal = on.kept?.goal ? ` --goal ${shortId(on.kept.goal)}` : '';
+      setNote(
+        `Let it rest: ${COMMAND} sleep ${on.agent}${goal} · end it: ${COMMAND} off ${on.agent}${goal}`,
+      );
+    } else if (data && stopScope(data, sel)) setConfirm(sel);
     else if (
       treeRows.find((r) => r.id === sel)?.group ||
       treeRows.find((r) => r.id === sel)?.flowGroup
@@ -1429,7 +1435,7 @@ function liveOf(a: LiveArgs): LiveBody {
       },
       {
         // An agent that ended reads `done`, not `done → done`.
-        t: ` · ${[look.word, look.text === `→ ${look.word}` ? '' : look.text].filter((one) => one !== '').join(' ')}`,
+        t: ` · ${(node.kept ? [look.text] : [look.word, look.text === `→ ${look.word}` ? '' : look.text]).filter((one) => one !== '').join(' ')}`,
         tone: look.tone,
       },
       { t: ` · ${tokensText(node.tokens)} tokens`, tone: 'muted' },

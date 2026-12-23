@@ -21,7 +21,7 @@ export interface ToolUse {
 export type ChatItem =
   | { kind: 'text'; text: string }
   | { kind: 'tools'; id: number; uses: ToolUse[] }
-  | { kind: 'note'; text: string; tone: Tone };
+  | { kind: 'note'; text: string; tone: Tone; apart?: true };
 
 /** A line's JSON: the four agent tools' forms differ. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -312,6 +312,45 @@ export class ChatLog {
   }
 }
 
+/** What the UI reads a chat through: one run's, or all of a person's that is on. */
+export interface ChatView {
+  readonly chat: { readonly items: readonly ChatItem[] };
+  readonly version: number;
+  poll(): Promise<boolean>;
+}
+
+/** A part of a joined chat: a run's log, or something said between two runs. */
+export type ChatPart = { log: ChatLog } | { note: string; tone: Tone };
+
+/** Room for each part's own counts, so a click on one opens it alone. */
+const GROUPS_A_PART = 100_000;
+
+/** The whole conversation of a person that is on (P57): its runs' chats, with what came between. */
+export class JoinedChat implements ChatView {
+  chat: { items: ChatItem[] } = { items: [] };
+  version = 0;
+
+  constructor(private readonly parts: readonly ChatPart[]) {}
+
+  async poll(): Promise<boolean> {
+    const read = await Promise.all(
+      this.parts.map((part) => ('log' in part ? part.log.poll() : Promise.resolve(false))),
+    );
+    if (this.version > 0 && !read.includes(true)) return false;
+    this.chat = {
+      items: this.parts.flatMap((part, at): ChatItem[] =>
+        'log' in part
+          ? part.log.chat.items.map((item) =>
+              item.kind === 'tools' ? { ...item, id: at * GROUPS_A_PART + item.id } : item,
+            )
+          : [{ kind: 'note', text: part.note, tone: part.tone, apart: true }],
+      ),
+    };
+    this.version += 1;
+    return true;
+  }
+}
+
 /** The chat as drawn: its lines, and the count each line belongs to, for clicks. */
 export interface ChatLines {
   lines: Line[];
@@ -352,7 +391,10 @@ export function chatLines(
   };
   let before: ChatItem['kind'] | undefined;
   for (const item of items) {
-    if (before !== undefined && (item.kind === 'text' || before === 'text')) push([[{ t: ' ' }]]);
+    const apart = item.kind === 'note' && item.apart === true;
+    if (before !== undefined && (item.kind === 'text' || before === 'text' || apart)) {
+      push([[{ t: ' ' }]]);
+    }
     before = item.kind;
     if (item.kind === 'text') push(textLines(item.text, width));
     else if (item.kind === 'note') push(textLines(item.text, width, item.tone));

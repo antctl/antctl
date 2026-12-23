@@ -17,11 +17,13 @@ import { attachTerminal, consoleCaller, listTerminals } from '../terminals/clien
 import { HerdrClient } from '../runtime/herdr/client.js';
 import { findHc } from '../runtime/herdr/detect.js';
 import { loadScreenKit, type ScreenKitLoad } from '../terminals/kit.js';
-import { ChatLog } from './chat.js';
+import { ChatLog, JoinedChat, type ChatPart, type ChatView } from './chat.js';
 import { runChatFile, runLogLines } from './log.js';
 import { RunScreen, type RunTarget } from './run-screen.js';
 import type { SetupSource } from './setup/types.js';
-import { PRODUCT_NAME } from '../name.js';
+import { shortId } from '../cli/ids.js';
+import { clockText } from './model.js';
+import { COMMAND, PRODUCT_NAME } from '../name.js';
 
 /** How much of a `cmd` step's output file, while it runs or after, the UI reads. */
 const OUTPUT_BYTES = 64 * 1024;
@@ -29,12 +31,16 @@ const OUTPUT_BYTES = 64 * 1024;
 /** How many agents' chats are kept in memory. */
 const CHATS_KEPT = 8;
 
+/** How many turns and messages of a person that is on are shown, the newest. */
+const KEPT_TURNS = 40;
+const KEPT_MESSAGES = 200;
+
 /** What the right side of the UI shows for an agent. */
 export type Watch =
   | { kind: 'none'; why: string }
   | { kind: 'terminal'; target: RunTarget }
   /** Its chat, followed while it runs; plain `lines` when only its action list is kept. */
-  | { kind: 'log'; lines: string[]; note: string; chat?: ChatLog };
+  | { kind: 'log'; lines: string[]; note: string; chat?: ChatView };
 
 export interface UiSource {
   /** The tree now. */
@@ -156,6 +162,60 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       await handle.close();
     }
   };
+  /**
+   * The whole conversation of a person that is on (P57), across its sessions: what was written to it
+   * and by it, each turn's chat, and where it went on in a new session from its own note.
+   */
+  const keptChat = async (node: TreeNode): Promise<Watch> => {
+    const kept = (await ledger.kept()).find((one) => one.id === node.id);
+    if (!kept) return { kind: 'none', why: 'it is off' };
+    const name = (ref: string): string => ref.slice(ref.indexOf(':') + 1);
+    const messages = await ledger.messagesOf(kept.agent, kept.goal, kept.since, KEPT_MESSAGES);
+    const parts: (Exclude<ChatPart, { log: ChatLog }> | { run: string; file: string })[] = [];
+    const before = kept.runs.length - KEPT_TURNS;
+    if (before > 0) parts.push({ note: `${before} earlier turns aren't shown here`, tone: 'dim' });
+    const saidUntil = (at: string | undefined): void => {
+      while (messages.length > 0 && (at === undefined || messages[0]!.at <= at)) {
+        const one = messages.shift()!;
+        const mine = one.from === kept.agent;
+        parts.push({
+          note: `${clockText(one.at, new Date().toISOString())} ${mine ? `to ${name(one.to)}` : name(one.from)}: ${one.text}`,
+          tone: mine ? 'text' : 'accent',
+        });
+      }
+    };
+    for (const id of kept.runs.slice(-KEPT_TURNS)) {
+      const run = await ledger.run(id);
+      if (!run) continue;
+      saidUntil(run.startedAt);
+      const task = run.task === null ? undefined : await ledger.task(run.task);
+      if (task) parts.push({ note: `task ${shortId(task.id)}: ${task.title}`, tone: 'accent' });
+      const file = runChatFile(home, id, run.state === 'running');
+      if (file !== undefined) parts.push({ run: id, file });
+      if (kept.renewed?.run === id) {
+        parts.push({
+          note: `a new session goes on from its note: ${kept.renewed.why}`,
+          tone: 'dim',
+        });
+      }
+    }
+    saidUntil(undefined);
+    if (parts.length === 0) {
+      return {
+        kind: 'none',
+        why: `it waits: write to it with ${COMMAND} message ${name(kept.agent)} "<text>"`,
+      };
+    }
+    // The same turns and messages: the same chat, so what was opened stays open.
+    const key = JSON.stringify(parts);
+    if (joined?.key !== key) {
+      const made = parts.map((part) => ('run' in part ? { log: new ChatLog(part.file) } : part));
+      joined = { key, chat: new JoinedChat(made) };
+    }
+    await joined.chat.poll();
+    return { kind: 'log', lines: [], chat: joined.chat, note: 'it stays on; this is all of it' };
+  };
+  let joined: { key: string; chat: JoinedChat } | undefined;
   // The Setup screen's reader is loaded when first asked, so the UI opens as fast without it.
   let reader: Promise<SetupSource> | undefined;
   const setup = (): Promise<SetupSource> =>
@@ -206,6 +266,7 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     },
     signal: () => ledger.historyEnd(),
     async watch(node) {
+      if (node.kept) return keptChat(node);
       if (node.run === null) {
         return node.state === 'queued'
           ? { kind: 'none', why: 'queued' }
