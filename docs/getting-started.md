@@ -86,6 +86,12 @@ antctl answer <id> "yes, go on"
 
 A finished task may wait for your decision. `antctl task <id> accept` takes it. `retry`, `fail` and `drop` do the other things. To merge what a task handed in, use `antctl merge`.
 
+## What to try next
+
+- [Have Gemini or GPT review what Claude Code wrote](guides/review-with-another-model.md)
+- [Use Codex and Gemini from Claude Code](guides/codex-and-gemini-from-claude-code.md)
+- [Run several agents at once with git worktrees](guides/parallel-agents.md)
+
 ## The background helper
 
 The background helper runs your jobs, so they go on when you close the terminal. The first `antctl assign` starts it, and it stops by itself after 30 quiet minutes (`daemon_idle_stop` in `antctl.toml`). To keep it running, for example for flows on a schedule, start it yourself:

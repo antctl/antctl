@@ -1,0 +1,103 @@
+# Have Gemini or GPT review what Claude Code wrote
+
+A model that checks its own work tends to miss what it missed while writing. A model from another vendor looks with other eyes. With antctl you set that up once, as a flow: Claude writes, your tests run, Gemini reviews. When the review fails, the work goes back to Claude with the review in hand. You decide at the end.
+
+You need [antctl](../getting-started.md) with Claude Code and Antigravity CLI logged in. Any other pair works too.
+
+## The flow
+
+Save this as `second-opinion.toml`:
+
+```toml
+name = "second-opinion"
+
+[[step]]
+id = "build"
+who = "claude-code/sonnet"
+does = "Make the change you are asked for, with a test. If a review is given, fix what it names and nothing else."
+gets = ["input", "review"]
+gives = ["work"]
+tools = "edit"
+
+[[step]]
+id = "test"
+cmd = "npm test"
+next = { pass = "review", fail = "build" }
+loop = { max = 2 }
+
+[[step]]
+id = "review"
+who = "antigravity/gemini-4-hydrogen"
+does = "Review the changes. Answer fail if there is a bug, or if a function that others can call has no comment that says what it returns. Otherwise answer pass. Name each problem with its file and line."
+gets = ["input", "changes"]
+gives = ["review"]
+tools = "read"
+answers = ["pass", "fail"]
+next = { pass = "keep", fail = "build" }
+loop = { max = 2 }
+
+[[step]]
+id = "keep"
+who = "you"
+does = "Written by Claude, tested, reviewed by Gemini. Keep it?"
+answers = ["yes", "no"]
+```
+
+Three things make it work:
+
+- `gets = ["input", "changes"]` gives the reviewer your request and the diff, so it judges the change and not the whole project.
+- `answers` and `next` make the review count: `pass` goes on to you, `fail` goes back to `build`.
+- `loop` stops an endless argument. After two trips back to `build` in total, from the tests and the review together, the flow stops and asks you.
+
+Write your own house rules into the reviewer's `does`. Here it must fail a function without a comment, a rule the writer isn't told about.
+
+## Run it
+
+In your project's folder:
+
+```sh
+antctl create flow second-opinion -f second-opinion.toml
+antctl flow start second-opinion --input "Add count(items) to price.js: how many things are in the basket."
+```
+
+The start prints the run's id. Follow it in the UI (`antctl`), or wait until it needs you:
+
+```sh
+antctl flow wait <run> --until you
+```
+
+## What happened in a real run
+
+This is `antctl flow show <run>` for that request on a small sample project, shortened:
+
+```
+build pass 1: answered done; 14s
+test pass 1: answered pass (exit); 1s
+review pass 1: answered fail; 11s
+build pass 1 #2: answered done; 9s
+test pass 2 #2: answered pass (exit); 1s
+review pass 2 #2: answered pass; 11s
+keep pass 1: waits for you: `antctl flow answer 4368c4e4 <yes|no>`
+```
+
+Gemini failed the first version: "`count(items)` at `price.js:14` lacks a comment describing what it returns." Claude added the comment, the tests ran again, and the second review passed. `antctl flow output <run> review` prints the last review in full.
+
+Then you answer:
+
+```sh
+antctl flow answer <run> yes
+```
+
+The changes are in your folder, not committed. Your answer is recorded; it doesn't commit or undo anything by itself.
+
+## What it costs
+
+That run used 84,000 tokens across the two plans, for a change of a few lines. A single prompt would have used less. Use a second opinion where a missed mistake is expensive, not for every small edit.
+
+## Good to know
+
+- To let GPT review, set `who = "codex/<model>"` in the review step. On Windows, Codex can't read files with `tools = "read"` in 0.4.0, so keep `changes` in `gets`, which puts the diff in its brief, or give the review to another tool.
+- The reviewer doesn't run anything with `tools = "read"`. That is why the tests are a step of their own.
+- `antctl status --lanes` lists the models you can name in `who`.
+
+More about flows: [Flows](../flows.md).
