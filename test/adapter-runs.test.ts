@@ -339,7 +339,7 @@ describe('usage per turn (ADR-0030 point 1)', () => {
 
   it('Codex: running totals become the turn’s, and the windows come from its session file', () => {
     const first = codex.parseUsage(out(fixture('codex-turn.jsonl')), NONE, null);
-    expect(first?.amounts.input).toBe(34964);
+    expect(first?.amounts).toMatchObject({ input: 34964 - 17280, cache_read: 17280 });
     const after: AfterTurnInput = {
       outputs: {},
       files: [{ path: 'rollout.jsonl', content: fixture('codex-rollout.jsonl') }],
@@ -348,7 +348,10 @@ describe('usage per turn (ADR-0030 point 1)', () => {
       UsageSchema,
       codex.parseUsage(out(fixture('codex-resume.jsonl')), after, first!.totals!),
     );
-    expect(second?.amounts).toMatchObject({ input: 70447 - 34964, output: 240 - 141 });
+    expect(second?.amounts).toMatchObject({
+      input: 70447 - 34964 - (52096 - 17280),
+      output: 240 - 141,
+    });
     expect(second?.windows).toEqual([
       {
         name: 'primary',

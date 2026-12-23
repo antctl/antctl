@@ -707,6 +707,11 @@ const TOTALS: Record<string, string> = {
   reasoning: 'reasoning_output_tokens',
 };
 
+/** Codex counts what it read from its cache in `input` too: there it's only what was new. */
+function takeCachedOff(amounts: Record<string, number>): void {
+  amounts.input = Math.max(0, (amounts.input ?? 0) - (amounts.cache_read ?? 0));
+}
+
 export function parseUsage(
   output: TurnOutput,
   after: AfterTurnInput,
@@ -723,6 +728,7 @@ export function parseUsage(
     totals[name] = completed.usage[key] ?? 0;
     amounts[name] = Math.max(0, totals[name]! - (previous?.[name] ?? 0));
   }
+  takeCachedOff(amounts);
   const context = file ? contextFrom(file.content) : undefined;
   return {
     unit: 'tokens',
@@ -809,6 +815,7 @@ export function sessionUsage(run: RunSpec, input: SessionRecordInput): Usage {
     totals[name] = after[key] ?? 0;
     amounts[name] = Math.max(0, totals[name]! - (before?.[key] ?? 0));
   }
+  takeCachedOff(amounts);
   const file = input.after.files.at(-1);
   const windows = file ? windowsFrom(file.content) : [];
   return {
