@@ -587,6 +587,8 @@ function parts(command: string): string[][] {
 }
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+/** Words a shell puts in front of the command they run: `do antctl wait …`. */
+const BEFORE_COMMAND = /^(?:do|then|else|if|elif|while|until|time|!|\{|\()$/;
 const SETTING = /^(?:cd|pushd|set-location|export|set|\$.*)$/i;
 
 /** A part's words from its program on: none for `cd …` or a variable setting. */
@@ -596,7 +598,7 @@ function invocation(words: string[]): string[] {
     const first = rest[0];
     if (first === undefined || SETTING.test(first)) return [];
     const name = baseName(first);
-    if (ASSIGNMENT.test(first)) rest = rest.slice(1);
+    if (ASSIGNMENT.test(first) || BEFORE_COMMAND.test(first)) rest = rest.slice(1);
     else if (name === 'npx' || name === 'yarn') rest = options(rest.slice(1));
     else if (name === 'env') rest = options(rest.slice(1), '-u');
     else if (name === 'pnpm' && (rest[1] === 'exec' || rest[1] === 'dlx')) {
