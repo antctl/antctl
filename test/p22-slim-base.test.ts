@@ -101,6 +101,7 @@ describe('trim() per adapter (P22, ADR-0017)', () => {
   it('Antigravity trims its base and tools exactly, but not its base at `full`', () => {
     expect(v.parse(TrimSchema, antigravity.trim())).toEqual({
       base: true,
+      lists: false,
       tools: 'exact',
       baseAtFull: false,
     });

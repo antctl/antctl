@@ -217,7 +217,9 @@ describe('J13: a week of living with it, compressed', () => {
     }
     const created = await ledger.history({ type: REGISTRY_EVENTS.personCreated });
     expect(created.map((row) => (row.body as { from?: string }).from)).toEqual(
-      copies.map(([, example]) => `${example}@1.0.0`),
+      copies.map(
+        ([, example]) => `${example}@${example === 'core/orchestrator' ? '1.1.0' : '1.0.0'}`,
+      ),
     );
     await ok(home, ['here']);
 

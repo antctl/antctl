@@ -1,6 +1,6 @@
 {
   "name": "antctl",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Run your coding agents as one team: Claude Code, Codex, Antigravity and OpenCode, on the subscriptions you already pay for.",
   "keywords": [
     "ai",
