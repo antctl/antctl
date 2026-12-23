@@ -336,7 +336,7 @@ export class DoingTracker {
     const known = call(String(step.tool_name), command, parameters);
     if (step.state === 'ACTIVE') return this.start(id, known);
     if (step.state !== 'DONE' && step.state !== 'ERROR') return false;
-    const output = String(step.tool_info?.output ?? step.tool_info?.error ?? step.error ?? '');
+    const output = plainText(step.tool_info?.output ?? step.tool_info?.error ?? step.error);
     const code = command === undefined ? null : /^Command exited with code (-?\d+)/.exec(output);
     const ok = step.state === 'DONE' && (!code || code[1] === '0');
     const seconds = step.duration_seconds;
@@ -366,7 +366,7 @@ export class DoingTracker {
     return this.finish(String(part.callID ?? part.id), known, {
       ok,
       ms: typeof start === 'number' && typeof end === 'number' ? end - start : null,
-      output: ok ? undefined : String(state.error || state.output || ''),
+      output: ok ? undefined : plainText(state.error || state.output),
     });
   }
 
@@ -653,6 +653,13 @@ function failureOf(output: string): Failure | null {
   const shown = lines.find((line) => ERROR_WORDS.test(line)) ?? lines.at(-1);
   if (shown === undefined) return null;
   return { key: oneLine(shown.replace(/\d+/g, '#')).slice(0, 200), shown };
+}
+
+/** What a tool gave back as text: some give their error as an object with a message in it. */
+function plainText(value: Json): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'object') return String(value);
+  return typeof value.message === 'string' ? value.message : JSON.stringify(value);
 }
 
 function resultText(content: Json): string {
