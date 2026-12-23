@@ -6,7 +6,18 @@
 // and its size from the last disk measurement.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { addProject, belowWorkFolder, removeProject, setProjectPath } from '../agents/project.js';
+import {
+  addProject,
+  belowWorkFolder,
+  OWN_WORKTREES,
+  removeProject,
+  setProjectPath,
+  setWorktrees,
+} from '../agents/project.js';
+import { declaredInstructionFiles } from '../context/build.js';
+import { LedgerGuard } from '../mods/guard.js';
+import { PartsLoader } from '../mods/loader.js';
+import { rulesAbove } from '../runs/guard.js';
 import { projectDir } from '../agents/files.js';
 import { keptUse, sizeText } from '../disk/measure.js';
 import { nestDir } from '../home/home.js';
@@ -16,7 +27,7 @@ import type { Ledger, ProjectRow } from '../ledger/ledger.js';
 import { keptRules, rulesText, type MergeRules } from '../merge/rules.js';
 import { COMMAND } from '../name.js';
 import { commandLine, readRecipe, recipePath, type Recipe } from '../worktrees/recipe.js';
-import { worktreeDir } from '../worktrees/worktrees.js';
+import { worktreeDir, worktreeRoot } from '../worktrees/worktrees.js';
 import {
   folderNote,
   limitLine,
@@ -82,19 +93,50 @@ const addCommand: CommandSpec = {
   },
 };
 
+/** `project set --worktrees`: where the project's new worktrees go. */
+async function changeWorktrees(ctx: Context, name: string, folder: string): Promise<void> {
+  const { cwd, homedir } = ctx.io;
+  const { root, recorded, old } = await withLedger(ctx, async (ledger) => {
+    const done = await setWorktrees(ledger, ctx.home.dir, { name, folder, cwd, homedir });
+    const rows = (await ledger.worktrees()).filter((row) => row.project === name);
+    const dirs = rows.map((row) => worktreeDir(ctx.home.dir, row.path));
+    return { ...done, old: dirs.filter((dir) => !folderWithin(dir, done.root)) };
+  });
+  const stay =
+    old.length === 0 ? '' : `; the ${old.length} there already stay until they are cleaned up`;
+  ctx.io.stdout(
+    ctx.json
+      ? `${JSON.stringify({ name, worktrees: root, elsewhere: old }, null, 2)}\n`
+      : `new worktrees of ${name} go in ${root}${stay}\n`,
+  );
+  for (const line of redactionNotices(recorded)) ctx.io.stderr(`${line}\n`);
+}
+
 const setCommand: CommandSpec = {
   name: 'set',
-  summary: "change a project's own folder",
+  summary: "change a project's own folder, or where its worktrees go",
   needsHome: true,
   configure(command) {
     command
       .argument('<name>', "the project's name")
-      .requiredOption('--path <folder>', "the project's own folder")
-      .addHelpText('after', `\nExample:\n  ${COMMAND} project set acme --path ../acme`);
+      .option('--path <folder>', "the project's own folder")
+      .option(
+        '--worktrees <folder>',
+        `the folder its new worktrees go in, or "${OWN_WORKTREES}" for ${COMMAND}'s own`,
+      )
+      .addHelpText(
+        'after',
+        `\nExamples:\n  ${COMMAND} project set acme --path ../acme\n  ${COMMAND} project set acme --worktrees D:/worktrees`,
+      );
   },
   async run(ctx, args, options) {
     const name = String(args[0]);
-    const folder = String((options as { path: string }).path);
+    if (typeof options.worktrees === 'string') await changeWorktrees(ctx, name, options.worktrees);
+    if (typeof options.path !== 'string') {
+      if (typeof options.worktrees === 'string') return;
+      throw new UsageError('say what to change', { fix: 'give --path or --worktrees' });
+    }
+    const folder = options.path;
     notInNest(ctx, folder);
     const changed = await withLedger(ctx, (ledger) =>
       setProjectPath(ledger, ctx.home.dir, name, folder, ctx.io.cwd),
@@ -134,7 +176,7 @@ const removeCommand: CommandSpec = {
 
 /** One of a project's worktrees as `project show` gives it (FR-15.20). */
 export interface ProjectWorktree {
-  /** Its folder in yours, forward slashes: `work/<project>/t/<id8>` or `work/<project>/<person>`. */
+  /** Its folder in yours, forward slashes, e.g. `work/<project>/t/<id8>`; absolute in a folder you chose. */
   path: string;
   /** Where it is on disk. */
   dir: string;
@@ -170,6 +212,10 @@ export interface ProjectView {
   /** Its merge rules as last read into its `project.toml`; null before they were read. */
   merge: MergeRules | null;
   setup: ProjectSetup;
+  /** Files with rules in a folder above the project's: no agent gets them. */
+  rulesAbove: string[];
+  /** The folder its new worktrees go in. */
+  worktreeFolder: string;
   /** The worktrees still there, oldest first. */
   worktrees: ProjectWorktree[];
   /** Its worktrees' bytes at the last disk measurement (ADR-0013 §9), and when that was. */
@@ -209,6 +255,18 @@ async function knownProject(ledger: Ledger, name: string): Promise<ProjectRow> {
   return project;
 }
 
+/** The names agent tools give their files with rules, e.g. `AGENTS.md`. */
+async function ruleFileNames(ctx: Context, ledger: Ledger): Promise<string[]> {
+  const loader = new PartsLoader({
+    home: ctx.home.dir,
+    safe: ctx.safe,
+    guard: new LedgerGuard(ledger, ctx.home.dir, { readOnly: true }),
+    ...(ctx.io.builtInDir ? { builtInDir: ctx.io.builtInDir } : {}),
+    ...(ctx.io.appVersion ? { appVersion: ctx.io.appVersion } : {}),
+  });
+  return declaredInstructionFiles(loader);
+}
+
 /** `project show`'s view of one project. */
 async function projectView(ctx: Context, ledger: Ledger, name: string): Promise<ProjectView> {
   const project = await knownProject(ledger, name);
@@ -239,6 +297,11 @@ async function projectView(ctx: Context, ledger: Ledger, name: string): Promise<
     limits: status?.limits ?? [],
     merge: (await keptRules(home, name)) ?? null,
     setup: setupOf(await readRecipe(home, name), name),
+    rulesAbove:
+      status?.folder === 'ok' && project.path !== null
+        ? rulesAbove(project.path, ctx.io.homedir, await ruleFileNames(ctx, ledger))
+        : [],
+    worktreeFolder: worktreeDir(home, worktreeRoot(home, name)),
     worktrees,
     disk: {
       bytes: use ? worktrees.reduce((sum, one) => sum + (one.bytes ?? 0), 0) : null,
@@ -285,11 +348,17 @@ function viewLines(view: ProjectView): string[] {
   else if ('problem' in setup) {
     out.push(`  setup recipe ${setup.file}: doesn't parse: ${setup.problem}`);
   } else out.push(`  setup recipe ${setup.file}: ${recipeLine(setup.recipe)}`);
+  for (const file of view.rulesAbove) {
+    out.push(
+      `  no agent gets ${file}: it is above the project's folder`,
+      `    to use it: \`${COMMAND} rule add project:${view.name} "Read ${file.replace(/\\/g, '/')} first and follow it."\``,
+    );
+  }
   if (view.worktrees.length === 0) {
-    out.push('  worktrees: none');
+    out.push(`  worktrees: none; new ones go in ${view.worktreeFolder}`);
   } else {
     out.push(
-      '  worktrees:',
+      `  worktrees (new ones go in ${view.worktreeFolder}):`,
       ...table([
         ['path', 'kind', 'agent', 'task', 'branch', 'size'],
         ...view.worktrees.map((one) => [

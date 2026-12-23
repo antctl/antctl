@@ -7,6 +7,7 @@
 // `antctl/<agent>/<task8>` from the main branch; a worktree holding another task's uncommitted
 // changes that weren't handed over refuses the start. A task's own worktree is removed when the
 // task is final, trying a few times before leaving it to the cleanup job; a person's stays.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -45,24 +46,54 @@ export function handedFrom(choice: WorktreeChoice | undefined): string | undefin
   return choice?.startsWith('on:') ? choice.slice(3) : undefined;
 }
 
-/** A task's own worktree: `work/<project>/t/<id8>`, with `-<n>` when that one is taken. */
-export function taskWorktreePath(project: string, task: string, n = 1): string {
-  return `${WORK_DIR}/${project}/t/${task.slice(-8)}${n > 1 ? `-${n}` : ''}`;
+/**
+ * The folder a project's new worktrees go in: `<folder>/<project>` for the `worktrees` of its
+ * `project.toml` (P58), else `work/<project>` in your colony.
+ */
+export function worktreeRoot(home: string, project: string): string {
+  const own = projectToml(home, project)?.worktrees;
+  return typeof own === 'string' && path.isAbsolute(own)
+    ? `${own.replace(/\\/g, '/').replace(/\/+$/, '')}/${project}`
+    : `${WORK_DIR}/${project}`;
 }
 
-/** A person's reused worktree: `work/<project>/<person>` (ADR-0013 §1). */
-export function personWorktreePath(project: string, agent: string): string {
-  return `${WORK_DIR}/${project}/${agent}`;
+/** A task's own worktree in `root`: `<root>/t/<id8>`, with `-<n>` when that one is taken. */
+export function taskWorktreePath(root: string, task: string, n = 1): string {
+  return `${root}/t/${task.slice(-8)}${n > 1 ? `-${n}` : ''}`;
 }
 
-/** The lease a worktree's owner holds while a run works in it (FR-11.21). */
+/**
+ * A person's reused worktree: the one it has, wherever that is, else a new one's place,
+ * `<root>/<person>` (ADR-0013 §1).
+ */
+export async function personWorktreePath(
+  ledger: Ledger,
+  home: string,
+  project: string,
+  name: string,
+): Promise<string> {
+  const has = (await ledger.worktrees()).find(
+    (row) =>
+      row.kind === 'person' &&
+      row.project === project &&
+      row.agent !== null &&
+      parseAgentRef(row.agent)?.name === name,
+  );
+  return has?.path ?? `${worktreeRoot(home, project)}/${name}`;
+}
+
+/**
+ * The lease a worktree's owner holds while a run works in it (FR-11.21): named by its path, or by a
+ * hash of an absolute one, which a lease's name can't hold.
+ */
 export function worktreeLease(rel: string): string {
-  return `worktree:${rel.slice(WORK_DIR.length + 1)}`;
+  if (!path.isAbsolute(rel)) return `worktree:${rel.slice(WORK_DIR.length + 1)}`;
+  return `worktree:at/${createHash('sha256').update(rel).digest('hex').slice(0, 16)}`;
 }
 
-/** The folder of `rel` (forward slashes) in your colony. */
+/** The folder of a worktree's path (forward slashes): in your colony, or anywhere when it is absolute. */
 export function worktreeDir(home: string, rel: string): string {
-  return path.join(home, ...rel.split('/'));
+  return path.isAbsolute(rel) ? path.normalize(rel) : path.join(home, ...rel.split('/'));
 }
 
 /** The agent's name as a branch's middle part: a person's or process's name, else `bare`. */
@@ -112,16 +143,20 @@ export interface Base {
   from: 'merge rules' | 'remote' | 'your checkout';
 }
 
-/** The project's `[merge] main`, when its rules were read (ADR-0014). */
-export function mergeMain(home: string, project: string): string | undefined {
+/** A project's `project.toml`; undefined when it isn't there or can't be read. */
+function projectToml(home: string, project: string): Record<string, unknown> | undefined {
   try {
     const file = path.join(projectDir(home, project), PROJECT_FILE);
-    if (!existsSync(file)) return undefined;
-    const merge = (parseToml(readFileSync(file, 'utf8')) as { merge?: { main?: unknown } }).merge;
-    return typeof merge?.main === 'string' && merge.main !== '' ? merge.main : undefined;
+    return existsSync(file) ? parseToml(readFileSync(file, 'utf8')) : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** The project's `[merge] main`, when its rules were read (ADR-0014). */
+export function mergeMain(home: string, project: string): string | undefined {
+  const merge = projectToml(home, project)?.merge as { main?: unknown } | undefined;
+  return typeof merge?.main === 'string' && merge.main !== '' ? merge.main : undefined;
 }
 
 /**
@@ -315,11 +350,13 @@ export async function prepareWorktree(
   if (choice === 'mine') {
     const name = parseAgentRef(input.agent)?.name;
     if (name === undefined) return { refused: 'a bare lane has no worktree of its own' };
-    const rel = personWorktreePath(input.project, name);
+    const rel = await personWorktreePath(ledger, deps.home, input.project, name);
     const row = await ledger.worktree(rel);
     const dir = worktreeDir(deps.home, rel);
     if (!row || row.removedAt !== null || !existsSync(dir)) {
-      return { worktree: await make(deps, input, 'person', () => rel) };
+      // The path of one that went is never used again.
+      const at = (n: number): string => (n > 1 ? `${rel}-${n}` : rel);
+      return { worktree: await make(deps, input, 'person', at) };
     }
     if (row.task !== null && row.task !== input.task) {
       if (await isLive(ledger, row.task)) {
@@ -357,10 +394,9 @@ export async function prepareWorktree(
       },
     };
   }
+  const root = worktreeRoot(deps.home, input.project);
   return {
-    worktree: await make(deps, input, 'task', (n) =>
-      taskWorktreePath(input.project, input.task, n),
-    ),
+    worktree: await make(deps, input, 'task', (n) => taskWorktreePath(root, input.task, n)),
   };
 }
 
@@ -370,6 +406,7 @@ export async function prepareWorktree(
  */
 export async function worktreeWait(
   ledger: Ledger,
+  home: string,
   task: { id: string; owner: string | null; project: string | null },
   taken: ReadonlySet<string> = new Set(),
 ): Promise<{ why: string; key: string } | undefined> {
@@ -387,7 +424,7 @@ export async function worktreeWait(
   if (choice !== 'mine' || task.owner === null) return undefined;
   const name = parseAgentRef(task.owner)?.name;
   if (name === undefined) return undefined;
-  const rel = personWorktreePath(task.project, name);
+  const rel = await personWorktreePath(ledger, home, task.project, name);
   const row = await ledger.worktree(rel);
   if (
     taken.has(rel) ||
@@ -405,13 +442,16 @@ export async function worktreeWait(
 /** The key a started task's worktree takes in a dispatcher pass (see `worktreeWait`). */
 export async function worktreeKey(
   ledger: Ledger,
+  home: string,
   task: { id: string; owner: string | null; project: string | null },
 ): Promise<string | undefined> {
   if (task.project === null) return undefined;
   const choice = await choiceOf(ledger, task.id);
   if (choice === 'mine' && task.owner !== null) {
     const name = parseAgentRef(task.owner)?.name;
-    return name === undefined ? undefined : personWorktreePath(task.project, name);
+    return name === undefined
+      ? undefined
+      : await personWorktreePath(ledger, home, task.project, name);
   }
   return undefined;
 }

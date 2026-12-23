@@ -4,6 +4,8 @@ import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { daemonAlive } from '../daemon/alive.js';
 import { homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { snapshotFiles } from '../ledger/backups.js';
+import { unknownSettings } from '../doctor/settings.js';
+import { unknownKeyText } from '../files/unknown-keys.js';
 import { COMMAND } from '../name.js';
 import { agoText, localTime } from '../ui/ago.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
@@ -1015,6 +1017,14 @@ export const statusCommand: CommandSpec = {
     const out: string[] = [];
     out.push(...since);
     out.push(daemonText(daemon));
+    const unknown = await unknownSettings(ctx.home.dir);
+    if (unknown.length > 0) {
+      const [first] = unknown;
+      const more = unknown.length > 1 ? `, and ${unknown.length - 1} more` : '';
+      out.push(
+        `! ${unknownKeyText(first!.file, first!.one)}${more}; \`${COMMAND} doctor\` says more`,
+      );
+    }
     out.push(...throughLines(limitChanges, new Date().toISOString()));
     if (needsYou !== null && needsYou > 0) {
       out.push(`needs you: ${needsYou} in your inbox (\`${COMMAND} inbox\`)`);

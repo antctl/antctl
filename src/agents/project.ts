@@ -3,16 +3,17 @@
 // `project.removed` row naming who did it. A project always has a folder of its own: the one given,
 // or the one you're in. It asks nothing; what depends on the project is found out by the agents as
 // they work. A file already there is kept as it is.
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { AppError, UsageError } from '../errors.js';
-import { editTomlFile, formatTomlValue } from '../files/toml-edit.js';
+import { editTomlFile, formatTomlValue, removeTomlValue } from '../files/toml-edit.js';
 import { writeTextFile } from '../files/write.js';
 import { writeRecorded } from '../history/recorder.js';
 import type { Ledger, ProjectRow, RecordedFile, WorktreeRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { folderWithin } from '../sync/proposals.js';
-import { WORK_DIR, worktreeDir } from '../worktrees/worktrees.js';
+import { instructionFilesAbove } from '../runs/guard.js';
+import { WORK_DIR, worktreeDir, worktreeRoot } from '../worktrees/worktrees.js';
 import { PROJECT_FILE, PROJECT_FOLDERS, projectDir } from './files.js';
 import { badName } from './names.js';
 
@@ -41,6 +42,67 @@ export function projectFiles(name: string, repo: string): Record<string, string>
     ].join('\n'),
     'rules.md': '',
   };
+}
+
+/** What `project set --worktrees` takes for antctl's own folder. */
+export const OWN_WORKTREES = 'default';
+
+/**
+ * Sets the folder a project's new worktrees go in, or antctl's own again (`OWN_WORKTREES`), in its
+ * `project.toml`. Refused for a folder an agent couldn't work in; the ones made already stay.
+ */
+export async function setWorktrees(
+  ledger: Ledger,
+  home: string,
+  input: { name: string; folder: string; cwd: string; homedir: string },
+): Promise<{ root: string; recorded: RecordedFile[] }> {
+  const { name } = input;
+  const project = await ledger.project(name);
+  if (!project) {
+    throw new AppError(`there's no project "${name}"`, {
+      fix: `see the projects with \`${COMMAND} project list\``,
+    });
+  }
+  const back = input.folder === OWN_WORKTREES;
+  const folder = path.resolve(input.cwd, input.folder);
+  if (!back) {
+    if (existsSync(folder) && !statSync(folder).isDirectory()) {
+      throw new UsageError(`${folder} isn't a folder`, { fix: 'give a folder' });
+    }
+    if (folderWithin(folder, home)) {
+      throw new UsageError(`${folder} is in your colony`, {
+        fix: `\`--worktrees ${OWN_WORKTREES}\` keeps them in ${COMMAND}'s own folder there`,
+      });
+    }
+    if (project.path !== null && folderWithin(folder, project.path)) {
+      throw new UsageError(
+        `${folder} is in the project's own folder, where its copies would show as changes`,
+        {
+          fix: 'give a folder outside it',
+        },
+      );
+    }
+    const above = instructionFilesAbove(path.join(folder, name, 't', 'x'), input.homedir);
+    if (above.length > 0) {
+      throw new UsageError(
+        `an agent tool would load ${above.join(', ')} for every agent working there, whatever its project`,
+        { fix: 'give a folder with no such file above it' },
+      );
+    }
+  }
+  const recorded = await writeRecorded(ledger, home, async () => {
+    const file = path.join(projectDir(home, name), PROJECT_FILE);
+    if (!existsSync(file)) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      await writeTextFile(file, projectFiles(name, project.path ?? '')[PROJECT_FILE]!);
+    }
+    if (back) {
+      const text = readFileSync(file, 'utf8');
+      await writeTextFile(file, removeTomlValue(text, ['worktrees'], file));
+    } else await editTomlFile(file, [{ path: ['worktrees'], value: folder }]);
+    return [`team/projects/${name}/${PROJECT_FILE}`];
+  });
+  return { root: worktreeDir(home, worktreeRoot(home, name)), recorded };
 }
 
 /**

@@ -341,7 +341,7 @@ describe('the default files (FR-15.04, FR-15.05)', () => {
       polling: { repos_seconds: 120, pull_requests_seconds: 120 },
       modifications: { rollback_after: 3, call_timeout_seconds: 10 },
       logs: { full_log_days: 30 },
-      ledger: { busy_timeout_seconds: 15, snapshots: 14, keep_file_history: 'forever' },
+      ledger: { busy_timeout_seconds: 15, snapshots: 14 },
     });
     expect(parsed.runs?.base_environment).toEqual(expect.arrayContaining(['PATH', 'PATHEXT']));
     expect('disk_budget_gb' in parsed).toBe(false);

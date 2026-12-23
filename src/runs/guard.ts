@@ -4,9 +4,10 @@
 // to the working folder, are project content antctl loads itself (FR-01.14). Your user-level
 // tool files are hashed, and a change since the last run is recorded and pointed out.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { importsOnly } from '../context/build.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { expand } from '../proc/resolve.js';
 
@@ -47,6 +48,30 @@ export function repoRoot(dir: string): string | undefined {
     if (parent === at) return undefined;
     at = parent;
   }
+}
+
+/**
+ * The files with rules above a project's own folder, nearest first: in a folder over its repo (e.g. a
+ * workspace's `AGENTS.md`), which no agent gets. Your home folder and what is over it don't count.
+ */
+export function rulesAbove(folder: string, homedir: string, names: readonly string[]): string[] {
+  const wanted = new Set(names.map((name) => name.toLowerCase()));
+  const out: string[] = [];
+  let dir = path.dirname(path.resolve(repoRoot(folder) ?? folder));
+  while (!same(dir, path.resolve(homedir)) && path.dirname(dir) !== dir) {
+    try {
+      for (const name of readdirSync(dir)) {
+        // One that only imports another (e.g. a `CLAUDE.md` with `@AGENTS.md`) says nothing itself.
+        if (!wanted.has(name.toLowerCase())) continue;
+        const file = path.join(dir, name);
+        if (!importsOnly(readFileSync(file, 'utf8'))) out.push(file);
+      }
+    } catch {
+      // A folder that can't be read names none.
+    }
+    dir = path.dirname(dir);
+  }
+  return out;
 }
 
 /**

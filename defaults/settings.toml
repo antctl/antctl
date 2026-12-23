@@ -138,6 +138,8 @@ pull_requests_seconds = 120
 [disk]
 # Days build output in a worktree may stay untouched before the cleanup job deletes it.
 stale_output_days = 7
+# Days the files of a flow run (long outputs, what its commands printed) are kept after it ended.
+flow_files_days = 30
 # Times removing a finished task's worktree is tried before it's left to the cleanup job.
 remove_tries = 3
 # A total disk budget for all worktrees and browser copies, in GB, is left out until you want one, e.g.:
@@ -145,8 +147,13 @@ remove_tries = 3
 
 [context]
 # Tokens past which doctor warns that a person's start-up context is growing, naming its biggest files.
-# Nothing is cut: everything a person has is still loaded.
+# Nothing is cut.
 soft_limit_tokens = 30000
+# The most lines in the list of knowledge, lessons and procedures an agent gets at its start; the rest is counted, and
+# `{{command}} knowledge find` searches all of it.
+list_lines = 30
+# Tokens past which doctor names a file of rules, since every agent it is for loads all of it at each start.
+long_file_tokens = 2000
 
 [sync]
 # How many days back a folder's first sync reads its agent tools' sessions; a later sync reads only what's new since
@@ -186,8 +193,6 @@ full_log_days = 30
 busy_timeout_seconds = 15
 # Daily snapshots of the ledger kept in ledger/backups/.
 snapshots = 14
-# How long earlier versions of your files are kept in file history: "forever", or a number of days.
-keep_file_history = "forever"
 
 [history]
 # A run in a project folder without version control has every file it changes recorded in file history, with a copy

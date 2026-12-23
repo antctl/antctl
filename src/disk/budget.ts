@@ -49,7 +49,7 @@ export async function needsNewWorktree(
   if (choice === 'mine' && task.owner !== null) {
     const name = parseAgentRef(task.owner)?.name;
     if (name !== undefined) {
-      const rel = personWorktreePath(task.project, name);
+      const rel = await personWorktreePath(ledger, home, task.project, name);
       const row = await ledger.worktree(rel);
       if (row && row.removedAt === null && existsSync(worktreeDir(home, rel))) return false;
     }

@@ -87,7 +87,7 @@ const LaneName = v.pipe(
   ),
 );
 
-const LanesFileSchema = v.object({
+export const LanesFileSchema = v.object({
   lanes: v.optional(v.record(LaneName, LaneSchema), {}),
   pools: v.optional(v.record(v.string(), PoolSchema), {}),
   /** Each agent tool's settings, by tool: its cap (FR-08.27). */

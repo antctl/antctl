@@ -340,7 +340,7 @@ describe('handing over and reusing a worktree (FR-06.01, FR-06.03)', () => {
       base: f.first,
       repo: f.repo,
     });
-    expect(await worktreeWait(f.ledger, (await f.ledger.task(two))!)).toMatchObject({
+    expect(await worktreeWait(f.ledger, f.home, (await f.ledger.task(two))!)).toMatchObject({
       why: "ana's worktree work/shop/ana is in use by another of its tasks",
     });
   });

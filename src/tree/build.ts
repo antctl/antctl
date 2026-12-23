@@ -31,6 +31,7 @@ import { AppError } from '../errors.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { planShort, readPlanStates } from '../quota/plan-words.js';
 import { bareName } from '../setup/words.js';
+import { worktreeDir } from '../worktrees/worktrees.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { usageTokens } from '../scorecard/tokens.js';
@@ -637,7 +638,7 @@ export async function buildTree(
     const name = agentName(task, run);
     const where =
       worktree !== undefined
-        ? path.join(deps.home, ...worktree.path.split('/'))
+        ? worktreeDir(deps.home, worktree.path)
         : ((task.project === null ? undefined : projectPath.get(task.project)) ?? sessionPath);
     const node: TreeNode = {
       id: task.id,

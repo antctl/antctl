@@ -85,8 +85,11 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `pause`, `resume`   | Pause an agent, or let it run again.                 |
 | `fire <process>`    | Fire a process now.                                  |
 | `review`, `rate`    | Review lessons; rate a task.                         |
+| `knowledge find`    | Find notes by words: knowledge, lessons, procedures. |
 
 Every agent gets the rules for everyone, an agent working in a project also gets that project's, and a person gets its own, in general and in that project. When they disagree the job wins, then the person in that project, the project, the person and everyone, but a rule for everyone that starts with `always:` is never overridden. A rule is something an agent reads and follows, so what must never happen belongs in a limit or in the tools an agent gets.
+
+Rules load whole at each start. Everything else an agent knows (knowledge, lessons, procedures) is a list with one line per file, and it opens what its job needs. The list has 30 lines at most (`list_lines` under `[context]` in `antctl.toml`); `antctl knowledge find "<words>"` searches all of it. `antctl person show <name> --project <project>` shows what an agent gets. `antctl doctor` names a rules file that has grown long, and settings that change nothing, for example a misspelled one.
 
 ## Code and projects
 
@@ -97,6 +100,8 @@ Every agent gets the rules for everyone, an agent working in a project also gets
 | `project` | Add, change, remove, list or show projects.                        |
 | `helpers` | List the helpers (subagents) of every agent session in the folder. |
 | `browser` | antctl's browser profile: log in once, or finish a step by hand.   |
+
+A job that needs its own copy of the project works in a git worktree. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
 
 ## Setup and limits
 

@@ -24,7 +24,6 @@ export interface Settings {
     /** Date-named snapshots kept in `ledger/backups/` (FR-12.24). */
     snapshots: number;
     /** `forever`, or days earlier file versions are kept (ADR-0029). */
-    keepFileHistory: 'forever' | number;
   };
   /** File history of runs in project folders without version control (ADR-0029 point 11). */
   history: {
@@ -212,7 +211,6 @@ export const DEFAULT_SETTINGS: Settings = {
   ledger: {
     busyTimeoutMs: 15_000,
     snapshots: 14,
-    keepFileHistory: 'forever',
   },
   history: {
     skipFolders: [
@@ -346,9 +344,6 @@ export const SettingsFileSchema = v.object({
     v.object({
       busy_timeout_seconds: v.optional(positive),
       snapshots: v.optional(count),
-      keep_file_history: v.optional(
-        v.union([v.literal('forever'), count], 'must be "forever" or a number of days'),
-      ),
     }),
   ),
   history: v.optional(
@@ -485,7 +480,6 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
     ledger: {
       busyTimeoutMs: seconds(file.ledger?.busy_timeout_seconds, defaults.ledger.busyTimeoutMs),
       snapshots: file.ledger?.snapshots ?? defaults.ledger.snapshots,
-      keepFileHistory: file.ledger?.keep_file_history ?? defaults.ledger.keepFileHistory,
     },
     history: {
       skipFolders: file.history?.skip_folders ?? defaults.history.skipFolders,

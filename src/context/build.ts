@@ -451,7 +451,7 @@ const sameName = (a: string, b: string): boolean =>
  * The paths a file imports, when every non-blank line of it is an `@<path>` import (relative to its
  * own folder); undefined when it says anything else, or nothing.
  */
-function importsOnly(text: string): string[] | undefined {
+export function importsOnly(text: string): string[] | undefined {
   const lines = text
     .split('\n')
     .map((line) => line.trim())

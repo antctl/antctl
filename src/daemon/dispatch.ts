@@ -279,7 +279,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     // any lane, pool, quota or limit lookup. It works in the flow run's worktree or the project's
     // folder, which must be free first.
     if (await cmdStepOf(ledger, task)) {
-      const busyTree = await worktreeWait(ledger, task, worktreesTaken);
+      const busyTree = await worktreeWait(ledger, deps.home, task, worktreesTaken);
       if (busyTree) {
         result.held.push({ task: task.id, why: busyTree.why });
         continue;
@@ -351,7 +351,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       }
     }
     // A person's reused worktree, or one it takes over, free of another task's live run.
-    const busy = await worktreeWait(ledger, task, worktreesTaken);
+    const busy = await worktreeWait(ledger, deps.home, task, worktreesTaken);
     if (busy) {
       result.held.push({ task: task.id, why: busy.why });
       continue;
@@ -448,7 +448,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       });
       result.done.push(done.catch(() => undefined));
       if (owner.startsWith('process:')) processesStarted.add(owner);
-      const key = await worktreeKey(ledger, task);
+      const key = await worktreeKey(ledger, deps.home, task);
       if (key) worktreesTaken.add(key);
       if (run.endReason === 'refused') {
         result.refused.push({ task: task.id, why: 'refused at the start' });

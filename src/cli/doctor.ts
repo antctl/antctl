@@ -13,6 +13,7 @@ import { checkStores } from '../doctor/stores.js';
 import { checkPlans } from '../doctor/plans.js';
 import { checkTriggers } from '../doctor/triggers.js';
 import { checkKnowledge } from '../doctor/knowledge.js';
+import { checkCopies, checkSettings } from '../doctor/settings.js';
 import {
   openCredentialStore,
   type CredentialRequest,
@@ -341,7 +342,10 @@ async function knowledgeFindings(ctx: Context, settings: Settings): Promise<Find
   });
   try {
     if (ledger.schema.version < ledger.schema.latest) return [];
-    return await checkKnowledge(ledger, ctx.home.dir, settings.context);
+    return [
+      ...(await checkCopies(ledger, ctx.home.dir)),
+      ...(await checkKnowledge(ledger, ctx.home.dir, settings.context)),
+    ];
   } finally {
     await ledger.close();
   }
@@ -399,6 +403,8 @@ export async function doctorChecks(ctx: Context, options: DoctorOptions = {}): P
       ...(error.fix ? { fix: error.fix } : {}),
     });
   }
+  // Settings nothing reads, e.g. a misspelled one (P58).
+  findings.push(...(await checkSettings(ctx.home.dir)));
   // Which runtime runs start in now (P07 point 0.12).
   findings.push(...(await checkRuntime(settings.runtime, ctx.io.env)));
   // Whether the daemon can keep live terminals here (ADR-0032 point 4).
