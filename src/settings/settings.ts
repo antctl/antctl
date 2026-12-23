@@ -107,6 +107,10 @@ export interface Settings {
     /** Messages two agents may send each other with no task, report or file change; 0 for no limit. */
     talkTurns: number;
   };
+  later: {
+    /** The computer doesn't go to sleep while a job of the backlog can run, on mains power. */
+    keepAwake: boolean;
+  };
   on: {
     /** Tokens past which the conversation of a person that is on starts anew from its note; 0: never. */
     renewTokens: number;
@@ -304,6 +308,7 @@ export const DEFAULT_SETTINGS: Settings = {
     reactMs: 5 * 60_000,
     talkTurns: 20,
   },
+  later: { keepAwake: false },
   on: { renewTokens: 100_000, endsWithGoal: true, lookAgainMs: 60 * 60_000 },
   messages: { deliveryAttempts: 3 },
   quota: {
@@ -416,6 +421,7 @@ export const SettingsFileSchema = v.object({
       ),
     }),
   ),
+  later: v.optional(v.object({ keep_awake: v.optional(v.boolean()) })),
   on: v.optional(
     v.object({
       renew_tokens: v.optional(
@@ -555,6 +561,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       reactMs: minutes(file.watch?.react_minutes, defaults.watch.reactMs),
       talkTurns: file.watch?.talk_turns ?? defaults.watch.talkTurns,
     },
+    later: { keepAwake: file.later?.keep_awake ?? defaults.later.keepAwake },
     on: {
       renewTokens: file.on?.renew_tokens ?? defaults.on.renewTokens,
       endsWithGoal: file.on?.ends_with_goal ?? defaults.on.endsWithGoal,

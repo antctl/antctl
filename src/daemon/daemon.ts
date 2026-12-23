@@ -17,6 +17,7 @@
 // terminal host (`terminals/`, ADR-0032): live terminals that the UI attaches to over its pipe, for
 // watching only; they end when it stops.
 import { ownChecks } from './kept-checks.js';
+import { KeepAwake, backlogCanRun } from './keep-awake.js';
 import type { BrowserDriver } from '../browser/driver.js';
 import { removeStaleCopies } from '../browser/copies.js';
 import type { BrowserTool, PinnedBrowser } from '../browser/pinned.js';
@@ -82,7 +83,8 @@ import { runCheckTurn } from '../quota/check-turn.js';
 import { anyUiOpen } from '../ui/presence.js';
 import { dropWrongSizes, dropWrongWeights } from '../quota/observe.js';
 import { refreshLimits } from '../quota/refresh.js';
-import { checkThresholds } from '../quota/windows.js';
+import { checkThresholds, readPoolViews, type PoolView } from '../quota/windows.js';
+import { readLanes } from '../lanes/lanes-file.js';
 import { changeLine, dailyStrengths } from '../scorecard/strengths.js';
 import { dailyPrune, sizeText } from '../runs/prune.js';
 import { ModUpkeep } from '../mods/upkeep.js';
@@ -599,7 +601,7 @@ export class Daemon {
     if ((await ledger.kept()).some((one) => one.state === 'on')) return false;
     if (this.served.size > 0 || this.terminals.list().length > 0) return false;
     if ((await ledger.runningRuns()).length > 0) return false;
-    if ((await ledger.tasksIn(['queued', 'running'])).length > 0) return false;
+    if ((await ledger.tasksIn(['queued', 'running', 'waiting-quota'])).length > 0) return false;
     for (const state of ['starting', 'running', 'held', 'draining'] as const) {
       if ((await ledger.flowRuns({ state })).length > 0) return false;
     }
@@ -775,6 +777,12 @@ export class Daemon {
       ),
     );
     if (own?.nextAt !== undefined) due = Math.min(due ?? Infinity, own.nextAt);
+    // The computer stays awake for the backlog, when that is wanted (P55).
+    await step('keeping the computer awake', async () => {
+      const views = async (): Promise<Iterable<PoolView>> =>
+        (await readPoolViews(ledger, (await readLanes(home)).file, now)).values();
+      this.awake.set(settings.later.keepAwake && (await backlogCanRun(ledger, views, now)));
+    });
     // Finished terminals whose task has become final (P07 point 0.7).
     const tidied = await step('removing finished terminals', () =>
       this.runtimes.tidy(ledger, home),
@@ -832,6 +840,9 @@ export class Daemon {
     this.logDispatched(result);
     return result;
   }
+
+  /** Keeps the computer awake for the backlog (P55). */
+  private readonly awake = new KeepAwake((line) => this.deps.log(line));
 
   /** The kept conversations whose `--check-if` command runs now (P57). */
   private readonly askingKept = new Set<string>();

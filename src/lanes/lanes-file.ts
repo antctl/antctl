@@ -22,6 +22,9 @@ export type Period = (typeof PERIODS)[number];
 
 /** The spare-quota threshold of a pool that doesn't set one, in percent (ADR-0030). */
 export const DEFAULT_SPARE_THRESHOLD = 70;
+/** In a weekly or monthly window's last hours, what is left would expire: `low` work may use up to this (P55). */
+export const DEFAULT_EXPIRING_THRESHOLD = 90;
+export const DEFAULT_EXPIRING_HOURS = 24;
 
 /**
  * How much a token read again from a cache counts against a pool that doesn't say (ADR-0030 point
@@ -62,6 +65,11 @@ const PoolSchema = v.object({
     v.pipe(v.number(), v.minValue(0), v.maxValue(100, 'is a percentage, 0 to 100')),
     DEFAULT_SPARE_THRESHOLD,
   ),
+  /** The threshold in a weekly or monthly window's last `expiring_hours`, when that is higher. */
+  expiring_threshold: v.optional(
+    v.pipe(v.number(), v.minValue(0), v.maxValue(100, 'is a percentage, 0 to 100')),
+  ),
+  expiring_hours: v.optional(v.pipe(v.number(), v.minValue(0, "can't be negative"))),
   /** What a token read from a cache counts against the pool; `DEFAULT_CACHE_READ_WEIGHT` if unset. */
   cache_read_weight: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1, 'is 0 to 1'))),
   windows: v.optional(v.array(WindowSchema), []),
@@ -144,6 +152,10 @@ function tableKey(name: string): string {
 export function poolText(name: string, pool: Pool): string {
   const key = tableKey(name);
   const lines = [`[pools.${key}]`, `spare_threshold = ${pool.spare_threshold}`];
+  if (pool.expiring_threshold !== undefined) {
+    lines.push(`expiring_threshold = ${pool.expiring_threshold}`);
+  }
+  if (pool.expiring_hours !== undefined) lines.push(`expiring_hours = ${pool.expiring_hours}`);
   if (pool.cache_read_weight !== undefined) {
     lines.push(`cache_read_weight = ${pool.cache_read_weight}`);
   }

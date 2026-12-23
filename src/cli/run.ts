@@ -133,6 +133,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
     'Work',
     [
       'assign',
+      'later',
       'task',
       'wait',
       'goal',
@@ -163,7 +164,21 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
   ],
   [
     'Your team',
-    ['create', 'person', 'rule', 'process', 'retire', 'handoff', 'pause', 'fire', 'review', 'rate'],
+    [
+      'create',
+      'person',
+      'rule',
+      'process',
+      'on',
+      'sleep',
+      'off',
+      'retire',
+      'handoff',
+      'pause',
+      'fire',
+      'review',
+      'rate',
+    ],
   ],
   ['Code and projects', ['diff', 'merge', 'project', 'helpers', 'browser']],
   [

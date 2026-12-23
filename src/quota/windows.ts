@@ -8,6 +8,8 @@
 // dropping back below it, are `quota.threshold` and `quota.freed` rows.
 import { weightedAmount } from '../limits/check.js';
 import {
+  DEFAULT_EXPIRING_HOURS,
+  DEFAULT_EXPIRING_THRESHOLD,
   DEFAULT_SPARE_THRESHOLD,
   PERIODS,
   cacheReadWeight,
@@ -76,8 +78,10 @@ export interface PoolView {
   percent: number;
   /** The window with that share, if any. */
   highest: string | null;
-  /** Every window below the threshold. */
+  /** Every window below its threshold: a weekly or monthly one's is higher in its last hours. */
   spare: boolean;
+  /** When a weekly or monthly window in its last hours resets, with room left in it (ms). */
+  expiring: number | null;
 }
 
 /** A window lanes.toml sets, paired with the tool's latest report of it, if any. */
@@ -155,6 +159,24 @@ function spanOf(
   return { period, length, start: resetsAt - length, resetsAt };
 }
 
+/** The most of `window` low work may use at `now`, in percent, and whether that is its last hours' rule. */
+export function lowLimit(
+  config: Pool | undefined,
+  window: Pick<WindowState, 'period' | 'resetsAt'>,
+  now: number,
+): { percent: number; expiring: boolean } {
+  const threshold = config?.spare_threshold ?? DEFAULT_SPARE_THRESHOLD;
+  const late = config?.expiring_threshold ?? DEFAULT_EXPIRING_THRESHOLD;
+  const hours = config?.expiring_hours ?? DEFAULT_EXPIRING_HOURS;
+  const long = window.period === 'weekly' || window.period === 'monthly';
+  const expiring =
+    long &&
+    late > threshold &&
+    window.resetsAt !== null &&
+    window.resetsAt - now <= hours * 3_600_000;
+  return { percent: expiring ? late : threshold, expiring };
+}
+
 /** The pool's windows, percentage and spare quota at `now` (ADR-0030 point 2). */
 export function poolView(input: {
   pool: string;
@@ -224,7 +246,15 @@ export function poolView(input: {
     windows,
     percent,
     highest,
-    spare: windows.every((window) => window.used * 100 < threshold),
+    spare: windows.every(
+      (window) => window.used * 100 < lowLimit(input.config, window, now).percent,
+    ),
+    expiring: windows
+      .filter((window) => {
+        const limit = lowLimit(input.config, window, now);
+        return window.known && limit.expiring && window.used * 100 < limit.percent;
+      })
+      .reduce<number | null>((at, one) => Math.min(at ?? Infinity, one.resetsAt!), null),
   };
 }
 

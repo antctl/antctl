@@ -27,7 +27,14 @@ import {
   taskLanePicker,
   type PickFacts,
 } from '../lanes/pick.js';
-import { flowOfAssigner, type KeptRow, type RunRow, type TaskRow } from '../ledger/ledger.js';
+import { DEFAULT_SPARE_THRESHOLD } from '../lanes/lanes-file.js';
+import {
+  flowOfAssigner,
+  type KeptRow,
+  type Ledger,
+  type RunRow,
+  type TaskRow,
+} from '../ledger/ledger.js';
 import { PRIORITIES, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, parallelInput } from '../limits/check-data.js';
@@ -216,6 +223,8 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     deps.start ?? startThroughRunner({ ...deps, pickLane: deps.pickLane ?? endPicker(deps) });
   const lastStarts = await ledger.goalLastStarts();
   const candidates = await readyTasks(deps);
+  const backlog = await ledger.backlog();
+  for (const one of candidates) one.first = backlog.first.get(one.id) ?? 0;
   // Persons' items whose window has passed: one wake run per (person, goal) (P06 point 0.17).
   const wakes = await scanWakes({ ledger, settings }, now);
   if (wakes.nextAt !== undefined) result.nextAt = wakes.nextAt;
@@ -454,6 +463,14 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       }
       continue;
     }
+    // Past its usual threshold a plan takes one low job at a time: its share is known late (P55).
+    if (next.priority === 'low') {
+      const one = await lowRunOn(ledger, facts, picked.lane);
+      if (one !== undefined) {
+        result.held.push({ task: task.id, why: one });
+        continue;
+      }
+    }
     // The tool's start rate (FR-11.05): the task waits its turn on that lane, never on another's.
     const full = rate.full(picked.lane);
     if (full) {
@@ -598,6 +615,8 @@ async function diskProblem(
 
 /** An intent the pass may start: a ready task, or a person's items to wake it for. */
 interface Candidate {
+  /** A job of the backlog that was put first (P55). */
+  first?: number;
   task?: TaskRow;
   wake?: WakeCandidate;
   priority: Priority;
@@ -609,11 +628,31 @@ interface Candidate {
   id: string;
 }
 
+/** Why a low job waits for another on the plan of `lane` that is past its usual threshold (P55). */
+async function lowRunOn(
+  ledger: Ledger,
+  facts: PickFacts,
+  lane: string,
+): Promise<string | undefined> {
+  const pool = facts.lanes.lanes[lane]?.pool ?? '';
+  const usual = facts.lanes.pools[pool]?.spare_threshold ?? DEFAULT_SPARE_THRESHOLD;
+  if ((facts.percents?.get(pool) ?? 0) < usual) return undefined;
+  for (const run of await ledger.runningRuns()) {
+    if (facts.lanes.lanes[run.lane]?.pool !== pool || run.task === null) continue;
+    const goal = (await ledger.task(run.task))?.goal ?? null;
+    if (goal !== null && (await ledger.goal(goal))?.priority === 'low') {
+      return `another low job runs on pool ${pool}, past its usual ${usual}%`;
+    }
+  }
+  return undefined;
+}
+
 /** Queue order (point 0.15). */
 function order(a: Candidate, b: Candidate, lastStarts: ReadonlyMap<string, string>): number {
   const last = (one: Candidate): string => lastStarts.get(one.goal ?? '') ?? '';
   return (
     RANK[a.priority] - RANK[b.priority] ||
+    (b.first ?? 0) - (a.first ?? 0) ||
     Number(b.answered) - Number(a.answered) ||
     last(a).localeCompare(last(b)) ||
     a.since.localeCompare(b.since) ||

@@ -112,6 +112,14 @@ function followLines(): string[] {
   ];
 }
 
+/** Work for when there is quota to spare (P55). */
+function laterLines(): string[] {
+  return [
+    `When the owner says a job can wait ("when there's room", "some time", "tonight"), leave it for later: \`${COMMAND} later "<job>"\`. It takes the same options as \`assign\`, starts when a plan has quota to spare, and never uses what the owner needs. With no model named it takes the plan with the most room.`,
+    `It works in a copy of the folder, so its result waits on a branch: \`${COMMAND} diff <task>\`, then \`${COMMAND} merge <task>\`. \`${COMMAND} later\` lists what is left and why each job waits.`,
+  ];
+}
+
 /** When to keep a person on, and when to start fresh (P57): advice, no rule in the code. */
 function keepLines(): string[] {
   return [
@@ -132,6 +140,7 @@ function sections(
     { id: 'setup', title: `Where ${PRODUCT_NAME} keeps things`, lines: setupLines(colony) },
     { id: 'commands', title: 'Everyday commands', lines: everydayLines() },
     { id: 'follow', title: 'After you start work', lines: followLines() },
+    { id: 'later', title: 'Work that can wait', lines: laterLines() },
     { id: 'keep', title: 'Keep an agent on, or start fresh', lines: keepLines() },
     {
       id: 'flow',

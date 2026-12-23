@@ -33,6 +33,7 @@ import { taskCommand } from './task.js';
 import { waitCommand } from './wait.js';
 import { daemonCommand } from './daemon.js';
 import { resumeCommand, stopCommand } from './stop.js';
+import { laterCommand } from './later.js';
 import { offCommand, onCommand, sleepCommand } from './on.js';
 import { pauseCommand } from './pause.js';
 import { fireCommand } from './fire.js';
@@ -116,6 +117,7 @@ export const COMMANDS: CommandSpec[] = [
   pauseCommand,
   onCommand,
   sleepCommand,
+  laterCommand,
   offCommand,
   fireCommand,
   watchCommand,

@@ -644,6 +644,9 @@ export const KEPT_EVENTS = {
 /** A run ends its turn and waits for news of its helpers (P57): written by the run itself. */
 export const RUN_RESTS = 'run.rests';
 
+/** A job of the backlog was put first (P55). */
+export const BACKLOG_FIRST = 'backlog.first';
+
 /** What a person that is on does by itself (P57); with none of it, it only waits. */
 export interface KeptCheck {
   /** How often it looks around (ms), and at what. */
@@ -1335,6 +1338,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'expect_minutes',
     'key',
     'fresh',
+    'backlog',
     'worktree',
     'reviews',
     'same_vendor',
@@ -1389,6 +1393,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch'],
   [FLOW_EVENTS.notStarted]: ['flow', 'why'],
   [RUN_RESTS]: ['run', 'task', 'on'],
+  [BACKLOG_FIRST]: ['task', 'by'],
   [KEPT_EVENTS.on]: ['kept', 'agent', 'goal', 'project', 'until', 'by'],
   [KEPT_EVENTS.run]: ['kept', 'run', 'by'],
   [KEPT_EVENTS.renewed]: ['kept', 'agent', 'run', 'why', 'note'],
@@ -6406,6 +6411,38 @@ export class Ledger {
       });
     }
     return out;
+  }
+
+  /** The backlog's jobs (P55), and those put first: the higher, the later it was put there. */
+  async backlog(): Promise<{ tasks: TaskRow[]; first: Map<string, number> }> {
+    const tasks: TaskRow[] = [];
+    for (const raw of this.db
+      .prepare(
+        `SELECT json_extract(body, '$.task') AS id FROM history
+         WHERE type = ? AND json_extract(body, '$.backlog') IS NOT NULL ORDER BY rowid`,
+      )
+      .all(WORK_EVENTS.taskCreated)) {
+      const task = await this.task(String(raw.id));
+      if (task) tasks.push(task);
+    }
+    const first = new Map(
+      this.db
+        .prepare(
+          `SELECT json_extract(body, '$.task') AS id, max(rowid) AS at FROM history
+           WHERE type = ? GROUP BY id`,
+        )
+        .all(BACKLOG_FIRST)
+        .map((raw) => [String(raw.id), Number(raw.at)] as const),
+    );
+    return { tasks, first };
+  }
+
+  /** Puts a job of the backlog first. */
+  async backlogFirst(task: string): Promise<void> {
+    await this.append({
+      type: BACKLOG_FIRST,
+      body: { task, by: this.callerRef() ?? actorOf(this.caller) },
+    });
   }
 
   /** What a run said it waits for with its turn's end (P57); empty when it didn't. */

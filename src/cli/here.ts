@@ -21,6 +21,7 @@ import { inScope, routedQuestions, scopeOf, takeOver, type Routed } from '../ses
 import { buildTree, TO_YOU, type TreeData } from '../tree/build.js';
 import { RefusedError } from '../errors.js';
 import type { CommandSpec, Context } from './context.js';
+import { backlogLine } from '../goals/backlog.js';
 import { howLines, modelLines, shortSince, workLines } from './here-short.js';
 import { shortId } from './ids.js';
 import { guardedLoader, withLedger } from './open.js';
@@ -104,7 +105,7 @@ async function printContext(ctx: Context): Promise<void> {
 
 async function here(ctx: Context, full: boolean): Promise<void> {
   const short = !full && !ctx.json;
-  const { data, noted, list, limitChanges, news, models } = await withLedger(
+  const { data, noted, list, limitChanges, news, models, backlog } = await withLedger(
     ctx,
     async (ledger) => {
       const noted = await callingSession(ctx, ledger);
@@ -119,7 +120,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
         list: await projectSessions(ledger, ctx.io.cwd),
         limitChanges: await limitsThroughSessions(ledger),
       };
-      if (!short) return { ...out, news: undefined, models: [] };
+      if (!short) return { ...out, news: undefined, models: [], backlog: undefined };
       const visible = await visibleFor(ledger, ctx.home.dir);
       // A pong from the daemon's pipe: walking the process list takes half a second on Windows.
       const { alive } = await daemonAlive(ctx.home.dir, ledger);
@@ -128,6 +129,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
       return {
         ...out,
         news: { off: since.daemonOff, lines: shortSince(since, visible) },
+        backlog: await backlogLine(ledger),
         models: await modelLines(ledger, ctx.home.dir),
       };
     },
@@ -186,6 +188,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
       ...throughLines(limitChanges, new Date().toISOString()),
       '',
       ...news.lines,
+      ...(backlog === undefined ? [] : [backlog]),
       '',
       ...models,
       '',

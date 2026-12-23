@@ -25,7 +25,7 @@ import type { EndReason } from '../ledger/states.js';
 import { checkEffort, checkLane, type HeldLimit } from '../limits/check.js';
 import { heldLimits } from '../limits/check-data.js';
 import type { PartsLoader, Resolution } from '../mods/loader.js';
-import { readPoolViews } from '../quota/windows.js';
+import { readPoolViews, type PoolView } from '../quota/windows.js';
 import type { Effort } from './effort.js';
 import { capAllows, capOf, capWhy } from './caps.js';
 import { ANY_VENDOR_HINT, anyVendorOf } from './fallback.js';
@@ -46,6 +46,8 @@ export interface PickFacts {
    * reports (P10 point 0.2); without it, the shares last reported.
    */
   percents?: ReadonlyMap<string, number> | undefined;
+  /** Whether each pool has spare quota now, and when what is left of it expires (P55). */
+  spare?: ReadonlyMap<string, Pick<PoolView, 'spare' | 'expiring'>> | undefined;
 }
 
 export async function readPickFacts(
@@ -63,6 +65,7 @@ export async function readPickFacts(
     pools: await ledger.poolStates(),
     windows: await ledger.poolWindows(),
     percents: new Map([...views].map(([pool, view]) => [pool, view.percent])),
+    spare: views,
   };
 }
 
@@ -74,6 +77,8 @@ export interface PickRequest {
   effort: Effort;
   /** `low` work (the goal's priority): spare quota only, never a higher tier (FR-09.16). */
   low: boolean;
+  /** A backlog job with no model named (P55): any cheap or mid lane, the emptiest plan first. */
+  emptiest?: boolean | undefined;
   /** The agent's `fallback_lanes`; none means lanes of the same tier or higher. */
   fallbacks: readonly string[];
   /** Switching vendors is allowed for it (FR-13.20); false when not given. */
@@ -141,6 +146,8 @@ function toolVendors(lanes: LanesFile): Map<string, string> {
 
 /** True while every window of the pool is below its threshold (FR-13.09). */
 export function hasSpare(facts: PickFacts, pool: string): boolean {
+  const view = facts.spare?.get(pool);
+  if (view) return view.spare;
   const threshold = facts.lanes.pools[pool]?.spare_threshold ?? DEFAULT_SPARE_THRESHOLD;
   const percent = facts.percents?.get(pool);
   if (percent !== undefined) return percent < threshold;
@@ -182,6 +189,39 @@ export function fallbackOrder(
         a.at - b.at,
     )
     .map((one) => one.name);
+}
+
+/**
+ * The lanes of a backlog job with no model named (P55): every `cheap` or `mid` one, those first whose
+ * plan's quota expires soonest, then the plan with the most room; on one plan `mid` before `cheap`,
+ * since what is left would go unused.
+ */
+export function emptiestOrder(facts: Pick<PickFacts, 'lanes' | 'percents' | 'spare'>): string[] {
+  const expires = (pool: string): number => facts.spare?.get(pool)?.expiring ?? Infinity;
+  const used = (pool: string): number => facts.percents?.get(pool) ?? 0;
+  return Object.entries(facts.lanes.lanes)
+    .filter(([, lane]) => lane.tier === 'cheap' || lane.tier === 'mid')
+    .map(([name, lane], at) => ({ name, lane, at }))
+    .sort((a, b) => {
+      const [x, y] = [expires(a.lane.pool), expires(b.lane.pool)];
+      return (
+        (x === y ? 0 : x - y) ||
+        used(a.lane.pool) - used(b.lane.pool) ||
+        TIER_RANK[b.lane.tier] - TIER_RANK[a.lane.tier] ||
+        a.at - b.at
+      );
+    })
+    .map((one) => one.name);
+}
+
+/** Why a backlog job goes to `lane`: how much of its plan is used, and when the rest expires. */
+function emptiestWhy(facts: PickFacts, lane: string): string {
+  const { pool } = facts.lanes.lanes[lane]!;
+  const expiring = facts.spare?.get(pool)?.expiring ?? null;
+  const used = `${Math.round(facts.percents?.get(pool) ?? 0)}% of its plan is used`;
+  return expiring === null
+    ? `the plan with the most room: ${used}`
+    : `${used}, and the rest expires ${new Date(expiring).toISOString().slice(0, 16).replace('T', ' ')}Z`;
 }
 
 /** Why `lane` can't review `author`'s work (ADR-0015 points 2–4), or null. */
@@ -256,11 +296,17 @@ export function unusable(
 export function pickLane(facts: PickFacts, request: PickRequest): Picked {
   const skip = new Set(request.skip ?? []);
   const ranOn = facts.lanes.lanes[request.ranOn ?? request.lane];
-  const tierCap = request.low && ranOn ? TIER_RANK[ranOn.tier] : undefined;
+  const { emptiest } = request;
+  const tierCap = emptiest
+    ? TIER_RANK.mid
+    : request.low && ranOn
+      ? TIER_RANK[ranOn.tier]
+      : undefined;
   const skipped: { lane: string; why: string }[] = [];
   let busy = false;
   const tried = new Set<string>();
-  for (const name of [request.lane, ...fallbackOrder(facts, request)]) {
+  const order = emptiest ? emptiestOrder(facts) : [request.lane, ...fallbackOrder(facts, request)];
+  for (const name of order) {
     if (tried.has(name)) continue;
     tried.add(name);
     if (skip.has(name)) {
@@ -275,6 +321,7 @@ export function pickLane(facts: PickFacts, request: PickRequest): Picked {
     }
     const pool = facts.pools.get(facts.lanes.lanes[name]!.pool);
     const probe = pool?.state === 'probing';
+    if (emptiest) return { lane: name, why: emptiestWhy(facts, name), probe, skipped };
     if (name === request.lane) {
       return { lane: name, why: "the task's lane, as its assigner chose it", probe, skipped };
     }
@@ -308,7 +355,7 @@ function otherVendorReady(
   tried: ReadonlySet<string>,
   tierCap: number | undefined,
 ): boolean {
-  if (request.anyVendor === true) return false;
+  if (request.anyVendor === true || request.emptiest) return false;
   const own = facts.lanes.lanes[request.lane];
   if (!own) return false;
   const skip = new Set(request.skip ?? []);
@@ -388,6 +435,7 @@ export async function pickRequestFor(
     ...(runs.length > 0 ? { ranOn: runs.at(-1)!.lane } : {}),
     effort: options.effort,
     low: options.low,
+    ...(created.backlog === 'any' ? { emptiest: true } : {}),
     fallbacks,
     anyVendor,
     assignee: await heldLimits(ledger, bare ? 'bare' : owner),

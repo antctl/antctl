@@ -1,5 +1,6 @@
 import { AppError, UsageError } from '../errors.js';
 import { sinceSummaryLines } from '../desk/since.js';
+import { backlogLine } from '../goals/backlog.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { daemonAlive } from '../daemon/alive.js';
 import { homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
@@ -767,6 +768,7 @@ export const statusCommand: CommandSpec = {
       counts,
       since,
       limitChanges,
+      backlog,
       budgetGaps,
     } = await withReadLedger(ctx, async (ledger) => {
       const visible = await visibleFor(ledger, ctx.home.dir);
@@ -947,6 +949,7 @@ export const statusCommand: CommandSpec = {
         since: await sinceSummaryLines(ledger, visible, { daemonUp: daemon.running }),
         // Limits given through a session that acts for you (P44 point 1).
         limitChanges: await limitsThroughSessions(ledger),
+        backlog: await backlogLine(ledger),
         budgetGaps: await budgetGapLines(ledger, file),
       };
     });
@@ -1026,6 +1029,7 @@ export const statusCommand: CommandSpec = {
       );
     }
     out.push(...throughLines(limitChanges, new Date().toISOString()));
+    if (backlog !== undefined) out.push(backlog);
     if (needsYou !== null && needsYou > 0) {
       out.push(`needs you: ${needsYou} in your inbox (\`${COMMAND} inbox\`)`);
     }

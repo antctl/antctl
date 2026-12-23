@@ -35,6 +35,23 @@ A process given a job with `assign` does it for whoever asked: the report goes t
 
 While a task runs, `task <id>` shows what its agent does now and did last. `watch <task> --last <n>` also lists what it did in the turn it is in, and the commands still running.
 
+### Work that can wait
+
+`antctl later "<job>"` leaves a job for when one of your plans has quota to spare, so what you pay for doesn't expire unused.
+
+```sh
+antctl later "find dead code and list it"   # adds a job
+antctl later                                # what is left, and why each job waits
+antctl later first <id>                     # this one next
+antctl later drop <id>                      # not any more
+```
+
+- It takes the same options as `antctl assign`. With no model named it runs a cheap or mid model on the plan with the most room, the one that expires soonest first. Name a strong model with `--lane`.
+- It never takes what you need: a plan counts as spare below 70% used. In the last 24 hours of a weekly or monthly limit, when the rest would expire, that is 90%. Set `spare_threshold`, `expiring_threshold` and `expiring_hours` per plan in `lanes.toml`.
+- It works in a copy of your folder, so its result waits on a branch. In a folder without git, add `--tools read` or `--in-place`.
+- `antctl here` and `antctl status` say what it did in the last day.
+- The computer has to be awake. `keep_awake = true` under `[later]` in `antctl.toml` keeps it from going to sleep while a job can run, on mains power.
+
 ### Agents that stay on
 
 A person normally starts fresh for each task and message. One that is **on** keeps one conversation and goes on in it. Nothing runs and nothing is spent while it waits.

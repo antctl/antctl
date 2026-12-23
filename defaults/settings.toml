@@ -58,6 +58,11 @@ react_minutes = 5
 # sleep and whoever turned them on is asked whether they go on. 0 means no limit.
 talk_turns = 20
 
+[later]
+# Whether the computer is kept from going to sleep while a job left for later (`{{command}} later`) can run, on mains
+# power only.
+keep_awake = false
+
 [on]
 # Tokens past which the conversation of a person that is on (`{{command}} on`) starts anew: it writes a note of what
 # was agreed, what is open and which files matter, and goes on from that. 0 means never.

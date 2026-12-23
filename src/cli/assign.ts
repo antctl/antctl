@@ -43,7 +43,8 @@ import { firstJobLines, toolsRunInWords } from '../agents/reach.js';
 import { daemonStartedLine } from '../daemon/idle.js';
 import { isCapped } from '../lanes/caps.js';
 import { resolveLane } from '../lanes/resolve.js';
-import { readPickFacts } from '../lanes/pick.js';
+import type { Command } from 'commander';
+import { emptiestOrder, readPickFacts } from '../lanes/pick.js';
 import { runDirs } from '../runs/folder.js';
 import { taskHints } from '../scorecard/scorecard.js';
 import { projectName } from '../agents/create.js';
@@ -59,7 +60,10 @@ import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
 
-interface AssignOptions {
+export interface AssignOptions {
+  /** `antctl later` (P55): it waits for spare quota, and `inPlace` keeps it in the project's folder. */
+  later?: boolean;
+  inPlace?: boolean;
   bare?: boolean;
   goal?: string;
   partOf?: string;
@@ -367,7 +371,7 @@ async function cheapestLane(
   ctx: Context,
   ledger: Ledger,
   assign: AssignDeps,
-  options: { project: string | undefined; effort: Effort },
+  options: { project: string | undefined; effort: Effort; emptiest: boolean },
 ): Promise<string> {
   const facts = await readPickFacts(ledger, ctx.home.dir);
   const order = ['cheap', 'mid', 'strong', 'unconfirmed'];
@@ -382,7 +386,9 @@ async function cheapestLane(
       return state === undefined || state === 'ready';
     })
     .sort(([, a], [, b]) => order.indexOf(a.tier) - order.indexOf(b.tier));
-  for (const [name] of byTier) {
+  const may = new Set(byTier.map(([name]) => name));
+  const names = options.emptiest ? emptiestOrder(facts).filter((name) => may.has(name)) : [...may];
+  for (const name of names) {
     const problems = await assignmentProblems(assign, {
       assigner,
       chain: [],
@@ -399,7 +405,9 @@ async function cheapestLane(
   if (found === undefined) {
     const why = refused.length > 0 ? `${refused.join('; ')}; ` : '';
     throw new AppError('no model can take the job', {
-      fix: `${why}\`${COMMAND} doctor\` shows which agent tools are ready`,
+      fix: options.emptiest
+        ? `${why}a job for later takes a cheap or mid model by itself; name a strong one with --lane`
+        : `${why}\`${COMMAND} doctor\` shows which agent tools are ready`,
     });
   }
   return found;
@@ -480,11 +488,16 @@ async function daemonRunning(ctx: Context, ledger: Ledger): Promise<boolean> {
   return (await daemonAlive(ctx.home.dir, ledger)).alive;
 }
 
-async function run(
+export async function assignWith(
   ctx: Context,
   person: string | undefined,
   options: AssignOptions,
 ): Promise<void> {
+  if (options.later && (options.goal ?? options.partOf ?? options.stay) !== undefined) {
+    throw new UsageError(
+      "a job for later is one of its own: --goal, --part-of and --stay don't go with it",
+    );
+  }
   if (options.bare && person !== undefined) {
     throw new UsageError('a task goes to a person or straight to a model, not both', {
       fix: `\`${COMMAND} assign <person> …\` or \`${COMMAND} assign --bare --lane <lane> …\``,
@@ -520,6 +533,8 @@ async function run(
   let effort = effortOf(options.effort);
   /** True when the first argument turned out to be the job's text. */
   let plainJob = false;
+  /** A job for later that names no model: each start takes the plan with the most room. */
+  let anyModel = false;
   const asked = toolsAndBase(ctx, options);
   let quietMinutes: number | undefined;
   if (options.quietMinutes !== undefined) {
@@ -610,15 +625,23 @@ async function run(
           }
           // The job's text: the cheapest allowed lane, low effort, unless given (P19 point 3).
           plainJob = true;
-          effort ??= 'low';
+          const later = options.later === true;
+          effort ??= later ? assign.settings.runs.effort : 'low';
+          if (options.lane === undefined) anyModel = later;
           const lane =
             options.lane ??
-            (await cheapestLane(ctx, ledger, assign, { project: options.project, effort }));
+            (await cheapestLane(ctx, ledger, assign, {
+              project: options.project,
+              effort,
+              emptiest: later,
+            }));
           options = { ...options, task: person!, lane };
           to = { bare: true };
-          notes.push(
-            `"${person!}" names no person, so it's the job itself: given to the model ${lane} at ${effort} effort`,
-          );
+          if (!later) {
+            notes.push(
+              `"${person!}" names no person, so it's the job itself: given to the model ${lane} at ${effort} effort`,
+            );
+          }
         }
       }
       // Read once, here: stdin can't be read again.
@@ -638,6 +661,11 @@ async function run(
         inGoal || plainJob || options.task === undefined
           ? undefined
           : await namedTask(ledger, options.task);
+      if (moving !== undefined && options.later) {
+        throw new UsageError(`task ${shortId(moving)} is there already`, {
+          fix: `\`${COMMAND} later "<job>"\` adds a new job`,
+        });
+      }
       if (moving !== undefined) {
         const briefOptions = [options.doneWhen, options.inputs, options.outputs, options.briefFile];
         if (
@@ -688,6 +716,10 @@ async function run(
         const parent = await ledger.task(await resolveId(ledger, 'task', options.partOf));
         await needsFolder(ledger, parent?.project);
       }
+      if (options.later && !inGoal && options.worktree === undefined) {
+        const worktree = await laterWorktree(ctx, ledger, assign, to, options, asked);
+        if (worktree !== undefined) options = { ...options, worktree };
+      }
       const reviewLines: string[] = [];
       const waitsFor: string[] = [];
       for (const wait of options.waitsFor) waitsFor.push(await resolveId(ledger, 'task', wait));
@@ -726,6 +758,7 @@ async function run(
           ? {}
           : { worktree: await worktreeOption(ledger, options.worktree) }),
         ...(options.fresh === true ? { fresh: true } : {}),
+        ...(options.later ? { backlog: anyModel ? ('any' as const) : ('own' as const) } : {}),
         ...(options.reviews === undefined
           ? {}
           : {
@@ -818,6 +851,11 @@ async function run(
   for (const line of notes) ctx.io.stderr(`note: ${line}\n`);
   const lines = [
     ...taskLines(result.task, result.hints),
+    ...(options.later
+      ? [
+          `  for later: it starts when a plan has quota to spare${anyModel ? ', on the model of the plan with the most room then' : ''}`,
+        ]
+      : []),
     `  works in: ${result.workDir} (${result.workHow})`,
     ...(result.goal?.oneOff
       ? [
@@ -826,7 +864,9 @@ async function run(
       : []),
     ...(result.canDo === undefined ? [] : [`  the agent ${result.canDo}`]),
     ...(result.review ?? []),
-    `next: ${COMMAND} wait ${shortId(result.task.id)}`,
+    options.later
+      ? `next: ${COMMAND} later   lists what is left`
+      : `next: ${COMMAND} wait ${shortId(result.task.id)}`,
   ];
   ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
 }
@@ -887,81 +927,113 @@ export const assignCommand: CommandSpec = {
   summary: 'give a job to an agent: in plain words, to a person or to a model; or move a task',
   needsHome: true,
   configure(command) {
-    command
-      .argument('[person-or-job]', 'the person who gets it, or the job itself in plain words')
-      .option('--bare', 'give it to a model directly, with no person (needs --lane)')
-      .option('--goal <id>', 'the goal the new task is in (none: a one-time job of its own)')
-      .option('--part-of <task>', 'the task (your own) the new task is part of; its goal')
-      .option(
-        '--project <name>',
-        "a one-time job's project (default: the project whose folder holds this one)",
-      )
-      .option('--task <text>', "the brief's Task; a task's id instead moves that task")
-      .option('--done-when <text>', "the brief's Done when")
-      .option('--inputs <text>', "the brief's Inputs")
-      .option('--outputs <text>', "the brief's Outputs")
-      .option('--part <name=text>', 'another part of the brief (repeatable)', collect, [])
-      .option(
-        '--brief-file <md>',
-        "the brief's parts under the template's ## headings; - reads stdin",
-      )
-      .option('--why <text>', 'why, recorded with the assignment')
-      .option(
-        '--lane <model>',
-        "the model, e.g. claude-code/haiku (a person's usual model unless given)",
-      )
-      .option('--effort <level>', `the effort (${EFFORTS.join(', ')})`)
-      .option(
-        '--tools <level>',
-        `the tools the run gets (${TOOL_LEVELS.join(', ')}; default: its person's, else full)`,
-      )
-      .option(
-        '--base <which>',
-        "its base prompt: slim (the default below full), full (the tool's own) or a text file that replaces the slim one",
-      )
-      .option('--fallback', "let it move to another company's models when its own run out")
-      .option('--kind <label>', 'a short label for the task')
-      .option('--waits-for <task>', 'a task it waits for (repeatable)', collect, [])
-      .option('--quiet-minutes <n>', 'minutes without action before its assigner is told')
-      .option(
-        '--expect <time>',
-        'how long it should take, e.g. 10m: you are told when it runs far longer',
-      )
-      .option(
-        '--ability <name>',
-        'an ability for a task given to a model directly (repeatable)',
-        collect,
-        [],
-      )
-      .option(
-        '--worktree <which>',
-        `a separate copy of your folder to work in instead: ${WORKTREE_CHOICES} (by default it works in the project's folder itself)`,
-      )
-      .option(
-        '--stay',
-        'the person stays on after the task, with its conversation: until its goal ends, or until `off` when it is for no goal',
-      )
-      .option(
-        '--fresh',
-        'a conversation of its own, for a person that is on: e.g. for work beside it',
-      )
-      .option(
-        '--reviews <task>',
-        "the task it reviews: its model is picked from the review's list (another company's first)",
-      )
-      .option(
-        '--credential <name>',
-        'a credential for a task given to a model directly, one you hold (repeatable)',
-        collect,
-        [],
-      )
-      .addHelpText('after', ASSIGN_EXAMPLES);
+    configureAssign(command);
+    command.addHelpText('after', ASSIGN_EXAMPLES);
   },
   async run(ctx, args, options) {
-    await run(
+    await assignWith(
       ctx,
       args[0] === undefined ? undefined : String(args[0]),
       options as unknown as AssignOptions,
     );
   },
 };
+
+/** The arguments and options `assign` and `later` share. */
+export function configureAssign(command: Command): void {
+  command
+    .argument('[person-or-job]', 'the person who gets it, or the job itself in plain words')
+    .option('--bare', 'give it to a model directly, with no person (needs --lane)')
+    .option('--goal <id>', 'the goal the new task is in (none: a one-time job of its own)')
+    .option('--part-of <task>', 'the task (your own) the new task is part of; its goal')
+    .option(
+      '--project <name>',
+      "a one-time job's project (default: the project whose folder holds this one)",
+    )
+    .option('--task <text>', "the brief's Task; a task's id instead moves that task")
+    .option('--done-when <text>', "the brief's Done when")
+    .option('--inputs <text>', "the brief's Inputs")
+    .option('--outputs <text>', "the brief's Outputs")
+    .option('--part <name=text>', 'another part of the brief (repeatable)', collect, [])
+    .option(
+      '--brief-file <md>',
+      "the brief's parts under the template's ## headings; - reads stdin",
+    )
+    .option('--why <text>', 'why, recorded with the assignment')
+    .option(
+      '--lane <model>',
+      "the model, e.g. claude-code/haiku (a person's usual model unless given)",
+    )
+    .option('--effort <level>', `the effort (${EFFORTS.join(', ')})`)
+    .option(
+      '--tools <level>',
+      `the tools the run gets (${TOOL_LEVELS.join(', ')}; default: its person's, else full)`,
+    )
+    .option(
+      '--base <which>',
+      "its base prompt: slim (the default below full), full (the tool's own) or a text file that replaces the slim one",
+    )
+    .option('--fallback', "let it move to another company's models when its own run out")
+    .option('--kind <label>', 'a short label for the task')
+    .option('--waits-for <task>', 'a task it waits for (repeatable)', collect, [])
+    .option('--quiet-minutes <n>', 'minutes without action before its assigner is told')
+    .option(
+      '--expect <time>',
+      'how long it should take, e.g. 10m: you are told when it runs far longer',
+    )
+    .option(
+      '--ability <name>',
+      'an ability for a task given to a model directly (repeatable)',
+      collect,
+      [],
+    )
+    .option(
+      '--worktree <which>',
+      `a separate copy of your folder to work in instead: ${WORKTREE_CHOICES} (by default it works in the project's folder itself)`,
+    )
+    .option(
+      '--stay',
+      'the person stays on after the task, with its conversation: until its goal ends, or until `off` when it is for no goal',
+    )
+    .option(
+      '--fresh',
+      'a conversation of its own, for a person that is on: e.g. for work beside it',
+    )
+    .option(
+      '--reviews <task>',
+      "the task it reviews: its model is picked from the review's list (another company's first)",
+    )
+    .option(
+      '--credential <name>',
+      'a credential for a task given to a model directly, one you hold (repeatable)',
+      collect,
+      [],
+    );
+}
+
+/**
+ * Where a job for later works (P55): in a copy of its own when it may change files, so what you work
+ * on stays as it is. A folder without version control can't be copied, so that has to be said.
+ */
+async function laterWorktree(
+  ctx: Context,
+  ledger: Ledger,
+  assign: AssignDeps,
+  to: Assignee,
+  options: AssignOptions,
+  asked: Asked,
+): Promise<string | undefined> {
+  if (options.inPlace) return undefined;
+  const ref = 'person' in to ? to.person.replace(/^person:/, '') : undefined;
+  const person = assign.agents.find((one) => one.kind === 'person' && one.name === ref)?.person;
+  const level = wantedOf(asked, person?.tools, assign.settings.runs.tools).tools;
+  if (level === 'none' || level === 'read') return undefined;
+  const project = await oneOffProject(ctx, ledger, options.project);
+  if (project === null) return undefined;
+  const folder = await projectFolder(ledger, project);
+  if (folder !== undefined && hasVersionControl(folder)) return 'fresh';
+  throw new UsageError(
+    `${project}'s folder has no version control, so a job for later can't get a copy of its own`,
+    { fix: 'let it only read with --tools read, or work in the folder itself with --in-place' },
+  );
+}

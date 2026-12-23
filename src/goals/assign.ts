@@ -84,6 +84,11 @@ export interface NewAssignment {
   /** Gets a note, e.g. why a worktree choice is ignored (DESIGN A3). */
   onNote?: (line: string) => void;
   why?: string | undefined;
+  /**
+   * A backlog job (P55, `antctl later`), for a one-off: its goal is `low`. `any`: no model was named,
+   * so each start takes the emptiest plan's; `own`: the model it names, or its person's.
+   */
+  backlog?: 'any' | 'own' | undefined;
   /** The session it is started from, for a call from outside every run (P38 point 2, P46 point 1). */
   session?: string | undefined;
 }
@@ -395,7 +400,12 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
   }
   // A one-off goal is made once the checks pass; until then, what it will be.
   const goal: { id: string; text: string; project: string | null; priority: string } = input.oneOff
-    ? { id: '', text: title, project: input.oneOff.project, priority: 'normal' }
+    ? {
+        id: '',
+        text: title,
+        project: input.oneOff.project,
+        priority: input.backlog ? 'low' : 'normal',
+      }
     : await existingGoal(ledger, goalId!);
   const chosen = ownerAndLane(deps, input.to, input.lane);
   const { owner } = chosen;
@@ -485,7 +495,12 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
   });
   if (input.oneOff) {
     goal.id = (
-      await ledger.createGoal({ text: title, project: input.oneOff.project, oneOff: true })
+      await ledger.createGoal({
+        text: title,
+        project: input.oneOff.project,
+        oneOff: true,
+        ...(input.backlog ? { priority: 'low' } : {}),
+      })
     ).id;
   }
   const [task] = await ledger.addTasks(
@@ -516,6 +531,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ...(input.credentials ? { credentials: [...input.credentials] } : {}),
           ...(worktree ? { worktree } : {}),
           ...(input.fresh === true ? { fresh: true } : {}),
+          ...(input.backlog === undefined ? {} : { backlog: input.backlog }),
           ...(input.tools === undefined ? {} : { tools: input.tools }),
           ...(input.base === undefined ? {} : { base: input.base }),
           ...(input.baseFile === undefined ? {} : { base_file: input.baseFile }),
