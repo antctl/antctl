@@ -9,6 +9,8 @@
 
 <p align="center"><b>Run your coding agents as one team.</b><br>Claude Code, Codex, Antigravity and OpenCode, working together on the subscriptions you already pay for.</p>
 
+<p align="center"><a href="https://antctl.com">antctl.com</a></p>
+
 <p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/flow.gif" width="900" alt="A request in Claude Code starts a flow in antctl: Claude Sonnet plans, GPT-6 Luna builds, the tests run, Gemini reviews, and it waits for a yes"></p>
 
 <p align="center"><sub>A real run on a small sample project. Waiting is sped up.</sub></p>
@@ -95,6 +97,7 @@ Two dependencies are pre-releases on purpose. `playwright-core` is pinned to the
 
 ## More
 
+- [antctl.com](https://antctl.com): see it at work
 - [Getting started](docs/getting-started.md)
 - [The UI](docs/the-ui.md)
 - [Commands](docs/commands.md)
