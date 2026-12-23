@@ -8955,6 +8955,18 @@ export class Ledger {
     return raw ? toRun(raw) : undefined;
   }
 
+  /** For each agent with runs: how many, and when the latest started. */
+  async runsByAgent(): Promise<Map<string, { count: number; last: string }>> {
+    const rows = this.db
+      .prepare(
+        'SELECT agent, count(*) AS count, max(started_at) AS last FROM runs WHERE agent IS NOT NULL GROUP BY agent',
+      )
+      .all();
+    return new Map(
+      rows.map((raw) => [String(raw.agent), { count: Number(raw.count), last: String(raw.last) }]),
+    );
+  }
+
   /** A task's runs, oldest first. */
   async runs(task: string): Promise<RunRow[]> {
     return this.db

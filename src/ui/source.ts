@@ -19,6 +19,7 @@ import { findHc } from '../runtime/herdr/detect.js';
 import { loadScreenKit, type ScreenKitLoad } from '../terminals/kit.js';
 import { runLogLines } from './log.js';
 import { RunScreen, type RunTarget } from './run-screen.js';
+import type { SetupSource } from './setup/types.js';
 import { PRODUCT_NAME } from '../name.js';
 
 /** How much of a `cmd` step's output file, while it runs or after, the UI reads. */
@@ -65,6 +66,8 @@ export interface UiSource {
   stop(task: string): Promise<string[]>;
   /** Stops a flow run as `flow stop <run>` does. */
   stopFlow?(run: string): Promise<string[]>;
+  /** What the Setup screen shows (P56); without it there is no such screen. */
+  setup?: SetupSource;
   /** The watch-only terminal follower. */
   screen: RunScreen;
   close(): Promise<void>;
@@ -139,8 +142,17 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       await handle.close();
     }
   };
+  // The Setup screen's reader is loaded when first asked, so the UI opens as fast without it.
+  let reader: Promise<SetupSource> | undefined;
+  const setup = (): Promise<SetupSource> =>
+    (reader ??= import('../setup/read.js').then((read) => read.setupReader(ctx, ledger, resolved)));
   return {
     screen,
+    setup: {
+      list: async () => (await setup()).list(),
+      agent: async (name) => (await setup()).agent(name),
+      changed: async () => (await setup()).changed(),
+    },
     async liveOutput(node) {
       if (!node.flow) return undefined;
       // Gone between the look and the read: the same as not there.

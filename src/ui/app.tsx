@@ -10,10 +10,11 @@ import type { TreeData, TreeNode } from '../tree/build.js';
 import type { Timeline } from '../tree/timeline.js';
 import { shortId } from '../cli/ids.js';
 import { LOGO_LINES } from '../logo.js';
-import { COMMAND, WORDMARK } from '../name.js';
+import { COMMAND } from '../name.js';
 import { tokensText } from '../scorecard/tokens.js';
-import { selectedToneColor, selectionColor, toneColor, type ColorDepth } from './color.js';
-import { fitLine, lineWidth, pad, titleLine } from './lines.js';
+import type { ColorDepth } from './color.js';
+import { Lines } from './draw-lines.js';
+import { fitLine, lineWidth, pad, titleLine, wrap } from './lines.js';
 import {
   HELP_LINES,
   GROUP_LABEL,
@@ -27,6 +28,8 @@ import {
   foldKey,
   geometry,
   headerFacts,
+  firstWaiting,
+  headerLine,
   hiddenScope,
   hideKey,
   isLive,
@@ -52,6 +55,7 @@ import {
 import { arrowCol, layoutTree, lastTop, rowAtLine, topFor, treeLines } from './tree-lines.js';
 import type { HiddenStore } from './hidden.js';
 import { isWheel, type UiMouse, type TerminalEvent } from './mouse.js';
+import { Setup } from './setup/screen.js';
 import type { UiSource, Watch } from './source.js';
 
 export interface UiProps {
@@ -66,53 +70,10 @@ export interface UiProps {
   hidden?: HiddenStore | undefined;
 }
 
-/** Whether a project holds the folder (P50 point 10): its name when it isn't the folder's own. */
-function projectWords(data: TreeData | undefined, folder: string): Line {
-  if (!data || data.project === undefined) return [];
-  if (data.project === null) return [{ t: '  no project', tone: 'dim' }];
-  if (data.project === folderName(folder)) return [];
-  return [{ t: `  project ${data.project}`, tone: 'dim' }];
-}
-
-function headerLine(
-  data: TreeData | undefined,
-  folder: string,
-  now: Date,
-  width: number,
-  daemon: boolean | undefined,
-  update?: string,
-): Line {
-  const left: Line = [
-    { t: WORDMARK[0], tone: 'text', bold: true },
-    { t: WORDMARK[1], tone: 'brand', bold: true },
-    { t: '  ' },
-    { t: folderName(folder), bold: true },
-    ...projectWords(data, folder),
-    { t: `  ${folder}`, tone: 'dim' },
-  ];
-  if (!data) return fitLine(left, width);
-  const f = headerFacts(data);
-  // `N working` is what really runs; `N wait for you` what needs you now, answered in the session each
-  // went to (P41 point 1, P42 point 3, P46 point 3).
-  const right: Line = [
-    f.open > 0
-      ? { t: `◆ ${f.open} session${f.open === 1 ? '' : 's'} open`, tone: 'this' }
-      : { t: '◇ no session open', tone: 'dim' },
-    ...(daemon === false ? [{ t: '  ⚠ background helper stopped', tone: 'bad' as const }] : []),
-    { t: '  ' },
-    { t: `${f.working} working${f.queued > 0 ? ` · ${f.queued} queued` : ''}`, tone: 'run' },
-    { t: '  ' },
-    {
-      t: `${f.waiting} wait for you${f.waiting > 0 ? ' · answer in the session named on each' : ''}`,
-      tone: f.waiting > 0 ? 'wait' : 'muted',
-    },
-    { t: `  ${tokensText(f.tokens)} tokens`, tone: 'muted' },
-    ...(update === undefined ? [] : [{ t: `  update: ${update}`, tone: 'muted' as const }]),
-    { t: `  ${clockText(now.toISOString())}`, tone: 'dim' },
-  ];
-  const room = width - lineWidth(right) - 1;
-  return fitLine([...fitLine(left, Math.max(0, room)), { t: ' ' }, ...right], width);
-}
+/** What a narrow window drops from the key bar, the first first; the help lists them all. */
+const DROPPED_KEYS = ['[ ]', 'pgup/dn', 'x'];
+/** Dropped too when even the short `enter open` leaves no room for `tab`, `?` and `q`. */
+const DROPPED_LAST = ['←→', 'X', '↑↓'];
 
 function keyLine(
   zoom: boolean,
@@ -120,15 +81,32 @@ function keyLine(
   width: number,
   hiddenCount = 0,
   selectedHidden = false,
+  setup = false,
 ): Line {
-  const hints = keyHints(zoom, canStop, hiddenCount, selectedHidden);
+  let hints = keyHints(zoom, canStop, hiddenCount, selectedHidden, setup);
+  // The last hint's two spaces may fall off the end.
+  const tooWide = (): boolean =>
+    hints.reduce((n, h) => n + [...h.key, ...h.label].length + 3, -2) > width;
+  const drop = (keys: string[]): void => {
+    for (const key of keys) if (tooWide()) hints = hints.filter((h) => h.key !== key);
+  };
+  drop(DROPPED_KEYS);
+  if (tooWide()) {
+    hints = hints.map((h) => (h.label === 'terminal / output' ? { ...h, label: 'open' } : h));
+  }
+  drop(DROPPED_LAST);
   const one = (h: { key: string; label: string }): Line => [
     { t: h.key, tone: 'accent', bold: true },
     { t: ` ${h.label}  `, tone: 'muted' },
   ];
   const left = hints.filter((h) => h.right !== true).flatMap(one);
   const right = hints.filter((h) => h.right === true).flatMap(one);
-  const gap = Math.max(1, width - lineWidth(left) - lineWidth(right));
+  let gap = width - lineWidth(left) - lineWidth(right);
+  if (gap < 1) {
+    const last = right.at(-1)!;
+    right[right.length - 1] = { ...last, t: last.t.trimEnd() };
+    gap = Math.max(0, width - lineWidth(left) - lineWidth(right));
+  }
   return fitLine([...left, { t: ' '.repeat(gap) }, ...right], width);
 }
 
@@ -176,41 +154,6 @@ interface LiveBody {
 
 const blank = (width: number): Line => [{ t: ' '.repeat(width) }];
 
-/** A piece's colour: its tone, or on the selection the tone that reads on its background (P42). */
-const segColor = (seg: Seg, depth: ColorDepth): string | undefined =>
-  seg.selected
-    ? selectedToneColor(seg.tone ?? 'text', depth)
-    : toneColor(seg.tone ?? 'text', depth);
-
-function Lines({ lines, depth }: { lines: readonly (Line | string)[]; depth: ColorDepth }) {
-  return (
-    <>
-      {lines.map((line, i) =>
-        typeof line === 'string' ? (
-          <Text key={i} wrap="truncate">
-            {line}
-          </Text>
-        ) : (
-          <Text key={i} wrap="truncate">
-            {line.map((seg, j) => (
-              <Text
-                key={j}
-                {...(segColor(seg, depth) !== undefined ? { color: segColor(seg, depth)! } : {})}
-                {...(seg.selected && selectionColor(depth) !== undefined
-                  ? { backgroundColor: selectionColor(depth)! }
-                  : {})}
-                {...(seg.bold ? { bold: true } : {})}
-              >
-                {seg.t}
-              </Text>
-            ))}
-          </Text>
-        ),
-      )}
-    </>
-  );
-}
-
 /** What fits in the box of a pane: exactly `height` lines. */
 function fill<T>(lines: readonly T[], height: number, empty: T): T[] {
   const out = lines.slice(0, Math.max(0, height));
@@ -239,6 +182,10 @@ export function Ui(props: UiProps) {
   const [zoom, setZoom] = useState(false);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [help, setHelp] = useState(false);
+  // The Setup screen is open: this one rests behind it, and comes back as it was left.
+  const [inSetup, setInSetup] = useState(false);
+  // Where the header's Setup button was last drawn, for clicks.
+  const setupButton = useRef<{ from: number; to: number } | undefined>(undefined);
   // How many pages of older roots the tree shows besides the first (P45), per UI session.
   const [pages, setPages] = useState(0);
   const [note, setNote] = useState<string | undefined>(undefined);
@@ -350,6 +297,11 @@ export function Ui(props: UiProps) {
   const watchKey = node ? `${node.id}|${node.run ?? ''}|${node.state}` : '';
   const followed = useRef('');
   useEffect(() => {
+    if (inSetup) {
+      source.screen.follow(undefined);
+      followed.current = '';
+      return;
+    }
     if (followed.current !== watchKey) {
       source.screen.follow(undefined);
       followed.current = '';
@@ -379,7 +331,7 @@ export function Ui(props: UiProps) {
       clearTimeout(timer);
     };
     // The agent's id, run and state decide what to show; a log is read again as the tree is.
-  }, [watchKey, data?.now]);
+  }, [watchKey, data?.now, inSetup]);
   const watch: Watch = watched?.key === watchKey ? watched.watch : { kind: 'none', why: READING };
 
   // The detail of the selected item (inputs, answers, questions), read lazily and, like the
@@ -389,6 +341,7 @@ export function Ui(props: UiProps) {
     setScroll(0);
   }, [sel]);
   useEffect(() => {
+    if (inSetup) return;
     let current = true;
     if (node === undefined || !source.timeline || data === undefined) {
       setDetail(undefined);
@@ -407,7 +360,7 @@ export function Ui(props: UiProps) {
       current = false;
       clearTimeout(timer);
     };
-  }, [timelineId, data?.now, source]);
+  }, [timelineId, data?.now, source, inSetup]);
 
   // The file a `cmd` step's output is in, read once and again when the step's state changes: the
   // one kept for it, else its output that is a file.
@@ -416,6 +369,7 @@ export function Ui(props: UiProps) {
   const outState = node?.state;
   const cmdId = node?.flow?.command != null ? node.id : '';
   useEffect(() => {
+    if (inSetup) return;
     if (cmdId === '' || node === undefined || outState === 'working') {
       setOutput(undefined);
       return;
@@ -433,7 +387,7 @@ export function Ui(props: UiProps) {
     return () => {
       current = false;
     };
-  }, [cmdId, outFile, outPath, outState, source]);
+  }, [cmdId, outFile, outPath, outState, source, inSetup]);
 
   // A running `cmd` step's output so far, read at once and then every second, from its own file.
   // The last text stays when the step ends, until its whole output is read.
@@ -442,6 +396,7 @@ export function Ui(props: UiProps) {
     setPrinting(undefined);
   }, [sel]);
   useEffect(() => {
+    if (inSetup) return;
     if (runningCmd === '' || node === undefined || !source.liveOutput) return;
     let current = true;
     setPrinting(undefined);
@@ -460,7 +415,7 @@ export function Ui(props: UiProps) {
       current = false;
       clearInterval(timer);
     };
-  }, [runningCmd, source]);
+  }, [runningCmd, source, inSetup]);
 
   // Keeps the selection in the tree window and off a row that went (a folded branch).
   // A tree scrolled with the wheel stays where it is until the selection moves.
@@ -550,51 +505,78 @@ export function Ui(props: UiProps) {
     );
   }, [confirm, source, readAgain, data]);
 
-  useInput((input, key) => {
-    if (key.ctrl && input === 'c') return exit();
-    if (confirm !== undefined) {
-      if (input === 'y') return doStop();
-      if (input === 'n' || key.escape) return setConfirm(undefined);
-      return;
-    }
-    if (help) {
-      if (key.escape || input === '?' || input === 'q') setHelp(false);
-      return;
-    }
-    if (key.downArrow) return select(moveSelect(treeRows, sel, 1));
-    if (key.upArrow) return select(moveSelect(treeRows, sel, -1));
-    // P45: PgUp and PgDn page the tree (the full-size view, once opened); [ and ] scroll the right side.
-    if (key.pageUp || key.pageDown) {
-      if (zoom) return scrollSide((key.pageUp ? -1 : 1) * bounds.current.page);
-      return select(pageSelect(treeRows, heights, sel, g.tree.h, key.pageDown));
-    }
-    if (input === '[') return scrollSide(-bounds.current.page);
-    if (input === ']') return scrollSide(bounds.current.page);
-    if (key.home || input === 'g') return select(edgeSelect(treeRows, false));
-    if (key.end || input === 'G') return select(edgeSelect(treeRows, true));
-    if (key.rightArrow && treeRows.find((r) => r.id === sel)?.pager) return showMore();
-    if (key.leftArrow || key.rightArrow) {
-      const next = foldKey(treeRows, folded, sel, key.rightArrow);
-      setFolded(next.folded);
-      return select(next.select);
-    }
-    if (key.return) {
-      if (treeRows.find((r) => r.id === sel)?.pager) return showMore();
-      // A group row has nothing to show full size.
-      const at = treeRows.find((r) => r.id === sel);
-      if (at?.group || at?.flowGroup)
-        return setNote('Pick an agent or a step to see its terminal.');
-      // A run has nothing to show full size: its whole view is on the right already.
-      if (at?.node?.kind === 'flow-run') return;
-      return setZoom((z) => !z);
-    }
-    if (key.escape) return setZoom(false);
-    if (input === 's') return askStop();
-    if (input === 'x') return toggleHide();
-    if (input === 'X') return setShowHidden((v) => !v);
-    if (input === '?') return setHelp(true);
-    if (input === 'q') return exit();
-  });
+  const openSetup = useCallback(() => {
+    setHelp(false);
+    setInSetup(true);
+  }, []);
+  const backToWork = useCallback(() => setInSetup(false), []);
+  // Back to Work, on the first row that waits for you; when nothing waits any more, just back.
+  const toWaiting = useCallback(() => {
+    setInSetup(false);
+    const jump = data && firstWaiting(data, folded, hide, showHidden, pages);
+    if (!jump) return;
+    setZoom(false);
+    setHelp(false);
+    // What is opened here must not fold again as a row seen for the first time.
+    jump.opened.forEach((id) => seenFold.current.add(id));
+    setFolded(jump.folded);
+    setShowHidden(jump.showHidden);
+    setPages(jump.pages);
+    // Brought into view also when it was selected already.
+    shownSel.current = '';
+    select(jump.select);
+  }, [data, folded, hide, showHidden, pages, select]);
+  const facts = useMemo(() => (data ? headerFacts(data) : undefined), [data]);
+
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'c') return exit();
+      if (confirm !== undefined) {
+        if (input === 'y') return doStop();
+        if (input === 'n' || key.escape) return setConfirm(undefined);
+        return;
+      }
+      if (key.tab && source.setup && data) return openSetup();
+      if (help) {
+        if (key.escape || input === '?' || input === 'q') setHelp(false);
+        return;
+      }
+      if (key.downArrow) return select(moveSelect(treeRows, sel, 1));
+      if (key.upArrow) return select(moveSelect(treeRows, sel, -1));
+      // P45: PgUp and PgDn page the tree (the full-size view, once opened); [ and ] scroll the right side.
+      if (key.pageUp || key.pageDown) {
+        if (zoom) return scrollSide((key.pageUp ? -1 : 1) * bounds.current.page);
+        return select(pageSelect(treeRows, heights, sel, g.tree.h, key.pageDown));
+      }
+      if (input === '[') return scrollSide(-bounds.current.page);
+      if (input === ']') return scrollSide(bounds.current.page);
+      if (key.home || input === 'g') return select(edgeSelect(treeRows, false));
+      if (key.end || input === 'G') return select(edgeSelect(treeRows, true));
+      if (key.rightArrow && treeRows.find((r) => r.id === sel)?.pager) return showMore();
+      if (key.leftArrow || key.rightArrow) {
+        const next = foldKey(treeRows, folded, sel, key.rightArrow);
+        setFolded(next.folded);
+        return select(next.select);
+      }
+      if (key.return) {
+        if (treeRows.find((r) => r.id === sel)?.pager) return showMore();
+        // A group row has nothing to show full size.
+        const at = treeRows.find((r) => r.id === sel);
+        if (at?.group || at?.flowGroup)
+          return setNote('Pick an agent or a step to see its terminal.');
+        // A run has nothing to show full size: its whole view is on the right already.
+        if (at?.node?.kind === 'flow-run') return;
+        return setZoom((z) => !z);
+      }
+      if (key.escape) return setZoom(false);
+      if (input === 's') return askStop();
+      if (input === 'x') return toggleHide();
+      if (input === 'X') return setShowHidden((v) => !v);
+      if (input === '?') return setHelp(true);
+      if (input === 'q') return exit();
+    },
+    { isActive: !inSetup },
+  );
 
   // The mouse: a click on a row selects it, on a group or an arrow folds it; on Stop asks to stop; the
   // wheel scrolls the tree or the right side, whichever is under it.
@@ -609,6 +591,8 @@ export function Ui(props: UiProps) {
     heights,
     scrollSide,
     showMore,
+    confirm,
+    inSetup,
   });
   live.current = {
     g,
@@ -621,6 +605,8 @@ export function Ui(props: UiProps) {
     heights,
     scrollSide,
     showMore,
+    confirm,
+    inSetup,
   };
   const toggleFold = useCallback((id: string) => {
     setFolded((f) => {
@@ -637,6 +623,12 @@ export function Ui(props: UiProps) {
       if (event.kind !== 'mouse') return;
       const { x, y, button, action } = event.event;
       const c = live.current;
+      // The header's Setup button, on the first line; the mouse counts columns from 1.
+      const button0 = setupButton.current;
+      if (button === 'left' && action === 'press' && y === 1) {
+        if (button0 && c.confirm === undefined && x > button0.from && x <= button0.to) openSetup();
+        return;
+      }
       if (isWheel(button)) {
         if (c.zoom) return;
         const by = button === 'wheelDown' ? 3 : -3;
@@ -668,8 +660,26 @@ export function Ui(props: UiProps) {
       const footY = c.g.live.y + c.g.live.h - 1;
       if (y === footY && x >= c.g.live.x + c.g.live.w - 12) askStop();
     };
-    return mouse.on((event) => queueMicrotask(() => handle(event)));
-  }, [props.mouse, select, askStop, toggleFold]);
+    return mouse.on((event) => {
+      // Looked at now, not later: the click that leaves Setup must not also act here.
+      if (!live.current.inSetup) queueMicrotask(() => handle(event));
+    });
+  }, [props.mouse, select, askStop, toggleFold, openSetup]);
+
+  if (inSetup && source.setup && data && facts) {
+    return (
+      <Setup
+        setup={source.setup}
+        name={data.project ?? folderName(props.folder)}
+        facts={facts}
+        depth={depth}
+        mouse={props.mouse}
+        refreshMs={props.refreshMs}
+        onWork={backToWork}
+        onWaiting={toWaiting}
+      />
+    );
+  }
 
   if (columns < 60 || screenRows < 12) {
     return <Text>Make this window bigger (at least 60 × 12) to see the agents.</Text>;
@@ -678,7 +688,7 @@ export function Ui(props: UiProps) {
     return (
       <Box flexDirection="column">
         <Lines
-          lines={[headerLine(undefined, props.folder, now, columns, undefined)]}
+          lines={[headerLine(undefined, props.folder, now, columns, undefined).line]}
           depth={depth}
         />
         {/* The ant mark while the first read runs (P37), when the window has room for it. */}
@@ -692,6 +702,16 @@ export function Ui(props: UiProps) {
     );
   }
 
+  const header = headerLine(
+    data,
+    props.folder,
+    now,
+    columns,
+    daemon,
+    update,
+    source.setup !== undefined,
+  );
+  setupButton.current = header.button;
   const stop = stopScope(data, sel);
   const body = zoom ? undefined : (
     <Box flexDirection="column" width={g.tree.w}>
@@ -770,7 +790,7 @@ export function Ui(props: UiProps) {
 
   return (
     <Box flexDirection="column" width={columns} height={screenRows}>
-      <Lines lines={[headerLine(data, props.folder, now, columns, daemon, update)]} depth={depth} />
+      <Lines lines={[header.line]} depth={depth} />
       {zoom ? (
         right
       ) : g.stacked ? (
@@ -793,6 +813,7 @@ export function Ui(props: UiProps) {
             columns,
             hiddenTops,
             treeRows.find((r) => r.id === sel)?.hidden === true,
+            source.setup !== undefined,
           ),
         ]}
         depth={depth}
@@ -882,35 +903,6 @@ interface LiveArgs {
 function hasTerminal(node: TreeNode): boolean {
   if (node.kind === 'flow-run') return false;
   return node.flow === null || (node.flow.command === null && node.flow.summary === null);
-}
-
-/** A text cut into lines of `width`; the next lines of an item start with `indent`. */
-function wrap(text: string, width: number, indent = ''): string[] {
-  const out: string[] = [];
-  for (const para of text.split(/\r?\n/)) {
-    let line = '';
-    // A word longer than a whole line (a path, an id) is broken where the line ends.
-    const room = Math.max(1, width - [...indent].length);
-    const words = para
-      .split(/\s+/)
-      .filter(Boolean)
-      .flatMap((word) => {
-        const chars = [...word];
-        if (chars.length <= room) return [word];
-        const parts: string[] = [];
-        for (let i = 0; i < chars.length; i += room) parts.push(chars.slice(i, i + room).join(''));
-        return parts;
-      });
-    for (const word of words) {
-      const next = line === '' ? word : `${line} ${word}`;
-      if (line !== '' && [...next].length > width) {
-        out.push(line);
-        line = indent + word;
-      } else line = next;
-    }
-    out.push(line);
-  }
-  return out;
 }
 
 /** A label and its value, the value wrapped under itself. */

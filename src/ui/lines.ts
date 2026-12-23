@@ -96,3 +96,32 @@ export function nameSegs(
     { t: ' '.repeat(Math.max(0, space - used)) },
   ];
 }
+
+/** A text cut into lines of `width`; the next lines of an item start with `indent`. */
+export function wrap(text: string, width: number, indent = ''): string[] {
+  const out: string[] = [];
+  for (const para of text.split(/\r?\n/)) {
+    let line = '';
+    // A word longer than a whole line (a path, an id) is broken where the line ends.
+    const room = Math.max(1, width - [...indent].length);
+    const words = para
+      .split(/\s+/)
+      .filter(Boolean)
+      .flatMap((word) => {
+        const chars = [...word];
+        if (chars.length <= room) return [word];
+        const parts: string[] = [];
+        for (let i = 0; i < chars.length; i += room) parts.push(chars.slice(i, i + room).join(''));
+        return parts;
+      });
+    for (const word of words) {
+      const next = line === '' ? word : `${line} ${word}`;
+      if (line !== '' && [...next].length > width) {
+        out.push(line);
+        line = indent + word;
+      } else line = next;
+    }
+    out.push(line);
+  }
+  return out;
+}

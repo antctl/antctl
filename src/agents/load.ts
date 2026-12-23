@@ -83,6 +83,8 @@ export interface LoadEnv {
    * `everywhere = true` written there, recorded in file history as this ledger's caller.
    */
   ledger?: Ledger;
+  /** The kinds to load; every kind when left out. */
+  kinds?: readonly AgentKind[];
 }
 
 /** Whether `info` (a person) may work in `project`; a task with no project is open to all. */
@@ -122,7 +124,7 @@ async function settleEverywhere(ledger: Ledger, home: string, infos: AgentInfo[]
 }
 
 /** The effective parts of one kind per project, scanned once per load. */
-class PartCache {
+export class PartCache {
   private readonly cache = new Map<string, Promise<Map<string, Resolution>>>();
   constructor(private readonly loader: PartsLoader) {}
 
@@ -350,62 +352,82 @@ async function check(
   }
 }
 
+/** One agent by its folder's name and kind, as the registry and its files have it. */
+async function loadOne(
+  env: LoadEnv,
+  parts: PartCache,
+  kind: AgentKind,
+  name: string,
+): Promise<AgentInfo> {
+  const row = env.registry.find((one) => one.name === name);
+  const info: AgentInfo = {
+    name,
+    kind,
+    ref: agentRef(kind, name),
+    dir: agentDir(env.home, kind, name),
+    state: 'ready',
+    problems: [],
+  };
+  if (row && row.kind !== kind) {
+    info.state = 'invalid';
+    info.problems.push({
+      file: info.dir,
+      why: `the ledger has "${name}" as a ${row.kind}, not a ${kind}`,
+    });
+    return info;
+  }
+  if (row) {
+    info.creator = row.creator;
+    info.createdAt = row.createdAt;
+    if (row.retiredAt !== null) {
+      info.state = 'retired';
+      info.retiredAt = row.retiredAt;
+      info.dir = retiredDir(env.home, kind, name);
+      return info;
+    }
+  } else {
+    info.problems.push({
+      file: info.dir,
+      why: `the ledger doesn't know this ${kind}: make one with \`${COMMAND} create ${kind}\``,
+    });
+  }
+  if (!existsSync(info.dir)) {
+    info.problems.push({ file: info.dir, why: `its folder is missing` });
+  } else {
+    const current = new Map(
+      env.registry.filter((one) => one.retiredAt === null).map((one) => [one.name, one]),
+    );
+    await check(env, parts, info, current);
+  }
+  if (info.problems.length > 0) info.state = 'invalid';
+  return info;
+}
+
+/**
+ * One person by name, reading only its own files; undefined when neither the ledger nor a folder
+ * has it. `parts` lets the caller use the abilities it was checked against.
+ */
+export async function loadPerson(
+  env: LoadEnv,
+  name: string,
+  parts = new PartCache(env.loader),
+): Promise<AgentInfo | undefined> {
+  const row = env.registry.find((one) => one.name === name);
+  const folder = agentFolders(path.join(env.home, AGENT_FOLDERS.person)).includes(name);
+  if (!folder && row?.kind !== 'person') return undefined;
+  return loadOne(env, parts, 'person', name);
+}
+
 /** Every person and process: the ledger's, and any folder it doesn't know, by kind and name. */
 export async function loadAgents(env: LoadEnv): Promise<AgentInfo[]> {
   const parts = new PartCache(env.loader);
-  const byName = new Map(env.registry.map((row) => [row.name, row]));
-  const current = new Map(
-    env.registry.filter((row) => row.retiredAt === null).map((row) => [row.name, row]),
-  );
   const infos: AgentInfo[] = [];
-  for (const kind of AGENT_KINDS) {
+  for (const kind of env.kinds ?? AGENT_KINDS) {
     const names = new Set([
       ...agentFolders(path.join(env.home, AGENT_FOLDERS[kind])),
       ...env.registry.filter((row) => row.kind === kind).map((row) => row.name),
     ]);
-    for (const name of [...names].sort()) {
-      const row = byName.get(name);
-      const info: AgentInfo = {
-        name,
-        kind,
-        ref: agentRef(kind, name),
-        dir: agentDir(env.home, kind, name),
-        state: 'ready',
-        problems: [],
-      };
-      if (row && row.kind !== kind) {
-        info.state = 'invalid';
-        info.problems.push({
-          file: info.dir,
-          why: `the ledger has "${name}" as a ${row.kind}, not a ${kind}`,
-        });
-        infos.push(info);
-        continue;
-      }
-      if (row) {
-        info.creator = row.creator;
-        info.createdAt = row.createdAt;
-        if (row.retiredAt !== null) {
-          info.state = 'retired';
-          info.retiredAt = row.retiredAt;
-          info.dir = retiredDir(env.home, kind, name);
-          infos.push(info);
-          continue;
-        }
-      } else {
-        info.problems.push({
-          file: info.dir,
-          why: `the ledger doesn't know this ${kind}: make one with \`${COMMAND} create ${kind}\``,
-        });
-      }
-      if (!existsSync(info.dir)) {
-        info.problems.push({ file: info.dir, why: `its folder is missing` });
-      } else {
-        await check(env, parts, info, current);
-      }
-      if (info.problems.length > 0) info.state = 'invalid';
-      infos.push(info);
-    }
+    for (const name of [...names].sort()) infos.push(await loadOne(env, parts, kind, name));
   }
   if (env.ledger) await settleEverywhere(env.ledger, env.home, infos);
   return infos;

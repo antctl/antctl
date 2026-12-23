@@ -12,7 +12,7 @@ The UI is for watching. It starts nothing. Closing it stops nothing, and opening
 
 The UI shows the work of one folder's project: the tree of agents, tasks and flow runs on the left, and the one you select on the right.
 
-**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running.
+**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
 
 **The tree** starts with sessions: the agent sessions you work in. Work hangs under the session that started it. Work started from a terminal with no session shows under `started without a session`.
 
@@ -55,10 +55,31 @@ The second line is dim: the time span, why it failed if it did, what started it,
 | `home` `end`  | The first and the last row (`g` and `G` do the same).                      |
 | `x`           | Hide the row and everything under it. Only the view changes.               |
 | `X`           | Show or hide the hidden items.                                             |
+| `tab`         | Open Setup, and go back. A click on `[ Setup ]` opens it too.              |
 | `?`           | Show the icons and keys.                                                   |
 | `q`           | Close the UI. The work goes on.                                            |
 
+In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all.
+
 A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
+
+## Setup
+
+Setup is a second screen, for looking at how your agents are set up. Open it with `tab` or the `[ Setup ]` button. It lists the agents on the left and shows the one you pick on the right:
+
+- its model, and what it takes when that model is busy;
+- where it works;
+- its limits;
+- how often it was used;
+- its rules;
+- what it can do;
+- where it is used.
+
+Setup only reads. To change something, tell your session.
+
+A line that starts with `▸` has more behind it: press `enter` or click it to open it. `[ ← Work ]` or `tab` takes you back to the work, which is as you left it; `esc` goes back one step at a time. `!` marks an agent that can't run; the right side says why.
+
+In a narrow window one side shows at a time: pick an agent to see it, and `[ ← List ]` goes back to the list.
 
 ## Answering
 

@@ -18,7 +18,8 @@ import {
   type TreeNode,
   type TreeRoot,
 } from '../tree/build.js';
-import { COMMAND } from '../name.js';
+import { COMMAND, WORDMARK } from '../name.js';
+import { fitLine, lineWidth } from './lines.js';
 
 /** The pager row's id, and how many older roots a page shows (P45). */
 export const PAGER = 'pager:roots';
@@ -745,6 +746,14 @@ export interface HeaderFacts {
   tokens: number;
 }
 
+/** A live wait on you: a question to you, a `you` step, or a held flow run. */
+function waitsNow(n: TreeNode): boolean {
+  // A flow run's row repeats its steps' state (P40): a run counts only when it is held itself.
+  return (
+    n.waitsForYou && (n.kind !== 'flow-run' || n.flow?.waitingFor?.startsWith('held') === true)
+  );
+}
+
 /**
  * What the header counts (P41 point 1), over every row, hidden ones too: what runs, what is queued,
  * and what waits on you. Ended work waiting for a decision is not a live wait.
@@ -756,14 +765,138 @@ export function headerFacts(data: TreeData): HeaderFacts {
     open: data.roots.filter((r) => r.session?.alive === true).length,
     working: parts.filter((n) => n.running).length,
     queued: parts.filter((n) => n.state === 'queued').length,
-    waiting:
-      parts.filter((n) => n.waitsForYou).length +
-      data.nodes.filter(
-        (n) =>
-          n.kind === 'flow-run' && n.waitsForYou && n.flow?.waitingFor?.startsWith('held') === true,
-      ).length,
+    waiting: data.nodes.filter(waitsNow).length,
     tokens: parts.reduce((sum, n) => sum + n.tokens, 0),
   };
+}
+
+/** Whether a project holds the folder (P50 point 10): its name when it isn't the folder's own. */
+function projectWords(data: TreeData | undefined, folder: string): Line {
+  if (!data || data.project === undefined) return [];
+  if (data.project === null) return [{ t: '  no project', tone: 'dim' }];
+  if (data.project === folderName(folder)) return [];
+  return [{ t: `  project ${data.project}`, tone: 'dim' }];
+}
+
+/** The header's button that opens the Setup screen. */
+const SETUP_BUTTON = '[ Setup ]';
+
+/** The header line, and the columns of its Setup button, counted from 0, up to not including `to`. */
+export interface Header {
+  line: Line;
+  button?: { from: number; to: number };
+}
+
+/**
+ * The header: the names and the folder on the left, the counts and the clock on the right. With
+ * `setup` the right side ends with the Setup button before the clock, and gives up its less needed
+ * words in a narrow window so that the button, what waits and the warning always show.
+ */
+export function headerLine(
+  data: TreeData | undefined,
+  folder: string,
+  now: Date,
+  width: number,
+  daemon: boolean | undefined,
+  update?: string,
+  setup = false,
+): Header {
+  const name: Line = [
+    { t: WORDMARK[0], tone: 'text', bold: true },
+    { t: WORDMARK[1], tone: 'brand', bold: true },
+    { t: '  ' },
+    { t: folderName(folder), bold: true },
+  ];
+  const left: Line = [...name, ...projectWords(data, folder), { t: `  ${folder}`, tone: 'dim' }];
+  if (!data) return { line: fitLine(left, width) };
+  const f = headerFacts(data);
+  // How many of the things a narrow window gives up are gone: in this order, the update notice, the
+  // tokens, the clock, the session count, the long wait text, the long warning, the queued count,
+  // the working count.
+  const rightSide = (gone: number): Line => {
+    const queued = f.queued > 0 && gone < 7 ? ` · ${f.queued} queued` : '';
+    const answer = f.waiting > 0 && gone < 5 ? ' · answer in the session named on each' : '';
+    const warning: Line =
+      daemon === false
+        ? [{ t: gone < 6 ? '  ⚠ background helper stopped' : '  ⚠ helper off', tone: 'bad' }]
+        : [];
+    // `N working` is what really runs; `N wait for you` what needs you now, answered in the session
+    // each went to (P41 point 1, P42 point 3, P46 point 3).
+    const right: Line = [
+      ...(gone >= 4
+        ? []
+        : [
+            f.open > 0
+              ? { t: `◆ ${f.open} session${f.open === 1 ? '' : 's'} open`, tone: 'this' as const }
+              : { t: '◇ no session open', tone: 'dim' as const },
+          ]),
+      // With the session count gone, the warning moves behind what waits.
+      ...(gone >= 4 ? [] : warning),
+      ...(gone >= 8 ? [] : [{ t: `  ${f.working} working${queued}`, tone: 'run' as const }]),
+      { t: `  ${f.waiting} wait for you${answer}`, tone: f.waiting > 0 ? 'wait' : 'muted' },
+      ...(gone >= 4 ? warning : []),
+      ...(gone >= 2 ? [] : [{ t: `  ${tokensText(f.tokens)} tokens`, tone: 'muted' as const }]),
+      ...(update === undefined || gone >= 1
+        ? []
+        : [{ t: `  update: ${update}`, tone: 'muted' as const }]),
+      ...(setup ? [{ t: '  ' }, { t: SETUP_BUTTON, tone: 'accent' as const, bold: true }] : []),
+      ...(gone >= 3 ? [] : [{ t: `  ${clockText(now.toISOString())}`, tone: 'dim' as const }]),
+    ];
+    // Whatever comes first starts without the gap before it.
+    const [first, ...rest] = right;
+    return [{ ...first!, t: first!.t.trimStart() }, ...rest];
+  };
+  let gone = 0;
+  let right = rightSide(gone);
+  while (setup && gone < 8 && lineWidth(name) + 1 + lineWidth(right) > width) {
+    right = rightSide(++gone);
+  }
+  const room = Math.max(0, width - lineWidth(right) - 1);
+  const line = fitLine([...fitLine(left, room), { t: ' ' }, ...right], width);
+  if (!setup) return { line };
+  const at = right.findIndex((s) => s.t === SETUP_BUTTON);
+  const from = room + 1 + lineWidth(right.slice(0, at));
+  return { line, button: { from, to: from + SETUP_BUTTON.length } };
+}
+
+/** Where a jump to what waits for you lands, and what has to open for it to show. */
+export interface Jump {
+  select: string;
+  folded: Set<string>;
+  /** The rows above it, which must stay open. */
+  opened: string[];
+  showHidden: boolean;
+  pages: number;
+}
+
+/**
+ * The first row that waits for you, with the folds above it opened, the hidden rows shown when it
+ * is one of them, and as many pages of older sessions as it takes. Undefined when nothing waits.
+ */
+export function firstWaiting(
+  data: TreeData,
+  folded: ReadonlySet<string>,
+  hide: ReadonlySet<string>,
+  showHidden: boolean,
+  pages: number,
+): Jump | undefined {
+  const find = (hidden: boolean) => {
+    const all = rowsOf(data, new Set(), hide, hidden);
+    const row = all.find((r) => r.node !== undefined && waitsNow(r.node));
+    return row && { all, row, hidden };
+  };
+  const found = find(showHidden) ?? find(true);
+  if (!found) return undefined;
+  const byId = new Map(found.all.map((r) => [r.id, r]));
+  const opened: string[] = [];
+  for (let up = found.row.up; up !== null; up = byId.get(up)?.up ?? null) opened.push(up);
+  const open = new Set(folded);
+  opened.forEach((id) => open.delete(id));
+  const shows = (n: number): boolean =>
+    rowsOf(data, open, hide, found.hidden, PAGE * (1 + n)).some((r) => r.id === found.row.id);
+  let more = pages;
+  while (!shows(more) && PAGE * (1 + more) < data.roots.length) more++;
+  return { select: found.row.id, folded: open, opened, showHidden: found.hidden, pages: more };
 }
 
 /** `4 agents: 2 working, 2 done, 1 flow run` for the rows of a root. */
@@ -948,6 +1081,7 @@ export function keyHints(
   canStop: boolean,
   hiddenCount = 0,
   selectedHidden = false,
+  setup = false,
 ): { key: string; label: string; right?: boolean }[] {
   return [
     { key: '↑↓', label: 'select' },
@@ -958,6 +1092,7 @@ export function keyHints(
     { key: '[ ]', label: 'side' },
     { key: 'x', label: selectedHidden ? 'unhide' : 'hide' },
     ...(hiddenCount > 0 ? [{ key: 'X', label: `${hiddenCount} hidden` }] : []),
+    ...(setup ? [{ key: 'tab', label: 'setup', right: true }] : []),
     { key: '?', label: 'icons', right: true },
     { key: 'q', label: 'close', right: true },
   ];
@@ -978,6 +1113,7 @@ export const HELP_LINES: [string, string][] = [
   ],
   ['X', 'show or hide the hidden items (or click the N hidden button)'],
   ['click', 'a row selects it; its arrow, or a group row, folds it'],
+  ['tab', 'Setup: your agents and how each is set up (or click [ Setup ] at the top)'],
   ['q', `close the UI; the work goes on (${COMMAND} ui opens it again)`],
 ];
 

@@ -115,7 +115,8 @@ async function barredAt(
  * The guard over your colony's file history (ADR-0010 point 4): it records your colony first, once,
  * then reads who last changed each file of a part. A change a run made while its agent's
  * `can_create_mods` was false keeps the part from loading, unless a change of yours to the part
- * came after it. Decisions are kept for the guard's life, one command.
+ * came after it. Decisions are kept for the guard's life, one command. A `readOnly` guard decides
+ * the same from what is recorded already, and records nothing.
  */
 export class LedgerGuard implements PartGuard {
   private recorded: Promise<unknown> | undefined;
@@ -124,6 +125,7 @@ export class LedgerGuard implements PartGuard {
   constructor(
     private readonly ledger: Ledger,
     private readonly home: string,
+    private readonly options: { readOnly?: boolean } = {},
   ) {}
 
   forget(dir?: string): void {
@@ -145,8 +147,10 @@ export class LedgerGuard implements PartGuard {
   }
 
   private async decide(part: GuardedPart): Promise<string | undefined> {
-    this.recorded ??= recordFolder(this.ledger, this.home);
-    await this.recorded;
+    if (!this.options.readOnly) {
+      this.recorded ??= recordFolder(this.ledger, this.home);
+      await this.recorded;
+    }
     const files = partFiles(this.home, part.dir);
     const authors: { file: string; author: FileAuthor }[] = [];
     for (const file of files) {
@@ -158,7 +162,7 @@ export class LedgerGuard implements PartGuard {
     const version = authors.map(({ author }) => author.row).join(',');
     const core = coreRefusal(part);
     if (core !== undefined) {
-      await this.ledger.recordModRefusal({
+      await this.refused({
         part: where,
         kind: part.kind,
         name: part.name,
@@ -182,7 +186,7 @@ export class LedgerGuard implements PartGuard {
       `can_create_mods was false then` +
       (barred.target === barred.agent ? '' : ` (on ${barred.target}, which it ran as)`) +
       ` (set by ${setterText(to)}) (FR-04.21); a change of yours to the part makes it load`;
-    await this.ledger.recordModRefusal({
+    await this.refused({
       part: where,
       kind: part.kind,
       name: part.name,
@@ -198,6 +202,11 @@ export class LedgerGuard implements PartGuard {
       text,
     });
     return text;
+  }
+
+  /** Records a part that isn't loaded, unless this guard only reads. */
+  private async refused(row: Parameters<Ledger['recordModRefusal']>[0]): Promise<void> {
+    if (!this.options.readOnly) await this.ledger.recordModRefusal(row);
   }
 
   /**
