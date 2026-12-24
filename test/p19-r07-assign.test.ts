@@ -189,9 +189,9 @@ describe('the "Start here" lines of --help run as written (FR-09.33, FR-15.30)',
     return { shown, example: words(example.replace(/^e\.g\. antctl\s*/, '')) };
   }
 
-  it('names the console, assign, status and doctor, and its example is an assign with a job', () => {
+  it('names the console, assign, status, doctor and guide, and its example is an assign with a job', () => {
     const { shown, example } = startHere();
-    expect(shown).toEqual(['', 'assign "<job>"', 'status', 'doctor']);
+    expect(shown).toEqual(['', 'assign "<job>"', 'status', 'doctor', 'guide']);
     expect(example[0]).toBe('assign');
     expect(example).toHaveLength(2);
   });
@@ -206,8 +206,8 @@ describe('the "Start here" lines of --help run as written (FR-09.33, FR-15.30)',
       expect(help.code, `${target} --help: ${help.stderr}`).toBe(0);
       expect(help.stdout).toContain('Usage: antctl');
     }
-    // `status` and `doctor` run as written; the console needs a terminal.
-    for (const argv of [['status'], ['doctor']]) {
+    // `status`, `doctor` and `guide` run as written; the console needs a terminal.
+    for (const argv of [['status'], ['doctor'], ['guide']]) {
       const out = await cli(home, argv);
       expect(out.code, `${argv[0]}: ${out.stderr}`).toBe(0);
       expect(out.stdout.length).toBeGreaterThan(0);
