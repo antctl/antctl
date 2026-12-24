@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The `antctl` entry. It checks the Node version before importing anything else, so an old Node
 // gets a clear message instead of a crash in some module (FR-15.12, NFR-11).
-import { COMMAND, ENV_PREFIX } from './name.js';
+import { COMMAND, ENV_PREFIX, RUN_TOKEN_ENV } from './name.js';
 import { nodeVersionProblem } from './node-version.js';
 
 const problem = nodeVersionProblem(process.versions.node);
@@ -43,9 +43,9 @@ try {
     // A read the running daemon can answer goes through it, without loading any command or opening
     // the ledger (P25); otherwise the command runs here.
     const { tryThin } = await import('./cli/thin.js');
-    const code = await tryThin(args);
-    if (code !== undefined) {
-      process.exitCode = code;
+    const thin = await tryThin(args);
+    if (thin !== undefined) {
+      process.exitCode = thin.code;
     } else {
       // Keep PID start times for 5 s within a single CLI invocation so repeated liveness checks
       // don't spawn multiple PowerShell CIM queries on Windows (P18 phase 1, R06 B1).
@@ -64,6 +64,23 @@ try {
       }
     } catch {
       // No line then.
+    }
+    // The first-run offer (`sync/offer.ts`), for an agent session outside every run; after a read
+    // the daemon answered, only when it says the folder may still be offered. Its own catch too.
+    try {
+      if ((thin === undefined || thin.offer) && Number(process.exitCode ?? 0) === 0) {
+        const { envValue } = await import('./proc/env.js');
+        const { foundSession } = await import('./sessions/outside.js');
+        if (
+          !envValue(process.env, RUN_TOKEN_ENV) &&
+          foundSession(process.env, process.ppid).tool !== 'shell'
+        ) {
+          const { offerAtEnd } = await import('./sync/offer.js');
+          await offerAtEnd(args);
+        }
+      }
+    } catch {
+      // No offer then.
     }
   }
 } catch (error) {

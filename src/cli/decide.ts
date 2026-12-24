@@ -5,12 +5,14 @@
 // lesson proposal (FR-02.07, P09 phase 3) is answered share, keep or drop, which moves, leaves or
 // deletes the lesson with the answer. A sync's proposals (FR-14.16, ADR-0034 point 10) are answered
 // all, none or their numbers: the accepted ones are made here, as you, through the same entry as a
-// typed command (the project, then persons, processes, settings and diffs); a diff is applied only
-// while its file's hash is still the one it was made from, through the recorder, so file history
+// typed command (the project, then persons, processes, flows, settings and diffs); a diff is applied
+// only while its file's hash is still the one it was made from, through the recorder, so file history
 // has it as yours; one that no longer fits is named in the answer, for the analyzer to propose
 // again. The answer, with what each did, then reaches the analyzer's task.
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { AppError, UsageError } from '../errors.js';
+import type { Finding } from '../flows/schema.js';
 import { readVersion, writeRecorded } from '../history/recorder.js';
 import { LESSON_PROPOSAL } from '../ledger/ledger.js';
 import { answerProposal } from '../lessons/propose.js';
@@ -38,6 +40,40 @@ function lastLine(text: string): string {
       .filter((line) => line !== '')
       .at(-1) ?? ''
   );
+}
+
+/** Saves one accepted flow as you; a flow saved with errors says each, e.g. a person not accepted. */
+async function makeFlow(ctx: Context, proposal: Proposal): Promise<string> {
+  const { main } = await import('./main.js');
+  const { findingLines, flowFile } = await import('../flows/load.js');
+  const { blocking } = await import('../flows/check.js');
+  const name = proposal.argv![2]!;
+  // Made since the request was raised: `create flow` would replace it.
+  if (existsSync(flowFile(ctx.home.dir, name))) {
+    return `refused: the colony has a flow named ${name} by now; it stays as it is`;
+  }
+  let out = '';
+  let err = '';
+  const code = await main(['--colony', ctx.home.dir, ...proposal.argv!, '--json'], {
+    ...ctx.io,
+    stdout: (text: string) => {
+      out += text;
+    },
+    stderr: (text: string) => {
+      err += text;
+    },
+  });
+  if (code !== 0) {
+    const said = lastLine(err) || lastLine(out);
+    return `refused or failed (exit ${code})${said ? `: ${said}` : ''}`;
+  }
+  const saved = JSON.parse(lastLine(out)) as {
+    flow: string;
+    findings: Finding[];
+  };
+  const errors = blocking(saved.findings);
+  if (errors.length === 0) return `made: created flow ${saved.flow}`;
+  return ['saved with errors', ...findingLines(errors).map((line) => `   ${line}`)].join('\n');
 }
 
 /** Makes one accepted command proposal as you; what it did, in a line. */
@@ -119,7 +155,9 @@ async function answerProposals(
       did =
         proposal.kind === 'diff'
           ? await applyProposal(ctx, proposal)
-          : await makeCommand(ctx, { ...proposal, argv: inProject(proposal.argv!, project) });
+          : proposal.kind === 'flow'
+            ? await makeFlow(ctx, proposal)
+            : await makeCommand(ctx, { ...proposal, argv: inProject(proposal.argv!, project) });
     } catch (error) {
       did = `failed: ${error instanceof AppError || error instanceof Error ? error.message : String(error)}`;
     }

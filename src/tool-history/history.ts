@@ -30,6 +30,8 @@ export const HEAD_BYTES = 64 * 1024;
 export const FIRST_LINE_MAX_BYTES = 4 * 1024 * 1024;
 /** The most of one session read for its messages; the rest is left out and `cut` says so. */
 export const SESSION_MAX_BYTES = 32 * 1024 * 1024;
+/** How many session files' first lines a count reads at once. */
+const COUNT_AT_ONCE = 8;
 
 /** Where one session is: its file, or its row in the tool's own database. */
 export type SessionRef =
@@ -106,6 +108,14 @@ export interface HistoryOptions {
    * (`windowStart`). None lists them all.
    */
   from?: Date;
+  /**
+   * Only count (the first-run offer): called for each session as it's found (a session in two
+   * places twice). A `place` match's files aren't read, a `field` match's are read several at
+   * once, and instruction and memory files aren't listed.
+   */
+  countOnly?: (label: string, id: string) => void;
+  /** Ends a count early: no further file is read and no further call goes to the host. */
+  signal?: AbortSignal;
   /** For tests: the OS whose path rules apply. */
   platform?: NodeJS.Platform;
 }
@@ -181,22 +191,27 @@ async function filesPlaceSessions(
   options: HistoryOptions,
   parse: (text: string) => Promise<ParsedSession>,
   unreadable: ToolHistory['unreadable'],
+  counted: (id: string) => void,
 ): Promise<ToolSession[]> {
   const platform = options.platform ?? process.platform;
   const dirs = placesOf(place.dirs, options.env, platform);
   const files = listFiles(dirs, new RegExp(place.name), place.depth ?? 1);
-  const out: ToolSession[] = [];
-  for (const file of files) {
+  const sessionIn = async (file: PlaceFile): Promise<ToolSession | undefined> => {
     // A session file changes as long as the session goes on: one last changed before the window
     // ended before it.
-    if (options.from && file.mtimeMs <= options.from.getTime()) continue;
+    if (options.from && file.mtimeMs <= options.from.getTime()) return undefined;
+    // A count needs nothing from inside a file whose folder already says where it ran.
+    if (options.countOnly && place.match === 'place') return fileSession(tool, file, {});
     let head: ParsedSession;
     try {
-      head = await parse(await readHead(file.path));
+      const text = await readHead(file.path);
+      // A stopped host would be started again by one more call.
+      if (options.signal?.aborted) return undefined;
+      head = await parse(text);
     } catch (error) {
       if (error instanceof HostCallError || isFsError(error)) {
         unreadable.push({ ref: file.path, message: (error as Error).message });
-        continue;
+        return undefined;
       }
       throw error;
     }
@@ -206,17 +221,28 @@ async function filesPlaceSessions(
       place.match === 'field' &&
       (head.folder === undefined || !sameFolder(head.folder, options.folder, platform))
     ) {
-      continue;
+      return undefined;
     }
-    out.push(fileSession(tool, file, head));
-  }
-  return out;
+    return fileSession(tool, file, head);
+  };
+  const out: (ToolSession | undefined)[] = [];
+  let next = 0;
+  const read = async (): Promise<void> => {
+    while (next < files.length && !options.signal?.aborted) {
+      const at = next++;
+      const session = await sessionIn(files[at]!);
+      out[at] = session;
+      if (session) counted(session.id);
+    }
+  };
+  await Promise.all(Array.from({ length: options.countOnly ? COUNT_AT_ONCE : 1 }, read));
+  return out.filter((session) => session !== undefined);
 }
 
 const isFsError = (error: unknown): boolean =>
   error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string';
 
-function fileSession(tool: string, file: PlaceFile, head: ParsedSession): ToolSession {
+function fileSession(tool: string, file: PlaceFile, head: Partial<ParsedSession>): ToolSession {
   const start = head.start ? Date.parse(head.start) : file.birthtimeMs;
   const end = Math.max(file.mtimeMs, head.end ? Date.parse(head.end) : 0);
   return {
@@ -339,15 +365,17 @@ export async function findToolHistory(
       if (file !== undefined && !history.roots.includes(file)) history.roots.push(file);
     }
     history.state = history.roots.length > 0 ? 'found' : 'not-found';
-    if (history.state === 'not-found') return history;
+    if (history.state === 'not-found' || options.signal?.aborted) return history;
     const parse = (text: string): Promise<ParsedSession> =>
       parseSessionText(options.host, part, text);
+    const counted = (id: string): void => options.countOnly?.(history.label, id);
     const seen = new Set<string>();
     for (const place of source.sessions) {
       const found =
         place.kind === 'files'
-          ? await filesPlaceSessions(name, place, options, parse, history.unreadable)
+          ? await filesPlaceSessions(name, place, options, parse, history.unreadable, counted)
           : await databaseSessions(name, place, options, history.unreadable);
+      if (place.kind !== 'files') for (const session of found) counted(session.id);
       for (const session of found) {
         if (seen.has(session.id)) continue;
         seen.add(session.id);
@@ -355,7 +383,7 @@ export async function findToolHistory(
       }
     }
     history.sessions.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-    history.files = toolFiles(name, source, options);
+    if (!options.countOnly) history.files = toolFiles(name, source, options);
   } catch (error) {
     if (!(error instanceof HostCallError)) throw error;
     history.state = 'error';

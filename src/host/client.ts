@@ -108,6 +108,11 @@ export class ModHost {
     return this.child?.pid;
   }
 
+  /** Starts the host before its first call, for a caller that is short of time. */
+  warm(): void {
+    if (this.child === undefined) this.start();
+  }
+
   /** Tells the observer what became of a call to `part`; an observer that throws is ignored. */
   report(part: LoadedPart, outcome: PartOutcome): void {
     try {

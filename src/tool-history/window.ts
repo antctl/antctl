@@ -6,8 +6,11 @@ import type { ToolSession } from './history.js';
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** Bytes per token in the estimate (ADR-0034 point 3, may change). */
-export const BYTES_PER_TOKEN = 4;
+/**
+ * Bytes of a session's text per token in the estimate (ADR-0034 point 3, may change). Below what the
+ * text alone takes, since `sync --show` marks each line and the mark is read too.
+ */
+export const BYTES_PER_TOKEN = 2;
 
 /** A session's tokens, estimated from its size in bytes. */
 export function estimateTokens(bytes: number): number {

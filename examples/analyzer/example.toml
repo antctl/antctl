@@ -6,7 +6,7 @@
 schema = 1
 name = "analyzer"
 kind = "process"
-version = "1.3.1"
+version = "1.4.0"
 {{command}} = ">=0.0.0"
 description = "Finds work that keeps coming back in the ledger, or in a folder's history on `{{command}} sync`, and proposes persons, processes and setups for it"
 

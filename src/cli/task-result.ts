@@ -14,6 +14,7 @@ import {
   type TaskRow,
   WORK_EVENTS,
 } from '../ledger/ledger.js';
+import { SYNC_PROPOSALS } from '../sync/proposals.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { isFinalTask } from '../ledger/states.js';
 import { mergeStateOf } from '../merge/state.js';
@@ -206,8 +207,19 @@ async function taskOutcome(
         };
       }
       const first = open?.question.trim().split(/\r?\n/)[0] ?? '';
+      const purpose = open ? (await ledger.requestPurpose(open.id)).purpose : undefined;
+      // A sync's proposals are shown whole, to the session that started it.
+      if (open && purpose === SYNC_PROPOSALS) {
+        const lines = open.question.trim().split(/\r?\n/);
+        // Only the last line's `<id>`: a proposal's own text may hold one.
+        const last = lines.pop()!;
+        lines.push(
+          last.replace(`${COMMAND} decide <id> all`, `${COMMAND} decide ${shortId(open.id)} all`),
+        );
+        return { outcome: 'needs-you', why: lines.join('\n') };
+      }
       // A flow's `you` step is a question like any other (P40 point 6): `answer` takes its id.
-      if (open && (await ledger.requestPurpose(open.id)).purpose === FLOW_YOU_PURPOSE) {
+      if (open && purpose === FLOW_YOU_PURPOSE) {
         return {
           outcome: 'needs-you',
           why: `it asks you: ${first}; \`${COMMAND} answer ${shortId(open.id)} "<answer>"\` answers it`,
@@ -592,7 +604,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
     result.outcome === 'needs-you' && result.why?.includes('you gave it out')
       ? 'decide'
       : result.outcome;
-  if (result.why) lines.push(`${indent}${label}: ${result.why}`);
+  if (result.why) lines.push(...block(label, result.why, indent));
   if (result.report) {
     const report = result.report;
     lines.push(

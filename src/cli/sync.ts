@@ -4,14 +4,18 @@
 // `--yes`, and then fires the analyzer (copied from the examples on first use, as `antctl analyze`
 // does) with the sources, the hint, the folder and the colony's persons, processes and projects in
 // its brief, and a `sync.requested` row with them (never their text). With nothing new it fires
-// nothing. The daemon is started when it's off, since the analyzer hands the sessions to bare tasks.
+// nothing. The task is the calling session's, so the proposals come to it. The daemon is started
+// when it's off, since the analyzer hands the sessions to bare tasks.
 // - `--list` prints what a sync would read and its estimate, and starts nothing.
 // - `--show <source> [<session>|memory]` prints one source's text with secrets removed, each line
 //   marked so the run's logs keep "session text not kept" instead (ADR-0034 points 5 and 6); a run
 //   on a lane of another vendor than the session's is refused.
-// - `--setup-question` and `--setup-answer yes|no` are the first-run question asked once per folder (FR-15.24, ADR-0034 point 8): the question with the estimate
-//   (or nothing when it isn't asked), and the answer recorded as `folder.setup_asked`; yes syncs.
+// - `--setup-answer yes|no` answers the first-run offer (`sync/offer.ts`; FR-15.24, ADR-0034
+//   point 8): recorded as `folder.setup_asked`. Yes syncs, and is recorded once the sync has started
+//   or found nothing new, so one that fails leaves the folder unanswered; a later yes syncs too.
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
+import { FLOWS_FOLDER } from '../agents/files.js';
 import { personPlaces } from '../agents/person-projects.js';
 import { daemonIsUp } from '../desk/since.js';
 import { spaceOf } from '../desk/space.js';
@@ -32,7 +36,6 @@ import {
   planLines,
   settleCursors,
   setupAnswer,
-  setupQuestionText,
   showText,
   syncPlan,
   type SyncDeps,
@@ -46,6 +49,7 @@ import { detach } from './daemon.js';
 import { withHost } from './host.js';
 import { shortId } from './ids.js';
 import { guardedLoader, withLedger } from './open.js';
+import { callingSession } from './session.js';
 
 interface SyncOptions {
   since?: string;
@@ -53,8 +57,9 @@ interface SyncOptions {
   list?: boolean;
   show?: string;
   folder?: string;
-  setupQuestion?: boolean;
   setupAnswer?: string;
+  /** Called once the sync has started or found nothing new, with the ledger open as the caller. */
+  done?: (ledger: Ledger) => Promise<void>;
 }
 
 /** How long `Start? Y/n` waits for you. */
@@ -98,6 +103,27 @@ async function withSync<T>(
   );
 }
 
+/** The names of the colony's flows. */
+function flowNames(home: string): string[] {
+  try {
+    return readdirSync(path.join(home, FLOWS_FOLDER))
+      .filter((file) => file.endsWith('.toml'))
+      .map((file) => path.basename(file, '.toml'))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** The lanes a flow's step may run on now, each with its vendor and tier. */
+async function readyLanes(core: Ledger, home: string): Promise<string[]> {
+  const { file } = await readLanes(home);
+  const states = await core.laneStates();
+  return Object.entries(file.lanes)
+    .filter(([name]) => states.get(name)?.state === 'ready')
+    .map(([name, lane]) => `${name} (${lane.vendor}, ${lane.tier})`);
+}
+
 /** The analyzer's brief for this sync: the folder, the sources, the hint and what the colony has. */
 async function briefText(
   core: Ledger,
@@ -121,11 +147,14 @@ async function briefText(
       (project) => `${project.name}${project.path ? ` (${project.path})` : ''}`,
     ),
   };
+  const sessions = plan.sources.reduce((sum, source) => sum + source.sessions.length, 0);
   const text = [
     `This firing is a sync of the folder ${plan.folder}: follow your flow's "A sync" part.`,
     plan.hint ? `The hint: "${plan.hint}".` : 'No hint was given.',
     `The colony has persons: ${colony.persons.join(', ') || 'none'}; processes: ${colony.processes.join(', ') || 'none'}; projects: ${colony.projects.join(', ') || 'none'}.`,
-    'The sources, each session with the lane to summarise it on:',
+    `Its flows: ${flowNames(home).join(', ') || 'none'}.`,
+    `Ready lanes (vendor, tier): ${(await readyLanes(core, home)).join(', ') || 'none'}.`,
+    `The sources, ${sessions} session(s) in all, in batches, each with the lane to summarise it on:`,
     ...briefLines(plan, lanes),
   ].join('\n');
   return { text, colony };
@@ -152,6 +181,7 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
     );
     if (!plan.anything) {
       ctx.io.stdout('nothing new to read since the last sync; nothing started\n');
+      await options.done?.(ledger);
       return false;
     }
     ctx.io.stdout(`estimate: ${estimated.text}\n`);
@@ -185,6 +215,7 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
     const brief = await briefText(core, plan, lanes, ctx.home.dir);
     const caller = ledger.verifiedCaller;
     const by = caller.kind === 'local' || caller.kind === 'owner' ? 'you' : actorOf(caller);
+    const noted = await callingSession(ctx, ledger, { join: true });
     const task = await fireNow(
       {
         ledger: core,
@@ -196,14 +227,26 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
       },
       name,
       by,
-      { text: `\`${COMMAND} sync\` of ${folder}`, extra: brief.text, detail: { sync: folder } },
+      {
+        text: `\`${COMMAND} sync\` of ${folder}`,
+        extra: brief.text,
+        detail: { sync: folder },
+        session: noted?.session.id,
+      },
     );
     await core.append({
       type: SYNC_EVENTS.requested,
       body: { ...planBody(plan), task, analyzer: name, by, ...brief.colony },
     });
+    await options.done?.(ledger);
+    const short = shortId(task);
     ctx.io.stdout(
-      `fired ${name}: task ${shortId(task)}; its proposals come to your inbox as one request\n`,
+      noted
+        ? `fired ${name}: task ${short}\n` +
+            `run \`${COMMAND} wait ${short}\` in the background: it comes back with the proposals. Then show the user ` +
+            `each one in plain words (what was seen, what it does, who does it, the cost), and run ` +
+            `\`${COMMAND} decide\` with their choice only after their answer.\n`
+        : `fired ${name}: task ${short}; its proposals come to your inbox as one request\n`,
     );
     return !(await daemonIsUp(core));
   });
@@ -248,25 +291,17 @@ async function show(
     }
     return shown.text;
   });
-  const lines = text === '' ? ['(nothing)'] : text.split(/\r?\n/);
+  // Blank lines say nothing, and each would cost its mark.
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '');
+  if (lines.length === 0) lines.push('(nothing)');
   ctx.io.stdout(lines.map((line) => `${SESSION_TEXT_MARK} ${line}\n`).join(''));
 }
 
-/** The first-run question for a folder, or undefined when it isn't asked (ADR-0034 point 8). */
-export async function setupQuestion(ctx: Context, folder: string): Promise<string | undefined> {
-  return withSync(ctx, async (deps) => {
-    const core = deps.ledger;
-    if ((await setupAnswer(core, folder)) !== undefined) return undefined;
-    const states = await core.laneStates();
-    if (![...states.values()].some((one) => one.state === 'ready')) return undefined;
-    await settleCursors(core, folder);
-    const plan = await syncPlan(deps, { folder });
-    if (!plan.anything) return undefined;
-    return setupQuestionText(estimate(plan, await syncLanes(deps, folder, plan)));
-  });
+async function recordAnswer(ledger: Ledger, folder: string, answer: 'yes' | 'no'): Promise<void> {
+  await ledger.append({ type: SYNC_EVENTS.setupAsked, body: { folder, answer } });
 }
 
-/** Records the first-run answer for `folder`; yes then syncs it with `--yes`. */
+/** Records the first-run answer for `folder`; yes syncs it with `--yes` first. */
 export async function answerSetup(ctx: Context, folder: string, answer: string): Promise<void> {
   const said = answer.trim().toLowerCase();
   const yes = ['', 'y', 'yes'].includes(said);
@@ -276,22 +311,22 @@ export async function answerSetup(ctx: Context, folder: string, answer: string):
   const already = await withLedger(ctx, async (ledger) => {
     ledger.onlyYou('sync --setup-answer');
     const asked = await setupAnswer(ledger, folder);
-    if (asked !== undefined) return asked;
-    await ledger.append({
-      type: SYNC_EVENTS.setupAsked,
-      body: { folder, answer: yes ? 'yes' : 'no' },
-    });
-    return undefined;
+    if (!yes && asked === undefined) await recordAnswer(ledger, folder, 'no');
+    return asked;
   });
-  if (already !== undefined) {
-    ctx.io.stdout(`this folder's question was answered already (${already})\n`);
-    return;
-  }
   if (!yes) {
-    ctx.io.stdout(`recorded: not now; \`${COMMAND} sync\` sets this folder up at any time\n`);
+    ctx.io.stdout(
+      already === undefined
+        ? `recorded: not now; \`${COMMAND} sync\` sets this folder up at any time\n`
+        : `this folder's question was answered already (${already})\n`,
+    );
     return;
   }
-  await sync(ctx, undefined, { yes: true, folder });
+  await sync(ctx, undefined, {
+    yes: true,
+    folder,
+    ...(already === 'yes' ? {} : { done: (ledger) => recordAnswer(ledger, folder, 'yes') }),
+  });
 }
 
 export const syncCommand: CommandSpec = {
@@ -300,14 +335,12 @@ export const syncCommand: CommandSpec = {
     'set this folder up from its history, or sync what is new since its last sync: `sync ["hint"] [--since 14d]` (e.g. when asked to resync)',
   needsHome: true,
   yours: (_args, options) => options.setupAnswer !== undefined,
-  reads: (_args, options) =>
-    options.list === true || options.show !== undefined || options.setupQuestion === true,
+  reads: (_args, options) => options.list === true || options.show !== undefined,
   // No `readsSpec`: even its reads start a parts host, so they never go through the daemon.
   terminal: (_args, options) =>
     options.yes === true ||
     options.list === true ||
     options.show !== undefined ||
-    options.setupQuestion === true ||
     options.setupAnswer !== undefined
       ? undefined
       : { kind: 'prompt' },
@@ -322,7 +355,6 @@ export const syncCommand: CommandSpec = {
         'print a source with secrets removed: a tool (with a session id or memory), git or files',
       )
       .option('--folder <path>', 'the folder (default: the one it runs in)')
-      .option('--setup-question', "the folder's first-run question, if it's still to be asked")
       .option('--setup-answer <yes|no>', "record the folder's first-run answer; yes syncs it");
   },
   async run(ctx, args, options) {
@@ -330,15 +362,6 @@ export const syncCommand: CommandSpec = {
     const hint = typeof args[0] === 'string' && args[0].trim() !== '' ? args[0] : undefined;
     const folder = syncFolder(ctx, opts.folder);
     if (opts.show !== undefined) return show(ctx, opts.show, hint, folder);
-    if (opts.setupQuestion === true) {
-      const question = await setupQuestion(ctx, folder);
-      if (ctx.json) {
-        ctx.io.stdout(`${JSON.stringify(question ? { ask: true, question } : { ask: false })}\n`);
-      } else if (question) {
-        ctx.io.stdout(`${question}\n`);
-      }
-      return;
-    }
     if (opts.setupAnswer !== undefined) return answerSetup(ctx, folder, opts.setupAnswer);
     return sync(ctx, hint, opts);
   },

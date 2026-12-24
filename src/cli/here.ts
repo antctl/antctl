@@ -14,6 +14,7 @@ import { visibleFor } from '../ledger/visible.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { COMMAND } from '../name.js';
 import { tokensText } from '../scorecard/tokens.js';
+import { offerOnTop } from '../sync/offer.js';
 import { sessionName } from '../sessions/names.js';
 import { sessionOpen } from '../sessions/outside.js';
 import { clockOf } from '../sessions/leave.js';
@@ -105,7 +106,7 @@ async function printContext(ctx: Context): Promise<void> {
 
 async function here(ctx: Context, full: boolean): Promise<void> {
   const short = !full && !ctx.json;
-  const { data, noted, list, limitChanges, news, models, backlog } = await withLedger(
+  const { data, noted, list, limitChanges, news, models, backlog, offer } = await withLedger(
     ctx,
     async (ledger) => {
       const noted = await callingSession(ctx, ledger);
@@ -119,6 +120,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
         noted,
         list: await projectSessions(ledger, ctx.io.cwd),
         limitChanges: await limitsThroughSessions(ledger),
+        offer: ctx.json ? '' : await offerOnTop(ctx, ledger),
       };
       if (!short) return { ...out, news: undefined, models: [], backlog: undefined };
       const visible = await visibleFor(ledger, ctx.home.dir);
@@ -194,7 +196,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
       '',
       ...howLines(),
     );
-    ctx.io.stdout(`${lines.join('\n')}\n`);
+    ctx.io.stdout(`${offer}${lines.join('\n')}\n`);
     return;
   }
   const { treeText } = await import('../ui/tree-text.js');
@@ -206,7 +208,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
     ...throughLines(limitChanges, new Date().toISOString()),
     '',
   );
-  ctx.io.stdout(`${lines.join('\n')}\n`);
+  ctx.io.stdout(`${offer}${lines.join('\n')}\n`);
   await printContext(ctx);
 }
 

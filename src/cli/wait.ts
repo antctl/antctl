@@ -210,7 +210,8 @@ function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
   }
   const goal = result.result;
   const out = [`${head} (${goal.text.split(/\r?\n/)[0]})`];
-  if (goal.why) out.push(`  ${goal.outcome}: ${goal.why}`);
+  // A why of many lines (a sync's proposals) stays under its label.
+  if (goal.why) out.push(`  ${goal.outcome}: ${goal.why.replace(/\r?\n/g, '\n    ')}`);
   for (const task of goal.tasks) {
     out.push(`  task ${shortId(task.task)} ${task.state}: ${task.title}`);
     for (const run of task.runs) out.push(`    ${runLine(run)}`);

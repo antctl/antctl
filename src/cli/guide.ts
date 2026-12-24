@@ -2,10 +2,12 @@
 // key table: where antctl keeps its setup and the command for each change (P39), the everyday
 // commands, how to go from words to a flow or a fleet in four steps, the
 // flow's keys, the answer block a step ends with, and the example flows' paths. After starting work
-// it also says what to do when a helper looks odd.
+// it also says what to do when a helper looks odd. The first-run offer goes on top (`sync/offer.ts`),
+// so the command runs in the caller's process, where the calling session is known.
 import { exampleFlows } from '../flows/load.js';
 import { FLOW_KEYS, STEP_KEYS, type KeyDef } from '../flows/schema.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
+import { offerOnTop } from '../sync/offer.js';
 import type { CommandSpec } from './context.js';
 import { loadTable } from './help-table.js';
 
@@ -36,6 +38,7 @@ const EVERYDAY = [
   'flow',
   'fleet',
   'stats',
+  'sync',
 ];
 
 /** The lines a step may end with (core-design section 4); the brief lists only those that apply. */
@@ -200,8 +203,7 @@ export const guideCommand: CommandSpec = {
   name: 'guide',
   summary: 'one page for agents: how to turn a request into a flow or a whole fleet',
   needsHome: false,
-  reads: true,
-  run(ctx) {
+  async run(ctx) {
     const page = sections(
       exampleFlows(ctx).map(({ name, path }) => ({ name, path })),
       ctx.home.dir,
@@ -215,6 +217,7 @@ export const guideCommand: CommandSpec = {
       section.title,
       ...section.lines,
     ]);
-    ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+    const offer = await offerOnTop(ctx);
+    ctx.io.stdout(offer + lines.map((line) => `${line}\n`).join(''));
   },
 };

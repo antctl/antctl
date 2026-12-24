@@ -119,6 +119,7 @@ export const START_HERE: readonly [string, string][] = [
   [`${COMMAND} assign "<job>"`, 'give a job to an agent; it runs in the background'],
   [`${COMMAND} status`, "what's running, what's done and what needs you"],
   [`${COMMAND} doctor`, 'check this machine and your agent tools'],
+  [`${COMMAND} guide`, `for agents: how to work with ${PRODUCT_NAME}`],
 ];
 
 /** The example under the "start here" block. */

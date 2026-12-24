@@ -124,6 +124,8 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `leave`    | Take this session out of antctl without closing it.                      |
 | `join`     | Bring this session back.                                                 |
 
+In a folder that was never set up and has past agent sessions, `guide`, `here` and the end of other commands ask your agent session to ask you about `sync`.
+
 ## Your team
 
 | Command             | What it does                                         |
@@ -166,7 +168,7 @@ A job that needs its own copy of the project works in a git worktree. New worktr
 | `limit`                         | Set or remove a limit on a person, process or project.                                                            |
 | `grant`, `revoke`, `credential` | Give an agent a credential, a site or a person to run as; take it back; store a value in your OS credential store. |
 | `mods`                          | List modifications.                                                                                               |
-| `sync`                          | Set this folder up from its history, or sync what is new.                                                         |
+| `sync`                          | Learn from this folder's past work, or sync what is new. See [Getting started](getting-started.md#learn-from-your-past-work). |
 
 ## Running
 
@@ -184,7 +186,7 @@ A job that needs its own copy of the project works in a git worktree. New worktr
 | ------- | -------------------------------------------------------------------- |
 | `flow`  | Check, explain, list, start and follow flows. See [Flows](flows.md). |
 | `fleet` | Apply or save a whole fleet as one file.                             |
-| `guide` | One page for agents: how to turn a request into a flow or a fleet.   |
+| `guide` | One page for agents: how to work with antctl, flows and fleets.      |
 
 ### Share a fleet
 

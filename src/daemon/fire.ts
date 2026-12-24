@@ -255,6 +255,8 @@ interface Firing {
   items: InboxItem[];
   /** More for the brief's inputs, after what fired it (e.g. a sync's sources, ADR-0034 point 4). */
   extra?: string;
+  /** The main session that asked for it: its task's questions are routed there. */
+  session?: string;
 }
 
 /** Fires the processes whose time, event or message has come (ADR-0026). */
@@ -369,7 +371,12 @@ export async function fireNow(
   deps: FireDeps,
   name: string,
   by = 'you',
-  input?: { text: string; extra: string; detail?: Record<string, unknown> },
+  input?: {
+    text: string;
+    extra: string;
+    detail?: Record<string, unknown>;
+    session?: string | undefined;
+  },
   /** The task whose run fired it, so views hang the firing's task under it. */
   fromTask?: string,
 ): Promise<string> {
@@ -397,6 +404,7 @@ export async function fireNow(
       text: input?.text ?? (by === 'you' ? 'your command' : `a command of ${by}`),
       items: [],
       ...(input ? { extra: input.extra } : {}),
+      ...(input?.session === undefined ? {} : { session: input.session }),
     },
     [],
     facts,
@@ -555,6 +563,7 @@ async function fireOne(
       ...(scope === null ? {} : { project: scope }),
       detail: { lane_why: lane.why },
       brief,
+      ...(firing.session === undefined ? {} : { session: firing.session }),
     },
   });
   return { firing: recorded.firing, ...(recorded.task ? { task: recorded.task.id } : {}) };

@@ -11,7 +11,7 @@
 //   reply    { v, ok: true, type: 'pong', build, pid }
 //
 //   request  { v, type: 'command', argv, cwd, env, tty: { stdout, stderr, columns? }, token?, build }
-//   reply    { v, ok: true, type: 'command', stdout, stderr, exitCode }
+//   reply    { v, ok: true, type: 'command', stdout, stderr, exitCode, offer? }
 //
 //   request  { v, type: 'wait', target, until?, timeoutMs, token?, build }
 //   reply    { v, ok: true, type: 'wait', kind: 'task' | 'goal', result, outcome, odd? }
@@ -20,6 +20,7 @@
 //
 // `argv` is what follows `antctl`. `env` holds the caller's variables a command reads. `tty.stdout`
 // is true only when the caller's stdin and stdout are both terminals. `token` is the calling run's.
+// `offer` is there when the caller's folder may still be offered its first sync.
 // `build` is the caller's build id: another build than the daemon's answers `fallback`. For `wait`,
 // `timeoutMs` 0 means no limit, and `result` and `outcome` are what `wait --json` is made from.
 // A wait also ends when a helper of the caller's looks odd (`sessions/taps.ts`): `outcome` is then
@@ -33,6 +34,7 @@ import { performance } from 'node:perf_hooks';
 import { localCaller, runCaller, type Caller } from '../cli/caller.js';
 import type { CommandSpec, Io } from '../cli/context.js';
 import { InjectedLedgerError } from '../cli/read-ledger.js';
+import { spaceOf } from '../desk/space.js';
 import type { Result } from '../cli/wait.js';
 import { AppError, type ExitCode } from '../errors.js';
 import type { Ledger, Tap } from '../ledger/ledger.js';
@@ -45,6 +47,7 @@ import {
 } from '../pipe/protocol.js';
 import type { Settings } from '../settings/settings.js';
 import { leaveSeen, tapCaller, tapsFor } from '../sessions/taps.js';
+import { folderOpen } from '../sync/offer.js';
 import { currentBuild } from './daemon-file.js';
 
 /** A command running longer than this is written to the daemon's log (P25 question 3). */
@@ -255,7 +258,26 @@ export class CommandRunner {
       return fallback(refused.why);
     }
     this.deps.served?.(name);
-    return { v: PIPE_INTERFACE, ok: true, type: 'command', stdout, stderr, exitCode: code };
+    const offer = await this.mayOffer(call.cwd, caller);
+    return {
+      v: PIPE_INTERFACE,
+      ok: true,
+      type: 'command',
+      stdout,
+      stderr,
+      exitCode: code,
+      ...(offer ? { offer: true } : {}),
+    };
+  }
+
+  /** Whether the caller's end-of-command offer may be due; unknown counts as no. */
+  private async mayOffer(cwd: string, caller: Caller): Promise<boolean> {
+    if (caller.kind !== 'local' || caller.desk !== undefined) return false;
+    try {
+      return await folderOpen(this.deps.ledger, spaceOf(cwd));
+    } catch {
+      return false;
+    }
   }
 
   /** Those of `taps` that no other wait of `by` was just given; they count as given now. */

@@ -6,12 +6,20 @@
 // its turn now; the run ends `waiting`, and the answer comes with its task's next run. A request you
 // raise from your terminal ends nothing; its answer lands in your inbox. `--proposals <file>` hands
 // in a sync's proposals (FR-14.16, ADR-0034 point 9): a JSON list, each diff's file hash filled in
-// from the colony's file now and the diff checked against it.
+// from the colony's file now and the diff checked against it, and each flow's file checked.
 import { setupPath } from '../files/setup-path.js';
+import { readTextFile } from '../files/text.js';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { RefusedError, UsageError } from '../errors.js';
 import { readVersion } from '../history/recorder.js';
-import { applyDiff, colonyFile, parseProposals, type Proposal } from '../sync/proposals.js';
+import {
+  applyDiff,
+  colonyFile,
+  flowCommandOf,
+  parseProposals,
+  type Proposal,
+} from '../sync/proposals.js';
 import { COMMAND, PIPE_ENV } from '../name.js';
 import { sendToPipe } from '../pipe/client.js';
 import type { RequestRow } from '../ledger/ledger.js';
@@ -21,6 +29,50 @@ import { shortId } from './ids.js';
 import { withLedger } from './open.js';
 
 const END_TURN = 'end your turn now, without a report: the answer comes with your next run';
+
+/**
+ * Checks each proposed flow before you see it: its file is setup (kept as an absolute path), its
+ * name is new, and it has no error and names no one who doesn't exist, counting the persons and
+ * processes proposed with it as known.
+ */
+async function checkFlows(ctx: Context, proposals: Proposal[]): Promise<void> {
+  if (!proposals.some((one) => one.kind === 'flow')) return;
+  const { findingLines, flowFile, flowName, knownActors } = await import('../flows/load.js');
+  const { blocking, checkFlow } = await import('../flows/check.js');
+  const { parseFlow } = await import('../flows/parse.js');
+  const { withReadLedger } = await import('./read-ledger.js');
+  const known = await withReadLedger(ctx, (ledger) => knownActors(ctx, ledger));
+  for (const { argv } of proposals) {
+    const [create, what, name] = argv ?? [];
+    if (create !== 'create' || name === undefined) continue;
+    if (what === 'person') known.persons.push(name);
+    if (what === 'process') known.processes.push(name);
+  }
+  for (const [i, one] of proposals.entries()) {
+    if (one.kind !== 'flow') continue;
+    const made = flowCommandOf(one.argv!)!;
+    try {
+      const name = flowName(made.name);
+      if (existsSync(flowFile(ctx.home.dir, name))) {
+        throw new UsageError(`the colony has a flow named "${name}" already; give it another name`);
+      }
+      const abs = setupPath(ctx, made.file, '-f');
+      const errors = blocking(checkFlow(parseFlow(await readTextFile(abs), made.file), known));
+      if (errors.length > 0) {
+        throw new UsageError(
+          [`flow ${name} can't run as it is:`, ...findingLines(errors)].join('\n'),
+        );
+      }
+      proposals[i] = { ...one, argv: made.withFile(abs) };
+    } catch (error) {
+      const why = `proposal ${i + 1}: ${error instanceof Error ? error.message : String(error)}`;
+      if (error instanceof RefusedError) {
+        throw new RefusedError(why, error.fix === undefined ? {} : { fix: error.fix });
+      }
+      throw new UsageError(why);
+    }
+  }
+}
 
 /** The proposals in `file`, checked, each diff's hash filled in from the colony's file now. */
 async function readProposals(ctx: Context, file: string): Promise<Proposal[]> {
@@ -53,6 +105,7 @@ async function readProposals(ctx: Context, file: string): Promise<Proposal[]> {
     }
     proposals[i] = { ...one, hash: version.hash };
   }
+  await checkFlows(ctx, proposals);
   return proposals;
 }
 

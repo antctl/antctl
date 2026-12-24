@@ -62,6 +62,25 @@ antctl assign --bare --lane claude-code/haiku --task "list the TODOs"
 
 `antctl status --lanes` lists the models on this machine.
 
+## Learn from your past work
+
+`antctl sync` reads how you worked in this folder before. It then proposes a project, persons, processes, flows and settings. Nothing is made without your OK.
+
+You don't have to remember it. The first time an agent session uses antctl in a folder with past sessions, antctl tells the session to ask you. The session asks you once, after it finishes what you asked for. Answer yes or not now:
+
+```sh
+antctl sync --setup-answer yes   # yes, look and suggest
+antctl sync --setup-answer no    # not now
+```
+
+It reads:
+
+- the past sessions of your agent tools in this folder, at most the newest 20;
+- the instruction files of the folder and your tools' memory for it;
+- the folder's commits.
+
+Secrets are removed from what it reads. You can also run `antctl sync` yourself at any time. `antctl sync --list` shows what it would read and starts nothing.
+
 ## Watching it
 
 - Open the UI with `antctl`. Pick an agent in the tree to follow what it says and does.

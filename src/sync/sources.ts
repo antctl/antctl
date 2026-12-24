@@ -3,8 +3,9 @@
 // for the folder, the folder's instruction files by name, and its commits when it's inside a git
 // working tree. A source's window starts at the folder's cursor for it (a bookkeeping cursor,
 // `sync|<folder>|<source>`), else `--since`, else `[sync] first_days` back; a hint adds the older
-// sessions whose text, secrets removed, has one of its words. The estimate comes from the sizes, on
-// the cheapest ready lane of each session's vendor (the session's, else the tool's own). A cursor
+// sessions whose text, secrets removed, has one of its words. The sessions and memory are put into
+// batches, one summary task each. The estimate comes from the sizes and the batches, on the cheapest
+// ready lane of each session's vendor (the session's, else the tool's own). A cursor
 // moves only once the analyzer task a sync fired has ended `done`: that's settled the next time a
 // sync or the first-run question looks.
 import { execFile } from 'node:child_process';
@@ -15,7 +16,7 @@ import { readLanes, TIERS, type LanesFile } from '../lanes/lanes-file.js';
 import type { HistoryRow, Ledger } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
-import { COMMAND, PRODUCT_NAME } from '../name.js';
+import { COMMAND } from '../name.js';
 import {
   SECRET_PATTERNS,
   credentialPatterns,
@@ -23,6 +24,7 @@ import {
   type SecretPattern,
 } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
+import type { Settings } from '../settings/settings.js';
 import {
   adapterParts,
   findToolHistory,
@@ -43,12 +45,16 @@ export const SYNC_EVENTS = {
 export const GIT_SOURCE = 'git';
 /** The folder's own instruction files, read by name (ADR-0034 point 2). */
 export const FOLDER_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'] as const;
-/** The most commits one sync lists. */
-const MAX_COMMITS = 500;
+/** The most commits one sync lists, the newest. */
+const MAX_COMMITS = 100;
+/** A batch's most items and tokens (a bigger item is alone), and what its task uses on top. */
+const BATCH_ITEMS = 5;
+const BATCH_TOKENS = 100_000;
+const BATCH_OWN_TOKENS = 30_000;
 /** The proposals step's allowance (ADR-0034 point 3): a base, and per summary and commit. */
-const PROPOSALS_BASE_TOKENS = 20_000;
+const PROPOSALS_BASE_TOKENS = 70_000;
 const SUMMARY_TOKENS = 1_000;
-const COMMIT_TOKENS = 50;
+const COMMIT_TOKENS = 400;
 const DAY_MS = 24 * 60 * 60_000;
 
 /** A bookkeeping cursor's name for a folder and source. */
@@ -505,10 +511,102 @@ export interface Estimate {
   proposalsTokens: number;
   /** Per vendor: its sessions, tokens and the lane that would summarise them. */
   vendors: { vendor: string; sessions: number; tokens: number; lane?: string }[];
-  /** The short form for the first-run question: "14 sessions, about 350k tokens". */
+  /** The short form: "14 sessions, about 350k tokens". */
   short: string;
   /** The full line `sync` prints before it asks. */
   text: string;
+}
+
+/** One thing a summary task reads: a session, or a tool's memory for the folder. */
+export interface BatchItem {
+  source: SyncSource;
+  /** None for the tool's memory. */
+  session?: SyncSession;
+  vendor?: string;
+  tokens: number;
+}
+
+/** What one summary task reads, on one lane. */
+export interface Batch {
+  lane: string;
+  /** The memory first, then the sessions by start time. */
+  items: BatchItem[];
+  tokens: number;
+  /** The vendor of its biggest item, which the task's own use is counted to. */
+  vendor: string;
+}
+
+/** Every session, and each tool's memory as one item. */
+function itemsOf(plan: SyncPlan): BatchItem[] {
+  return plan.sources.flatMap((source) => {
+    const memory: BatchItem[] =
+      source.files.length === 0
+        ? []
+        : [
+            {
+              source,
+              ...(source.vendor !== undefined ? { vendor: source.vendor } : {}),
+              tokens: source.files.reduce((sum, file) => sum + estimateTokens(file.bytes), 0),
+            },
+          ];
+    return [
+      ...memory,
+      ...source.sessions.map((session) => ({
+        source,
+        session,
+        ...(session.vendor !== undefined ? { vendor: session.vendor } : {}),
+        tokens: session.tokens,
+      })),
+    ];
+  });
+}
+
+const laneOf = (item: BatchItem, lanes: ReadonlyMap<string, string>): string | undefined =>
+  item.vendor === undefined ? undefined : lanes.get(item.vendor);
+
+const startOf = (item: BatchItem): number =>
+  item.session ? Date.parse(item.session.start) : -Infinity;
+
+/** The batches, biggest item first, each into the first with room; none for an item with no lane. */
+export function batchesOf(plan: SyncPlan, lanes: ReadonlyMap<string, string>): Batch[] {
+  const batches: Batch[] = [];
+  for (const item of itemsOf(plan).sort((a, b) => b.tokens - a.tokens)) {
+    const lane = laneOf(item, lanes);
+    if (lane === undefined) continue;
+    const room = batches.find(
+      (one) =>
+        one.lane === lane &&
+        one.items.length < BATCH_ITEMS &&
+        one.tokens + item.tokens <= BATCH_TOKENS,
+    );
+    if (room) {
+      room.items.push(item);
+      room.tokens += item.tokens;
+    } else {
+      batches.push({ lane, items: [item], tokens: item.tokens, vendor: item.vendor! });
+    }
+  }
+  for (const batch of batches) {
+    batch.items.sort((a, b) => (startOf(a) === startOf(b) ? 0 : startOf(a) < startOf(b) ? -1 : 1));
+  }
+  return batches;
+}
+
+/** The most tokens a first sync reads and spends, before anything is read (FR-15.24). */
+export function mostTokens(settings: Settings): number {
+  const { budgetTokens, maxSessions, perVendor } = settings.sync;
+  // With first fit, two batches that aren't full by count never fit together in one.
+  const unfilled = Math.max(1, Math.ceil((2 * budgetTokens) / BATCH_TOKENS) - 1);
+  const full = Math.max(0, Math.floor((maxSessions - unfilled) / BATCH_ITEMS));
+  // Per vendor, each lane has its own batches.
+  const batches = unfilled + full + (perVendor ? 3 : 0);
+  return (
+    budgetTokens +
+    batches * BATCH_OWN_TOKENS +
+    PROPOSALS_BASE_TOKENS +
+    maxSessions * SUMMARY_TOKENS +
+    MAX_COMMITS * COMMIT_TOKENS
+  );
 }
 
 /** The estimated cost of a sync (ADR-0034 point 3), from sizes, with no model call. */
@@ -536,6 +634,11 @@ export function estimate(plan: SyncPlan, lanes: ReadonlyMap<string, string>): Es
       tokens += estimateTokens(file.bytes);
     }
   }
+  const batches = batchesOf(plan, lanes);
+  for (const batch of batches) {
+    byVendor.get(batch.vendor)!.tokens += BATCH_OWN_TOKENS;
+    tokens += BATCH_OWN_TOKENS;
+  }
   const filesTokens = plan.files.reduce((sum, one) => sum + estimateTokens(one.bytes), 0);
   const proposalsTokens =
     PROPOSALS_BASE_TOKENS + sessions * SUMMARY_TOKENS + commits * COMMIT_TOKENS + filesTokens;
@@ -554,11 +657,17 @@ export function estimate(plan: SyncPlan, lanes: ReadonlyMap<string, string>): Es
     ...(commits > 0 ? [`${commits} commit(s)`] : []),
     `about ${tokensText(tokens + proposalsTokens)} tokens`,
   ].join(', ');
-  const onLanes = vendors.filter((one) => one.lane).map((one) => one.lane);
+  // What the summary tasks use: a vendor with no ready lane has none.
+  const onTasks = vendors.reduce((sum, one) => sum + (one.lane ? one.tokens : 0), 0);
+  const onLanes = [...new Set(batches.map((one) => one.lane))];
+  const inTasks =
+    batches.length > 0
+      ? ` in ${batches.length} task${batches.length === 1 ? '' : 's'} on ${onLanes.join(' and ')}`
+      : '';
   const waiting = vendors.filter((one) => !one.lane && one.sessions > 0);
   const text = [
     `${sessions} session(s)${split && vendors.length > 1 ? ` (${split})` : ''}${commits > 0 ? ` and ${commits} commit(s)` : ''}`,
-    `about ${tokensText(tokens)} tokens to summarise${onLanes.length > 0 ? ` on ${onLanes.join(' and ')}` : ''}`,
+    `about ${tokensText(onTasks)} tokens to summarise${inTasks}`,
     `and about ${tokensText(proposalsTokens)} for the proposals on the analyzer's lane`,
   ].join(', ');
   const wait = waiting.map(
@@ -666,11 +775,6 @@ export async function setupAnswer(ledger: Ledger, folder: string): Promise<strin
   return row ? (typeof answer === 'string' ? answer : '?') : undefined;
 }
 
-/** The first-run question's line, with the estimate in it. */
-export function setupQuestionText(estimated: Estimate): string {
-  return `Set this folder up from its history? ${PRODUCT_NAME} reads its past main sessions and commits once (${estimated.short}) and proposes helpers for it; nothing is made without your OK. Y/n`;
-}
-
 /** What `sync --show` prints for a source: a session, a tool's memory, the folder's files, commits. */
 export async function showText(
   deps: SyncDeps,
@@ -733,35 +837,37 @@ export async function showText(
   return { text: lines.join('\n'), ...(vendor !== undefined ? { vendor } : {}) };
 }
 
-/** The sources as the analyzer's brief lists them, so it can hand them out. */
+/** The sources as the analyzer's brief lists them: the batches to hand out, then the rest. */
 export function briefLines(plan: SyncPlan, lanes: ReadonlyMap<string, string>): string[] {
-  const lines: string[] = [];
   const show = (what: string): string =>
     `\`${COMMAND} sync --show ${what} --folder ${JSON.stringify(plan.folder)}\``;
-  for (const source of plan.sources) {
-    if (source.source === GIT_SOURCE) {
-      if (source.commits.length > 0) {
-        lines.push(
-          `- ${GIT_SOURCE}: ${source.commits.length} commit(s) since ${source.from}; read them with ${show(GIT_SOURCE)}`,
-        );
-      }
-      continue;
-    }
-    if (source.sessions.length === 0 && source.files.length === 0) continue;
-    const toolLane = source.vendor ? lanes.get(source.vendor) : undefined;
-    lines.push(`- ${source.source} (${source.label}), window from ${source.from}:`);
-    if (source.files.length > 0) {
+  const what = ({ source, session }: BatchItem): string =>
+    `${source.source} ${session ? session.id : 'memory'}`;
+  const batches = batchesOf(plan, lanes);
+  const lines: string[] = [];
+  batches.forEach((batch, index) => {
+    lines.push(
+      `Batch ${index + 1} of ${batches.length}, lane ${batch.lane}, about ${tokensText(batch.tokens)} tokens:`,
+    );
+    for (const item of batch.items) {
+      const { session } = item;
+      const about = `about ${tokensText(item.tokens)} tokens`;
       lines.push(
-        `  - its memory for the folder: ${show(`${source.source} memory`)}, ${toolLane ? `lane ${toolLane}` : 'no ready lane: leave it for the next sync'}`,
+        session
+          ? `  ${show(what(item))}: ${session.start} to ${session.end}, ${about}, vendor ${session.vendor}${session.hinted ? ' (older, matches the hint)' : ''}`
+          : `  ${show(what(item))}: its memory for the folder, ${about}`,
       );
     }
-    for (const session of source.sessions) {
-      const vendor = session.vendor ?? '?';
-      const lane = session.vendor ? lanes.get(session.vendor) : undefined;
-      lines.push(
-        `  - ${show(`${source.source} ${session.id}`)}: ${session.start} to ${session.end}, about ${tokensText(session.tokens)} tokens, vendor ${vendor}, ${lane ? `lane ${lane}` : 'no ready lane: leave it for the next sync'}${session.hinted ? ' (older, matches the hint)' : ''}`,
-      );
-    }
+  });
+  const waiting = itemsOf(plan).filter((item) => laneOf(item, lanes) === undefined);
+  if (waiting.length > 0) {
+    lines.push(`- no ready lane, so left for the next sync: ${waiting.map(what).join(', ')}`);
+  }
+  const history = plan.sources.find((source) => source.source === GIT_SOURCE);
+  if (history && history.commits.length > 0) {
+    lines.push(
+      `- ${GIT_SOURCE}: ${history.commits.length} commit(s) since ${history.from}; read them with ${show(GIT_SOURCE)}`,
+    );
   }
   if (plan.files.length > 0) {
     lines.push(

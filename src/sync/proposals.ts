@@ -1,8 +1,9 @@
 // A sync's proposals (FR-14.16, ADR-0034 points 9 and 10): what the analyzer hands you as one
 // request. Each one is the `antctl` command that makes it (argv), or a short unified diff to one of
 // the colony's own files with the hash of the file it was made from; each lists what it came from.
-// `decide <id> all|none|1,3` runs the accepted ones as you, in order: the project, then persons,
-// processes, settings and diffs. A diff applies only while the file's hash is still its own.
+// A flow also says what was seen, what it does, who does it and what a run uses. `decide <id>
+// all|none|1,3` runs the accepted ones as you, in order: the project, then persons, processes,
+// flows, settings and diffs. A diff applies only while the file's hash is still its own.
 import path from 'node:path';
 import * as v from 'valibot';
 import { COMMAND } from '../name.js';
@@ -11,13 +12,63 @@ import { COMMAND } from '../name.js';
 export const SYNC_PROPOSALS = 'sync-proposals';
 
 /** What a proposal is about, in the order accepted ones are made. */
-export const PROPOSAL_KINDS = ['project', 'person', 'process', 'setting', 'diff'] as const;
+export const PROPOSAL_KINDS = ['project', 'person', 'process', 'flow', 'setting', 'diff'] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** Commands a proposal may not run: they ask, open a terminal, or answer for you. */
 const NOT_PROPOSED = new Set(['daemon', 'decide', 'report', 'request', 'sync', 'ui']);
 
 const text = v.pipe(v.string(), v.trim(), v.minLength(1, "can't be empty"));
+
+/** Global options that take no value; `--colony` takes one. */
+const GLOBAL_FLAGS = new Set(['--', '--safe', '--json', '--debug']);
+
+/** A command's words without the global options, which may stand anywhere in it. */
+function commandWords(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i]!;
+    if (word === '--colony') i++;
+    else if (!GLOBAL_FLAGS.has(word) && !word.startsWith('--colony=')) out.push(word);
+  }
+  return out;
+}
+
+function makesFlow(argv: readonly string[]): boolean {
+  const [first, second] = commandWords(argv);
+  return first === 'create' && second === 'flow';
+}
+
+/**
+ * A flow proposal's command, `create flow <name> -f <file>` (or `--file <file>`, `--file=<file>`)
+ * and nothing else: its name, its file, and the command with another path for the file. Undefined
+ * for any other command, or with stdin as the file.
+ */
+export function flowCommandOf(
+  argv: readonly string[],
+): { name: string; file: string; withFile: (file: string) => string[] } | undefined {
+  const [create, flow, name, option, value] = argv;
+  if (create !== 'create' || flow !== 'flow' || !name || name.startsWith('-')) return undefined;
+  const joined = argv.length === 4 && option?.startsWith('--file=') === true;
+  if (!joined && !(argv.length === 5 && (option === '-f' || option === '--file'))) return undefined;
+  const file = joined ? option!.slice('--file='.length) : value!;
+  if (file === '' || file === '-') return undefined;
+  const withFile = (other: string): string[] =>
+    joined ? [create, flow, name, `--file=${other}`] : [create, flow, name, option!, other];
+  return { name, file, withFile };
+}
+
+/** What a flow is about, shown under its proposal. */
+const AboutSchema = v.object({
+  /** What was seen, and how often. */
+  seen: text,
+  /** What the flow does. */
+  does: text,
+  /** Who does each step. */
+  who: text,
+  /** About how much a run uses. */
+  cost: text,
+});
 
 export const ProposalSchema = v.pipe(
   v.object({
@@ -27,6 +78,8 @@ export const ProposalSchema = v.pipe(
     from: v.pipe(v.array(text), v.minLength(1, 'names what it came from')),
     /** The command that makes it, after `antctl`. */
     argv: v.optional(v.pipe(v.array(v.string()), v.minLength(1))),
+    /** What the owner is told about it; a flow needs it. */
+    about: v.optional(AboutSchema),
     /** A change to an existing file of the colony: its path from the colony's folder. */
     file: v.optional(text),
     /** The file's sha-256 (hex) it was made from; filled in when the request is raised. */
@@ -42,8 +95,20 @@ export const ProposalSchema = v.pipe(
     'a diff has `file` and `diff`; every other proposal has `argv`',
   ),
   v.check(
-    (one) => one.argv === undefined || !NOT_PROPOSED.has(one.argv[0] ?? ''),
+    (one) => one.argv === undefined || !NOT_PROPOSED.has(commandWords(one.argv)[0] ?? ''),
     `a proposal's command can't be one of ${[...NOT_PROPOSED].join(', ')}`,
+  ),
+  v.check(
+    (one) => one.kind === 'flow' || one.argv === undefined || !makesFlow(one.argv),
+    'only a proposal of kind `flow` may run `create flow`',
+  ),
+  v.check(
+    (one) => one.kind !== 'flow' || flowCommandOf(one.argv ?? []) !== undefined,
+    "a flow's `argv` is exactly `create flow <name> -f <file>` (or `--file`) and nothing after it, with a file, not `-`",
+  ),
+  v.check(
+    (one) => one.kind !== 'flow' || one.about !== undefined,
+    'a flow has `about`: { seen, does, who, cost }',
   ),
 );
 export type Proposal = v.InferOutput<typeof ProposalSchema>;
@@ -52,6 +117,13 @@ export const ProposalsSchema = v.pipe(
   v.array(ProposalSchema),
   v.minLength(1, 'holds at least one proposal'),
   v.maxLength(50, 'holds at most 50 proposals'),
+  v.check((list) => list.filter((one) => one.kind === 'flow').length <= 3, 'holds at most 3 flows'),
+  v.check((list) => {
+    const names = list
+      .filter((one) => one.kind === 'flow')
+      .map((one) => flowCommandOf(one.argv ?? [])?.name);
+    return new Set(names).size === names.length;
+  }, 'names the same flow twice'),
 );
 
 /** Checks `value` as a list of proposals; throws with what's wrong. */
@@ -76,14 +148,32 @@ export function colonyFile(home: string, file: string): string | undefined {
   return path.join(home, ...relative.split('/'));
 }
 
+/**
+ * A word as typed in a shell: Windows paths keep their backslashes, so it isn't escaped as JSON.
+ * Double quotes work in bash, PowerShell and cmd; single quotes where those would change it.
+ */
+function shellWord(arg: string): string {
+  if (/^[A-Za-z0-9_./:=+-]+$/.test(arg)) return arg;
+  // A line break stays one line of the question.
+  if (/[\r\n]/.test(arg)) return JSON.stringify(arg);
+  if (!/["$`]|\\\\|\\$/.test(arg)) return `"${arg}"`;
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
 /** The request's question: what it is, then each proposal numbered, then how to answer. */
 export function proposalsQuestion(question: string, proposals: readonly Proposal[]): string {
-  const lines = proposals.map((one, i) => {
+  const lines = proposals.flatMap((one, i) => {
     const what =
       one.kind === 'diff'
         ? `change ${one.file}`
-        : `\`${COMMAND} ${one.argv!.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}\``;
-    return `${i + 1}. [${one.kind}] ${one.title}: ${what} (from ${one.from.join(', ')})`;
+        : `\`${COMMAND} ${one.argv!.map(shellWord).join(' ')}\``;
+    const about = Object.entries(one.about ?? {}).map(
+      ([key, value]) => `   ${key}: ${value.replace(/\s+/g, ' ')}`,
+    );
+    return [
+      `${i + 1}. [${one.kind}] ${one.title}: ${what} (from ${one.from.join(', ')})`,
+      ...about,
+    ];
   });
   return [
     question.trim(),

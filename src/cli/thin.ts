@@ -1,6 +1,7 @@
 // The thin client (P25): a read command answered by the running daemon instead of loading the
 // command and opening the ledger. `bin.ts` calls `tryThin` before the dispatcher; it returns the
-// exit code when the daemon answered, or undefined and the command runs itself. It imports only
+// exit code (and whether the first-run offer may follow) when the daemon answered, or undefined and
+// the command runs itself. It imports only
 // node: modules, `name.ts`, the home and environment helpers, the daemon file, the raw pipe call
 // and the help table (all dependency-free): no ledger, no valibot, no Commander, no dispatch.
 import os from 'node:os';
@@ -18,6 +19,13 @@ const ANSWER_MS = 10_000;
 
 /** The variables besides the prefixed ones that a command reads. */
 const PLAIN_ENV = new Set(['NO_COLOR', 'FORCE_COLOR', 'COLUMNS', 'TERM']);
+
+/** How a call the daemon answered ended. */
+export interface Thinned {
+  code: number;
+  /** The daemon says the folder may still be offered its first sync (`sync/offer.ts`). */
+  offer: boolean;
+}
 
 /** What the thin client needs of a call. */
 interface Call {
@@ -100,7 +108,7 @@ function envSubset(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
-async function thin(argv: readonly string[]): Promise<number | undefined> {
+async function thin(argv: readonly string[]): Promise<Thinned | undefined> {
   const table = loadTable();
   if (table === undefined) return undefined; // running from src/: no table, no build id
   const call = parse(argv, table);
@@ -154,14 +162,14 @@ async function thin(argv: readonly string[]): Promise<number | undefined> {
   }
   if (stdout !== '') process.stdout.write(stdout);
   if (stderr !== '') process.stderr.write(stderr);
-  return exitCode;
+  return { code: exitCode, offer: result.reply.offer === true };
 }
 
 /**
  * Runs `argv` through the daemon when it's a read and a daemon of this build serves the colony;
- * its exit code, or undefined when the command has to run itself. Never throws.
+ * how it ended, or undefined when the command has to run itself. Never throws.
  */
-export async function tryThin(argv: readonly string[]): Promise<number | undefined> {
+export async function tryThin(argv: readonly string[]): Promise<Thinned | undefined> {
   try {
     return await thin(argv);
   } catch {

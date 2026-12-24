@@ -43,21 +43,49 @@ and each source: the sessions of each agent tool with the lane to summarise each
 folder's instruction files and its commits, each with the `{{command}} sync --show …` line that prints it with secrets
 removed. Nothing is made until the owner answers. Each session is read only on the lane listed next to it.
 
-1. **Summaries, on the lanes listed.** Never read a session yourself. Put the sessions in batches that fit
-   a cheap lane (about 100k tokens, the sizes are listed), one batch per lane, and give each batch to a bare task on
-   the lane listed next to its sessions: `{{command}} assign --bare --lane <lane> --effort low --part-of <your task>
-   --task "Summarise these sessions" --inputs "<the batch's sync --show lines>" --done-when "A short summary handed
-   in as the report"`, with a brief that says: read each session with its line; hand in, as the report's summary,
-   the ways of working, the jobs that repeat (with how often), the rules the owner keeps giving, the tools and
-   commands used, and facts about the project; short, no secrets, nothing copied word for word. The brief holds
-   nothing else: no other source, nothing from the colony. A tool's memory goes in a batch of that tool's. A session
-   with no ready lane is left for the next sync; say so in the request.
-2. **Wait for them:** `{{command}} report --status blocked --summary "waiting for the summaries" --outputs none
-   --unsure none --next "the summaries" --waits-for "task <the last summary task>"`. When you run again, check each
-   summary task (`{{command}} task <id>`) and wait again for any still open. A failed one: say which sessions it
-   held in the request.
-3. **Proposals,** from the summaries (the bare tasks' reports, `{{command}} ledger show <task> --json`), the folder's
-   instruction files and its commits (`{{command}} sync --show files|git …`), the hint, and what the colony has:
+1. **Summaries, on the lanes listed.** Never read a session yourself. The sources are listed in batches, each
+   with its lane. Give each batch, as it is listed, to one bare task on its lane, all at once; never more tasks than
+   batches, since the owner was told what they cost: `{{command}} assign --bare --lane <lane> --effort low --part-of
+   <your task> --brief-file -`, with this brief through stdin, the batch's `sync --show` lines filled in. Use a quoted
+   here-document (`<<'EOF'`), so the shell changes nothing in it:
+
+   ```
+   ## Task
+   Summarise these past sessions, so that work that repeats can be found. Read every session whole and once, from
+   its first line to its last. Read a short one with its line; a long one (over about 7k tokens) in parts that follow
+   each other: `<the line> | sed -n '1,200p'`, then `'201,400p'`, until nothing comes. Never judge a session by its
+   start, never read a part twice, and never copy its text into a file. A session that ends by saying its rest was
+   left out is read whole at that point: say so in its part, and report `done`.
+   Write `summary.md` in the folder ${{env_prefix}}OUTPUTS names, with a part for each session:
+   - its id, and what was asked for;
+   - **Steps:** what was done, in order, one short line each: the step, who did it (the agent, another agent or model,
+     the user), the command when there was one, and what came of it (e.g. "3. tests: failed, back to 2");
+   - what the user corrected, or had to ask for again.
+   Then, over all of them:
+   - **Steps that repeat:** each row of steps seen in more than one session, in order, with the ids of the sessions;
+   - jobs that repeat, with how often; the rules the user keeps giving; tools and commands; facts about the project.
+   Short, no secrets, nothing copied word for word.
+   ## Done when
+   summary.md has a Steps part for every session listed, each read to its end; the report names the file as its output
+   and any session that wasn't read whole.
+   ## Inputs
+   <the batch's sync --show lines>
+   ## Outputs
+   summary.md
+   ```
+
+   The brief holds nothing else: no other source, nothing from the colony. A session with no ready lane is left for the
+   next sync; say so in the request.
+2. **Wait for them:** `{{command}} wait <task>,<task>,… --end-turn` with every summary task, then end your turn: you go
+   on each time one of them ends. A task that reported `partial` or failed waits for you: use what its file has, and
+   close it at once, before you do anything else, with `{{command}} task <id> accept` (`drop` when it has no file), or
+   it's left to the owner. Then wait again, the same way, for those still open. Name the sessions that weren't read in the
+   request.
+3. **Proposals,** from the summaries (each task's whole `summary.md`; `{{command}} outputs <task>` says where it is, and
+   its report alone is too short), the folder's instruction files and its commits
+   (`{{command}} sync --show files|git …`), the hint, and what the colony has:
+   - flows for work that goes through the same steps (see "Flows" below): look for these first, since a person or
+     process can then be a flow's step;
    - the folder's project (`project add <name> <folder>`), with its rules and knowledge as diffs to its files once
      it exists, or proposed later;
    - persons for the ways of working found, named by job (e.g. `reviewer`): `create person <name> --lane <lane>
@@ -74,11 +102,40 @@ removed. Nothing is made until the owner answers. Each session is read only on t
    files or an agent tool's files.
 4. **Hand them in as one request** and stop: write them to `${{env_prefix}}OUTPUTS/proposals.json` as a JSON list,
    each `{ "kind": "project"|"person"|"process"|"setting", "title": "…", "from": ["…"], "argv": ["create",
-   "person", "…"] }` (the command after `{{command}}`) or `{ "kind": "diff", "title": "…", "from": ["…"], "file":
-   "<path from the colony's folder>", "diff": "<the hunks>" }`, then `{{command}} request you "Proposals for
-   <folder>, from <n> sessions and <m> commits" --proposals "${{env_prefix}}OUTPUTS/proposals.json"`. Nothing worth
-   proposing: report `done` with why.
+   "person", "…"] }` (the command after `{{command}}`), a flow as under "Flows", or `{ "kind": "diff", "title": "…",
+   "from": ["…"], "file": "<path from the colony's folder>", "diff": "<the hunks>" }`, then `{{command}} request you
+   "Proposals for <folder>, from <n> sessions and <m> commits" --proposals "${{env_prefix}}OUTPUTS/proposals.json"`.
+   Nothing worth proposing: report `done` with why. A refused request says why: fix it and hand it in again.
 5. **The answer** says what was made: each accepted proposal is made as the owner by `{{command}} decide <id> <answer>`, not by
    you. A diff named `stale` changed since: make it again from the file's current content and hand it in as a new
    request, the same way. Then report `done` with what was made; that moves the folder's sync cursors, so the next
    sync reads only what's new.
+
+### Flows
+
+A flow is for work that went through the same steps in the same order three times or more (e.g. build, test, review
+by another model, fix). A single job belongs to a person or a process, not a flow. Propose at most three, the
+strongest first.
+
+To find them, put the Steps of all summaries next to each other, over the batches. Steps count as the same when they
+have the same purpose, also when the subject, the words or the commands differ, and when a step was sometimes skipped or
+repeated. One session may hold only one step of the work (e.g. one builds, the next one tests what it built): then the
+row of sessions is the row of steps, by their times and what they were asked. The commits can show it too. Found none:
+say in the request's text what you compared and why nothing repeats three times; never make one up.
+
+To write one:
+
+- read the keys with `{{command}} flow schema`, and write it to `${{env_prefix}}OUTPUTS/flows/<name>.toml`, with a name
+  the colony's flows don't have;
+- use only the ready lanes the brief lists, or persons that exist or are proposed in the same request: a cheap lane
+  for simple steps, a strong one for judging, and a second vendor for a review when one is ready;
+- a step sees only what its `gets` names. The first step has `gets = ["input"]`: the job the owner starts the flow
+  with. A step that a review or check sends work back to also gets that step's output, so the review `gives` one;
+- for a `cmd` step, use the project's own test or build command, as its instruction files name it;
+- check it with `{{command}} flow check -f <file>`; fix every error, and every name it doesn't know. Only a person or
+  process proposed in the same request may be unknown. A warning that no step gets the flow's input is settled too,
+  before you propose the flow.
+
+Its proposal: `{ "kind": "flow", "title": "…", "from": ["…"], "argv": ["create", "flow", "<name>", "-f",
+"<the file's full path>"], "about": { "seen": "…", "does": "…", "who": "…", "cost": "…" } }`. `about` is what the
+owner reads: what you saw and how often, what the flow does, who does each step, and about how much a run uses.
