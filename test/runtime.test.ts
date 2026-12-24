@@ -366,19 +366,16 @@ describe('only antctl’s setup, every turn (FR-08.15)', () => {
     expect(await ledger.history({ type: 'run.turn' })).toEqual([]);
   });
 
-  it("runs with the repo's own instruction file, and refuses one above the repo (ADR-0020)", async () => {
+  it("runs with the repo's own instruction file, and with one above the repo (ADR-0020)", async () => {
     const inside = await runMode('print-report', { repo: 'inside' });
     expect(inside.outcome.reason).toBe('report');
     const above = await runMode('print-report', { repo: 'above' });
-    expect(above.outcome.reason).toBe('refused');
-    expect(above.outcome.why).toMatch(/instruction files .*AGENTS.md/);
-    expect(above.outcome.why).not.toContain(path.join(above.home, 'AGENTS.md'));
+    expect(above.outcome.reason).toBe('report');
   });
 
-  it('refuses a run with an instruction file planted in a parent folder', async () => {
+  it('is not stopped by an instruction file in a parent folder: the tools are started without it', async () => {
     const { outcome } = await runMode('print-report', { plant: true });
-    expect(outcome.reason).toBe('refused');
-    expect(outcome.why).toMatch(/instruction files .*AGENTS\.md/);
+    expect(outcome.reason).toBe('report');
   });
 });
 

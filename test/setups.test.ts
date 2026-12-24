@@ -1,6 +1,6 @@
 // `antctl setups`, `setups show` and `setups use` with the shipped ready setups: what fits a folder,
 // what `show` says without making anything, what `use` makes and records, and every refusal, which
-// changes nothing (FR-16.20 to FR-16.24). No flow or agent is started.
+// changes nothing (FR-16.20–FR-16.24). No flow or agent is started.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

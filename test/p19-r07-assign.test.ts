@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { REACH_LINE } from '../src/agents/reach.js';
+import { REACH_LINE, SETTINGS_LINE } from '../src/agents/reach.js';
 import { readPickFacts } from '../src/lanes/pick.js';
 import { checkCredentials } from '../src/doctor/credentials.js';
 import { main } from '../src/cli/main.js';
@@ -308,7 +308,9 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     await ok(home, ['project', 'add', 'shop', projectFolder(home, 'shop')]);
     const first = await cli(home, ['assign', 'ana', '--task', 'one', '--project', 'shop']);
     expect(first.stderr).toContain(`note: ${REACH_LINE} (this job runs on Claude Code)`);
-    expect(first.stderr).toMatch(/to narrow it, use Claude Code's permission rules/);
+    // The tools' own settings are nothing to rely on (P70), and a rule for every agent is offered.
+    expect(first.stderr).toContain(SETTINGS_LINE);
+    expect(first.stderr).toContain('rule add everyone');
     expect(first.stderr).toMatch(/--tools read, edit or shell/);
     // The plan's size isn't known, so no budget is offered (FR-13.19).
     expect(first.stderr).not.toMatch(/limit set/);
@@ -316,7 +318,7 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     expect(second.stderr).not.toContain(REACH_LINE);
     await withCore(home, async (ledger) => {
       expect(
-        Object.keys(await ledger.meta()).some((key) => key.startsWith('noticed_first_job_')),
+        Object.keys(await ledger.meta()).some((key) => key.startsWith('noticed_first_reach_')),
       ).toBe(true);
     });
     // Another colony is its own first time.
@@ -353,7 +355,7 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     expect(again.stdout).not.toContain(REACH_LINE);
   });
 
-  it("doctor keeps the details: the line and each tool's own way to narrow it", async () => {
+  it("doctor keeps the details: the line, and that the tools' own settings don't limit agents", async () => {
     const findings = await checkCredentials(
       {},
       {
@@ -363,7 +365,7 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     );
     const reach = findings.find((one) => one.message.includes(REACH_LINE));
     expect(reach?.level).toBe('note');
-    expect(reach?.message).toMatch(/Claude Code's permission rules.*Codex's sandbox/);
+    expect(reach?.message).toContain(SETTINGS_LINE);
     const home = await fleet(['ana']);
     // Notes show only with --verbose (P30 point 4).
     expect(await ok(home, ['doctor'])).not.toContain('agents act as you');

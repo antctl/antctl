@@ -1338,6 +1338,12 @@
     "frd": "FRD-10"
   },
   {
+    "id": "FR-10.33",
+    "title": "A job's own check",
+    "tag": "v1",
+    "frd": "FRD-10"
+  },
+  {
     "id": "FR-11.01",
     "title": "One runtime interface",
     "tag": "v1",
@@ -2402,6 +2408,36 @@
   {
     "id": "FR-16.19",
     "title": "Small example defaults",
+    "tag": "v1, example",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.20",
+    "title": "The library",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.21",
+    "title": "`antctl setups`",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.22",
+    "title": "`antctl setups show <name>`",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.23",
+    "title": "`antctl setups use <name>`",
+    "tag": "v1",
+    "frd": "FRD-16"
+  },
+  {
+    "id": "FR-16.24",
+    "title": "The first setups",
     "tag": "v1, example",
     "frd": "FRD-16"
   },

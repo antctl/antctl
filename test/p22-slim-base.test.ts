@@ -220,10 +220,12 @@ describe("Codex's tool levels and base (P22 per-tool table)", () => {
     expect(valueOf(none, '-s')).toBe('read-only');
   });
 
-  it('does not use the unverified tool-off keys', () => {
+  it('uses no tool-off key but the one for its question tools, whatever the level', () => {
     for (const level of TOOL_LEVELS) {
-      const joined = codex.startCommand({ ...RUN, tools: level }).args.join(' ');
-      expect(joined).not.toMatch(/tools\.|features\./);
+      const { args } = codex.startCommand({ ...RUN, tools: level });
+      expect(args.filter((arg) => /tools\.|features\./.test(arg))).toEqual([
+        'tools.experimental_request_user_input.enabled=false',
+      ]);
     }
   });
 
@@ -231,12 +233,14 @@ describe("Codex's tool levels and base (P22 per-tool table)", () => {
     const turn = codex.startCommand(slim({ tools: 'none' }));
     expect(turn.args).toContain('model_instructions_file="/fleet/runs/t1/codex/base.md"');
     expect(turn.args.join(' ')).not.toContain('base_instructions');
-    expect(fileOf(turn, 'codex/base.md')?.content).toBe(SLIM);
+    // The base, then how a question is asked in a background run.
+    const content = new RegExp(`^${SLIM}\\nNobody reads a message .*\\n$`);
+    expect(fileOf(turn, 'codex/base.md')?.content).toMatch(content);
     // The context is already in `baseText`, so it doesn't lead the first message again.
     expect(turn.stdin).toBe(RUN.prompt);
     const resume = codex.resumeCommand(slim({ tools: 'none' }), 's1', 'go on');
     expect(resume.args).toContain('model_instructions_file="/fleet/runs/t1/codex/base.md"');
-    expect(fileOf(resume, 'codex/base.md')?.content).toBe(SLIM);
+    expect(fileOf(resume, 'codex/base.md')?.content).toMatch(content);
   });
 
   it('slim on Windows escapes the path of the base file as TOML', () => {
@@ -250,8 +254,8 @@ describe("Codex's tool levels and base (P22 per-tool table)", () => {
     const turn = codex.startCommand({ ...RUN, tools: 'edit', base: 'full' });
     expect(turn.args.join(' ')).not.toContain('model_instructions_file');
     expect(turn.files ?? []).toEqual([]);
-    expect(turn.stdin).toBe(`CONTEXT TEXT\n\n${RUN.prompt}`);
-    expect(turn.stdin.startsWith('CONTEXT TEXT')).toBe(true);
+    expect(turn.stdin.startsWith('CONTEXT TEXT\n\nNobody reads a message ')).toBe(true);
+    expect(turn.stdin.endsWith(`\n\n${RUN.prompt}`)).toBe(true);
   });
 });
 

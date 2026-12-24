@@ -87,7 +87,7 @@ describe('a setting nothing reads (P58)', () => {
 });
 
 describe("a project's worktree folder (P58)", () => {
-  it('is kept for the project, and refused where agents would read other rules', async () => {
+  it('is kept for the project, and refused inside a project or your colony', async () => {
     const home = await fleet([]);
     const web = projectFolder(home, 'web');
     await ok(home, ['project', 'add', 'web', web]);
@@ -103,10 +103,11 @@ describe("a project's worktree folder (P58)", () => {
     };
     await refused(path.join(web, 'trees'));
     await refused(path.join(home, 'trees'));
+    // A file with rules above it is no reason to refuse: no agent gets that file (P70).
     const ruled = path.join(tempDir(), 'ruled');
-    mkdirSync(ruled, { recursive: true });
+    mkdirSync(path.join(ruled, 'trees'), { recursive: true });
     writeFileSync(path.join(ruled, 'AGENTS.md'), 'Other rules.\n');
-    await refused(path.join(ruled, 'trees'));
+    await ok(home, ['project', 'set', 'web', '--worktrees', path.join(ruled, 'trees')]);
 
     await ok(home, ['project', 'set', 'web', '--worktrees', 'default']);
     expect(await ok(home, ['project', 'show', 'web'])).not.toContain(good);
