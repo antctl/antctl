@@ -111,6 +111,30 @@ export function scorecard(facts: readonly ScoreFact[], by: readonly Grouping[]):
     .map(([, group]) => group);
 }
 
+/** How much finished work was checked (P71 point 6); a flow's steps are left out, since a flow has its own checks. */
+export interface CheckCounts {
+  passed: number;
+  failed: number;
+  notChecked: number;
+  /** Its agent handed in no report. */
+  noReport: number;
+  /** Its report names a file that wasn't there. */
+  fileMissing: number;
+}
+
+export function checkCounts(facts: readonly ScoreFact[]): CheckCounts {
+  const counts = { passed: 0, failed: 0, notChecked: 0, noReport: 0, fileMissing: 0 };
+  for (const fact of facts) {
+    if (fact.checked === null || fact.checked === undefined || fact.kind === 'ask') continue;
+    if (fact.checked === 'passed') counts.passed++;
+    else if (fact.checked === 'failed') counts.failed++;
+    else if (fact.state === 'done') counts.notChecked++;
+    if (fact.noReport === true) counts.noReport++;
+    if (fact.missing === true) counts.fileMissing++;
+  }
+  return counts;
+}
+
 /**
  * The effort hint for `kind` on `lane` (FR-13.14, P10 point 0.11): the lowest effort whose last
  * `streak` final tasks of that kind on that lane all passed; undefined when none has. A task with

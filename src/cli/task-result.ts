@@ -28,6 +28,7 @@ import type { GitEnv } from '../worktrees/git.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
 import { amount } from '../scorecard/cost.js';
 import { tokensText } from '../scorecard/tokens.js';
+import { checkedOf, checkedWords, type Checked } from '../reports/checked.js';
 import { shortId } from './ids.js';
 import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';
@@ -103,6 +104,8 @@ export interface TaskResult {
   lane: string | null;
   runs: RunResult[];
   report: ReportResult | null;
+  /** What was checked of work that says it's done (P71); null before that, and for a flow's step. */
+  checked: Checked | null;
   outputs: ListedOutput[];
   where: Where[];
   cost: Cost;
@@ -166,6 +169,7 @@ async function taskOutcome(
   ledger: Ledger,
   task: TaskRow,
   notStarting: () => Promise<string | undefined>,
+  checked: Checked | null,
 ): Promise<{ outcome: Outcome; why?: string }> {
   switch (task.state) {
     case 'done':
@@ -182,7 +186,9 @@ async function taskOutcome(
       const ending = last && !reported ? (await ledger.runEnding(last.id))?.why?.trim() : undefined;
       const how = partial
         ? 'it reported partial'
-        : `it stopped short${ending ? `: ${ending.split(/\r?\n/)[0]}` : ''}`;
+        : checked?.state === 'failed'
+          ? `it says done, but its ${checkedWords(checked)}`
+          : `it stopped short${ending ? `: ${ending.split(/\r?\n/)[0]}` : ''}`;
       const choices = `accept it, retry it or drop it: \`${COMMAND} task ${shortId(task.id)} accept|retry|drop\``;
       const you = task.assigner === 'you' || !parseAgentRef(task.assigner);
       // The agent that gave it out is told the decision is its own, not passed on (P38).
@@ -427,6 +433,26 @@ async function spendLine(
   return parts.join(', ');
 }
 
+/** What was checked of a task whose last run reported done (P71): none for a flow's step or a question. */
+async function checkedOfTask(
+  ledger: Ledger,
+  task: TaskRow,
+  last: RunRow | undefined,
+  report: ReportResult | null,
+): Promise<Checked | null> {
+  if (task.flowEntry !== null || task.kind === 'ask' || last === undefined) return null;
+  if (report === null || report.run !== last.id || report.status !== 'done') return null;
+  if (last.endedAt === null) return null;
+  return checkedOf(await ledger.runEndBody(last.id), report.by);
+}
+
+/** A task's state in words: `done, check passed: npm test`, `done, not checked` (P71 point 4). */
+export function stateWords(result: Pick<TaskResult, 'state' | 'checked'>): string {
+  return result.state === 'done' && result.checked !== null
+    ? `done, ${checkedWords(result.checked)}`
+    : result.state;
+}
+
 /** A task's result. */
 export async function taskResult(
   deps: ResultDeps,
@@ -469,7 +495,8 @@ export async function taskResult(
     const one = await ledger.usage(run.id);
     if (one) usage.push(one);
   }
-  const { outcome, why } = await taskOutcome(ledger, task, notStarting);
+  const checked = await checkedOfTask(ledger, task, runs.at(-1), report);
+  const { outcome, why } = await taskOutcome(ledger, task, notStarting, checked);
   const handed = await handedIn(ledger, task.id);
   const merge = await mergeStateOf(ledger, task.id);
   const repo = task.project ? ((await ledger.project(task.project))?.path ?? null) : null;
@@ -496,6 +523,7 @@ export async function taskResult(
     lane: asked,
     runs: runs.map((run) => runResult(run, asked, costs.get(run.id), moves.get(run.id))),
     report,
+    checked,
     outputs: [...reported, ...work],
     where: await whereOf(deps, task, changedFolder),
     cost: usage.length > 0 ? await costOf(ledger, deps.lanes, usage) : NO_COST,
@@ -599,6 +627,9 @@ export function runLine(run: RunResult): string {
   return `run ${shortId(run.run)} on ${run.lane}${asked}: ${how}${cost}${run.moved ? `; ${run.moved}` : ''}`;
 }
 
+/** How many lines of a failed check's output a result shows. */
+const CHECK_TAIL_LINES = 15;
+
 /** The lines of a result's report, cost and where, indented by `indent`. */
 export function resultLines(result: TaskResult, indent = '  '): string[] {
   const lines: string[] = [];
@@ -624,6 +655,10 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
       lines.push(`${inner}OUTPUTS:`);
       for (const output of outputs)
         lines.push(`${inner}  ${outputText(output, result.commit, result.merge === 'merged')}`);
+    }
+    if (result.checked?.state === 'failed' && result.checked.tail) {
+      const tail = result.checked.tail.trim().split(/\r?\n/).slice(-CHECK_TAIL_LINES).join('\n');
+      lines.push(...block("the end of the check's output", tail, inner));
     }
     lines.push(...block('UNSURE', report.unsure, inner));
     lines.push(...block('NEXT', report.next, inner));

@@ -1143,6 +1143,12 @@ export interface ScoreFact {
   interrupted: number;
   /** Its runs' turns' time, in ms. */
   ms: number;
+  /** Whether its last run's work was checked (P71 point 6); null for a flow's step, which has its flow's. */
+  checked?: 'passed' | 'failed' | 'none' | null;
+  /** Its last run's agent handed in no report, and antctl wrote it. */
+  noReport?: boolean;
+  /** Its last run's report names a file that wasn't there. */
+  missing?: boolean;
   /** Its runs' usage, each with its lane for the weight. */
   usage: Pick<UsageRow, 'lane' | 'unit' | 'amounts'>[];
 }
@@ -1549,7 +1555,15 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [WORK_EVENTS.launchRefused]: ['hash', 'run', 'pid'],
   [WORK_EVENTS.terminalsCleared]: ['terminals', 'by'],
   [WORK_EVENTS.runTerminal]: ['run', 'task', 'runtime', 'address', 'name'],
-  [WORK_EVENTS.runEnded]: ['run', 'task', 'reason', 'failure', 'output', 'commit_output'],
+  [WORK_EVENTS.runEnded]: [
+    'run',
+    'task',
+    'reason',
+    'failure',
+    'output',
+    'commit_output',
+    'checked',
+  ],
   [WORK_EVENTS.runProcess]: ['run', 'task', 'turn', 'pid', 'started_at', 'launcher'],
   [WORK_EVENTS.tokenIssued]: ['hash', 'run', 'task', 'turn', 'agent'],
   [WORK_EVENTS.tokenRevoked]: ['hash', 'run', 'task'],
@@ -1882,6 +1896,8 @@ export interface NewGoalTask {
   quietMinutes?: number | undefined;
   /** The minutes it is expected to take. */
   expectMinutes?: number | undefined;
+  /** The command antctl runs when its agent says done (`assign --check`, P71). */
+  check?: string | undefined;
   /** Its goal's project unless given. */
   project?: string | null | undefined;
   /** More about it, stored on its `task.created` row (redacted). */
@@ -3784,6 +3800,17 @@ export class Ledger {
     return Number(raw?.actions ?? 0);
   }
 
+  /** A run's end row as recorded, e.g. what was checked (P71); undefined before the run ended. */
+  async runEndBody(run: string): Promise<Record<string, unknown> | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
+         ORDER BY at DESC LIMIT 1`,
+      )
+      .get(WORK_EVENTS.runEnded, run);
+    return raw ? (JSON.parse(String(raw.body)) as Record<string, unknown>) : undefined;
+  }
+
   /**
    * What a run's end row says: why it ended as it did, and the hash of the raw output a stuck run
    * kept (P27 point 2); undefined before the run ended.
@@ -4847,6 +4874,7 @@ export class Ledger {
         waits_for: waitsFor,
         ...(input.quietMinutes === undefined ? {} : { quiet_minutes: input.quietMinutes }),
         ...(input.expectMinutes === undefined ? {} : { expect_minutes: input.expectMinutes }),
+        ...(input.check === undefined ? {} : { check: input.check }),
         ...(input.key === undefined ? {} : { key: input.key }),
         ...(input.detail ?? {}),
       };
@@ -8259,6 +8287,12 @@ export class Ledger {
     return raw !== undefined && raw.kind !== 'command';
   }
 
+  /** The command `assign --check` gave the task (P71), fixed when it was given out; none otherwise. */
+  async checkCommand(task: string): Promise<string | undefined> {
+    const body = (await this.taskCreated(task))?.body as Record<string, unknown> | undefined;
+    return typeof body?.check === 'string' ? body.check : undefined;
+  }
+
   /** The minutes `assign --expect` gave the task; null when none. */
   async expectMinutes(task: string): Promise<number | null> {
     const body = (await this.taskCreated(task))?.body as Record<string, unknown> | undefined;
@@ -9133,8 +9167,8 @@ export class Ledger {
     const since = options.since ?? '';
     const tasks = this.db
       .prepare(
-        `SELECT t.id, t.kind, t.state, t.goal, t.project, t.updated_at,
-                r.lane AS run_lane, r.agent AS run_agent, r.effort AS run_effort,
+        `SELECT t.id, t.kind, t.state, t.goal, t.project, t.updated_at, t.flow_entry,
+                r.id AS run_id, r.lane AS run_lane, r.agent AS run_agent, r.effort AS run_effort,
                 r.effort_used AS run_effort_used, g.rating
          FROM tasks t
          JOIN runs r ON r.id = (SELECT id FROM runs WHERE task = t.id ORDER BY started_at DESC, id DESC LIMIT 1)
@@ -9180,6 +9214,27 @@ export class Ledger {
       .all()) {
       turns.set(String(raw.task), { redos: Number(raw.redos), ms: Number(raw.ms) });
     }
+    // What each run's end says of a check and of missing files, and the reports antctl wrote (P71).
+    const ends71 = new Map<string, { checked: unknown; missing: boolean }>();
+    for (const raw of this.db
+      .prepare(
+        `SELECT json_extract(body, '$.run') AS run, json_extract(body, '$.checked') AS checked,
+                json_extract(body, '$.missing') AS missing
+         FROM history WHERE type = '${WORK_EVENTS.runEnded}'
+           AND (json_extract(body, '$.checked') IS NOT NULL OR json_extract(body, '$.missing') IS NOT NULL)`,
+      )
+      .all()) {
+      ends71.set(String(raw.run), { checked: raw.checked, missing: raw.missing !== null });
+    }
+    const written = new Set(
+      this.db
+        .prepare(
+          `SELECT json_extract(body, '$.run') AS run FROM history
+           WHERE type = '${WORK_EVENTS.report}' AND json_extract(body, '$.by') IS NOT NULL`,
+        )
+        .all()
+        .map((raw) => String(raw.run)),
+    );
     const usage = new Map<string, Pick<UsageRow, 'lane' | 'unit' | 'amounts'>[]>();
     for (const raw of this.db
       .prepare('SELECT * FROM usage WHERE task IS NOT NULL ORDER BY at, run')
@@ -9191,6 +9246,7 @@ export class Ledger {
     }
     return tasks.map((raw) => {
       const id = String(raw.id);
+      const end = ends71.get(String(raw.run_id));
       const effort = isEffort(raw.run_effort_used)
         ? raw.run_effort_used
         : isEffort(raw.run_effort)
@@ -9213,6 +9269,14 @@ export class Ledger {
         stuck: stuck.get(id) ?? 0,
         interrupted: interrupted.get(id) ?? 0,
         ms: turns.get(id)?.ms ?? 0,
+        checked:
+          typeof raw.flow_entry === 'string' && raw.flow_entry !== ''
+            ? null
+            : end?.checked === 'passed' || end?.checked === 'failed'
+              ? end.checked
+              : 'none',
+        noReport: written.has(String(raw.run_id)),
+        missing: end?.missing ?? false,
         usage: usage.get(id) ?? [],
       };
     });

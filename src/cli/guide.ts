@@ -150,7 +150,7 @@ function sections(
     { id: 'keep', title: 'Keep an agent on, or start fresh', lines: keepLines() },
     {
       id: 'how-many',
-      title: 'How many agents',
+      title: 'How many agents, and checking the work',
       lines: [`${ONE_AGENT_FIRST} On a small job more agents cost more and seldom do it better.`],
     },
     {

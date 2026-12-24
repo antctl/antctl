@@ -519,7 +519,9 @@ const ICON: Record<string, { icon: string; iconTone: Tone }> = Object.fromEntrie
 
 /** How an ended row ended, as its answer column says it; none for a flow run's own row. */
 function endText(n: TreeNode): string {
-  if (n.kind === 'task') return `→ ${n.blocked === true ? 'blocked' : n.state}`;
+  // Only a check that passed is marked: most jobs have none, and that is said where one is opened (P71).
+  const mark = n.state === 'done' && n.check?.state === 'passed' ? ', checked' : '';
+  if (n.kind === 'task') return `→ ${n.blocked === true ? 'blocked' : n.state}${mark}`;
   if (n.kind !== 'flow-step') return '';
   if (n.flow?.answer) return `→ ${n.flow.answer}`;
   return n.state === 'failed' ? '→ error' : n.state === 'stopped' ? '→ stopped' : '';
@@ -746,6 +748,7 @@ export function secondLine(data: TreeData, row: Row): string {
     when(),
     ...(n.toDecide ? [TO_DECIDE] : []),
     ...(n.failure == null ? [] : [n.failure]),
+    ...(n.check == null ? [] : [n.check.words]),
     ...(after === null ? by() : [after]),
     ...(flow?.preview == null ? [] : [flow.preview]),
   ].join(' · ');

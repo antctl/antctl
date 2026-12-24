@@ -75,18 +75,62 @@ async function goneWhy(ledger: Ledger, home: string, cwd: string): Promise<strin
   return undefined;
 }
 
+/** Says a file is gone on purpose, e.g. `old.toml (removed)`. */
+const GONE_ON_PURPOSE = /\b(?:remov|delet|gone|renam|moved)/i;
+
+/**
+ * The path in what a report gives for a file, for `missingOutputs`: agents add a note, as in
+ * `notes.md (the summary)`. None when it isn't one plain path (a pattern, a list, a file gone on
+ * purpose), since then nobody can tell whether it should be there.
+ */
+function plainPath(value: string): string | undefined {
+  const text = value.trim();
+  const note = /^(.*?)\s+[(–—-]\s*(.*)$/s.exec(text);
+  if (note && GONE_ON_PURPOSE.test(note[2]!)) return undefined;
+  const named = (note?.[1] ?? text).replace(/^[`'"]|[`'"]$/g, '').trim();
+  return named === '' || /[*?<>|\n]|, |\.\.\./.test(named) ? undefined : named;
+}
+
+/** The files and documents of a report that aren't there, as it names them (P71 point 1). */
+export async function missingOutputs(
+  ledger: Ledger,
+  home: string,
+  of: { run: string; task: string },
+  outputs: readonly { type: string; value: string }[],
+): Promise<string[]> {
+  const cwd = await ledger.runCwd(of.run);
+  const missing: string[] = [];
+  for (const output of outputs) {
+    if (!PATH_TYPES.has(output.type)) continue;
+    const named = plainPath(output.value);
+    if (named === undefined) continue;
+    const places = [output.value.trim(), named].flatMap((one) =>
+      path.isAbsolute(one)
+        ? [one]
+        : [...(cwd === undefined ? [] : [cwd]), outputsDir(home, of.task)].map((dir) =>
+            path.resolve(dir, one),
+          ),
+    );
+    if (!places.some((one) => existsSync(one))) missing.push(named);
+  }
+  return missing;
+}
+
 /** Where one output is (P11 point 0.8). */
 async function place(ledger: Ledger, home: string, row: OutputRow): Promise<ListedOutput> {
   if (LINK_TYPES.has(row.type)) return { ...row, where: row.value, state: 'link' };
   if (!PATH_TYPES.has(row.type)) return { ...row, where: null, state: 'none' };
   const value = row.value.trim();
   const cwd = await ledger.runCwd(row.run);
-  const candidates = path.isAbsolute(value)
-    ? [value]
-    : [
-        ...(cwd === undefined ? [] : [path.resolve(cwd, value)]),
-        ...(row.goal === null ? [] : [path.resolve(outputsDir(home, row.task), value)]),
-      ];
+  // As it was given, then without a note after it, e.g. `notes.md (the summary)` (P71).
+  const candidates = [...new Set([value, plainPath(value) ?? value])].flatMap((one) =>
+    path.isAbsolute(one)
+      ? [one]
+      : [
+          ...(cwd === undefined ? [] : [path.resolve(cwd, one)]),
+          ...(row.goal === null ? [] : [path.resolve(outputsDir(home, row.task), one)]),
+        ],
+  );
   const found = candidates.find((one) => existsSync(one));
   if (found) return { ...row, where: found, state: 'here' };
   const where = candidates[0] ?? value;

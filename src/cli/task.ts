@@ -20,7 +20,7 @@ import { resolveId, shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
 import { visibleFor } from '../ledger/visible.js';
 import { gitEnvOf } from '../worktrees/git.js';
-import { resultLines, runLine, taskResult, type TaskResult } from './task-result.js';
+import { resultLines, runLine, stateWords, taskResult, type TaskResult } from './task-result.js';
 
 interface TaskOptions {
   lane?: string;
@@ -93,7 +93,7 @@ async function describe(
   const notes: string[] = [];
   const lines = [
     `task ${shortId(task.id)}: ${task.title}`,
-    `  state: ${task.state}${task.blockedOn ? ` (waits for ${task.blockedOn.kind === 'helpers' ? 'its helpers' : `${task.blockedOn.kind} ${task.blockedOn.value}`})` : ''}`,
+    `  state: ${stateWords(result)}${task.blockedOn ? ` (waits for ${task.blockedOn.kind === 'helpers' ? 'its helpers' : `${task.blockedOn.kind} ${task.blockedOn.value}`})` : ''}`,
   ];
   if (task.goal) lines.push(`  goal: ${shortId(task.goal)}${task.key ? ` (key ${task.key})` : ''}`);
   if (task.owner) lines.push(`  owner: ${task.owner}`);

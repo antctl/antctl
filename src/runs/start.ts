@@ -57,7 +57,9 @@ import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { allowedEnvironment } from '../proc/env.js';
 import { resolveProgram, type ResolvedProgram } from '../proc/resolve.js';
 import type { ProcessId } from '../proc/start-time.js';
-import { REPORT_USAGE } from '../reports/report.js';
+import { missingOutputs } from '../outputs/outputs.js';
+import { REPORT_USAGE, type Report } from '../reports/report.js';
+import { runCheckCommand } from './command.js';
 import { loadOutputTypes } from '../reports/types.js';
 import { cleanUpTask, removeSessions, type RunToClean } from './cleanup.js';
 import { fileListLines } from './file-list.js';
@@ -1121,6 +1123,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     }
     return out;
   };
+  const check = await ledger.checkCommand(task.id);
   let outcome: RunOutcome;
   try {
     await noteStartHead();
@@ -1155,6 +1158,33 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       ...(inFolder ? { cwd: inFolder.folder } : {}),
       ...(worktree || inFolder ? { atEnd, workSeen } : {}),
       ...(task.kind === 'ask' ? { readReply: true } : {}),
+      // A report that says done is looked at before the run ends (P71); a flow has its own steps.
+      ...(plan || kind !== 'task' || task.kind === 'ask'
+        ? {}
+        : {
+            doneLook: {
+              missing: (run: RunRow, report: Report) =>
+                missingOutputs(ledger, deps.home, { run: run.id, task: task.id }, report.outputs),
+              ...(check === undefined
+                ? {}
+                : {
+                    check: {
+                      command: check,
+                      run: (cwd: string, signal: AbortSignal) =>
+                        runCheckCommand(check, {
+                          cwd,
+                          signal,
+                          timeoutMs: settings.runs.turnTimeoutMs,
+                          env: {
+                            ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+                            ...LONG_PATHS_ENV,
+                            ...made?.env,
+                          },
+                        }),
+                    },
+                  }),
+            },
+          }),
       ...(inFolder?.versionControl
         ? {
             afterTurn: async (_run: RunRow, turn: number) => {

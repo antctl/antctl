@@ -55,7 +55,7 @@ interface Cols {
 function answerToneOf(text: string, state: Tone): Tone {
   if (state === 'wait' || state === 'bad') return state;
   const word = text.replace(/^→\s*/, '').toLowerCase();
-  if (/^(pass|approve|approved|done)$/.test(word)) return 'ok';
+  if (/^(pass|approve|approved|done|done, checked)$/.test(word)) return 'ok';
   if (/^(error|fail|failed|blocked|stop|stopped|reject|rejected)$/.test(word)) return 'bad';
   return 'text';
 }

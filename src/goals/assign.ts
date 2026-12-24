@@ -66,6 +66,8 @@ export interface NewAssignment {
   quietMinutes?: number | undefined;
   /** The minutes it is expected to take. */
   expectMinutes?: number | undefined;
+  /** The command antctl runs when its agent says done (`--check`, P71). */
+  check?: string | undefined;
   /** A bare lane's abilities and credential names (FR-09.20). */
   abilities?: readonly string[];
   credentials?: readonly string[];
@@ -518,6 +520,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
         waitsFor: [...(input.waitsFor ?? [])],
         ...(input.quietMinutes === undefined ? {} : { quietMinutes: input.quietMinutes }),
         ...(input.expectMinutes === undefined ? {} : { expectMinutes: input.expectMinutes }),
+        ...(input.check === undefined ? {} : { check: input.check }),
         detail: {
           brief: Object.fromEntries(
             Object.entries(input.brief).filter(([, text]) => text !== undefined),

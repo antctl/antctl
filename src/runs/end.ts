@@ -38,6 +38,8 @@ export interface EndFacts {
   stop?: StopKind | undefined;
   /** For `waiting`: it waits for its helpers, not for an answer (P57). */
   rests?: boolean | undefined;
+  /** For `report`: it says done, and the job's check failed (P71 point 3): its assigner decides. */
+  checkFailed?: boolean | undefined;
   /** For `out-of-quota` and `adapter-failure`: the lane picker found a lane the task can use now. */
   laneFound?: boolean;
 }
@@ -63,6 +65,7 @@ export function taskAfterEnd(facts: EndFacts): TaskState | undefined {
     case 'report':
       switch (report?.status) {
         case 'done':
+          if (facts.checkFailed === true) return 'awaiting-assigner';
           return waitsForOutcome(report) ? 'in-review' : 'done';
         case 'blocked':
           return 'blocked';
@@ -111,6 +114,7 @@ export interface EndOptions {
   report?: Pick<Report, 'status' | 'outputs'> | undefined;
   stop?: StopKind | undefined;
   rests?: boolean | undefined;
+  checkFailed?: boolean | undefined;
   interruptionsInARow: number;
   pickLane?: LanePicker;
 }
@@ -149,6 +153,7 @@ export async function endTask(
     interruptionsInARow: options.interruptionsInARow,
     stop: options.stop,
     rests: options.rests,
+    checkFailed: options.checkFailed,
     laneFound,
   });
 }

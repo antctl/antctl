@@ -32,6 +32,8 @@ import {
   valueOf,
   type Grouping,
   type ScoreGroup,
+  checkCounts,
+  type CheckCounts,
 } from '../scorecard/scorecard.js';
 import { tokensText } from '../scorecard/tokens.js';
 import type { Settings } from '../settings/settings.js';
@@ -162,6 +164,20 @@ function contextLines(sizes: readonly ContextSize[], settings: Settings): string
         size.at === null ? '' : `${localTime(size.at)}, run ${shortId(size.run!)}`,
       ]),
     ),
+  ];
+}
+
+/** How much of the finished work was checked, one line (P71); a flow has its own checks. */
+function checkLines(checks: CheckCounts): string[] {
+  const { passed, failed, notChecked, noReport, fileMissing } = checks;
+  if (passed + failed + notChecked === 0) return [];
+  const odd = [
+    ...(noReport > 0 ? [`${noReport} without a report from the agent`] : []),
+    ...(fileMissing > 0 ? [`${fileMissing} with a file missing`] : []),
+  ];
+  return [
+    '',
+    `checked: ${passed} passed, ${failed} failed, ${notChecked} not checked${odd.length > 0 ? `; ${odd.join(', ')}` : ''} (jobs outside flows)`,
   ];
 }
 
@@ -411,16 +427,18 @@ async function run(ctx: Context, options: StatsOptions): Promise<void> {
     if (tokens) return cost(ctx, ledger, since, filters, options.full === true);
     const facts = (await ledger.scoreFacts({ since })).filter((fact) => keepFact(fact, filters));
     const groups = scorecard(facts, by);
+    const checks = checkCounts(facts);
     const sizes = await contextSizes(ledger, settings, filters);
     return {
       lines: [
         `scorecard: final tasks since ${localTime(since)}, by ${by.join(', ')}`,
         ...scoreLines(groups, by),
+        ...checkLines(checks),
         ...contextLines(sizes, settings),
         '',
         `A task passes when it's done and you didn't rate it bad; rate one with \`${COMMAND} rate <task> good|bad\`. Tokens: \`${COMMAND} stats --tokens\`.`,
       ],
-      json: { since, by, groups, contexts: sizes },
+      json: { since, by, groups, checks, contexts: sizes },
     };
   });
   ctx.io.stdout(

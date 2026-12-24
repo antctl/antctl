@@ -35,7 +35,7 @@ import { readTextFile } from '../files/text.js';
 import { assignTask, moveTask, type AssignDeps, type Assignee } from '../goals/assign.js';
 import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
 import type { GoalRow, Ledger, TaskRow } from '../ledger/ledger.js';
-import { COMMAND, NO_AUTO_DAEMON_ENV } from '../name.js';
+import { COMMAND, NO_AUTO_DAEMON_ENV, PRODUCT_NAME } from '../name.js';
 import { hasVersionControl, projectFolder } from '../history/project.js';
 import { daemonAlive } from '../daemon/alive.js';
 import { parseAgentRef } from '../agents/names.js';
@@ -81,6 +81,7 @@ export interface AssignOptions {
   waitsFor: string[];
   quietMinutes?: string;
   expect?: string;
+  check?: string;
   ability: string[];
   credential: string[];
   worktree?: string;
@@ -198,8 +199,25 @@ function oneOffBrief(brief: BriefInput, oneOff: boolean): BriefInput {
     : brief;
 }
 
+/**
+ * The brief with its check named under Done when (P71). It says who runs it: an agent that can only read
+ * would else report partial, since it can't see the check pass.
+ */
+function withCheck(brief: BriefInput, check: string | undefined): BriefInput {
+  if (check === undefined) return brief;
+  const line = `After you report done, ${PRODUCT_NAME} itself runs \`${check}\` and sends a failure back to you. You don't have to run it, and not having run it is no reason to report anything but done.`;
+  const given = typeof brief.done_when === 'string' ? brief.done_when.trim() : '';
+  return { ...brief, done_when: given === '' ? line : `${given}\n${line}` };
+}
+
 /** The sentence that says when a one-time job is done, finished either way (P30 point 3). */
 function doneWhenText(options: AssignOptions): string {
+  const check = options.check?.trim();
+  const passes = check ? ` and its check passes: \`${check}\`` : '';
+  return `${doneWhenWords(options)}${passes}`;
+}
+
+function doneWhenWords(options: AssignOptions): string {
   const given = options.doneWhen?.trim();
   if (given) return `done when ${given.replace(/[.\s]+$/, '')}`;
   return options.briefFile
@@ -546,6 +564,12 @@ export async function assignWith(
     const { spanMs } = await import('./wait.js');
     expectMinutes = spanMs(options.expect, '--expect') / 60_000;
   }
+  const check = options.check?.trim();
+  if (check === '' || (check !== undefined && /[\r\n]/.test(check))) {
+    throw new UsageError('--check is one command, on one line', {
+      fix: 'e.g. --check "npm test"; for several, put them in a script and name that',
+    });
+  }
   const inGoal = options.goal !== undefined || options.partOf !== undefined;
   const needsTask = (): never => {
     throw new UsageError('say what the task is', {
@@ -678,7 +702,8 @@ export async function assignWith(
           options.tools !== undefined ||
           options.base !== undefined ||
           quietMinutes !== undefined ||
-          expectMinutes !== undefined
+          expectMinutes !== undefined ||
+          check !== undefined
         ) {
           throw new UsageError(
             `--task ${options.task!} names task ${shortId(moving)}, and a move changes only its owner, lane and effort`,
@@ -742,10 +767,11 @@ export async function assignWith(
         lane: options.lane,
         effort,
         kind: options.kind,
-        brief: oneOffBrief(fileBrief ?? (await briefOf(ctx, options)), !inGoal),
+        brief: withCheck(oneOffBrief(fileBrief ?? (await briefOf(ctx, options)), !inGoal), check),
         waitsFor,
         quietMinutes,
         expectMinutes,
+        check,
         ...(options.fallback === true ? { anyVendor: true } : {}),
         ...(asked.tools === undefined ? {} : { tools: asked.tools }),
         ...(asked.base === undefined ? {} : { base: asked.base }),
@@ -980,6 +1006,10 @@ export function configureAssign(command: Command): void {
     .option(
       '--expect <time>',
       'how long it should take, e.g. 10m: you are told when it runs far longer',
+    )
+    .option(
+      '--check <command>',
+      `a command ${PRODUCT_NAME} runs when the agent says done, e.g. "npm test": a failure goes back to it once, then to you (the agent can edit what the command runs, so it isn't proof)`,
     )
     .option(
       '--ability <name>',

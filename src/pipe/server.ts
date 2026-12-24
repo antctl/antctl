@@ -33,7 +33,7 @@ import { checkReport, type Report } from '../reports/report.js';
 import type { TerminalHost } from '../terminals/host.js';
 import { TerminalServer, consoleCallOf } from '../terminals/serve.js';
 import type { OutputTypes } from '../reports/types.js';
-import { recordReport, type ReportReceiver } from '../runs/runner.js';
+import { recordReport, type OpenOptions, type ReportReceiver } from '../runs/runner.js';
 import {
   MAX_MESSAGE_BYTES,
   MAX_REPLY_BYTES,
@@ -130,6 +130,10 @@ export class PipeServer implements ReportReceiver {
   private readonly live = new Map<string, RunIdentity>();
   /** The output types each live run's reports are read against (FR-10.10). */
   private readonly outputTypes = new Map<string, OutputTypes>();
+  /** How each run's reports are taken in, by its latest turn (P71). */
+  private readonly takenIn = new Map<string, OpenOptions>();
+  /** The runs whose report was taken in and isn't stored: their check comes first (P71). */
+  private readonly heldRuns = new Set<string>();
   /** Each run's report, once handed in. */
   private readonly reports = new Map<string, Report>();
   /** Each run's request, once raised: its turn ends, and it hands in no report (P06 point 0.11). */
@@ -219,17 +223,28 @@ export class PipeServer implements ReportReceiver {
     return this.where.address;
   }
 
-  open(token: string, identity: RunIdentity, options: { outputTypes?: OutputTypes } = {}): void {
+  open(token: string, identity: RunIdentity, options: OpenOptions = {}): void {
     this.live.set(token, identity);
+    this.takenIn.set(identity.run, options);
     if (options.outputTypes) this.outputTypes.set(identity.run, options.outputTypes);
   }
 
   close(token: string): void {
+    const run = this.live.get(token)?.run;
+    if (run !== undefined) this.takenIn.delete(run);
     this.live.delete(token);
   }
 
   received(run: string): Report | undefined {
     return this.reports.get(run);
+  }
+
+  held(run: string): boolean {
+    return this.heldRuns.has(run);
+  }
+
+  reopen(run: string): void {
+    if (this.heldRuns.delete(run)) this.reports.delete(run);
   }
 
   requested(run: string): string | undefined {
@@ -617,8 +632,13 @@ export class PipeServer implements ReportReceiver {
     const report = this.handIn
       ? await this.handIn(identity, redacted).catch(() => redacted)
       : redacted;
+    const { sendBack, hold } = this.takenIn.get(identity.run) ?? {};
+    const done = report.status === 'done';
+    const back = done ? await sendBack?.(report) : undefined;
+    if (back !== undefined) return refused(back);
     try {
-      await recordReport(this.ledger, identity, report, 'command');
+      if (done && hold === true) this.heldRuns.add(identity.run);
+      else await recordReport(this.ledger, identity, report, 'command');
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       return refused(error.message);

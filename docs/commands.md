@@ -29,7 +29,28 @@ These options work on every command:
 | `outputs`              | List what tasks produced and where each output is.                  |
 | `watch`                | Follow an agent live.                                               |
 
-`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
+`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--check "<command>"`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
+
+### What "done" means
+
+An agent says it is done; antctl says what was checked. `task` and `wait` show it after "done":
+
+| It says                             | What happened                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| `done, check passed: npm test` | antctl ran the job's check, and it ended with exit code 0.                        |
+| `done, not checked`                 | The job had no check. Most jobs have nothing to check with a command.             |
+| `file missing: notes.md`            | The report names a file that isn't there. The agent was told once.                |
+| `no report from the agent`          | It changed files and ended without a report, so antctl wrote one from the changes. |
+
+To have a job checked, give the command with it:
+
+```sh
+antctl assign "make total multiply each price by its count" --check "npm test"
+```
+
+When the agent says done, antctl runs the command where the work was done. A failure goes back to the agent once, with the end of the output. If it fails again, the job waits for you: `antctl task <id> accept`, `retry` or `drop`. Jobs that wait for this one wait for the check too. `later` takes `--check` as well.
+
+A passed check isn't proof: the agent can edit what the command runs, its tests included. When a mistake is expensive, have [another model review the work](guides/review-with-another-model.md). `antctl stats` counts how much of your finished work was checked.
 
 A process given a job with `assign` does it for whoever asked: the report goes to them. Without `--task` it does its usual job.
 

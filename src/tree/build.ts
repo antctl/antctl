@@ -35,6 +35,7 @@ import { worktreeDir } from '../worktrees/worktrees.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { usageTokens } from '../scorecard/tokens.js';
+import { checkedOf, checkedWords } from '../reports/checked.js';
 import { sessionName } from '../sessions/names.js';
 import { folderWithin, sessionAlive, sessionOpen } from '../sessions/outside.js';
 import { routedQuestions } from '../sessions/route.js';
@@ -193,6 +194,8 @@ export interface TreeNode {
   run: string | null;
   path: string;
   result: string | null;
+  /** What was checked of work that says it's done (P71): `check passed: npm test`; none when nothing was. */
+  check?: { state: 'passed' | 'failed'; words: string } | null;
   /** Why a queued agent waits, when it isn't simply its turn: `held · antctl resume`. */
   why: string | null;
   /** Why a failed agent or step failed, one line; null on every other row. */
@@ -564,7 +567,7 @@ export async function buildTree(
   /** The first model skipped for each run on a fallback, with why. */
   const skippedFor = new Map<string, { lane: string; why: string }>();
   /** How each run ended, and what each flow step's error answer said. */
-  const runEnds = new Map<string, { why: unknown; reason: unknown }>();
+  const runEnds = new Map<string, Record<string, unknown>>();
   const answerWhy = new Map<string, unknown>();
   for (const row of rows) {
     const b = (row.body ?? {}) as Record<string, unknown>;
@@ -576,7 +579,7 @@ export async function buildTree(
       }
     }
     if (row.type === WORK_EVENTS.runEnded && typeof b.run === 'string') {
-      runEnds.set(b.run, { why: b.why, reason: b.reason });
+      runEnds.set(b.run, b);
     }
     // An error answer keeps why it is one as its `raw`.
     if (row.type === FLOW_EVENTS.answer && typeof b.entry === 'string' && b.late !== true) {
@@ -691,6 +694,10 @@ export async function buildTree(
       root: 'none',
       flow: null,
     };
+    const checked = checkedOf(run === undefined ? undefined : runEnds.get(run.id), undefined);
+    if (over && checked.state !== 'none') {
+      node.check = { state: checked.state, words: checkedWords(checked) };
+    }
     const plan = live === undefined ? '' : planOf(live.lane);
     if (plan !== '') node.plan = plan;
     const skipped = run === undefined ? undefined : skippedFor.get(run.id);
@@ -749,9 +756,11 @@ export async function buildTree(
       // Why its last run ended, when it was recorded and nobody stopped it (P70 point 3).
       const ended = run === undefined ? undefined : runEnds.get(run.id)?.why;
       const why =
-        state !== 'stopped' && report === undefined && typeof ended === 'string' && ended.trim()
-          ? ` (${first(ended)})`
-          : '';
+        node.check?.state === 'failed'
+          ? ` (${node.check.words})`
+          : state !== 'stopped' && report === undefined && typeof ended === 'string' && ended.trim()
+            ? ` (${first(ended)})`
+            : '';
       toDecide.push({
         id: task.id,
         task: task.id,

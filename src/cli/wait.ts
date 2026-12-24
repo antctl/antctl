@@ -44,6 +44,7 @@ import {
   goalResult,
   relInRepo,
   resultLines,
+  stateWords,
   runLine,
   taskResult,
   type GoalResult,
@@ -192,7 +193,9 @@ function stateLine(result: Result): string {
       ? 'partial'
       : partial && result.result.state === 'done'
         ? 'done (a partial report, accepted)'
-        : result.result.state;
+        : result.kind === 'task'
+          ? stateWords(result.result)
+          : result.result.state;
   return `${result.kind} ${shortId(id)} is ${state}`;
 }
 
@@ -213,7 +216,7 @@ function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
   // A why of many lines (a sync's proposals) stays under its label.
   if (goal.why) out.push(`  ${goal.outcome}: ${goal.why.replace(/\r?\n/g, '\n    ')}`);
   for (const task of goal.tasks) {
-    out.push(`  task ${shortId(task.task)} ${task.state}: ${task.title}`);
+    out.push(`  task ${shortId(task.task)} ${stateWords(task)}: ${task.title}`);
     for (const run of task.runs) out.push(`    ${runLine(run)}`);
     out.push(...resultLines(task, '    '));
   }

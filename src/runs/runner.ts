@@ -88,6 +88,9 @@ import { parentOfRun, sessionOfRun, spaceOfRun } from '../runtime/herdr/space.js
 import { NATIVE, type Handover, type LaunchRequest, type Runtime } from '../runtime/runtime.js';
 import { nativeFallback } from '../runtime/select.js';
 import type { Settings } from '../settings/settings.js';
+import { SECRET_PATTERNS, credentialPatterns } from '../redact/patterns.js';
+import { redactText } from '../redact/redact.js';
+import type { CheckRan } from './command.js';
 import { changedConfig, writeConfig, type ConfigFile } from './config.js';
 import { buildRunEnvironment } from './env.js';
 import { refuseWrites } from './bare.js';
@@ -154,6 +157,18 @@ function liveLineOf(raw: string): string | undefined {
   return trimmed.slice(0, 120);
 }
 
+/** How a run's reports are taken in. */
+export interface OpenOptions {
+  outputTypes?: OutputTypes;
+  /**
+   * Asked of a report that says done, once a run (P71): why it is sent back at hand-in, before it is
+   * stored, so the agent corrects it in the same turn; undefined when nothing is wrong with it.
+   */
+  sendBack?: (report: Report) => Promise<string | undefined>;
+  /** A report that says done isn't stored yet: the job's check runs first (P71), then the runner stores it. */
+  hold?: boolean;
+}
+
 /** Receives `antctl report` calls for the runs this process serves (ADR-0012): the local pipe. */
 export interface ReportReceiver {
   /** The address runs get in their environment. */
@@ -162,10 +177,14 @@ export interface ReportReceiver {
    * Accepts calls carrying `token` as `identity`'s, until it's closed; its reports are read against
    * `outputTypes`, the built-in ones when none are given (FR-10.10).
    */
-  open(token: string, identity: RunIdentity, options?: { outputTypes?: OutputTypes }): void;
+  open(token: string, identity: RunIdentity, options?: OpenOptions): void;
   close(token: string): void;
   /** The report a run handed in with the command, if it did. */
   received(run: string): Report | undefined;
+  /** True while that report is held: taken in, and not stored (`OpenOptions.hold`). */
+  held?(run: string): boolean;
+  /** Forgets a held report, so the run can hand in another: its check failed (P71). */
+  reopen?(run: string): void;
   /** The request a run raised with the command, if it did (P06 point 0.11): its turn ends. */
   requested?(run: string): string | undefined;
   /**
@@ -335,6 +354,15 @@ export interface RunRequest {
    */
   workSeen?: (run: RunRow, turns: number) => Promise<string | undefined>;
   /**
+   * Looks at a report that says done before the run ends with it (P71; not a flow step's): the files
+   * it names that aren't there, and the job's own check. The agent hears of each once, in the same
+   * conversation; after that the run ends with what was found.
+   */
+  doneLook?: {
+    missing: (run: RunRow, report: Report) => Promise<string[]>;
+    check?: { command: string; run: (cwd: string, signal: AbortSignal) => Promise<CheckRan> };
+  };
+  /**
    * After each turn's process has ended, before its output is read: e.g. a look at the project's
    * folder the run works in, for file history. A throw is ignored.
    */
@@ -419,6 +447,41 @@ export interface RunOutcome {
   shown?: string[];
   /** What was thrown while the run went on; the run still ended (`interrupted`, unless it had). */
   error?: unknown;
+}
+
+/** How much of a check's output its agent and its assigner see: the end of it. */
+const CHECK_TAIL_CHARS = 3000;
+
+/** How a report is handed in again, at `level`. */
+const reportAgain = (level: ToolLevel): string =>
+  level === 'full' || level === 'shell'
+    ? `Then hand in your whole report again with \`${REPORT_USAGE}\`.`
+    : 'Then end your reply with your whole report block again.';
+
+/** Sent back once: a report says done and names files that aren't there (P71 point 1). */
+export function missingPrompt(missing: readonly string[], level: ToolLevel = 'full'): string {
+  return [
+    `Your report says done, but ${missing.length === 1 ? 'this file' : 'these files'} it names under OUTPUTS ${missing.length === 1 ? "doesn't" : "don't"} exist: ${missing.join(', ')}.`,
+    'Make what is missing, or correct the path, or leave it out and say in the summary why, e.g. that you deleted it.',
+    reportAgain(level),
+  ].join('\n');
+}
+
+/** Sent back once: the job's check failed (P71 point 3). */
+export function checkPrompt(
+  command: string,
+  code: number,
+  tail: string,
+  level: ToolLevel = 'full',
+): string {
+  return [
+    `Your report says done, but this job's check failed: \`${command}\` ended with exit code ${code}. The end of its output:`,
+    '',
+    tail.trim() === '' ? '(it printed nothing)' : tail.trim(),
+    '',
+    "Fix the cause, not the check. If it fails for a reason that isn't yours, say so in the summary.",
+    reportAgain(level),
+  ].join('\n');
 }
 
 /** Asked of a run whose turn ended without a report (ADR-0025 point 3). */
@@ -699,6 +762,56 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   /** The helpers it waits for with its turn over (P57). */
   let rests: string[] = [];
 
+  /** What the look at a report that says done found (P71), kept with the run's end. */
+  const found: {
+    missing?: string[];
+    checked?: 'passed' | 'failed';
+    check?: string;
+    check_why?: string;
+    check_tail?: string;
+  } = {};
+  const sentBack = { files: false, check: false };
+  /**
+   * Looks at `report` before the run ends with it (P71): the message to send back, or undefined when
+   * the run may end. `again` says whether the agent can still take one.
+   */
+  const lookAtDone = async (report: Report, again: boolean): Promise<string | undefined> => {
+    const look = request.doneLook;
+    if (!look || report.status !== 'done' || signal.aborted) return undefined;
+    const missing = await look.missing(run, report);
+    if (missing.length > 0) {
+      if (again && !sentBack.files) {
+        sentBack.files = true;
+        return missingPrompt(missing, spec.tools);
+      }
+      found.missing = missing;
+    }
+    if (!look.check) return undefined;
+    const { command } = look.check;
+    launcher?.show([`── check: ${command}`]);
+    const ran = await look.check.run(workDir, signal);
+    if (signal.aborted) return undefined;
+    const passed = ran.code === 0;
+    const why = ran.timedOut
+      ? 'it ran past its time limit and was stopped'
+      : ran.code === undefined
+        ? (ran.error ?? 'it ended without an exit code')
+        : `exit code ${ran.code}`;
+    launcher?.show([`── check ${passed ? 'passed' : `failed: ${why}`}`]);
+    const tail = redactText(ran.output, [
+      ...credentialPatterns(ledger.hiddenValues()),
+      ...SECRET_PATTERNS,
+    ]).value.slice(-CHECK_TAIL_CHARS);
+    if (!passed && again && !sentBack.check && !ran.timedOut && ran.code !== undefined) {
+      sentBack.check = true;
+      return checkPrompt(command, ran.code, tail, spec.tools);
+    }
+    found.checked = passed ? 'passed' : 'failed';
+    found.check = command;
+    if (!passed) Object.assign(found, { check_why: why, check_tail: tail });
+    return undefined;
+  };
+
   /** Ends the run with `reason`, records its usage, and returns the outcome. */
   const end = async (
     reason: EndReason,
@@ -757,9 +870,10 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       interruptionsInARow: settings.runs.interruptionsInARow,
       stop: stopAsked()?.stop,
       rests: reason === 'waiting' && rests.length > 0,
+      checkFailed: found.checked === 'failed',
       ...(deps.pickLane ? { pickLane: deps.pickLane } : {}),
     });
-    const body: Record<string, unknown> = { ...detail };
+    const body: Record<string, unknown> = { ...detail, ...(reason === 'report' ? found : {}) };
     if (runtimeWhy !== undefined) body.runtime_why = runtimeWhy;
     if (outcome.why !== undefined) body.why = outcome.why;
     if (taskId !== null && outcome.reply) body.reply = outcome.reply.slice(0, REPLY_CHARS);
@@ -1039,11 +1153,21 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         await request.launched?.(run, launcher.process);
       }
       const under = launcher;
-      receiver.open(
-        token,
-        identity,
-        request.outputTypes ? { outputTypes: request.outputTypes } : {},
-      );
+      receiver.open(token, identity, {
+        ...(request.outputTypes ? { outputTypes: request.outputTypes } : {}),
+        ...(request.doneLook
+          ? {
+              hold: request.doneLook.check !== undefined,
+              sendBack: async (report: Report) => {
+                if (sentBack.files) return undefined;
+                const missing = await request.doneLook!.missing(run, report);
+                if (missing.length === 0) return undefined;
+                sentBack.files = true;
+                return missingPrompt(missing, spec.tools);
+              },
+            }
+          : {}),
+      });
       // A turn still going ${REQUEST_STOP_MS / 1000} s (awake) after its request is stopped, and the
       // run still ends `waiting` (P06 point 0.11).
       const afterRequest = new AbortController();
@@ -1350,7 +1474,40 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
       // 1. A report handed in with the command ends the run, whatever came after it.
       const handedIn = receiver.received(run.id);
+      const again =
+        !signal.aborted &&
+        output.error === undefined &&
+        !output.timedOut &&
+        parsed.failure === undefined;
       if (handedIn && !flow) {
+        const held = receiver.held?.(run.id) === true;
+        // One that is stored already stays the run's: only a held one can be handed in again.
+        const back = await lookAtDone(handedIn, again && held);
+        if (back !== undefined) {
+          receiver.reopen!(run.id);
+          message = back;
+          continue;
+        }
+        if (held) {
+          // Stopped while its check ran: it ends stopped, as nobody knows how the check would go.
+          if (signal.aborted) {
+            outcome.why = stopped();
+            return end(stopReason());
+          }
+          await recordReport(
+            ledger,
+            {
+              run: run.id,
+              task: taskId,
+              runKind: request.kind,
+              turn: outcome.turns,
+              agent: request.agent ?? null,
+              ...(external ? { external: true } : {}),
+            },
+            handedIn,
+            'command',
+          );
+        }
         outcome.report = { report: handedIn, via: 'command' };
         if (request.afterReport) await request.afterReport(deliver);
         return end('report');
@@ -1435,6 +1592,15 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
       const printed = flow ? undefined : reportFromText(await textOf(output), request.outputTypes);
       if (printed) {
+        const back = await lookAtDone(printed, again);
+        if (back !== undefined) {
+          message = back;
+          continue;
+        }
+        if (signal.aborted) {
+          outcome.why = stopped();
+          return end(stopReason());
+        }
         await recordReport(
           ledger,
           {
@@ -1485,6 +1651,15 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
             next: 'none',
             by: COMMAND,
           };
+          const back = await lookAtDone(written, again);
+          if (back !== undefined) {
+            message = back;
+            continue;
+          }
+          if (signal.aborted) {
+            outcome.why = stopped();
+            return end(stopReason());
+          }
           await recordReport(
             ledger,
             {
