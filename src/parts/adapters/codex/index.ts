@@ -232,6 +232,12 @@ const SETUP = [
   // A repo's AGENTS.md files: antctl loads them as project content (FR-08.25, ADR-0008 point 2).
   '-c',
   'project_doc_max_bytes=0',
+  // Codex's own question tools, `request_user_input` and `request_user_input_async`: nobody sees what they
+  // ask in a background run. The first is refused; the second says "accepted", and the agent then waits for
+  // an answer that can't come. Without them it asks as antctl tells it to (`antctl request`, or its report).
+  // Read from codex 0.172.0 and 0.180.0, where this one setting turns both off.
+  '-c',
+  'tools.experimental_request_user_input.enabled=false',
   '--skip-git-repo-check',
 ];
 
@@ -345,6 +351,14 @@ const slim = (run: RunSpec): boolean => run.base === 'slim' && run.baseText !== 
 
 const BASE_FILE = 'codex/base.md';
 
+/**
+ * Its stronger models also have `send_message_to_user_async`, offered for "the concise question or
+ * update", and no setting turns it off (0.180.0). A question sent with it reaches nobody, so the agent
+ * is told how one is asked here.
+ */
+const ASK_HINT =
+  "Nobody reads a message you send during your turn, and no reply can come before the turn ends, so never wait or sleep for one. If you need an answer to go on, end your turn: give 'needs-decision', with the question itself in full.";
+
 /** The slim base's file as a `-c` override, and the file itself (P22); none on the full base. */
 function base(run: RunSpec): { args: string[]; files: NonNullable<TurnCommand['files']> } {
   if (!slim(run)) return { args: [], files: [] };
@@ -353,7 +367,7 @@ function base(run: RunSpec): { args: string[]; files: NonNullable<TurnCommand['f
   // `toml` escapes a Windows path's backslashes.
   return {
     args: ['-c', `model_instructions_file=${toml(path)}`],
-    files: [{ path: BASE_FILE, content: run.baseText! }],
+    files: [{ path: BASE_FILE, content: `${run.baseText!.trimEnd()}\n${ASK_HINT}\n` }],
   };
 }
 
@@ -373,7 +387,7 @@ export function startCommand(run: RunSpec): TurnCommand {
       '-',
     ],
     // On the slim base the context is already in `baseText`; otherwise it leads the first message.
-    stdin: slim(run) ? run.prompt : `${run.contextText.trimEnd()}\n\n${run.prompt}`,
+    stdin: slim(run) ? run.prompt : `${run.contextText.trimEnd()}\n\n${ASK_HINT}\n\n${run.prompt}`,
     ...shells(run),
     ...(files.length > 0 ? { files } : {}),
   };
