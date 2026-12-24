@@ -329,6 +329,17 @@ function permissions(run: RunSpec, resume: boolean): string[] {
   ];
 }
 
+/**
+ * Windows doesn't start the Microsoft Store's PowerShell in the `unelevated` sandbox ("Access is
+ * denied"), and Codex looks for another copy only in its other sandboxes (0.180.0, openai/codex#35871).
+ * Without it on the PATH, Codex takes an installed PowerShell 7, else the one Windows comes with.
+ */
+function shells(run: RunSpec): Pick<TurnCommand, 'notFromStore'> {
+  const level = run.tools ?? 'full';
+  const sandboxed = level !== 'full' && SANDBOX[level] === 'read-only';
+  return run.platform === 'win32' && sandboxed ? { notFromStore: ['pwsh'] } : {};
+}
+
 /** On the slim base (P22) `baseText` replaces Codex's own instructions, from a file of the task folder. */
 const slim = (run: RunSpec): boolean => run.base === 'slim' && run.baseText !== undefined;
 
@@ -363,6 +374,7 @@ export function startCommand(run: RunSpec): TurnCommand {
     ],
     // On the slim base the context is already in `baseText`; otherwise it leads the first message.
     stdin: slim(run) ? run.prompt : `${run.contextText.trimEnd()}\n\n${run.prompt}`,
+    ...shells(run),
     ...(files.length > 0 ? { files } : {}),
   };
 }
@@ -384,6 +396,7 @@ export function resumeCommand(run: RunSpec, session: string, message: string): T
       '-',
     ],
     stdin: message,
+    ...shells(run),
     ...(files.length > 0 ? { files } : {}),
   };
 }

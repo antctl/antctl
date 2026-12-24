@@ -209,6 +209,11 @@ export const TurnCommandSchema = v.object({
   stdin: v.string(),
   /** The tool's own setting variables, plain values (ADR-0012); never a credential. */
   env: v.optional(env),
+  /**
+   * Programs (`pwsh`) the tool can't use as Microsoft Store apps: on Windows, the Store's folders
+   * that hold one are left out of the turn's PATH, so the tool finds another copy or does without.
+   */
+  notFromStore: v.optional(v.array(text)),
   /** Config files written into the task's folder before the turn, then hashed. */
   files: v.optional(v.array(v.object({ path: text, content: v.string() }))),
   /** The session id, when it's chosen up front (ADR-0020). */

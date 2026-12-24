@@ -972,6 +972,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           pipe: receiver.address,
           bin: dirs.bin,
           adapter: command.env,
+          notFromStore: command.notFromStore,
           ...(taskId === null ? {} : { task: taskId }),
           ...credentialEnv,
         });

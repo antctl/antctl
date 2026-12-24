@@ -6,6 +6,7 @@
 // given that credential. On Windows, Node adds the
 // variables libuv needs from its own environment to a child that lacks them, so each one that isn't
 // allowed is set to an empty value and nothing slips in.
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { ENV_PREFIX, COLONY_ENV, OUTPUTS_ENV, PIPE_ENV, RUN_TOKEN_ENV, TASK_ENV } from '../name.js';
@@ -45,6 +46,8 @@ export interface RunEnvironmentInput {
   bin: string;
   /** The adapter's own setting variables, plain values only. */
   adapter?: Record<string, string> | undefined;
+  /** Programs the tool can't use as Microsoft Store apps (`TurnCommand.notFromStore`). */
+  notFromStore?: readonly string[] | undefined;
   /**
    * Variables the harness sets for this run (P08 points 0.8–0.9): long paths for git in a worktree,
    * the shared dependency stores, the variables that turn background build servers off.
@@ -70,6 +73,27 @@ function keyOf(env: Record<string, string>, name: string, windows: boolean): str
   if (!windows) return undefined;
   const lower = name.toLowerCase();
   return Object.keys(env).find((key) => key.toLowerCase() === lower);
+}
+
+/** `value` (a Windows PATH) without the Microsoft Store's folders that hold one of `programs`. */
+function withoutStore(value: string, programs: readonly string[]): string {
+  const holds = (dir: string, program: string): boolean => {
+    try {
+      // The Store's aliases can't be followed, so `existsSync` says they aren't there.
+      lstatSync(path.join(dir, `${program}.exe`));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return value
+    .split(path.delimiter)
+    .filter((entry) => {
+      const dir = entry.replaceAll('"', '');
+      const store = dir.split(/[\\/]/).some((part) => part.toLowerCase() === 'windowsapps');
+      return !store || !programs.some((program) => holds(dir, program));
+    })
+    .join(path.delimiter);
 }
 
 /** The whole environment of an agent process; it gets nothing else. */
@@ -109,7 +133,9 @@ export function buildRunEnvironment(input: RunEnvironmentInput): Record<string, 
     out[name] = value;
   }
   const pathKey = keyOf(out, 'PATH', windows) ?? 'PATH';
-  const rest = out[pathKey];
+  const whole = out[pathKey];
+  const rest =
+    windows && whole && input.notFromStore ? withoutStore(whole, input.notFromStore) : whole;
   delete out[pathKey];
   out.PATH = rest ? `${input.bin}${path.delimiter}${rest}` : input.bin;
   out[RUN_TOKEN_ENV] = input.token;
