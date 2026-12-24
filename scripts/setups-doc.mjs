@@ -16,7 +16,6 @@ const GUIDES = {
   'nightly-check': 'guides/nightly-agent.md',
   reviewer: 'guides/reusable-agents.md',
   'parallel-agents': 'guides/parallel-agents.md',
-  'spare-quota': 'guides/spare-quota.md',
   'plan-build-review': 'flows.md',
 };
 

@@ -135,25 +135,3 @@ One model writes, your tests run, a model of another vendor reviews, you decide.
 **A real run used:** one small function: 35k tokens when it passed at once, 111k when the reviewer sent it back twice, on claude-code/haiku and codex/gpt-6-luna
 
 More in [the guide](guides/review-with-another-model.md).
-
-## spare-quota
-
-A cheap worker for jobs that wait until its plan has room.
-
-**Fits:** Small jobs that can wait, so that quota you would not use goes into them.
-
-**Needs:** a project in git.
-
-**Models:**
-
-- worker: a cheap model, does the jobs; it keeps this model and waits until that model's plan has room
-
-**Use it:** `antctl setups use spare-quota`. Then start it:
-
-`antctl later spare-worker --task "<job>"`
-
-It keeps its own model. Without a person, antctl later "\<job>" takes the plan with the most room.
-
-**A real run used:** one small job: 42k tokens, 35k of them re-read from the cache, in 11 seconds, on claude-code/haiku
-
-More in [the guide](guides/spare-quota.md).

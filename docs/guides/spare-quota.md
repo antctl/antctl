@@ -2,20 +2,6 @@
 
 You pay for one or more AI plans by the month. Some weeks the quota runs out on small jobs, other weeks part of it expires unused. antctl helps with both: small work goes to small models, and jobs that can wait run when a plan has quota to spare.
 
-## The quick way
-
-Start with `antctl later "<job>"`. It leaves the job for when a plan has room, and takes the plan with the most room by itself, so you name no model.
-
-To keep a cheap model of your own for small jobs, use the ready setup `spare-quota`. It asks nothing and makes one person, `spare-worker`, for your project: it keeps its cheap model and waits until that model's plan has room. It needs a project in git.
-
-```sh
-antctl setups show spare-quota
-antctl setups use spare-quota
-antctl later spare-worker --task "<job>"
-```
-
-antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md).
-
 ## Send simple work to a cheap model
 
 Name the model in the job:
