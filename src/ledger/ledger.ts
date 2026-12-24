@@ -8396,8 +8396,9 @@ export class Ledger {
    */
   /**
    * The agents and processes with work waiting on their decision (`awaiting-assigner`) while none of
-   * their runs is live: a process at once (nothing wakes it), a person after `graceMs` (its wake may
-   * still come). The daemon passes their stuck tasks up to you (issues 1, 9). A task of a flow run
+   * their runs is live: a process at once (nothing wakes it, unless its task that gave the work out
+   * waits for exactly this helper or is queued to go on), a person after `graceMs` (its wake may still
+   * come). The daemon passes their stuck tasks up to you (issues 1, 9). A task of a flow run
    * that hasn't ended is the flow's to decide, never passed up.
    */
   async orphanedAssigners(graceMs: number): Promise<string[]> {
@@ -8409,7 +8410,13 @@ export class Ledger {
            AND (t.assigner LIKE 'process:%' OR t.updated_at < ?)
            AND NOT EXISTS (SELECT 1 FROM flow_runs f
              WHERE t.assigner = 'flow:' || f.id AND f.state <> 'ended')
-           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent = t.assigner AND r.state = 'running')`,
+           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent = t.assigner AND r.state = 'running')
+           AND NOT EXISTS (SELECT 1 FROM tasks p
+             WHERE t.assigner LIKE 'process:%' AND p.id = COALESCE(t.started_by, t.parent)
+               AND p.owner = t.assigner
+               AND (p.state IN ('queued', 'waiting-quota') OR (p.state = 'blocked'
+                 AND json_extract(p.blocked_on, '$.kind') = 'helpers'
+                 AND instr(json_extract(p.blocked_on, '$.value'), t.id) > 0)))`,
       )
       .all(before)
       .map((row) => String(row.assigner));
