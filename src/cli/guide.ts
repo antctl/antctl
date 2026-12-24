@@ -35,6 +35,7 @@ const EVERYDAY = [
   'person',
   'rule',
   'process',
+  'setups',
   'flow',
   'fleet',
   'stats',
@@ -150,7 +151,7 @@ function sections(
       id: 'flow',
       title: 'From words to a flow',
       lines: [
-        `1. Write the flow's text (no file). Start from an example (paths below) and read the keys with \`${COMMAND} flow schema\`.`,
+        `1. Look at \`${COMMAND} setups\` first: one may already do it. Else write the flow's text (no file) from the keys (\`${COMMAND} flow schema\`) and the example flow below.`,
         `2. Pipe it to \`${COMMAND} flow explain -f -\` to read it back in words, and to \`${COMMAND} flow check -f -\` for each error and warning with its line and fix. Fix the errors.`,
         '3. Confirm with the person: tell them in plain words what the flow does, who does each step, and what it may cost. Save nothing they have not agreed to.',
         `4. Pipe it to \`${COMMAND} create flow <name> -f -\`. Then \`${COMMAND} flow start <name> --dry-run\` shows what a start would do.`,
@@ -187,14 +188,17 @@ function sections(
     },
     {
       id: 'examples',
-      title: 'Example flows',
-      lines:
-        ctxExamples.length === 0
-          ? ['None are installed with this app.']
+      title: 'Ready setups and an example flow',
+      lines: [
+        `\`${COMMAND} setups\` lists the ready setups for this folder: persons, processes and flows filled in with your models.`,
+        `\`${COMMAND} setups show <name>\` says what one makes and asks; \`${COMMAND} setups use <name>\` makes it, once the person agrees.`,
+        ...(ctxExamples.length === 0
+          ? ['No example flow is installed with this app.']
           : [
               ...ctxExamples.map((example) => `${example.name}: ${example.path}`),
               `Copy one with \`${COMMAND} create flow <name> -f <path>\`.`,
-            ],
+            ]),
+      ],
     },
   ];
 }

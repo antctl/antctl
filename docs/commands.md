@@ -168,7 +168,7 @@ A job that needs its own copy of the project works in a git worktree. New worktr
 | `limit`                         | Set or remove a limit on a person, process or project.                                                            |
 | `grant`, `revoke`, `credential` | Give an agent a credential, a site or a person to run as; take it back; store a value in your OS credential store. |
 | `mods`                          | List modifications.                                                                                               |
-| `sync`                          | Learn from this folder's past work, or sync what is new. See [Getting started](getting-started.md#learn-from-your-past-work). |
+| `sync`                          | Learn from this folder's past work, or sync what is new; it can also propose a ready setup. See [Getting started](getting-started.md#learn-from-your-past-work). |
 
 ## Running
 
@@ -186,7 +186,18 @@ A job that needs its own copy of the project works in a git worktree. New worktr
 | ------- | -------------------------------------------------------------------- |
 | `flow`  | Check, explain, list, start and follow flows. See [Flows](flows.md). |
 | `fleet` | Apply or save a whole fleet as one file.                             |
+| `setups` | The ready setups for this folder: show one, or use it. See [Ready setups](setups.md). |
 | `guide` | One page for agents: how to work with antctl, flows and fleets.      |
+
+### Ready setups
+
+```sh
+antctl setups                         # the ready setups for this folder, and what each needs
+antctl setups show <name>             # what one would make, and what can do harm
+antctl setups use <name>              # make it: all of its parts, or none
+```
+
+`show` and `use` take `--model <slot>=<model>` for the model of one slot, `--set <blank>=<text>` for the answer to one question, and `--name <part>=<name>` for another name for one part. Each can repeat.
 
 ### Share a fleet
 

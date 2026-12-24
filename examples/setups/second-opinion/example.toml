@@ -1,0 +1,26 @@
+# One model writes, your tests run, a model of another vendor reviews. A failed test or review
+# sends the work back to the writer; you decide at the end.
+schema = 1
+name = "second-opinion"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "One model writes, your tests run, a model of another vendor reviews, you decide"
+
+[setup]
+fits = "Changes where a missed mistake is expensive."
+needs = { vendors = 2, git = true }
+start = "{{command}} flow start {{name:second-opinion}} --input \"<what to change>\""
+used = "one small function: 35k tokens when it passed at once, 111k when the reviewer sent it back twice, on claude-code/haiku and codex/gpt-6-luna"
+
+[setup.models.writer]
+tier = "mid"
+for = "writes the change"
+
+[setup.models.reviewer]
+tier = "cheap"
+other_vendor_than = "writer"
+for = "reviews it"
+
+[setup.blanks.test]
+ask = "Which command runs this project's tests?"

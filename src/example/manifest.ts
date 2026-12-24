@@ -81,6 +81,51 @@ const SuggestsSchema = v.strictObject({
   as_person: v.optional(v.string()),
 });
 
+const line = v.pipe(
+  v.string(),
+  v.minLength(1, "can't be empty"),
+  v.check((text) => !/[\r\n]/.test(text), 'must be one line'),
+);
+
+/** A ready setup's own table: what it needs, the models and answers to ask for, how to start it. */
+const SetupSchema = v.strictObject({
+  fits: line,
+  needs: v.optional(
+    v.strictObject({
+      vendors: v.optional(
+        v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(1, 'must be 1 or more')),
+      ),
+      git: v.optional(v.boolean()),
+    }),
+    {},
+  ),
+  /** The command that starts it, alone. */
+  start: line,
+  /** What else to know about starting it, in plain words. */
+  note: v.optional(line),
+  used: v.optional(line),
+  models: v.optional(
+    v.record(
+      name,
+      v.strictObject({
+        tier: v.picklist(['cheap', 'mid', 'strong'], 'must be one of cheap, mid, strong'),
+        for: line,
+        other_vendor_than: v.optional(name),
+      }),
+    ),
+    {},
+  ),
+  blanks: v.optional(
+    v.record(name, v.strictObject({ ask: line, default: v.optional(v.string()) })),
+    {},
+  ),
+});
+
+export type SetupTable = v.InferOutput<typeof SetupSchema>;
+
+/** A setup's fleet file, in its `files/`. */
+export const SETUP_FLEET = 'fleet.toml';
+
 const ExampleSchema = v.strictObject({
   ...COMMON,
   kind: v.picklist(EXAMPLE_KINDS, `must be one of ${EXAMPLE_KINDS.join(', ')}`),
@@ -90,6 +135,7 @@ const ExampleSchema = v.strictObject({
     ),
   ),
   suggests: v.optional(SuggestsSchema),
+  setup: v.optional(SetupSchema),
 });
 
 export type ExampleManifest = v.InferOutput<typeof ExampleSchema>;
@@ -127,6 +173,11 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** An example's manifest as written; throws when it doesn't read. */
+export function readExampleManifest(folder: string): ExampleManifest {
+  return readTable(path.join(folder, EXAMPLE_MANIFEST), ExampleSchema);
+}
+
 /** Checks a pack's `pack.toml`; its problems, none when it's valid. */
 export function checkPack(folder: string, app = appVersion()): string[] {
   const file = path.join(folder, PACK_MANIFEST);
@@ -160,8 +211,12 @@ function contentAllowed(kind: ExampleKind): { files: string[]; folders: string[]
     case 'process':
       return { files: [PROCESS_FLOW], folders: [] };
     default:
-      // A flow or setup holds procedures and rules to copy into the persons that use them.
-      return { files: ['rules.md', 'decisions.toml'], folders: ['procedures', 'knowledge'] };
+      // A flow or setup holds procedures and rules to copy into the persons that use them; a
+      // ready setup also its fleet file.
+      return {
+        files: ['rules.md', 'decisions.toml', ...(kind === 'setup' ? [SETUP_FLEET] : [])],
+        folders: ['procedures', 'knowledge'],
+      };
   }
 }
 
@@ -180,7 +235,7 @@ export async function checkExample(
   const file = path.join(folder, EXAMPLE_MANIFEST);
   let manifest: ExampleManifest;
   try {
-    manifest = readTable(file, ExampleSchema);
+    manifest = readExampleManifest(folder);
   } catch (error) {
     return { name: fullName, folder, problems: [errorText(error)] };
   }
@@ -195,7 +250,26 @@ export async function checkExample(
       `${file}: it works with app versions ${manifest[COMMAND]}, and this app is ${app}`,
     );
   }
+  if (manifest.setup && manifest.kind !== 'setup') {
+    problems.push(`${file}: only a setup has [setup]; set kind = "setup" or remove the table`);
+  }
   const files = path.join(folder, EXAMPLE_FILES);
+  const fleet = path.join(files, SETUP_FLEET);
+  if (manifest.setup && !existsSync(fleet)) {
+    problems.push(
+      `${file}: [setup] needs ${EXAMPLE_FILES}/${SETUP_FLEET}; add it or remove [setup]`,
+    );
+  }
+  if (!manifest.setup && manifest.kind === 'setup' && existsSync(fleet)) {
+    problems.push(
+      `${EXAMPLE_FILES}/${SETUP_FLEET} needs [setup] in ${file}; add it or remove the file`,
+    );
+  }
+  if (manifest.setup && existsSync(fleet)) {
+    // Loaded only here: many commands load this module.
+    const { checkSetup } = await import('../setups/check.js');
+    problems.push(...checkSetup(fullName, manifest.setup, readFileSync(fleet, 'utf8')));
+  }
   if (!existsSync(files) || !statSync(files).isDirectory()) {
     problems.push(`${folder} has no ${EXAMPLE_FILES}/ folder: what is copied goes there`);
     return { name: fullName, folder, manifest, problems };

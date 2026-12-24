@@ -4,7 +4,19 @@ A model that checks its own work tends to miss what it missed while writing. A m
 
 You need [antctl](../getting-started.md) with Claude Code and Antigravity CLI logged in. Any other pair works too.
 
-## The flow
+## The quick way
+
+`second-opinion` is a ready setup: one command makes the flow below for your project. It asks for the command that runs your tests, and it makes the four steps: a model writes, your tests run, a model of another vendor reviews, and you decide.
+
+```sh
+antctl setups show second-opinion
+antctl setups use second-opinion --set test="npm test"
+antctl flow start second-opinion --input "<what to change>"
+```
+
+antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md).
+
+## What it is made of
 
 Save this as `second-opinion.toml`:
 
@@ -53,7 +65,7 @@ Write your own house rules into the reviewer's `does`. Here it must fail a funct
 
 ## Run it
 
-In your project's folder:
+If you made the flow by hand, not with the quick way, first create it. In your project's folder:
 
 ```sh
 antctl create flow second-opinion -f second-opinion.toml
@@ -97,7 +109,7 @@ That run used 84,000 tokens across the two plans, for a change of a few lines. A
 ## Good to know
 
 - To let GPT review, set `who = "codex/<model>"` in the review step.
-- The reviewer doesn't run anything with `tools = "read"`. That is why the tests are a step of their own.
+- The tests are a step of their own, so the reviewer doesn't have to run them. With `tools = "read"` it can't change your files, but some agent tools still let it run commands.
 - `antctl status --lanes` lists the models you can name in `who`.
 
 More about flows: [Flows](../flows.md).

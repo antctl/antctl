@@ -1,0 +1,7 @@
+# Ready setups: proven ways to work, each with its fleet file and the models it asks for.
+# Nothing here runs until it's set up in your colony; once it is, it's yours to change.
+schema = 1
+name = "setups"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Ready setups: proven ways to work, on the models you have ready"

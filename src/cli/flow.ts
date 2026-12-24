@@ -194,6 +194,7 @@ const listCommand: CommandSpec = {
       lines.push(`  ${example.name}${example.description ? `: ${example.description}` : ''}`);
       lines.push(`    ${example.copy}`);
     }
+    lines.push('', `Ready setups for a whole job: \`${COMMAND} setups\``);
     write(ctx, lines);
   },
 };

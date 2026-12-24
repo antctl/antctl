@@ -1,0 +1,30 @@
+# A strong model plans, another vendor's model looks at the plan, you say go; then a model
+# builds, your tests run and the reviewer checks the work against the plan.
+schema = 1
+name = "plan-build-review"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "A plan with a second look, your go, then build, test and review"
+
+[setup]
+fits = "Bigger changes, where you want to see the plan before anything is built."
+needs = { vendors = 2, git = true }
+start = "{{command}} flow start {{name:plan-build-review}} --input \"<what to change>\""
+used = "one small function, three times: 65k to 78k tokens, 39k to 54k of them re-read from the cache, in about 50 seconds without the wait for your go, on claude-code/haiku and codex/gpt-6-luna"
+
+[setup.models.planner]
+tier = "strong"
+for = "plans the change"
+
+[setup.models.checker]
+tier = "mid"
+other_vendor_than = "planner"
+for = "looks at the plan and reviews the work"
+
+[setup.models.builder]
+tier = "mid"
+for = "builds it"
+
+[setup.blanks.test]
+ask = "Which command runs this project's tests?"

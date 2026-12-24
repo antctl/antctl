@@ -60,6 +60,8 @@ export interface CreateEnv {
   record?: boolean;
   /** Persons being added with it (a fleet's), which a process may report to or run as. */
   adding?: ReadonlySet<string>;
+  /** The project the caller adds just before the parts are made: it counts as there. */
+  addingProject?: string;
 }
 
 export interface PersonSpec {
@@ -407,7 +409,8 @@ export async function checkPerson(
     }
   }
   for (const project of hired) {
-    if (project !== adding && !(await env.ledger.project(project))) {
+    const coming = project === adding || project === env.addingProject;
+    if (!coming && !(await env.ledger.project(project))) {
       problems.push(`there's no project "${project}" (add it with \`${COMMAND} project add\`)`);
     }
   }
@@ -560,7 +563,11 @@ export async function checkProcess(env: CreateEnv, spec: ProcessSpec): Promise<v
   }
   const scope = spec.scope ?? GLOBAL_SCOPE;
   const project = scope === GLOBAL_SCOPE ? undefined : scope;
-  if (project !== undefined && !(await env.ledger.project(project))) {
+  if (
+    project !== undefined &&
+    project !== env.addingProject &&
+    !(await env.ledger.project(project))
+  ) {
     problems.push(`--scope "${scope}" is neither "global" nor a project`);
   }
   const abilities = await env.loader.effective('ability', project);

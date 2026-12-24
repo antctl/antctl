@@ -1,0 +1,25 @@
+# Your tests run at night and a small model writes a short note for the morning.
+schema = 1
+name = "nightly-check"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "Runs your tests on a schedule and writes a short note for the morning"
+
+[setup]
+fits = "A project that changes daily, where you want to know each morning what broke."
+needs = { git = true }
+start = "{{command}} flow start {{name:nightly-check}}"
+note = "That tries it at once. For the schedule the background helper has to run: {{command}} daemon --detach"
+used = "one night of a small project: 24k tokens, 20k of them re-read from the cache, in 10 seconds, on claude-code/haiku"
+
+[setup.models.reader]
+tier = "cheap"
+for = "reads the result and the day's commits, and writes the note"
+
+[setup.blanks.when]
+ask = "When should it start? Five fields: minute, hour, day, month, weekday"
+default = "0 3 * * *"
+
+[setup.blanks.test]
+ask = "Which command runs this project's tests?"

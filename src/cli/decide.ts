@@ -5,10 +5,11 @@
 // lesson proposal (FR-02.07, P09 phase 3) is answered share, keep or drop, which moves, leaves or
 // deletes the lesson with the answer. A sync's proposals (FR-14.16, ADR-0034 point 10) are answered
 // all, none or their numbers: the accepted ones are made here, as you, through the same entry as a
-// typed command (the project, then persons, processes, flows, settings and diffs); a diff is applied
-// only while its file's hash is still the one it was made from, through the recorder, so file history
-// has it as yours; one that no longer fits is named in the answer, for the analyzer to propose
-// again. The answer, with what each did, then reaches the analyzer's task.
+// typed command (the project, then persons, processes, setups, flows, settings and diffs; a setup in
+// the folder it was proposed for); a diff is applied only while its file's hash is still the one it
+// was made from, through the recorder, so file history has it as yours; one that no longer fits is
+// named in the answer, for the analyzer to propose again. The answer, with what each did, then
+// reaches the analyzer's task.
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { AppError, UsageError } from '../errors.js';
@@ -94,6 +95,77 @@ async function makeCommand(ctx: Context, proposal: Proposal): Promise<string> {
     : `refused or failed (exit ${code})${said ? `: ${said}` : ''}`;
 }
 
+/** What `setups use --json` printed; empty when it printed no object. */
+interface Used {
+  parts?: { kind: string; name: string; action: string }[];
+  project?: { name: string; added: boolean } | null;
+  findings?: { level: string; section: string; what: string; fix: string }[];
+  start?: string;
+  note?: string;
+  message?: string;
+  fix?: string;
+  problems?: { what: string; fix: string }[];
+}
+
+function usedOf(out: string): Used {
+  try {
+    return JSON.parse(out) as Used;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Makes one accepted setup as you, in the folder it was proposed for: what it made and how to
+ * start it, or why not.
+ */
+async function makeSetup(ctx: Context, proposal: Proposal): Promise<string> {
+  const { folder } = proposal;
+  if (folder === undefined || !existsSync(folder)) {
+    return `not made: the folder it was proposed for${folder === undefined ? '' : `, ${folder},`} is gone`;
+  }
+  const { main } = await import('./main.js');
+  let out = '';
+  let err = '';
+  const code = await main(['--colony', ctx.home.dir, ...proposal.argv!, '--json'], {
+    ...ctx.io,
+    cwd: folder,
+    stdout: (text: string) => {
+      out += text;
+    },
+    stderr: (text: string) => {
+      err += text;
+    },
+  });
+  const used = usedOf(out);
+  const under = (lines: readonly string[]): string[] => lines.map((line) => `   ${line}`);
+  if (code !== 0) {
+    const why = used.problems?.map((one) => `${one.what}; fix: ${one.fix}`) ?? [
+      used.message === undefined
+        ? lastLine(err)
+        : `${used.message}${used.fix === undefined ? '' : `; fix: ${used.fix}`}`,
+    ];
+    return [`refused or failed (exit ${code})`, ...under(why)].join('\n');
+  }
+  const made = [
+    ...(used.project?.added ? [`project ${used.project.name}`] : []),
+    ...(used.parts ?? [])
+      .filter((one) => one.action === 'add')
+      .map((one) => `${one.kind} ${one.name}`),
+  ];
+  const warnings = (used.findings ?? []).map(
+    (one) => `${one.level} (${one.section}): ${one.what}; ${one.fix}`,
+  );
+  return [
+    `made: added ${made.join(', ')}`,
+    ...under([
+      `start it: ${used.start}`,
+      ...(used.note === undefined ? [] : [used.note]),
+      ...warnings,
+    ]),
+  ].join('\n');
+}
+
 /** Applies one accepted diff through the recorder, or says why it no longer fits. */
 async function applyProposal(ctx: Context, proposal: Proposal): Promise<string> {
   const file = proposal.file!;
@@ -157,7 +229,9 @@ async function answerProposals(
           ? await applyProposal(ctx, proposal)
           : proposal.kind === 'flow'
             ? await makeFlow(ctx, proposal)
-            : await makeCommand(ctx, { ...proposal, argv: inProject(proposal.argv!, project) });
+            : proposal.kind === 'setup'
+              ? await makeSetup(ctx, proposal)
+              : await makeCommand(ctx, { ...proposal, argv: inProject(proposal.argv!, project) });
     } catch (error) {
       did = `failed: ${error instanceof AppError || error instanceof Error ? error.message : String(error)}`;
     }

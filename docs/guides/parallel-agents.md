@@ -2,11 +2,23 @@
 
 Two agents in the same folder edit over each other. The usual cure is a git worktree for each: its own copy of the project, on its own branch. antctl makes the worktree, runs the agent in it, and merges the result when you say so.
 
+## The quick way
+
+`parallel-agents` is a ready setup: one command makes a person, `parallel-builder`, that builds the small jobs you give it, each in its own copy of the project. It asks nothing, and it needs a project in git. You then give it each job with `--worktree fresh`, so every job gets its own copy.
+
+```sh
+antctl setups show parallel-agents
+antctl setups use parallel-agents
+antctl assign parallel-builder --worktree fresh --task "<job>"
+```
+
+antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md).
+
 ## Start them
 
 Commit your work first, and push it if the project has a remote called `origin`: a new copy starts from the main branch there, so it doesn't have what you haven't pushed. Without a remote it starts from your last commit.
 
-Then give each job its own copy with `--worktree fresh`. Use models you have; `antctl status --lanes` lists them:
+With the quick way, give each job to `parallel-builder` as shown above. Without it, give each job its own copy with `--worktree fresh`, to a model you name. Use models you have; `antctl status --lanes` lists them:
 
 ```sh
 antctl assign --bare --lane claude-code/sonnet --worktree fresh --task "Add a function removeItem(items, name) to price.js, with a test."

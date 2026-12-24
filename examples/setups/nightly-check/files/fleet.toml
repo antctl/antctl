@@ -1,0 +1,19 @@
+name = "nightly-check"
+
+[[flow]]
+name = "nightly-check"
+when = { schedule = {{blank:when}}, project = {{project}} }
+
+[[flow.step]]
+id = "test"
+cmd = {{blank:test}}
+gives = ["test"]
+next = { pass = "read", fail = "read" }
+
+[[flow.step]]
+id = "read"
+who = {{model:reader}}
+does = "Read the last day's commits and the test result. Write at most five lines: what changed, what broke, what to look at first. Change nothing. Done when the note is written."
+gets = ["test"]
+gives = ["morning"]
+tools = "shell"
