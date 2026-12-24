@@ -257,7 +257,9 @@ async function taskOutcome(
       }
       return {
         outcome: 'needs-you',
-        why: on ? `it waits for ${on.kind === 'request' ? 'an answer' : 'a message'}` : 'blocked',
+        why: on
+          ? `it waits for ${on.kind === 'request' ? 'an answer' : 'a message'}`
+          : `it is blocked, and nothing will start it again by itself; retry it or drop it: \`${COMMAND} task ${shortId(task.id)} retry|drop\``,
       };
     }
     case 'waiting-quota': {

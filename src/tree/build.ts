@@ -10,7 +10,8 @@
 // A task's state maps onto six: `working` (running, or a job blocked on its parts), `asking` (its
 // run waits on a question it asked), `queued` (not started, waiting for a lane, quota, a task or a
 // time), `done` (done, or finished with its output waiting for a review), `failed` (it ended
-// short of its goal: failed, or stopped short and waiting for its assigner), `stopped` (stopped by
+// short of its goal: failed, stopped short and waiting for its assigner, or blocked with nothing named that
+// would start it again), `stopped` (stopped by
 // you or an agent, dropped or cancelled).
 import path from 'node:path';
 import { parseAgentRef } from '../agents/names.js';
@@ -430,6 +431,10 @@ export function markStuck(nodes: TreeNode[], blocked: ReadonlySet<string>): void
 export function waitReason(task: TaskRow, held: string | undefined): string | null {
   if (held !== undefined) return `held · ${COMMAND} resume`;
   if (task.state === 'waiting-quota') return 'waits for quota';
+  const on = task.state === 'blocked' ? task.blockedOn : null;
+  if (on?.kind === 'task') return `blocked · waits for task ${shortId(on.value)}`;
+  if (on?.kind === 'message') return `blocked · waits for a message from ${on.value}`;
+  if (on?.kind === 'time') return `blocked · waits until ${on.value}`;
   return null;
 }
 
@@ -437,7 +442,7 @@ export function waitReason(task: TaskRow, held: string | undefined): string | nu
 export function nodeState(
   task: TaskRow,
   run: RunRow | undefined,
-  facts: { open: boolean; parts: boolean; stopped: boolean },
+  facts: { open: boolean; parts: boolean; stopped: boolean; stranded?: boolean },
 ): NodeState {
   switch (task.state) {
     case 'running':
@@ -447,6 +452,7 @@ export function nodeState(
     case 'blocked':
       if (task.blockedOn?.kind === 'helpers') return 'working';
       if (task.blockedOn?.kind === 'request' || facts.open) return 'asking';
+      if (facts.stranded === true) return 'failed';
       return facts.parts ? 'working' : 'queued';
     case 'queued':
     case 'waiting-quota':
@@ -644,10 +650,18 @@ export async function buildTree(
     const run = runs.at(-1);
     const live = runs.find((one) => one.state === 'running');
     const asked = (opens.get(task.id) ?? []).at(-1);
+    const report = run ? await ledger.report(run.id) : undefined;
+    // It reported blocked and named nothing that would start it again: only a decision does (FR-09.27).
+    const stranded =
+      task.state === 'blocked' &&
+      task.blockedOn === null &&
+      asked === undefined &&
+      report?.status === 'blocked';
     const state = nodeState(task, run, {
       open: asked !== undefined,
       parts: withParts.has(task.id),
       stopped: stoppedOnPurpose.has(task.id),
+      stranded,
     });
     const up = parents.get(task.id) ?? null;
     const usage = [];
@@ -655,11 +669,13 @@ export async function buildTree(
       const row = await ledger.usage(one.id);
       if (row) usage.push(row);
     }
-    const report = run ? await ledger.report(run.id) : undefined;
     const worktree = await ledger.worktreeOf(task.id);
     const { model, tool } = modelName(run?.lane ?? task.lane);
     const over =
-      isFinalTask(task.state) || task.state === 'awaiting-assigner' || task.state === 'in-review';
+      isFinalTask(task.state) ||
+      task.state === 'awaiting-assigner' ||
+      task.state === 'in-review' ||
+      stranded;
     const name = agentName(task, run);
     const where =
       worktree !== undefined
@@ -689,7 +705,7 @@ export async function buildTree(
       failure: null,
       running: live !== undefined,
       waitsForYou: asked !== undefined && asked.toTask === null,
-      toDecide: task.state === 'awaiting-assigner' || task.state === 'in-review',
+      toDecide: task.state === 'awaiting-assigner' || task.state === 'in-review' || stranded,
       kind: 'task',
       root: 'none',
       flow: null,
@@ -771,6 +787,12 @@ export async function buildTree(
         id: task.id,
         task: task.id,
         text: `${name}'s output waits for a review or a merge`,
+      });
+    } else if (stranded) {
+      toDecide.push({
+        id: task.id,
+        task: task.id,
+        text: `${name} is blocked${node.failure == null ? '' : ` (${node.failure})`}: retry it or drop it`,
       });
     }
     for (const request of opens.get(task.id) ?? []) {
