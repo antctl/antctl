@@ -170,6 +170,9 @@ export interface Edge {
   to: string;
 }
 
+/** How the warning about an actor that doesn't exist ends. */
+const UNKNOWN_ACTOR = 'is no known person, process or lane';
+
 /** The checker's working state for one flow. */
 class Checker {
   readonly findings: Finding[] = [];
@@ -177,7 +180,7 @@ class Checker {
   readonly byId = new Map<string, ParsedStep>();
 
   constructor(
-    private readonly parsed: ParsedFlow,
+    readonly parsed: ParsedFlow,
     private readonly known: Known,
   ) {
     for (const step of parsed.steps) if (!this.byId.has(step.id)) this.byId.set(step.id, step);
@@ -282,12 +285,17 @@ class Checker {
     this.warn(
       step,
       key,
-      `\`${name}\` is no known person, process or lane`,
+      `\`${name}\` ${UNKNOWN_ACTOR}`,
       close === undefined
         ? `create it with \`${COMMAND} create person ${name}\`, or use a name from \`${COMMAND} lane list\``
         : `did you mean \`${close}\`? otherwise create it with \`${COMMAND} create person ${name}\``,
     );
   }
+}
+
+/** The findings that keep a flow from working: its errors, and each actor that doesn't exist (a warning, since it may be made later). */
+export function blocking(findings: readonly Finding[]): Finding[] {
+  return findings.filter((one) => one.level === 'error' || one.what.endsWith(UNKNOWN_ACTOR));
 }
 
 export function answersOf(raw: Table): string[] {
@@ -435,7 +443,11 @@ export function checkFlow(parsed: ParsedFlow, known: Known): Finding[] {
     );
   }
 
-  for (const step of parsed.steps) checkStep(c, step, ids);
+  for (const step of parsed.steps) {
+    checkStep(c, step, ids);
+    // Here, so the findings stay in file order.
+    if (step.index === 0) checkInput(c, step);
+  }
   checkReach(c, ids);
   return c.findings;
 }
@@ -660,6 +672,30 @@ function checkGets(c: Checker, step: ParsedStep): void {
       );
     }
   }
+}
+
+/**
+ * Warns when what a flow is started with reaches no step. Only for a flow you start by hand whose
+ * first step is a `who` step: a `cmd` step gets its work from the command.
+ */
+function checkInput(c: Checker, first: ParsedStep): void {
+  if (c.parsed.flow['when'] !== undefined || first.raw['who'] === undefined) return;
+  const getsInput = c.parsed.steps.some((step) => {
+    const gets = step.raw['gets'];
+    return (
+      Array.isArray(gets) &&
+      gets.some(
+        (name) => name === 'input' || (typeof name === 'string' && name.startsWith('input@')),
+      )
+    );
+  });
+  if (getsInput) return;
+  c.warn(
+    first,
+    'gets',
+    "no step gets the flow's input, so what it is started with reaches no one",
+    'add `gets = ["input"]` to this step',
+  );
 }
 
 function checkReach(c: Checker, ids: string[]): void {
