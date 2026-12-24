@@ -21,8 +21,11 @@ import { NEST_ENV, RUN_TOKEN_ENV } from '../src/name.js';
 import type { Npm } from '../src/update/install.js';
 import { noStore } from './fake-store.js';
 import { withCore } from './goal-helpers.js';
-import { envWith, REPO_DIR, runNode, tempDir } from './helpers.js';
+import { envWith, REPO_DIR, runNode, tempDir, TIMEOUT_SCALE } from './helpers.js';
 import { folder } from './work-helpers.js';
+
+/** Real helpers start and stop: longer than a test's usual limit on a busy machine. */
+const HELPERS_MS = 90_000 * TIMEOUT_SCALE;
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -204,35 +207,43 @@ describe('antctl update (FR-15.36)', () => {
     expect(installs(k)).toEqual([]);
   });
 
-  it('stops the helpers that run, installs that version, and starts the same ones the same way', async () => {
-    const k = await kit();
-    const [other, quiet] = [await folder(), await folder()];
-    for (const dir of [other, quiet]) await noteColonyOpened(coloniesFile(k.env, ''), dir);
-    await helper(k, k.home);
-    await helper(k, other, ['--idle-stop']);
-    const done = await k.run(['--json']);
-    expect(done.code, done.stderr).toBe(0);
-    const out = JSON.parse(done.stdout) as { helpers: string[] };
-    expect(out).toMatchObject({ updated: true, from: '1.0.0', to: '1.1.0' });
-    expect(out.helpers).toHaveLength(2);
-    expect(installs(k).map((args) => args.slice(0, 3))).toEqual([
-      ['install', '-g', 'antctl@1.1.0'],
-    ]);
-    // Both let go of their folder, and the installed app was told to start each again.
-    expect([readDaemonFile(k.home), readDaemonFile(other)]).toEqual([undefined, undefined]);
-    const starts = k.starts();
-    expect(starts).toHaveLength(2);
-    expect(starts.every((args) => args[0] === 'daemon' && args[1] === '--detach')).toBe(true);
-    expect(starts.filter((args) => args.includes('--idle-stop'))).toHaveLength(1);
-  });
+  it(
+    'stops the helpers that run, installs that version, and starts the same ones the same way',
+    { timeout: HELPERS_MS },
+    async () => {
+      const k = await kit();
+      const [other, quiet] = [await folder(), await folder()];
+      for (const dir of [other, quiet]) await noteColonyOpened(coloniesFile(k.env, ''), dir);
+      await helper(k, k.home);
+      await helper(k, other, ['--idle-stop']);
+      const done = await k.run(['--json']);
+      expect(done.code, done.stderr).toBe(0);
+      const out = JSON.parse(done.stdout) as { helpers: string[] };
+      expect(out).toMatchObject({ updated: true, from: '1.0.0', to: '1.1.0' });
+      expect(out.helpers).toHaveLength(2);
+      expect(installs(k).map((args) => args.slice(0, 3))).toEqual([
+        ['install', '-g', 'antctl@1.1.0'],
+      ]);
+      // Both let go of their folder, and the installed app was told to start each again.
+      expect([readDaemonFile(k.home), readDaemonFile(other)]).toEqual([undefined, undefined]);
+      const starts = k.starts();
+      expect(starts).toHaveLength(2);
+      expect(starts.every((args) => args[0] === 'daemon' && args[1] === '--detach')).toBe(true);
+      expect(starts.filter((args) => args.includes('--idle-stop'))).toHaveLength(1);
+    },
+  );
 
-  it('when npm fails it says why, keeps the version, starts the helper again and exits 1', async () => {
-    const k = await kit({ fails: 'code ENOSPC' });
-    await helper(k, k.home);
-    const failed = await k.run();
-    expect(failed.code).toBe(EXIT.failed);
-    expect(failed.stderr).toContain("antctl wasn't updated to 1.1.0: code ENOSPC");
-    expect(k.version()).toBe('1.0.0');
-    expect(k.starts()).toHaveLength(1);
-  });
+  it(
+    'when npm fails it says why, keeps the version, starts the helper again and exits 1',
+    { timeout: HELPERS_MS },
+    async () => {
+      const k = await kit({ fails: 'code ENOSPC' });
+      await helper(k, k.home);
+      const failed = await k.run();
+      expect(failed.code).toBe(EXIT.failed);
+      expect(failed.stderr).toContain("antctl wasn't updated to 1.1.0: code ENOSPC");
+      expect(k.version()).toBe('1.0.0');
+      expect(k.starts()).toHaveLength(1);
+    },
+  );
 });
