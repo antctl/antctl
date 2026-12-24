@@ -3,7 +3,7 @@
 // only node: modules, `name.ts` and `proc/env.ts`, since every command run in a terminal may load it.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { PACKAGE_NAME, PRODUCT_NAME } from '../name.js';
+import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { envValue } from '../proc/env.js';
 
 /** The file in the nest: `<nest>/update-check.json`. */
@@ -127,9 +127,9 @@ export function newerVersion(installed: string, latest: string | undefined): str
 }
 
 /** The command that updates antctl. */
-export const UPDATE_COMMAND = `npm i -g ${PACKAGE_NAME}`;
+export const UPDATE_COMMAND = `${COMMAND} update`;
 
-/** The line a command prints: `antctl 0.1.3 is out (you have 0.1.2): npm i -g antctl`. */
+/** The line a command prints: `antctl 0.1.3 is out (you have 0.1.2): antctl update`. */
 export function updateLine(latest: string, installed: string): string {
   return `${PRODUCT_NAME} ${latest} is out (you have ${installed}): ${UPDATE_COMMAND}`;
 }

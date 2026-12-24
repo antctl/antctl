@@ -186,7 +186,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
     'Setup and limits',
     ['init', 'doctor', 'check', 'lane', 'limit', 'grant', 'revoke', 'credential', 'mods', 'sync'],
   ],
-  ['Running', ['daemon', 'stop', 'resume']],
+  ['Running', ['daemon', 'stop', 'resume', 'update']],
   ['Used by agents', ['report', 'request', 'escalate', 'lesson']],
 ];
 
@@ -205,6 +205,7 @@ export const HELP_CORE: readonly string[] = [
   'merge',
   'status',
   'doctor',
+  'update',
 ];
 
 /** The group heading a top-level command goes under in `--help`. */

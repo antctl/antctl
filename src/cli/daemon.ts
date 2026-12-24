@@ -262,8 +262,11 @@ const KILL_WAIT_MS = 10_000;
  * ends it: its launchers end their agents when its pipe closes, and the next daemon's startup
  * reconciliation ends its runs.
  */
-async function stopDaemon(ctx: Context, why: string | undefined): Promise<void> {
-  const stopped = await withLedger(
+export async function stopHelper(
+  ctx: Context,
+  why: string | undefined,
+): Promise<{ text: string; data: Record<string, unknown> }> {
+  return withLedger(
     ctx,
     async (ledger): Promise<{ text: string; data: Record<string, unknown> }> => {
       const daemon = await ledger.daemon();
@@ -322,6 +325,11 @@ async function stopDaemon(ctx: Context, why: string | undefined): Promise<void> 
     },
     { snapshot: false },
   );
+}
+
+/** `daemon stop`: stops it and says what happened. */
+async function stopDaemon(ctx: Context, why: string | undefined): Promise<void> {
+  const stopped = await stopHelper(ctx, why);
   // Fields, not `lines`, with `--json` (P19 point 12).
   ctx.io.stdout(ctx.json ? `${JSON.stringify(stopped.data, null, 2)}\n` : `${stopped.text}\n`);
 }

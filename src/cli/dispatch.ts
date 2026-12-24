@@ -75,6 +75,7 @@ const LOADERS: Readonly<Record<string, CommandLoader>> = {
   flow: () => import('./flow.js').then((m) => m.flowCommand),
   guide: () => import('./guide.js').then((m) => m.guideCommand),
   fleet: () => import('./fleet.js').then((m) => m.fleetCommand),
+  update: () => import('./update.js').then((m) => m.updateCommand),
 };
 
 /** The first positional token in `argv` (skipping global options), or undefined. */

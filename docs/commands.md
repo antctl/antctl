@@ -176,6 +176,7 @@ A job that needs its own copy of the project works in a git worktree. New worktr
 | `daemon stop` | Stop it. Its runs end interrupted.                               |
 | `stop [task]` | Stop a task and everything under it, or everything with `--all`. |
 | `resume`      | Start again after `stop --all`.                                  |
+| `update`      | Update antctl to the newest version and restart the helper.      |
 
 ## Flows and fleets
 

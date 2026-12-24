@@ -19,6 +19,8 @@ export interface DaemonFile {
   build: string;
   /** When the daemon started (ISO-8601). */
   startedAt: string;
+  /** It stops itself when quiet (`--idle-stop`), so `update` starts it that way again (P67). */
+  idleStop?: boolean;
 }
 
 /** The daemon file of the colony in `colonyDir`. */
@@ -65,6 +67,7 @@ export function readDaemonFile(colonyDir: string): DaemonFile | undefined {
         pid: parsed.pid,
         build: parsed.build,
         startedAt: parsed.startedAt,
+        ...(parsed.idleStop === true ? { idleStop: true } : {}),
       };
     }
   } catch {

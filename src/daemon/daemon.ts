@@ -440,6 +440,7 @@ export class Daemon {
           pid: process.pid,
           build: currentBuild(),
           startedAt: new Date(ownStartTime()).toISOString(),
+          ...(deps.idleStop ? { idleStop: true } : {}),
         });
       } catch (error) {
         deps.log(
