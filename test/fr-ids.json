@@ -2292,6 +2292,12 @@
     "frd": "FRD-15"
   },
   {
+    "id": "FR-15.36",
+    "title": "Update with one command",
+    "tag": "v1",
+    "frd": "FRD-15"
+  },
+  {
     "id": "FR-16.01",
     "title": "A separate folder",
     "tag": "v1",

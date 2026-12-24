@@ -10,6 +10,7 @@ import type { ProcessInfo } from '../proc/tree.js';
 import type { Settings } from '../settings/settings.js';
 import type { KitLoader } from '../terminals/kit.js';
 import type { YourTerminal } from '../terminals/tty.js';
+import type { Npm } from '../update/install.js';
 import type { Caller } from './caller.js';
 import type { ReadsSpec } from './help-table.js';
 
@@ -70,6 +71,8 @@ export interface Io {
   examplesDir?: string;
   /** The app's version: package.json's when absent. Tests give another to fake an update. */
   appVersion?: string;
+  /** What `update` updates: npm and the app's own folder when absent. Tests fake both. */
+  updates?: { npm: Npm; appDir: string };
   /** The app's built-in parts' folder (ADR-0010): its own when absent. Tests give another. */
   builtInDir?: string;
   /** Drives the pinned browser for the profile and its task copies (ADR-0016); tests give a fake. */

@@ -89,11 +89,15 @@ async function look(ctx: Context, dir: string): Promise<ColonyState> {
 }
 
 /** Starts the helper of `colony` with the installed version; returns why it didn't, or nothing. */
-async function startHelper(ctx: Context, colony: ColonyState): Promise<string | undefined> {
+async function startHelper(
+  ctx: Context,
+  appDir: string,
+  colony: ColonyState,
+): Promise<string | undefined> {
   const done = await runProgram({
     program: process.execPath,
     args: [
-      path.join(APP_DIR, 'dist', 'bin.js'),
+      path.join(appDir, 'dist', 'bin.js'),
       ...['daemon', '--detach', '--colony', colony.dir],
       ...(colony.idleStop ? [IDLE_FLAG] : []),
     ],
@@ -115,9 +119,9 @@ async function update(ctx: Context, force: boolean): Promise<void> {
   const say = (line: string): void => {
     if (!ctx.json) ctx.io.stdout(`${line}\n`);
   };
-  const npm = npmOf(env, homedir);
-  await mustBeNpmGlobal(npm);
-  const from = appVersion();
+  const { npm, appDir } = ctx.io.updates ?? { npm: npmOf(env, homedir), appDir: APP_DIR };
+  await mustBeNpmGlobal(npm, appDir);
+  const from = appVersion(appDir);
   const to = newerVersion(from, await latestVersion(npm));
   if (to === undefined) {
     if (ctx.json) {
@@ -177,12 +181,12 @@ async function update(ctx: Context, force: boolean): Promise<void> {
       } finally {
         clearTimeout(slow);
       }
-      if (failed === undefined && appVersion() !== to) {
-        failed = `npm said it installed ${to}, but ${appVersion()} is there`;
+      if (failed === undefined && appVersion(appDir) !== to) {
+        failed = `npm said it installed ${to}, but ${appVersion(appDir)} is there`;
       }
     } finally {
       for (const colony of stopped) {
-        const why = await startHelper(ctx, colony);
+        const why = await startHelper(ctx, appDir, colony);
         if (why !== undefined) unstarted.push(`${colony.dir}: ${why}`);
       }
     }

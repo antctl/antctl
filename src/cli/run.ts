@@ -205,7 +205,6 @@ export const HELP_CORE: readonly string[] = [
   'merge',
   'status',
   'doctor',
-  'update',
 ];
 
 /** The group heading a top-level command goes under in `--help`. */
