@@ -1021,14 +1021,16 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   };
   // What a folder without version control changed, read once: the run's end records it (P16), and
   // a missing report is written from it (P19 point 10).
-  let folderFiles: Promise<Awaited<ReturnType<typeof endFolder>>> | undefined;
-  // Kept only once the run ends on it: a turn that found no work leaves the folder to be read again
-  // after the redo turn (P19 point 10).
-  const endedFolder = (
+  let folderFiles: { turns: number; files: Awaited<ReturnType<typeof endFolder>> } | undefined;
+  // Kept only for the turn it was read after: a later turn, e.g. after a redo (P19 point 10) or a failed
+  // check (P71), has the folder read again.
+  const endedFolder = async (
     run: RunRow,
     turns: number,
   ): Promise<Awaited<ReturnType<typeof endFolder>>> =>
-    folderFiles ?? endFolder(ledger, deps.home, folderStart!, { run: run.id, turn: turns });
+    folderFiles?.turns === turns
+      ? folderFiles.files
+      : endFolder(ledger, deps.home, folderStart!, { run: run.id, turn: turns });
   // The worktree's HEAD as this run starts: earlier runs' commits in a reused worktree aren't its work.
   let headAtStart: string | undefined;
   const noteStartHead = async (): Promise<void> => {
@@ -1080,7 +1082,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     if (folderStart) {
       const files = await endedFolder(run, turns);
       if (files.length === 0) return undefined;
-      folderFiles = Promise.resolve(files);
+      folderFiles = { turns, files };
       return (
         `${PRODUCT_NAME} wrote this report: the run ended its turn without one. ` +
         `Files changed in the shared folder while it ran (may not be this agent's): ${filesLine(files)}.`
@@ -1159,7 +1161,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       ...(worktree || inFolder ? { atEnd, workSeen } : {}),
       ...(task.kind === 'ask' ? { readReply: true } : {}),
       // A report that says done is looked at before the run ends (P71); a flow has its own steps.
-      ...(plan || kind !== 'task' || task.kind === 'ask'
+      ...(plan || (kind !== 'task' && kind !== 'process') || task.kind === 'ask'
         ? {}
         : {
             doneLook: {
@@ -1170,10 +1172,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
                 : {
                     check: {
                       command: check,
-                      run: (cwd: string, signal: AbortSignal) =>
+                      run: (cwd, signal, onStart) =>
                         runCheckCommand(check, {
                           cwd,
                           signal,
+                          onStart,
                           timeoutMs: settings.runs.turnTimeoutMs,
                           env: {
                             ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),

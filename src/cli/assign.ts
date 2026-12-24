@@ -174,7 +174,8 @@ async function briefOf(ctx: Context, options: AssignOptions): Promise<BriefInput
         fix: 'e.g. --part "Repo notes=use pnpm"',
       });
     }
-    input[part.slice(0, at).trim()] = part.slice(at + 1);
+    // By its key, so "Done when" and --done-when are one part, whichever is read later.
+    input[partKey(part.slice(0, at))] = part.slice(at + 1);
   }
   const named: Record<string, string | undefined> = {
     task: options.task,

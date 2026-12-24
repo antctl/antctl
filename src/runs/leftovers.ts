@@ -9,7 +9,8 @@
 import { RefusedError } from '../errors.js';
 import type { Ledger, RunRow } from '../ledger/ledger.js';
 import { killTree } from '../proc/kill.js';
-import { isAlive, type ProcessId } from '../proc/start-time.js';
+import { isAlive, START_TIME_TOLERANCE_MS, type ProcessId } from '../proc/start-time.js';
+import { descendantsOf, readProcessTable, type ProcessTable } from '../proc/table.js';
 import { removeRunDir } from './folder.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
 import { endTask } from './end.js';
@@ -34,6 +35,18 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
   const { ledger } = deps;
   const alive = deps.isAlive ?? isAlive;
   const ended: RunRow[] = [];
+  let table: ProcessTable | undefined;
+  /**
+   * Windows: what `parent`, itself gone, left running. A daemon that dies takes the shell of a check with
+   * it (P71), not the program that shell started. A process id in use again is another program's.
+   */
+  const orphansOf = async (parent: ProcessId): Promise<number[]> => {
+    table ??= await readProcessTable().catch((): ProcessTable => new Map());
+    if (table.has(parent.pid)) return [];
+    return descendantsOf(table, parent.pid)
+      .filter((row) => row.startedAt >= parent.startedAt - START_TIME_TOLERANCE_MS)
+      .map((row) => row.pid);
+  };
   for (const run of await ledger.runningRuns()) {
     if (deps.except?.(run)) continue;
     if (run.holder && (await alive(run.holder))) continue;
@@ -45,6 +58,10 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
     if (run.process && (await alive(run.process))) {
       await killTree(run.process.pid, { group: process.platform !== 'win32' });
       deps.killed?.(run, 'agent', run.process);
+    } else if (run.process && process.platform === 'win32' && deps.isAlive === undefined) {
+      const left = await orphansOf(run.process);
+      for (const pid of left) await killTree(pid);
+      if (left.length > 0) deps.killed?.(run, 'agent', run.process);
     }
     // A flow's `cmd` step the daemon was running when it went (P26 point 7): queued again only if
     // the step is idempotent; otherwise it's an error of the step (its task goes to its assigner,

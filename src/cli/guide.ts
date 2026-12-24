@@ -151,7 +151,11 @@ function sections(
     {
       id: 'how-many',
       title: 'How many agents, and checking the work',
-      lines: [`${ONE_AGENT_FIRST} On a small job more agents cost more and seldom do it better.`],
+      lines: [
+        `${ONE_AGENT_FIRST} On a small job more agents cost more and seldom do it better.`,
+        `When a command can tell whether the work is right, give it with the job: \`${COMMAND} assign "<job>" --check "npm test"\`. ${PRODUCT_NAME} runs it when the agent says done. A failure goes back to the agent once, then comes to you.`,
+        '"done, not checked" means nobody but the agent looked: say so when you pass the result on. A passed check isn\'t proof either, since the agent can edit what the command runs.',
+      ],
     },
     {
       id: 'flow',

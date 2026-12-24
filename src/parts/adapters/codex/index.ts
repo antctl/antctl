@@ -357,7 +357,7 @@ const BASE_FILE = 'codex/base.md';
  * is told how one is asked here.
  */
 const ASK_HINT =
-  "Nobody reads a message you send during your turn, and no reply can come before the turn ends, so never wait or sleep for one. If you need an answer to go on, end your turn: give 'needs-decision', with the question itself in full.";
+  "Nobody reads a message you send during your turn, and no reply can come before the turn ends, so never wait or sleep for one. If you need an answer to go on, ask the way your instructions say and end your turn. Where you end with a report or an answer block, that is 'needs-decision', with the question itself in full.";
 
 /** The slim base's file as a `-c` override, and the file itself (P22); none on the full base. */
 function base(run: RunSpec): { args: string[]; files: NonNullable<TurnCommand['files']> } {

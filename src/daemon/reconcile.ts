@@ -71,7 +71,7 @@ export async function reconcile(
     ledger,
     home: deps.home,
     interruptionsInARow: deps.settings.runs.interruptionsInARow,
-    isAlive: alive,
+    ...(deps.isAlive ? { isAlive: deps.isAlive } : {}),
     killed: (run, what, process) => processes.push({ run: run.id, what, pid: process.pid }),
   });
   // The last daemon's runs that ended, with a launcher or agent that outlived it.

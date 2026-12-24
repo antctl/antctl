@@ -181,6 +181,8 @@ export interface ReportReceiver {
   close(token: string): void;
   /** The report a run handed in with the command, if it did. */
   received(run: string): Report | undefined;
+  /** Resolves once a report the run was handing in as its turn ended is taken in or refused. */
+  settled?(run: string): Promise<void>;
   /** True while that report is held: taken in, and not stored (`OpenOptions.hold`). */
   held?(run: string): boolean;
   /** Forgets a held report, so the run can hand in another: its check failed (P71). */
@@ -360,7 +362,14 @@ export interface RunRequest {
    */
   doneLook?: {
     missing: (run: RunRow, report: Report) => Promise<string[]>;
-    check?: { command: string; run: (cwd: string, signal: AbortSignal) => Promise<CheckRan> };
+    check?: {
+      command: string;
+      run: (
+        cwd: string,
+        signal: AbortSignal,
+        onStart: (pid: number, startedAt: number) => void,
+      ) => Promise<CheckRan>;
+    };
   };
   /**
    * After each turn's process has ended, before its output is read: e.g. a look at the project's
@@ -778,6 +787,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   const lookAtDone = async (report: Report, again: boolean): Promise<string | undefined> => {
     const look = request.doneLook;
     if (!look || report.status !== 'done' || signal.aborted) return undefined;
+    // Only what this report names counts, not what an earlier one that was sent back did.
+    delete found.missing;
     const missing = await look.missing(run, report);
     if (missing.length > 0) {
       if (again && !sentBack.files) {
@@ -789,7 +800,14 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     if (!look.check) return undefined;
     const { command } = look.check;
     launcher?.show([`── check: ${command}`]);
-    const ran = await look.check.run(workDir, signal);
+    // Recorded as an agent's process is, so a check whose daemon is gone can be stopped (FR-11.12).
+    let recording: Promise<unknown> | undefined;
+    const ran = await look.check.run(workDir, signal, (pid, startedAt) => {
+      recording = ledger
+        .recordProcess(run.id, outcome.turns, { pid, startedAt })
+        .catch(() => undefined);
+    });
+    await recording;
     if (signal.aborted) return undefined;
     const passed = ran.code === 0;
     const why = ran.timedOut
@@ -804,6 +822,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     ]).value.slice(-CHECK_TAIL_CHARS);
     if (!passed && again && !sentBack.check && !ran.timedOut && ran.code !== undefined) {
       sentBack.check = true;
+      delete found.missing;
       return checkPrompt(command, ran.code, tail, spec.tools);
     }
     found.checked = passed ? 'passed' : 'failed';
@@ -1240,6 +1259,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         unlisten?.();
         cancelStop?.();
       }
+      await receiver.settled?.(run.id);
       outcome.turns = turn;
       lastOutput = output;
       outcome.output = output;

@@ -14,6 +14,9 @@ const KEEP_BYTES = 256 * 1024;
 /** How often, at most, the output so far is written while the command runs. */
 const LIVE_EVERY_MS = 500;
 
+/** How long the output of a command that is over may still come, before it is taken as it is. */
+const LAST_OUTPUT_MS = 2000;
+
 /** The program and arguments that run a script with the platform's shell. */
 function shellCommand(script: string, env: NodeJS.ProcessEnv): { program: string; args: string[] } {
   return process.platform === 'win32'
@@ -38,7 +41,9 @@ export interface Ran {
 /**
  * Runs `script` with `cwd` and `env`, collecting stdout and stderr (their last `KEEP_BYTES`), until
  * it exits or `signal` aborts, which ends it with everything it started. While it runs, `onOutput`
- * is given what it printed so far, when something new came.
+ * is given what it printed so far, when something new came. Something it left running in the
+ * background holds its output open: a stopped command doesn't wait for that, and neither does one with
+ * `leave` once it has exited.
  */
 export function runScript(
   script: string,
@@ -46,6 +51,7 @@ export function runScript(
   env: Record<string, string>,
   signal: AbortSignal | undefined,
   onOutput: (output: string) => void,
+  options: { leave?: boolean; onStart?: (pid: number, startedAt: number) => void } = {},
 ): Promise<Ran> {
   const { program, args } = shellCommand(script, process.env);
   const group = process.platform !== 'win32';
@@ -88,24 +94,46 @@ export function runScript(
         fresh = true;
       }
     }, LIVE_EVERY_MS);
+    if (child.pid !== undefined) options.onStart?.(child.pid, Date.now());
     let startError: string | undefined;
+    let exited: number | null | undefined;
+    let over = false;
+    let last: NodeJS.Timeout | undefined;
+    const finish = (code: number | null): void => {
+      if (over) return;
+      over = true;
+      signal?.removeEventListener('abort', stop);
+      clearInterval(live);
+      clearTimeout(last);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      resolve({
+        // One that didn't start closes with the system's error number, which is no exit code.
+        code: startError === undefined ? (code ?? undefined) : undefined,
+        output: Buffer.concat(chunks).toString('utf8'),
+        ...(startError === undefined ? {} : { error: startError }),
+      });
+    };
+    const finishSoon = (): void => {
+      last ??= setTimeout(() => finish(exited ?? null), LAST_OUTPUT_MS);
+    };
     const stop = (): void => {
-      if (child.pid !== undefined) void killTree(child.pid, { group });
+      // On Windows a process id that is over may be another program's by now; a group's id is not.
+      if (child.pid !== undefined && (exited === undefined || group)) {
+        void killTree(child.pid, { group });
+      }
+      finishSoon();
     };
     if (signal?.aborted) stop();
     signal?.addEventListener('abort', stop, { once: true });
     child.on('error', (error) => {
       startError = error.message;
     });
-    child.on('close', (code) => {
-      signal?.removeEventListener('abort', stop);
-      clearInterval(live);
-      resolve({
-        code: code ?? undefined,
-        output: Buffer.concat(chunks).toString('utf8'),
-        ...(startError === undefined ? {} : { error: startError }),
-      });
+    child.on('exit', (code) => {
+      exited = code;
+      if (options.leave || signal?.aborted) finishSoon();
     });
+    child.on('close', finish);
   });
 }
 
@@ -118,7 +146,14 @@ export interface CheckRan extends Ran {
 /** Runs `command` in `cwd` until it exits, `signal` aborts or `timeoutMs` is over. */
 export async function runCheckCommand(
   command: string,
-  options: { cwd: string; env: Record<string, string>; signal: AbortSignal; timeoutMs: number },
+  options: {
+    cwd: string;
+    env: Record<string, string>;
+    signal: AbortSignal;
+    timeoutMs: number;
+    /** Given its process id and start time (Unix ms) as it starts. */
+    onStart?: (pid: number, startedAt: number) => void;
+  },
 ): Promise<CheckRan> {
   const temp = mkdtempSync(path.join(tmpdir(), `${COMMAND}-check-`));
   const limit = AbortSignal.timeout(options.timeoutMs);
@@ -126,7 +161,10 @@ export async function runCheckCommand(
     const script = path.join(temp, process.platform === 'win32' ? 'check.cmd' : 'check.sh');
     writeFileSync(script, scriptText(command), 'utf8');
     const signal = AbortSignal.any([options.signal, limit]);
-    const ran = await runScript(script, options.cwd, options.env, signal, () => {});
+    const ran = await runScript(script, options.cwd, options.env, signal, () => {}, {
+      leave: true,
+      ...(options.onStart ? { onStart: options.onStart } : {}),
+    });
     return { ...ran, timedOut: limit.aborted && !options.signal.aborted };
   } finally {
     try {

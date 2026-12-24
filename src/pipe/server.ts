@@ -132,6 +132,8 @@ export class PipeServer implements ReportReceiver {
   private readonly outputTypes = new Map<string, OutputTypes>();
   /** How each run's reports are taken in, by its latest turn (P71). */
   private readonly takenIn = new Map<string, OpenOptions>();
+  /** Each run's report that is being looked at right now: the turn may end meanwhile. */
+  private readonly handingIn = new Map<string, Promise<PipeReply>>();
   /** The runs whose report was taken in and isn't stored: their check comes first (P71). */
   private readonly heldRuns = new Set<string>();
   /** Each run's report, once handed in. */
@@ -237,6 +239,10 @@ export class PipeServer implements ReportReceiver {
 
   received(run: string): Report | undefined {
     return this.reports.get(run);
+  }
+
+  async settled(run: string): Promise<void> {
+    await this.handingIn.get(run)?.catch(() => undefined);
   }
 
   held(run: string): boolean {
@@ -622,6 +628,27 @@ export class PipeServer implements ReportReceiver {
     if (this.reports.has(identity.run)) {
       return refused('this run has handed in its report already; a run hands in one');
     }
+    if (this.handingIn.has(identity.run)) {
+      return refused('this run is handing in a report right now; wait for its answer');
+    }
+    // Read before anything is waited for: the turn may end, and `close` forget it, in between.
+    const taken = this.takenIn.get(identity.run) ?? {};
+    const taking = this.takeIn(identity, identity.task, fields, taken);
+    this.handingIn.set(identity.run, taking);
+    try {
+      return await taking;
+    } finally {
+      this.handingIn.delete(identity.run);
+    }
+  }
+
+  /** The rest of `report`, one at a time a run. */
+  private async takeIn(
+    identity: RunIdentity,
+    task: string,
+    fields: ReportRequest['fields'],
+    { sendBack, hold }: OpenOptions,
+  ): Promise<PipeReply> {
     const checked = checkReport(fields, Date.now(), this.outputTypes.get(identity.run));
     if (!checked.ok) return refused("the report isn't valid", checked.problems);
     const tokens = [...this.live.keys()].map((value) => ({ name: 'run-token', value }));
@@ -632,7 +659,6 @@ export class PipeServer implements ReportReceiver {
     const report = this.handIn
       ? await this.handIn(identity, redacted).catch(() => redacted)
       : redacted;
-    const { sendBack, hold } = this.takenIn.get(identity.run) ?? {};
     const done = report.status === 'done';
     const back = done ? await sendBack?.(report) : undefined;
     if (back !== undefined) return refused(back);
@@ -648,7 +674,7 @@ export class PipeServer implements ReportReceiver {
       v: PIPE_INTERFACE,
       ok: true,
       run: identity.run,
-      task: identity.task,
+      task,
       status: report.status,
     };
   }
