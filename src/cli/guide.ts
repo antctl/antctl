@@ -7,7 +7,7 @@
 import { exampleFlows } from '../flows/load.js';
 import { FLOW_KEYS, STEP_KEYS, type KeyDef } from '../flows/schema.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
-import { offerOnTop } from '../sync/offer.js';
+import { GUIDE_COUNT_MS, offerOnTop } from '../sync/offer.js';
 import type { CommandSpec } from './context.js';
 import { loadTable } from './help-table.js';
 
@@ -217,7 +217,7 @@ export const guideCommand: CommandSpec = {
       section.title,
       ...section.lines,
     ]);
-    const offer = await offerOnTop(ctx);
+    const offer = await offerOnTop(ctx, undefined, GUIDE_COUNT_MS);
     ctx.io.stdout(offer + lines.map((line) => `${line}\n`).join(''));
   },
 };

@@ -4,7 +4,7 @@
 // any other command ends with the short one, once per session and folder. Only an agent session you
 // work in is asked: never a run, a desk or a plain shell. Like the banner it never fails a command
 // and prints nothing when it can't tell. With no colony it opens and creates nothing. The count of
-// past sessions reads as little as it can, stops after `COUNT_MS`, and a finished one is kept per
+// past sessions reads as little as it can, stops after `COUNT_MS` (`guide`: `GUIDE_COUNT_MS`), and a finished one is kept per
 // folder for a day. Imports stay light: the rest loads only once someone is to be asked.
 import os from 'node:os';
 import type { Context, Io } from '../cli/context.js';
@@ -18,6 +18,8 @@ import type { Settings } from '../settings/settings.js';
 
 /** How long the count of past sessions may take, ms. */
 const COUNT_MS = 350;
+/** The same for `guide`: a session reads it once, so a busy computer must not cost it the offer. */
+export const GUIDE_COUNT_MS = 1500;
 /** How long a finished count of a folder is used again. */
 const KEEP_MS = 24 * 60 * 60_000;
 /** The offer's own ledger open waits no longer than this for a lock, ms. */
@@ -71,7 +73,7 @@ function mayAsk(asker: Asker): boolean {
 }
 
 /**
- * Counts the folder's past sessions, every agent tool side by side, for `COUNT_MS` at most: then
+ * Counts the folder's past sessions, every agent tool side by side, for `limitMs` at most: then
  * the parts host is stopped and what was found by then stands.
  */
 async function count(
@@ -79,6 +81,7 @@ async function count(
   ledger: Ledger,
   settings: Settings,
   folder: string,
+  limitMs: number,
 ): Promise<Count> {
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -86,7 +89,7 @@ async function count(
     timer = setTimeout(() => {
       stop.abort();
       resolve(false);
-    }, COUNT_MS);
+    }, limitMs);
   });
   const [{ ModHost }, { allowedEnvironment }] = await Promise.all([
     import('../host/client.js'),
@@ -170,6 +173,7 @@ async function offer(
   asker: Asker,
   ledger: Ledger,
   once: boolean,
+  limitMs: number,
   outsideRuns?: () => Promise<boolean>,
 ): Promise<{ sessions: string; tokens: string } | undefined> {
   const caller = ledger.verifiedCaller;
@@ -187,7 +191,7 @@ async function offer(
   const settings = await asker.settings();
   let past = await keptCount(ledger, folder);
   if (!past) {
-    past = await count(asker, ledger, settings, folder);
+    past = await count(asker, ledger, settings, folder, limitMs);
     if (past.finished) {
       await core.setCursor(
         countName(folder),
@@ -206,13 +210,17 @@ async function offer(
   const most = settings.sync.maxSessions;
   const labels = past.tools.map(([label]) => label).join(', ');
   return {
-    sessions: `${past.finished ? '' : 'at least '}${total} past session${total === 1 ? '' : 's'} (${labels})${total > most ? `; it reads the newest ${most} at most` : ''}`,
+    sessions: `${past.finished ? '' : 'at least '}${total} past session${total === 1 ? '' : 's'} (${labels})${total > most ? `; it reads the newest ${most}` : ''}`,
     tokens: tokensText(mostTokens(settings)),
   };
 }
 
 /** `offer` with a ledger of its own, for a caller that has none open. */
-async function offerAlone(asker: Asker, once: boolean): ReturnType<typeof offer> {
+async function offerAlone(
+  asker: Asker,
+  once: boolean,
+  limitMs = COUNT_MS,
+): ReturnType<typeof offer> {
   const [{ openLedger }, { localCaller, resolveCaller }] = await Promise.all([
     import('../ledger/ledger.js'),
     import('../cli/caller.js'),
@@ -235,7 +243,7 @@ async function offerAlone(asker: Asker, once: boolean): ReturnType<typeof offer>
   };
   const ledger = await openLedger(file, { ...how, caller: localCaller() });
   try {
-    return await offer(asker, ledger, once, outsideRuns);
+    return await offer(asker, ledger, once, limitMs, outsideRuns);
   } finally {
     await ledger.close();
   }
@@ -245,10 +253,16 @@ async function offerAlone(asker: Asker, once: boolean): ReturnType<typeof offer>
  * The long offer `guide` and `here` print on top, with the empty line after it; empty when there is
  * none. `ledger` is the command's own when it has one open. Never throws.
  */
-export async function offerOnTop(ctx: Context, ledger?: Ledger): Promise<string> {
+export async function offerOnTop(
+  ctx: Context,
+  ledger?: Ledger,
+  limitMs = COUNT_MS,
+): Promise<string> {
   try {
     if (!mayAsk(ctx)) return '';
-    const what = ledger ? await offer(ctx, ledger, false) : await offerAlone(ctx, false);
+    const what = ledger
+      ? await offer(ctx, ledger, false, limitMs)
+      : await offerAlone(ctx, false, limitMs);
     if (!what) return '';
     return [
       'First time in this project',
