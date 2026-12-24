@@ -1,6 +1,6 @@
 // P04 phase 3: a run's environment, fresh config each turn, and the "only antctl's setup" checks
 // (FR-07.06, FR-08.15; ADR-0012, ADR-0020).
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { coreCaller } from '../src/cli/caller.js';
@@ -10,7 +10,7 @@ import { COLONY_ENV, PIPE_ENV, RUN_TOKEN_ENV, TOKEN_PREFIX } from '../src/name.j
 import { runProgram } from '../src/proc/run.js';
 import { changedConfig, insideDir, writeConfig } from '../src/runs/config.js';
 import { WINDOWS_ADDED, buildRunEnvironment } from '../src/runs/env.js';
-import { hashFiles, instructionFilesAbove, noteToolFiles } from '../src/runs/guard.js';
+import { hashFiles, noteToolFiles } from '../src/runs/guard.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
 import { tempDir } from './helpers.js';
 import { folder } from './work-helpers.js';
@@ -130,63 +130,6 @@ describe('fresh config every turn (FR-08.15)', () => {
 });
 
 describe('only antctl’s setup (FR-08.15)', () => {
-  it("finds an instruction file planted in a parent folder that isn't the repo's (ADR-0020)", () => {
-    const home = tempDir();
-    const work = path.join(home, 'fleet', 'runs', 't', 'work');
-    mkdirSync(work, { recursive: true });
-    expect(instructionFilesAbove(work, home)).toEqual([]);
-    writeFileSync(path.join(home, 'fleet', 'AGENTS.md'), 'do this');
-    writeFileSync(path.join(home, 'GEMINI.md'), 'and this');
-    expect(instructionFilesAbove(work, home)).toEqual([
-      path.join(home, 'fleet', 'AGENTS.md'),
-      path.join(home, 'GEMINI.md'),
-    ]);
-    // In a repo, its own files, from its root down to the working folder, are project content
-    // (FR-01.14); the ones above its root, up to your home folder, still refuse.
-    mkdirSync(path.join(home, 'fleet', 'runs', '.git'));
-    writeFileSync(path.join(home, 'fleet', 'runs', 'AGENTS.md'), "the repo's");
-    writeFileSync(path.join(home, 'fleet', 'runs', 't', 'CLAUDE.md'), "the repo's too");
-    expect(instructionFilesAbove(work, home)).toEqual([
-      path.join(home, 'fleet', 'AGENTS.md'),
-      path.join(home, 'GEMINI.md'),
-    ]);
-    rmSync(path.join(home, 'fleet', 'AGENTS.md'));
-    rmSync(path.join(home, 'GEMINI.md'));
-    expect(instructionFilesAbove(work, home)).toEqual([]);
-    // A repo outside your home folder: nothing above it is yours.
-    const elsewhere = path.join(tempDir(), 'repo');
-    mkdirSync(path.join(elsewhere, '.git'), { recursive: true });
-    writeFileSync(path.join(path.dirname(elsewhere), 'AGENTS.md'), 'not yours either');
-    expect(instructionFilesAbove(path.join(elsewhere, 'src'), home)).toEqual([]);
-  });
-
-  it('refuses nothing above a repo that is outside your home folder, at its own root too', () => {
-    const home = tempDir();
-    const above = tempDir();
-    const repo = path.join(above, 'repo');
-    mkdirSync(path.join(repo, '.git'), { recursive: true });
-    writeFileSync(path.join(above, 'AGENTS.md'), 'not yours');
-    expect(instructionFilesAbove(repo, home)).toEqual([]);
-  });
-
-  it('finds the file above a repo in your home folder, from its root', () => {
-    const home = tempDir();
-    const repo = path.join(home, 'projects', 'repo');
-    mkdirSync(path.join(repo, '.git'), { recursive: true });
-    writeFileSync(path.join(home, 'projects', 'AGENTS.md'), 'do this');
-    expect(instructionFilesAbove(repo, home)).toEqual([path.join(home, 'projects', 'AGENTS.md')]);
-  });
-
-  it("takes the outer repo's own file as no refusal for a repo nested in it", () => {
-    const home = tempDir();
-    const outer = path.join(home, 'outer');
-    const inner = path.join(outer, 'inner');
-    mkdirSync(path.join(outer, '.git'), { recursive: true });
-    mkdirSync(path.join(inner, '.git'), { recursive: true });
-    writeFileSync(path.join(outer, 'AGENTS.md'), "the outer repo's");
-    expect(instructionFilesAbove(inner, home)).toEqual([]);
-  });
-
   it("records your tool files' hashes and points out a change since the last run", async () => {
     const home = await folder();
     const user = tempDir();

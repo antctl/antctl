@@ -14,6 +14,10 @@ import { resolveNeeds } from './needs.js';
 /** The line every index starts with. */
 export const INDEX_RULE = "Read an ability's full text only when you're about to use it.";
 
+/** How many agents a job needs (P70 point 4): advice, here and in `guide`; no code acts on it. */
+export const ONE_AGENT_FIRST =
+  'Start with one agent. Add more when the parts are independent, one agent failed, or a mistake is expensive.';
+
 /**
  * The cheap-work rule (FR-13.01, DESIGN A7): how to give out work, at the head of the index so it
  * reaches every start-up context and the main session's. Text, not code: the harness applies only
@@ -21,6 +25,7 @@ export const INDEX_RULE = "Read an ability's full text only when you're about to
  */
 export const CHEAP_WORK_RULE: readonly string[] = [
   'Giving out work:',
+  `- ${ONE_AGENT_FIRST}`,
   '- Give each piece of work to the cheapest lane that can do it well, at the lowest effort that does it well. A large volume of work with a detailed brief goes to cheap lanes, several in parallel, at low effort; an unclear task, design choices or a tricky problem goes to a strong lane or a higher effort.',
   '- A higher effort on the same lane is often cheaper than a stronger lane: try it first.',
   '- Write briefs detailed enough for a cheap lane.',

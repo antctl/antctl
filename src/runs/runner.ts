@@ -93,7 +93,7 @@ import { buildRunEnvironment } from './env.js';
 import { refuseWrites } from './bare.js';
 import { RunStop, endTask, type LanePicker } from './end.js';
 import { createRunDir, outputsDir, runDirs } from './folder.js';
-import { hashFiles, instructionFilesAbove, noteToolFiles } from './guard.js';
+import { hashFiles, noteToolFiles } from './guard.js';
 import { launcherFiles, markRunnable } from './launcher.js';
 import type { DoingTracker } from './doing.js';
 import { RunLog } from './logs.js';
@@ -932,15 +932,6 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         outcome.session = command.session;
         spec.session = command.session;
         await ledger.setRunSession(run.id, command.session);
-      }
-      // Only antctl's setup: instruction files above the working folder refuse the run. An ask
-      // works in your space, as your desk does, where they're yours.
-      const planted = request.kind === 'desk' ? [] : instructionFilesAbove(workDir, deps.homedir);
-      if (planted.length > 0) {
-        return {
-          refused: 'refused',
-          why: `instruction files a tool would load are in the working folder's parents: ${planted.join(', ')}`,
-        };
       }
       try {
         const userFiles = await call('userFiles', [], UserFilesSchema);

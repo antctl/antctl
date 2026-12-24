@@ -1,8 +1,8 @@
-// "Only antctl's setup" checks before a turn (ADR-0020, FR-08.15): instruction files in the
-// working folder's parents that aren't the repo's own refuse the run (above the repo's root up to
-// your home folder, or, outside a repo, up to your home folder); the repo's own, from its root down
-// to the working folder, are project content antctl loads itself (FR-01.14). Your user-level
-// tool files are hashed, and a change since the last run is recorded and pointed out.
+// "Only antctl's setup" before a turn (ADR-0020, FR-08.15): your user-level tool files are hashed, and
+// a change since the last run is recorded and pointed out. A repo's own instruction files, from its
+// root down to the working folder, are project content antctl loads itself (FR-01.14). One above the
+// project's folder reaches no agent, since no shipped tool loads it (P70): `rulesAbove` finds those,
+// to say so.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -11,33 +11,11 @@ import { importsOnly } from '../files/imports-only.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { expand } from '../proc/resolve.js';
 
-/** The instruction files agent tools pick up from folders (CLAUDE.md, AGENTS.md, GEMINI.md). */
-export const INSTRUCTION_FILES: readonly string[] = ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md'];
-
 /** The event type of a tool's user-level files' hashes. */
 export const TOOL_FILES = 'tool.files';
 
 const same = (a: string, b: string): boolean =>
   process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-
-/** The instruction files directly in `dir`. */
-function instructionFilesIn(dir: string): string[] {
-  let names: string[] = [];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    // An unreadable folder holds nothing a tool could read either.
-  }
-  return names
-    .filter((name) => INSTRUCTION_FILES.some((file) => same(file, name)))
-    .map((name) => path.join(dir, name));
-}
-
-/** True when `dir` is `ancestor` or inside it. */
-function within(dir: string, ancestor: string): boolean {
-  const relative = path.relative(ancestor, dir);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
 
 /** The repo root holding `dir`: the nearest folder, `dir` included, with a `.git`. */
 export function repoRoot(dir: string): string | undefined {
@@ -72,30 +50,6 @@ export function rulesAbove(folder: string, homedir: string, names: readonly stri
     dir = path.dirname(dir);
   }
   return out;
-}
-
-/**
- * Instruction files in the parents of `workDir` that refuse a run (ADR-0020). None when the repo
- * holding `workDir`, itself included, isn't in your home folder. Otherwise, with a repo found from
- * the parent folder up, the ones above its root up to and including your home folder (none when
- * that root is your home folder or isn't in it); with none, the ones from the parent up to your
- * home folder, or the file system's root.
- */
-export function instructionFilesAbove(workDir: string, homedir: string): string[] {
-  const home = path.resolve(homedir);
-  const own = repoRoot(workDir);
-  if (own !== undefined && !within(own, home)) return [];
-  const root = repoRoot(path.dirname(path.resolve(workDir)));
-  if (root !== undefined && !within(root, home)) return [];
-  const found: string[] = [];
-  let dir = root === undefined ? path.dirname(path.resolve(workDir)) : path.dirname(root);
-  if (root !== undefined && same(root, home)) return [];
-  for (;;) {
-    found.push(...instructionFilesIn(dir));
-    const parent = path.dirname(dir);
-    if (same(dir, home) || parent === dir) return found;
-    dir = parent;
-  }
 }
 
 /** Each file's sha256, or null when it isn't there, by its expanded path. */

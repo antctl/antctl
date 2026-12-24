@@ -19,6 +19,8 @@ Not in scope: vulnerabilities in the agent tools antctl runs (Claude Code, Codex
 
 antctl is not a sandbox. The agents it runs are your agent tools, and they run as your operating system user, with the access that user has. An agent can read and change what you can. The tool levels of a job (`none`, `read`, `edit`, `shell`, `full`) and a person's rules are applied as far as the agent tool allows; some tools can enforce them only in part.
 
+antctl starts agents without your agent tools' own settings (permission rules, deny rules and hooks, yours or a project's), as far as each tool allows. Don't rely on them to protect a file or a command from an agent antctl runs. A rule you add in antctl is an instruction the agent reads, not a lock.
+
 Run antctl on work and on machines you would let an agent tool work on. Give an agent a credential, a site or a person to run as only when you mean to.
 
 ## Supported versions

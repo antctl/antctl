@@ -778,6 +778,7 @@ export async function assignWith(
       // project's folder, else the folder you gave it from (each job without a project has its own
       // scratch folder, which would say it every time).
       const projectRow = task.project === null ? undefined : await ledger.project(task.project);
+      const { rulesAboveOf } = await import('./project.js');
       const jobLane = assign.lanes.lanes[task.lane ?? ''];
       notes.push(
         ...(await firstJobLines(ledger, {
@@ -789,6 +790,7 @@ export async function assignWith(
             const { budgetHolds, canHold } = await import('../quota/estimate.js');
             return (await budgetHolds(ledger, assign.lanes, [jobLane.pool])).some(canHold);
           },
+          rulesAbove: () => rulesAboveOf(ctx, ledger, projectRow?.path),
         })),
       );
       const canDo = trimmed.canDo;

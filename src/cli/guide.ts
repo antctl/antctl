@@ -4,6 +4,7 @@
 // flow's keys, the answer block a step ends with, and the example flows' paths. After starting work
 // it also says what to do when a helper looks odd. The first-run offer goes on top (`sync/offer.ts`),
 // so the command runs in the caller's process, where the calling session is known.
+import { ONE_AGENT_FIRST } from '../abilities/index.js';
 import { exampleFlows } from '../flows/load.js';
 import { FLOW_KEYS, STEP_KEYS, type KeyDef } from '../flows/schema.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
@@ -147,6 +148,11 @@ function sections(
     { id: 'follow', title: 'After you start work', lines: followLines() },
     { id: 'later', title: 'Work that can wait', lines: laterLines() },
     { id: 'keep', title: 'Keep an agent on, or start fresh', lines: keepLines() },
+    {
+      id: 'how-many',
+      title: 'How many agents',
+      lines: [`${ONE_AGENT_FIRST} On a small job more agents cost more and seldom do it better.`],
+    },
     {
       id: 'flow',
       title: 'From words to a flow',

@@ -12,7 +12,6 @@ import { writeRecorded } from '../history/recorder.js';
 import type { Ledger, ProjectRow, RecordedFile, WorktreeRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { folderWithin } from '../sync/proposals.js';
-import { instructionFilesAbove } from '../runs/guard.js';
 import { WORK_DIR, worktreeDir, worktreeRoot } from '../worktrees/worktrees.js';
 import { PROJECT_FILE, PROJECT_FOLDERS, projectDir } from './files.js';
 import { badName } from './names.js';
@@ -80,13 +79,6 @@ export async function setWorktrees(
         {
           fix: 'give a folder outside it',
         },
-      );
-    }
-    const above = instructionFilesAbove(path.join(folder, name, 't', 'x'), input.homedir);
-    if (above.length > 0) {
-      throw new UsageError(
-        `an agent tool would load ${above.join(', ')} for every agent working there, whatever its project`,
-        { fix: 'give a folder with no such file above it' },
       );
     }
   }

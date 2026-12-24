@@ -746,10 +746,16 @@ export async function buildTree(
     if (node.kind === 'flow-step') {
       // A step the run itself moves on or holds is no decision of yours: the run's row says so.
     } else if (task.state === 'awaiting-assigner') {
+      // Why its last run ended, when it was recorded and nobody stopped it (P70 point 3).
+      const ended = run === undefined ? undefined : runEnds.get(run.id)?.why;
+      const why =
+        state !== 'stopped' && report === undefined && typeof ended === 'string' && ended.trim()
+          ? ` (${first(ended)})`
+          : '';
       toDecide.push({
         id: task.id,
         task: task.id,
-        text: `${name} ${state === 'stopped' ? 'was stopped' : 'stopped short'}: accept it, retry it or drop it`,
+        text: `${name} ${state === 'stopped' ? 'was stopped' : `stopped short${why}`}: accept it, retry it or drop it`,
       });
     } else if (task.state === 'in-review') {
       toDecide.push({

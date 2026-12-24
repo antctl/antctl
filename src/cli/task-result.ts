@@ -178,6 +178,11 @@ async function taskOutcome(
       const last = (await ledger.runs(task.id)).at(-1);
       const reported = last ? await ledger.report(last.id) : undefined;
       const partial = reported?.status === 'partial';
+      // Why the run ended with no report, as it was recorded (P70 point 3).
+      const ending = last && !reported ? (await ledger.runEnding(last.id))?.why?.trim() : undefined;
+      const how = partial
+        ? 'it reported partial'
+        : `it stopped short${ending ? `: ${ending.split(/\r?\n/)[0]}` : ''}`;
       const choices = `accept it, retry it or drop it: \`${COMMAND} task ${shortId(task.id)} accept|retry|drop\``;
       const you = task.assigner === 'you' || !parseAgentRef(task.assigner);
       // The agent that gave it out is told the decision is its own, not passed on (P38).
@@ -185,10 +190,10 @@ async function taskOutcome(
       return {
         outcome: 'needs-you',
         why: you
-          ? `${partial ? 'it reported partial' : 'it stopped short'}; ${choices}`
+          ? `${how}; ${choices}`
           : mine
-            ? `${partial ? 'it reported partial' : 'it stopped short'}; you gave it out, so the decision is yours: ${choices}`
-            : `${partial ? 'it reported partial' : 'it stopped short'}; its assigner (${task.assigner}) decides what's next; if it can't, the decision goes up to whoever started it, and to you at the top, to ${choices}`,
+            ? `${how}; you gave it out, so the decision is yours: ${choices}`
+            : `${how}; its assigner (${task.assigner}) decides what's next; if it can't, the decision goes up to whoever started it, and to you at the top, to ${choices}`,
       };
     }
     case 'waiting-decision': {

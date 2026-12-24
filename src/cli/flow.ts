@@ -337,7 +337,20 @@ async function startRun(
       const uiFolder = started.task
         ? await uiToOpen(ctx, ledger, noted?.session, started.task)
         : undefined;
-      return { started, alive, uiFolder };
+      // What agents can reach, once per folder, as a first job says it (P70 point 1).
+      const { firstJobLines } = await import('../agents/reach.js');
+      const { rulesAboveOf } = await import('./project.js');
+      const folder =
+        started.run.project === null
+          ? undefined
+          : ((await ledger.project(started.run.project))?.path ?? undefined);
+      const notes = await firstJobLines(ledger, {
+        folder: folder ?? ctx.io.cwd,
+        project: started.run.project ?? undefined,
+        flow: true,
+        rulesAbove: () => rulesAboveOf(ctx, ledger, folder),
+      });
+      return { started, alive, uiFolder, notes };
     },
     { record: true, poke: true },
   );
@@ -376,6 +389,7 @@ async function startRun(
         wait,
         errors: counts.errors,
         warnings: counts.warnings,
+        notes: result.notes,
       })}\n`,
     );
     return;
@@ -389,6 +403,7 @@ async function startRun(
     `  wait:    ${wait}`,
   ];
   if (counts.errors > 0) lines.push(`  note: started with ${countsText(counts)} (--force)`);
+  lines.push(...result.notes);
   if (!alive) {
     lines.push(
       `  no daemon is running, so nothing starts until one does: start it with \`${START_DAEMON}\``,

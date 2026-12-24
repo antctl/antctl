@@ -17,6 +17,7 @@ import {
 import { declaredInstructionFiles } from '../context/build.js';
 import { LedgerGuard } from '../mods/guard.js';
 import { PartsLoader } from '../mods/loader.js';
+import { ruleAboveLines } from '../agents/reach.js';
 import { rulesAbove } from '../runs/guard.js';
 import { projectDir } from '../agents/files.js';
 import { keptUse, sizeText } from '../disk/measure.js';
@@ -256,7 +257,7 @@ async function knownProject(ledger: Ledger, name: string): Promise<ProjectRow> {
 }
 
 /** The names agent tools give their files with rules, e.g. `AGENTS.md`. */
-async function ruleFileNames(ctx: Context, ledger: Ledger): Promise<string[]> {
+export async function ruleFileNames(ctx: Context, ledger: Ledger): Promise<string[]> {
   const loader = new PartsLoader({
     home: ctx.home.dir,
     safe: ctx.safe,
@@ -265,6 +266,16 @@ async function ruleFileNames(ctx: Context, ledger: Ledger): Promise<string[]> {
     ...(ctx.io.appVersion ? { appVersion: ctx.io.appVersion } : {}),
   });
   return declaredInstructionFiles(loader);
+}
+
+/** The files with rules above a project's folder, which no agent gets; none without a folder. */
+export async function rulesAboveOf(
+  ctx: Context,
+  ledger: Ledger,
+  folder: string | null | undefined,
+): Promise<string[]> {
+  if (folder === null || folder === undefined) return [];
+  return rulesAbove(folder, ctx.io.homedir, await ruleFileNames(ctx, ledger));
 }
 
 /** `project show`'s view of one project. */
@@ -299,7 +310,7 @@ async function projectView(ctx: Context, ledger: Ledger, name: string): Promise<
     setup: setupOf(await readRecipe(home, name), name),
     rulesAbove:
       status?.folder === 'ok' && project.path !== null
-        ? rulesAbove(project.path, ctx.io.homedir, await ruleFileNames(ctx, ledger))
+        ? await rulesAboveOf(ctx, ledger, project.path)
         : [],
     worktreeFolder: worktreeDir(home, worktreeRoot(home, name)),
     worktrees,
@@ -349,10 +360,7 @@ function viewLines(view: ProjectView): string[] {
     out.push(`  setup recipe ${setup.file}: doesn't parse: ${setup.problem}`);
   } else out.push(`  setup recipe ${setup.file}: ${recipeLine(setup.recipe)}`);
   for (const file of view.rulesAbove) {
-    out.push(
-      `  no agent gets ${file}: it is above the project's folder`,
-      `    to use it: \`${COMMAND} rule add project:${view.name} "Read ${file.replace(/\\/g, '/')} first and follow it."\``,
-    );
+    out.push(...ruleAboveLines(file, view.name).map((line) => `  ${line}`));
   }
   if (view.worktrees.length === 0) {
     out.push(`  worktrees: none; new ones go in ${view.worktreeFolder}`);
