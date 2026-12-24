@@ -150,16 +150,24 @@ describe('what the harness never does (FR-12.23, FR-15.08, NFR-01)', () => {
     ).toEqual([]);
   });
 
-  it('installs no agent tool: no package manager is run, and doctor says how to add one (FR-15.08)', () => {
+  it('installs no agent tool: a package manager is run only to update itself, and doctor says how to add one (FR-15.08)', () => {
     const installers =
       /(['"`])(npm|npx|pnpm|yarn|winget|brew|choco|scoop|apt|apt-get|pip|pip3|curl|wget)\1/;
     // `runs/doing.ts` only reads the commands agents ran, and starts no program.
     expect(sources.filter(({ text }) => installers.test(text)).map(({ file }) => file)).toEqual([
       'runs/doing.ts',
+      'update/install.ts',
     ]);
     expect(sources.find(({ file }) => file === 'runs/doing.ts')!.text).not.toContain(
       'child_process',
     );
+    // `antctl update` (FR-15.36) installs one package, antctl's own.
+    const updating = sources.find(({ file }) => file === 'update/install.ts')!.text;
+    expect(updating.match(/'install'[^\]]*/g)).toEqual([
+      expect.stringMatching(
+        /^'install', '-g', `\$\{PACKAGE_NAME\}@\$\{version\}`(, '--[a-z=-]+')+$/,
+      ),
+    ]);
     // Each shipped tool's adapter says how to install it, for doctor's line (P03).
     for (const tool of ['claude-code', 'codex', 'opencode', 'antigravity']) {
       const text = readFileSync(
