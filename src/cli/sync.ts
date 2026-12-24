@@ -124,13 +124,37 @@ async function readyLanes(core: Ledger, home: string): Promise<string[]> {
     .map(([name, lane]) => `${name} (${lane.vendor}, ${lane.tier})`);
 }
 
+/** The ready setups that fit `folder` now, each with the models it would get and what it asks. */
+async function fittingSetups(ctx: Context, core: Ledger, folder: string): Promise<string[]> {
+  const { readSetups } = await import('../setups/read.js');
+  const { fitHere } = await import('../setups/plan.js');
+  const { placeOf, setupsDir } = await import('./setups.js');
+  const place = await placeOf(ctx, core, folder);
+  const lines: string[] = [];
+  for (const setup of await readSetups(setupsDir(ctx))) {
+    const fit = await fitHere(core, setup, place);
+    if (!fit.fits) continue;
+    const models = Object.entries(fit.models).map(([slot, lane]) => `${slot} ${lane}`);
+    const blanks = Object.entries(setup.setup.blanks).map(
+      ([name, blank]) =>
+        `${name} "${blank.ask}" (${blank.default === undefined ? 'no default' : `default: ${blank.default}`})`,
+    );
+    lines.push(
+      `- ${setup.name}. Fits: ${setup.setup.fits} Models: ${models.join(', ') || 'none'}. Blanks: ${blanks.join('; ') || 'none'}.`,
+    );
+  }
+  return lines;
+}
+
 /** The analyzer's brief for this sync: the folder, the sources, the hint and what the colony has. */
 async function briefText(
+  ctx: Context,
   core: Ledger,
   plan: SyncPlan,
   lanes: ReadonlyMap<string, string>,
-  home: string,
 ): Promise<{ text: string; colony: Record<string, string[]> }> {
+  const home = ctx.home.dir;
+  const setups = await fittingSetups(ctx, core, plan.folder);
   const agents = (await core.agents()).filter((agent) => agent.retiredAt === null);
   // Each person with where it works (DESIGN A8 "A person per project").
   const persons: string[] = [];
@@ -154,6 +178,8 @@ async function briefText(
     `The colony has persons: ${colony.persons.join(', ') || 'none'}; processes: ${colony.processes.join(', ') || 'none'}; projects: ${colony.projects.join(', ') || 'none'}.`,
     `Its flows: ${flowNames(home).join(', ') || 'none'}.`,
     `Ready lanes (vendor, tier): ${(await readyLanes(core, home)).join(', ') || 'none'}.`,
+    `Ready setups that fit this folder:${setups.length === 0 ? ' none.' : ''}`,
+    ...setups,
     `The sources, ${sessions} session(s) in all, in batches, each with the lane to summarise it on:`,
     ...briefLines(plan, lanes),
   ].join('\n');
@@ -212,7 +238,7 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
         { fix: `\`${COMMAND} task ${shortId(open.id)}\` shows what it waits for` },
       );
     }
-    const brief = await briefText(core, plan, lanes, ctx.home.dir);
+    const brief = await briefText(ctx, core, plan, lanes);
     const caller = ledger.verifiedCaller;
     const by = caller.kind === 'local' || caller.kind === 'owner' ? 'you' : actorOf(caller);
     const noted = await callingSession(ctx, ledger, { join: true });

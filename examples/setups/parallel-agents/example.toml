@@ -1,0 +1,18 @@
+# A builder for small jobs that run side by side, each in its own copy of the project.
+schema = 1
+name = "parallel-agents"
+kind = "setup"
+version = "1.0.0"
+{{command}} = ">=0.0.0"
+description = "A builder for several small jobs at once, each in its own copy of the project"
+
+[setup]
+fits = "Several small jobs that touch different parts of the code."
+needs = { git = true }
+start = "{{command}} assign {{name:parallel-builder}} --worktree fresh --task \"<job>\""
+note = "Once per job. When one is done, look at it with {{command}} diff <task> and take it with {{command}} merge <task>"
+used = "two small jobs at once: 99k tokens, 84k of them re-read from the cache, in 14 seconds, on claude-code/haiku"
+
+[setup.models.builder]
+tier = "mid"
+for = "builds each job"

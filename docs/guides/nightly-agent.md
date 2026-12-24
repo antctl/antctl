@@ -2,7 +2,20 @@
 
 A flow with a schedule starts by itself. This one runs your tests at night and lets a small model write a note for the morning: what changed, what broke, what to look at first.
 
-## The flow
+## The quick way
+
+`nightly-check` is a ready setup: one command makes the flow below for your project, with its schedule. It asks for the command that runs your tests, and for when to start, which is 03:00 each night unless you say otherwise (`--set when="<minute hour day month weekday>"`).
+
+```sh
+antctl setups show nightly-check
+antctl setups use nightly-check --set test="npm test"
+antctl daemon --detach
+antctl flow start nightly-check
+```
+
+The last line tries it at once. antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md).
+
+## What it is made of
 
 Save this as `nightly-check.toml`. `project` is the name antctl has for your project: `antctl project list` shows it, and `antctl project add shop` in the project's folder adds it.
 
@@ -28,6 +41,8 @@ tools = "shell"
 The test step hands what it printed to the next one (`gives` and `gets`), and both answers lead there, so you get a note after a failure too.
 
 ## Turn it on
+
+If the quick way made the flow, skip the `create` line.
 
 ```sh
 antctl create flow nightly-check -f nightly-check.toml

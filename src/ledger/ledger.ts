@@ -11050,20 +11050,29 @@ export class Ledger {
     hash: string,
     source: string,
     valid = true,
+    /** Where the flow came from, e.g. `setups/<name>@<version>`; kept only when given. */
+    from?: string,
   ): Promise<{ hash: string; recorded: boolean }> {
     const recorded = this.db.write(`record flow version ${flow}`, () =>
-      this.flowVersionInside(flow, hash, source, valid),
+      this.flowVersionInside(flow, hash, source, valid, from),
     );
     return { hash, recorded };
   }
 
   /** Writes a `flow.version` row unless that (flow, hash) is recorded. Inside a write. */
-  private flowVersionInside(flow: string, hash: string, source: string, valid: boolean): boolean {
+  private flowVersionInside(
+    flow: string,
+    hash: string,
+    source: string,
+    valid: boolean,
+    from?: string,
+  ): boolean {
     const there = this.db
       .prepare('SELECT 1 AS found FROM flow_versions WHERE flow = ? AND hash = ?')
       .get(flow, hash);
     if (there) return false;
-    this.flowRowInside(FLOW_EVENTS.version, { flow, hash, source, valid }, null, this.caller);
+    const body = { flow, hash, source, valid, ...(from === undefined ? {} : { from }) };
+    this.flowRowInside(FLOW_EVENTS.version, body, null, this.caller);
     return true;
   }
 

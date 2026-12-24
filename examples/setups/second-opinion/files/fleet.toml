@@ -1,0 +1,36 @@
+name = "second-opinion"
+
+[[flow]]
+name = "second-opinion"
+
+[[flow.step]]
+id = "build"
+who = {{model:writer}}
+does = "Make the change you are asked for, with a test. If a failed test or a review is given, fix what it names and nothing else."
+gets = ["input", "test-log", "review"]
+gives = ["work"]
+tools = "edit"
+
+[[flow.step]]
+id = "test"
+cmd = {{blank:test}}
+gives = ["test-log"]
+next = { pass = "review", fail = "build" }
+loop = { max = 2 }
+
+[[flow.step]]
+id = "review"
+who = {{model:reviewer}}
+does = "Review the changes against what was asked: check that they do it, all of it and nothing that wasn't asked for. The project's tests ran just before you and passed, their log is given: don't run them again. Answer fail if something asked for is missing or wrong, if there is a bug, or if a new or changed function that others can call has no comment that says what it returns. Otherwise answer pass. Name each problem with its file and line."
+gets = ["input", "test-log", "changes"]
+gives = ["review"]
+tools = "read"
+answers = ["pass", "fail"]
+next = { pass = "keep", fail = "build" }
+loop = { max = 2 }
+
+[[flow.step]]
+id = "keep"
+who = "you"
+does = "Written by one model, tested, reviewed by a model of another vendor. Keep it?"
+answers = ["yes", "no"]

@@ -2,7 +2,21 @@
 
 If you keep typing the same instructions for a reviewer or a tester, make it once. In antctl such an agent is a person: a name, a model, what it is for, its rules, and what it may do. You then give it work by name.
 
+## The quick way
+
+`reviewer` is a ready setup: one command makes a person named `reviewer`, with a cheap model and its rules. It reads and reports, and changes no file. It asks nothing and needs one model only.
+
+```sh
+antctl setups show reviewer
+antctl setups use reviewer
+antctl assign reviewer --task "Review price.js." --done-when "Every finding is in the summary, with its file and line and how bad it is."
+```
+
+If you already have a person named `reviewer`, the setup stops and changes nothing. Give the new one another name with `--name reviewer=<name>`, and use that name in `assign`. antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md).
+
 ## Make a reviewer
+
+The steps below make the same kind of reviewer by hand, with a model you choose and its rules. Skip them if you used the quick way.
 
 Use a model you have; `antctl status --lanes` lists them.
 

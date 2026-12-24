@@ -84,8 +84,10 @@ removed. Nothing is made until the owner answers. Each session is read only on t
 3. **Proposals,** from the summaries (each task's whole `summary.md`; `{{command}} outputs <task>` says where it is, and
    its report alone is too short), the folder's instruction files and its commits
    (`{{command}} sync --show files|git …`), the hint, and what the colony has:
-   - flows for work that goes through the same steps (see "Flows" below): look for these first, since a person or
-     process can then be a flow's step;
+   - a ready setup from the brief, for work that repeats and one covers (see "Setups" below): look for these first,
+     before writing a flow;
+   - flows for work that goes through the same steps and that no setup covers (see "Flows" below): look for these
+     next, since a person or process can then be a flow's step;
    - the folder's project (`project add <name> <folder>`), with its rules and knowledge as diffs to its files once
      it exists, or proposed later;
    - persons for the ways of working found, named by job (e.g. `reviewer`): `create person <name> --lane <lane>
@@ -101,15 +103,35 @@ removed. Nothing is made until the owner answers. Each session is read only on t
    is a short unified diff (`@@ -a,b +c,d @@` hunks) made from the file as it is now; never one to the folder's own
    files or an agent tool's files.
 4. **Hand them in as one request** and stop: write them to `${{env_prefix}}OUTPUTS/proposals.json` as a JSON list,
-   each `{ "kind": "project"|"person"|"process"|"setting", "title": "…", "from": ["…"], "argv": ["create",
-   "person", "…"] }` (the command after `{{command}}`), a flow as under "Flows", or `{ "kind": "diff", "title": "…",
-   "from": ["…"], "file": "<path from the colony's folder>", "diff": "<the hunks>" }`, then `{{command}} request you
-   "Proposals for <folder>, from <n> sessions and <m> commits" --proposals "${{env_prefix}}OUTPUTS/proposals.json"`.
+   each `{ "kind": "project"|"person"|"process"|"setup"|"setting", "title": "…", "from": ["…"], "argv": ["create",
+   "person", "…"] }` (the command after `{{command}}`), a setup as under "Setups", a flow as under "Flows", or
+   `{ "kind": "diff", "title": "…", "from": ["…"], "file": "<path from the colony's folder>", "diff": "<the hunks>" }`, then
+   `{{command}} request you "Proposals for <folder>, from <n> sessions and <m> commits" --proposals
+   "${{env_prefix}}OUTPUTS/proposals.json"`.
    Nothing worth proposing: report `done` with why. A refused request says why: fix it and hand it in again.
 5. **The answer** says what was made: each accepted proposal is made as the owner by `{{command}} decide <id> <answer>`, not by
    you. A diff named `stale` changed since: make it again from the file's current content and hand it in as a new
    request, the same way. Then report `done` with what was made; that moves the folder's sync cursors, so the next
    sync reads only what's new.
+
+### Setups
+
+A ready setup is persons, processes and flows that come with {{product}}, filled in with the owner's models and the
+project's answers. The brief lists those that fit the synced folder. One covers repeated work when the purpose of its
+steps matches the row of steps that was seen (one model's work reviewed by another vendor's again and again is
+`second-opinion`), also when the user did a step by hand. Find the rows of steps as under "Flows".
+
+To propose one:
+
+- look at it with `{{command}} setups show <name>` in the synced folder, with the options, until nothing is missing;
+- answer a blank from the project's own instruction files or package file (its test command), never by guessing. When
+  it can't be found, don't propose the setup, and say in the request's text which answer is missing;
+- leave the models {{product}} picked, unless the sessions show the user's own choice.
+
+Its proposal: `{ "kind": "setup", "title": "…", "from": ["…"], "argv": ["setups", "use", "<name>", "--set",
+"test=<command>"], "about": { "seen": "…", "does": "…", "who": "…", "cost": "…" } }`, with `about` as for a flow. When
+a name it would give is taken, add `"--name", "<part>=<name>"` to its `argv`. Propose three at most, counted together
+with the flows, and never a flow with the same steps beside a setup.
 
 ### Flows
 

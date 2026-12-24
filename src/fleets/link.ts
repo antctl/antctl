@@ -100,7 +100,10 @@ export function harmLines(fleet: FleetFile, plan: FleetPlan, defaultTools: strin
   for (const one of plan.listed) {
     if (one.what === 'cmd')
       out.push(`runs a command: ${one.text} (${one.section}, step ${one.step})`);
-    else out.push(`an agent with every tool: ${one.section}, step ${one.step}`);
+    else {
+      const with_ = one.what === 'tools-full' ? 'every tool' : 'a shell';
+      out.push(`an agent with ${with_}: ${one.section}, step ${one.step}`);
+    }
   }
   for (const { value, section } of fleet.persons) {
     const tools = value.tools ?? defaultTools;
@@ -156,10 +159,10 @@ export function toldLines(fleet: FleetFile): string[] {
   for (const { value, section } of fleet.processes) add(`${section} is told`, value.text);
   for (const flow of fleet.flows) {
     const steps = Array.isArray(flow.table.step)
-      ? (flow.table.step as { id?: unknown; brief?: unknown }[])
+      ? (flow.table.step as { id?: unknown; does?: unknown }[])
       : [];
     for (const step of steps) {
-      add(`${flow.section}, step ${String(step.id)} is told`, step.brief);
+      add(`${flow.section}, step ${String(step.id)} is told`, step.does);
     }
   }
   return out;

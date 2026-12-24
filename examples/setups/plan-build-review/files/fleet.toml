@@ -1,0 +1,57 @@
+name = "plan-build-review"
+
+[[flow]]
+name = "plan-build-review"
+
+[[flow.step]]
+id = "plan"
+who = {{model:planner}}
+does = "Plan the change you are asked for: the files to touch, the steps, and the test that will cover it: look for the tests the project has and name the file it goes in. Change nothing. If remarks are given, fix the plan for them. Done when someone else could build it from your plan alone."
+gets = ["input", "remarks"]
+gives = ["plan"]
+tools = "read"
+
+[[flow.step]]
+id = "second-look"
+who = {{model:checker}}
+does = "Check the plan against what was asked and the code. Answer change if it misses something, names no test, adds what wasn't asked for, or would not work, and say what in your remarks. Otherwise answer good. Change nothing. Done when you have answered."
+gets = ["input", "plan"]
+gives = ["remarks"]
+tools = "read"
+answers = ["good", "change"]
+next = { good = "go", change = "plan" }
+loop = { max = 2 }
+
+[[flow.step]]
+id = "go"
+who = "you"
+does = "A model planned it and a model of another vendor looked at the plan. Build it?"
+gets = ["plan", "remarks"]
+answers = ["go", "stop"]
+next = { go = "build", stop = "end" }
+
+[[flow.step]]
+id = "build"
+who = {{model:builder}}
+does = "Build the change as planned, with its test. Add to a file that is there and leave the rest of it as it was. If a failed test or a review is given, fix what it names first. Done when everything in the plan is in the code."
+gets = ["plan", "test-log", "review"]
+gives = ["work"]
+tools = "edit"
+
+[[flow.step]]
+id = "test"
+cmd = {{blank:test}}
+gives = ["test-log"]
+next = { pass = "review", fail = "build" }
+loop = { max = 2 }
+
+[[flow.step]]
+id = "review"
+who = {{model:checker}}
+does = "Review the changes against the plan. The project's tests ran just before you and passed, their log is given: don't run them again. Answer pass if they do what the plan says without bugs, a test covers it, and nothing is changed that the plan didn't need; a test is always needed, also when the plan names none. Otherwise answer fail and name each problem with its file and line. Change nothing. Done when you have answered."
+gets = ["plan", "test-log", "changes"]
+gives = ["review"]
+tools = "read"
+answers = ["pass", "fail"]
+next = { pass = "end", fail = "build" }
+loop = { max = 2 }

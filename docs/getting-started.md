@@ -107,6 +107,9 @@ A finished task may wait for your decision. `antctl task <id> accept` takes it. 
 
 ## What to try next
 
+A ready setup is the quickest start: one command makes a flow or a person for a common job, with the models you have.
+
+- [Ready setups](setups.md): what each one makes, and the command that makes it
 - [Have Gemini or GPT review what Claude Code wrote](guides/review-with-another-model.md)
 - [Use Codex and Gemini from Claude Code](guides/codex-and-gemini-from-claude-code.md)
 - [Run several agents at once with git worktrees](guides/parallel-agents.md)

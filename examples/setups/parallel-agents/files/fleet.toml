@@ -1,0 +1,14 @@
+name = "parallel-agents"
+
+[[person]]
+name = "parallel-builder"
+lane = {{model:builder}}
+projects = [{{project}}]
+tools = "shell"
+text = "Builds one small job in its own copy of the project."
+rules = '''
+- Do the one job you are given, and nothing else.
+- Run the project's tests; find the command in the project's own files.
+- Commit what you made.
+- You are done when the tests have run, your work is committed and your report says what you changed.
+'''

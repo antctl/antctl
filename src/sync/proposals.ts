@@ -1,9 +1,10 @@
 // A sync's proposals (FR-14.16, ADR-0034 points 9 and 10): what the analyzer hands you as one
 // request. Each one is the `antctl` command that makes it (argv), or a short unified diff to one of
 // the colony's own files with the hash of the file it was made from; each lists what it came from.
-// A flow also says what was seen, what it does, who does it and what a run uses. `decide <id>
-// all|none|1,3` runs the accepted ones as you, in order: the project, then persons, processes,
-// flows, settings and diffs. A diff applies only while the file's hash is still its own.
+// A flow or a ready setup also says what was seen, what it does, who does it and what a run uses.
+// `decide <id> all|none|1,3` runs the accepted ones as you, in order: the project, then persons,
+// processes, setups, flows, settings and diffs. A diff applies only while the file's hash is still
+// its own.
 import path from 'node:path';
 import * as v from 'valibot';
 import { COMMAND } from '../name.js';
@@ -12,7 +13,15 @@ import { COMMAND } from '../name.js';
 export const SYNC_PROPOSALS = 'sync-proposals';
 
 /** What a proposal is about, in the order accepted ones are made. */
-export const PROPOSAL_KINDS = ['project', 'person', 'process', 'flow', 'setting', 'diff'] as const;
+export const PROPOSAL_KINDS = [
+  'project',
+  'person',
+  'process',
+  'setup',
+  'flow',
+  'setting',
+  'diff',
+] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** Commands a proposal may not run: they ask, open a terminal, or answer for you. */
@@ -58,7 +67,33 @@ export function flowCommandOf(
   return { name, file, withFile };
 }
 
-/** What a flow is about, shown under its proposal. */
+function usesSetup(argv: readonly string[]): boolean {
+  const [first, ...rest] = commandWords(argv);
+  return first === 'setups' && rest.includes('use');
+}
+
+/**
+ * A setup proposal's command, `setups use <name>` with only `--model`, `--set` and `--name`
+ * (also `--set=…`), each a `<key>=<value>`: its name and its options as the command takes them.
+ * Undefined for any other command.
+ */
+export function setupCommandOf(
+  argv: readonly string[],
+): { name: string; options: Record<'model' | 'set' | 'name', string[]> } | undefined {
+  const [setups, use, name, ...rest] = argv;
+  if (setups !== 'setups' || use !== 'use' || !name || name.startsWith('-')) return undefined;
+  const options: Record<'model' | 'set' | 'name', string[]> = { model: [], set: [], name: [] };
+  for (let i = 0; i < rest.length; i++) {
+    const match = /^--(model|set|name)(?:=([\s\S]*))?$/.exec(rest[i]!);
+    if (!match) return undefined;
+    const pair = match[2] ?? rest[++i];
+    if (pair === undefined || !/^[^=-][^=]*=/.test(pair)) return undefined;
+    options[match[1] as 'model' | 'set' | 'name'].push(pair);
+  }
+  return { name, options };
+}
+
+/** What a flow or a setup is about, shown under its proposal. */
 const AboutSchema = v.object({
   /** What was seen, and how often. */
   seen: text,
@@ -78,7 +113,7 @@ export const ProposalSchema = v.pipe(
     from: v.pipe(v.array(text), v.minLength(1, 'names what it came from')),
     /** The command that makes it, after `antctl`. */
     argv: v.optional(v.pipe(v.array(v.string()), v.minLength(1))),
-    /** What the owner is told about it; a flow needs it. */
+    /** What the owner is told about it; a flow and a setup need it. */
     about: v.optional(AboutSchema),
     /** A change to an existing file of the colony: its path from the colony's folder. */
     file: v.optional(text),
@@ -86,6 +121,8 @@ export const ProposalSchema = v.pipe(
     hash: v.optional(v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/, 'is a sha-256 in hex'))),
     /** The unified diff (`@@ -a,b +c,d @@` hunks). */
     diff: v.optional(text),
+    /** The folder a setup is made for; filled in when the request is raised. */
+    folder: v.optional(text),
   }),
   v.check(
     (one) =>
@@ -110,6 +147,19 @@ export const ProposalSchema = v.pipe(
     (one) => one.kind !== 'flow' || one.about !== undefined,
     'a flow has `about`: { seen, does, who, cost }',
   ),
+  v.check(
+    (one) => one.kind === 'setup' || one.argv === undefined || !usesSetup(one.argv),
+    'only a proposal of kind `setup` may run `setups use`',
+  ),
+  v.check(
+    (one) => one.kind !== 'setup' || setupCommandOf(one.argv ?? []) !== undefined,
+    "a setup's `argv` is exactly `setups use <name>` followed only by `--model <slot=model>`, `--set <blank=text>` and `--name <part=name>`",
+  ),
+  v.check(
+    (one) => one.kind !== 'setup' || one.about !== undefined,
+    'a setup has `about`: { seen, does, who, cost }',
+  ),
+  v.check((one) => one.kind === 'setup' || one.folder === undefined, 'only a setup has a `folder`'),
 );
 export type Proposal = v.InferOutput<typeof ProposalSchema>;
 
@@ -117,7 +167,10 @@ export const ProposalsSchema = v.pipe(
   v.array(ProposalSchema),
   v.minLength(1, 'holds at least one proposal'),
   v.maxLength(50, 'holds at most 50 proposals'),
-  v.check((list) => list.filter((one) => one.kind === 'flow').length <= 3, 'holds at most 3 flows'),
+  v.check(
+    (list) => list.filter((one) => one.kind === 'flow' || one.kind === 'setup').length <= 3,
+    'holds at most 3 flows and setups together',
+  ),
   v.check((list) => {
     const names = list
       .filter((one) => one.kind === 'flow')
@@ -152,7 +205,7 @@ export function colonyFile(home: string, file: string): string | undefined {
  * A word as typed in a shell: Windows paths keep their backslashes, so it isn't escaped as JSON.
  * Double quotes work in bash, PowerShell and cmd; single quotes where those would change it.
  */
-function shellWord(arg: string): string {
+export function shellWord(arg: string): string {
   if (/^[A-Za-z0-9_./:=+-]+$/.test(arg)) return arg;
   // A line break stays one line of the question.
   if (/[\r\n]/.test(arg)) return JSON.stringify(arg);

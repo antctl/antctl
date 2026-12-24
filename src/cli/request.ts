@@ -6,23 +6,28 @@
 // its turn now; the run ends `waiting`, and the answer comes with its task's next run. A request you
 // raise from your terminal ends nothing; its answer lands in your inbox. `--proposals <file>` hands
 // in a sync's proposals (FR-14.16, ADR-0034 point 9): a JSON list, each diff's file hash filled in
-// from the colony's file now and the diff checked against it, and each flow's file checked.
+// from the colony's file now and the diff checked against it, each flow's file checked, and each
+// ready setup checked for the folder synced, which is filled in here.
 import { setupPath } from '../files/setup-path.js';
 import { readTextFile } from '../files/text.js';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { RefusedError, UsageError } from '../errors.js';
+import path from 'node:path';
+import { EXIT, QuietExit, RefusedError, UsageError } from '../errors.js';
 import { readVersion } from '../history/recorder.js';
 import {
   applyDiff,
   colonyFile,
   flowCommandOf,
   parseProposals,
+  setupCommandOf,
   type Proposal,
 } from '../sync/proposals.js';
 import { COMMAND, PIPE_ENV } from '../name.js';
 import { sendToPipe } from '../pipe/client.js';
-import type { RequestRow } from '../ledger/ledger.js';
+import type { Ledger, RequestRow } from '../ledger/ledger.js';
+import type { Setup } from '../setups/read.js';
+import type { SetupValues } from '../setups/plan.js';
 import { PIPE_INTERFACE, type RaiseRequest } from '../pipe/protocol.js';
 import type { CommandSpec, Context } from './context.js';
 import { shortId } from './ids.js';
@@ -30,24 +35,204 @@ import { withLedger } from './open.js';
 
 const END_TURN = 'end your turn now, without a report: the answer comes with your next run';
 
+/** The persons and processes the proposals would make. */
+interface Proposed {
+  persons: string[];
+  processes: string[];
+}
+
+/** The folder the calling run's task was fired to sync; else the folder of the call. */
+async function syncedFolder(ctx: Context, ledger: Ledger): Promise<string> {
+  const { SYNC_EVENTS } = await import('../sync/sources.js');
+  const task = ledger.callerTask();
+  const rows = task === undefined ? [] : await ledger.history({ type: SYNC_EVENTS.requested });
+  const synced = rows
+    .map((row) => row.body as Record<string, unknown>)
+    .findLast((body) => body.task === task);
+  return typeof synced?.folder === 'string' ? synced.folder : path.resolve(ctx.io.cwd);
+}
+
+/** A name a proposal would give. Flows have their own names; persons and processes share one set. */
+interface Claim {
+  at: number;
+  kind: 'person' | 'process' | 'flow';
+  name: string;
+  /** For a setup's part, what the setup calls it. */
+  part?: string;
+}
+
+/** A proposed setup that could be read, with the parts it would make. */
+interface ProposedSetup {
+  at: number;
+  setup: Setup;
+  values: SetupValues;
+  parts: Claim[];
+}
+
+/** An error as one line, with what to do about it. */
+function saidBy(error: unknown): string {
+  const what = error instanceof Error ? error.message : String(error);
+  const fix = error instanceof RefusedError || error instanceof UsageError ? error.fix : undefined;
+  return fix === undefined ? what : `${what}; ${fix}`;
+}
+
+/**
+ * Checks each proposed setup before you see it, as `setups use` would make it from the folder
+ * synced, which is filled in here: its needs, models and answers, its flows, and that each part's
+ * name is free. All that is wrong is refused at once. Returns the persons and processes proposed.
+ */
+async function checkSetups(ctx: Context, proposals: Proposal[]): Promise<Proposed> {
+  const claims: Claim[] = [];
+  for (const [at, { argv }] of proposals.entries()) {
+    const [create, kind, name] = argv ?? [];
+    if (create !== 'create' || name === undefined) continue;
+    if (kind === 'person' || kind === 'process' || kind === 'flow') {
+      claims.push({ at, kind, name });
+    }
+  }
+  const proposed = (): Proposed => ({
+    persons: claims.filter((one) => one.kind === 'person').map((one) => one.name),
+    processes: claims.filter((one) => one.kind === 'process').map((one) => one.name),
+  });
+  if (!proposals.some((one) => one.kind === 'setup')) return proposed();
+
+  const { badName } = await import('../agents/names.js');
+  const { blocking, checkFlow } = await import('../flows/check.js');
+  const { findingLines, flowFile, knownActors } = await import('../flows/load.js');
+  const { parseFlowValue } = await import('../flows/parse.js');
+  const { fillSetup, partNames } = await import('../setups/fill.js');
+  const { answersOf, fitHere, setupOptions } = await import('../setups/plan.js');
+  const { readSetup } = await import('../setups/read.js');
+  const { withReadLedger } = await import('./read-ledger.js');
+  const { placeOf, setupsDir } = await import('./setups.js');
+
+  const problems: string[] = [];
+  const say = (at: number, what: string): void => {
+    problems.push(`- proposal ${at + 1}: ${what}`);
+  };
+  // Every setup's parts first: a flow or a name may meet a part of a later one.
+  const setups: ProposedSetup[] = [];
+  for (const [at, one] of proposals.entries()) {
+    if (one.kind !== 'setup') continue;
+    const command = setupCommandOf(one.argv!)!;
+    try {
+      const setup = await readSetup(command.name, setupsDir(ctx));
+      const values = setupOptions(command.options);
+      const before = partNames(setup);
+      const after = partNames(setup, values.names);
+      const kinds = { persons: 'person', processes: 'process', flows: 'flow' } as const;
+      const parts = (['persons', 'processes', 'flows'] as const).flatMap((list) =>
+        after[list].map((name, i) => ({ at, kind: kinds[list], name, part: before[list][i]! })),
+      );
+      claims.push(...parts);
+      setups.push({ at, setup, values, parts });
+    } catch (error) {
+      say(at, saidBy(error));
+    }
+  }
+
+  await withReadLedger(ctx, async (ledger) => {
+    const folder = await syncedFolder(ctx, ledger);
+    if (!existsSync(folder)) {
+      throw new UsageError(`the synced folder ${folder} is gone, so no setup can be made for it`);
+    }
+    const place = await placeOf(ctx, ledger, folder);
+    const known = await knownActors(ctx, ledger);
+    known.persons.push(...proposed().persons);
+    known.processes.push(...proposed().processes);
+
+    for (const { at, setup, values, parts } of setups) {
+      for (const claim of parts) {
+        const { kind, name, part } = claim;
+        const another = `give another with --name ${part}=<name>`;
+        const bad = badName(name);
+        if (bad !== undefined) {
+          say(at, `"${name}" can't be a ${kind}'s name: ${bad}; ${another}`);
+          continue;
+        }
+        if (kind === 'flow') {
+          if (existsSync(flowFile(ctx.home.dir, name))) {
+            say(at, `the colony has a flow named "${name}" already; ${another}`);
+          }
+        } else {
+          const used = await ledger.agent(name);
+          if (used) {
+            const taken =
+              used.retiredAt === null
+                ? `the colony has a ${used.kind} named "${name}" already`
+                : `the name "${name}" was used by the ${used.kind} created ${used.createdAt.slice(0, 10)}, since retired`;
+            say(at, `${taken}; ${another}`);
+          }
+        }
+        // Between two setups it is said once, at the later one.
+        const other = claims.find(
+          (one) =>
+            one.at !== at &&
+            (one.part === undefined || one.at < at) &&
+            (one.kind === 'flow') === (kind === 'flow') &&
+            one.name === name,
+        );
+        if (other) {
+          say(at, `proposal ${other.at + 1} has a ${other.kind} named "${name}" too; ${another}`);
+        }
+      }
+      try {
+        const answers = answersOf(setup, values.blanks);
+        const fit = await fitHere(ledger, setup, place, values.models);
+        for (const [i, what] of fit.missing.entries()) say(at, `${what}; ${fit.fixes[i]}`);
+        for (const one of answers.open) {
+          say(at, `there's no answer for ${one.name}: ${one.ask}; --set ${one.name}="..."`);
+        }
+        if (fit.missing.length > 0 || answers.open.length > 0) continue;
+        const { fleet } = fillSetup(setup, {
+          models: fit.models,
+          blanks: answers.blanks,
+          names: values.names,
+          ...(fit.project ? { project: fit.project.name } : {}),
+        });
+        for (const one of fleet.findings) {
+          if (one.level === 'error') say(at, `${one.section}: ${one.what}; ${one.fix}`);
+        }
+        for (const flow of fleet.flows) {
+          const parsed = parseFlowValue(flow.table, flow.section, flow.lines);
+          const errors = blocking(checkFlow(parsed, known));
+          if (errors.length === 0) continue;
+          say(
+            at,
+            [`flow ${flow.name} can't run as filled in:`, ...findingLines(errors)].join('\n'),
+          );
+        }
+      } catch (error) {
+        say(at, saidBy(error));
+      }
+    }
+    for (const { at } of setups) proposals[at] = { ...proposals[at]!, folder };
+  });
+
+  if (problems.length > 0) {
+    const text = ["the proposed setups can't be made:", ...problems].join('\n');
+    // An error is printed as one line; with `--json` the lines stay in its text.
+    if (ctx.json) throw new UsageError(text);
+    ctx.io.stderr(`error: ${text}\n`);
+    throw new QuietExit(EXIT.usage);
+  }
+  return proposed();
+}
+
 /**
  * Checks each proposed flow before you see it: its file is setup (kept as an absolute path), its
  * name is new, and it has no error and names no one who doesn't exist, counting the persons and
  * processes proposed with it as known.
  */
-async function checkFlows(ctx: Context, proposals: Proposal[]): Promise<void> {
+async function checkFlows(ctx: Context, proposals: Proposal[], proposed: Proposed): Promise<void> {
   if (!proposals.some((one) => one.kind === 'flow')) return;
   const { findingLines, flowFile, flowName, knownActors } = await import('../flows/load.js');
   const { blocking, checkFlow } = await import('../flows/check.js');
   const { parseFlow } = await import('../flows/parse.js');
   const { withReadLedger } = await import('./read-ledger.js');
   const known = await withReadLedger(ctx, (ledger) => knownActors(ctx, ledger));
-  for (const { argv } of proposals) {
-    const [create, what, name] = argv ?? [];
-    if (create !== 'create' || name === undefined) continue;
-    if (what === 'person') known.persons.push(name);
-    if (what === 'process') known.processes.push(name);
-  }
+  known.persons.push(...proposed.persons);
+  known.processes.push(...proposed.processes);
   for (const [i, one] of proposals.entries()) {
     if (one.kind !== 'flow') continue;
     const made = flowCommandOf(one.argv!)!;
@@ -105,7 +290,7 @@ async function readProposals(ctx: Context, file: string): Promise<Proposal[]> {
     }
     proposals[i] = { ...one, hash: version.hash };
   }
-  await checkFlows(ctx, proposals);
+  await checkFlows(ctx, proposals, await checkSetups(ctx, proposals));
   return proposals;
 }
 

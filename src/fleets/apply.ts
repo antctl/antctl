@@ -43,6 +43,7 @@ import { renameWithRetry, writeTextFile } from '../files/write.js';
 import { nearest } from '../files/nearest.js';
 import { checkFlow, summary, type Known } from '../flows/check.js';
 import { parseFlowValue } from '../flows/parse.js';
+import { flowVersionHash } from '../flows/version.js';
 import { holds } from '../grants/grants.js';
 import { writeRecorded } from '../history/recorder.js';
 import { changeLimit, checkKey, limitFromText, type ChangeDeps } from '../limits/change.js';
@@ -77,13 +78,14 @@ export interface PlanPart {
   changes: string[];
 }
 
-/** A step to look at before a flow runs: a command or a full-tools step. */
+/** A step to look at before a flow runs: a command, or a step with a shell or every tool. */
 export interface ListedStep {
   section: string;
   step: string;
   line?: number;
-  what: 'cmd' | 'tools-full';
-  /** The command, or `tools = "full"`. */
+  /** `tools-shell` is for what can do harm only: the plan's own words and fields leave it out. */
+  what: 'cmd' | 'tools-full' | 'tools-shell';
+  /** The command, or `tools = "full"` / `tools = "shell"`. */
   text: string;
 }
 
@@ -694,13 +696,14 @@ async function planFlows(
           text: step.raw['cmd'],
         });
       }
-      if (step.raw['tools'] === 'full') {
+      const tools = step.raw['tools'];
+      if (tools === 'full' || tools === 'shell') {
         listed.push({
           section: flow.section,
           step: step.id,
           ...(line === undefined ? {} : { line }),
-          what: 'tools-full',
-          text: 'tools = "full"',
+          what: `tools-${tools}`,
+          text: `tools = "${tools}"`,
         });
       }
     }
@@ -851,9 +854,14 @@ function putBack(
 /**
  * Writes a plan with no error (P24 point 12): everything is staged first, the new rows go in one
  * ledger write, then the staged files move into place and are recorded in file history. When a
- * move fails, the files moved so far are put back, and the message says the rows stand.
+ * move fails, the files moved so far are put back, and the message says the rows stand. `copied`
+ * is where the parts came from: recorded with every new person, process and flow version.
  */
-export async function applyFleet(env: FleetEnv, plan: FleetPlan): Promise<FleetApplied> {
+export async function applyFleet(
+  env: FleetEnv,
+  plan: FleetPlan,
+  copied?: { from: string; hash: string },
+): Promise<FleetApplied> {
   if (plan.errors > 0) {
     throw new RefusedError(`${plan.errors} error(s) in the fleet: nothing was written`, {
       fix: `fix them and apply again; \`${COMMAND} fleet apply -f <file> --dry-run\` lists them`,
@@ -904,13 +912,14 @@ export async function applyFleet(env: FleetEnv, plan: FleetPlan): Promise<FleetA
     }
     if (rowsFor.length > 0) {
       const rows = await env.ledger.addAgents(
-        rowsFor.map((one) => ({
-          kind: one.kind,
-          name: one.spec.name,
-          ...(one.prepared.copied
-            ? { copied: { from: one.prepared.copied.from, hash: one.prepared.copied.hash } }
-            : {}),
-        })),
+        rowsFor.map((one) => {
+          const source = copied ?? one.prepared.copied;
+          return {
+            kind: one.kind,
+            name: one.spec.name,
+            ...(source ? { copied: { from: source.from, hash: source.hash } } : {}),
+          };
+        }),
       );
       rowsWritten = true;
       for (const [at, one] of rowsFor.entries()) {
@@ -957,6 +966,7 @@ export async function applyFleet(env: FleetEnv, plan: FleetPlan): Promise<FleetA
 
   // What the ledger holds apart from files: projects, everywhere and limits of existing parts.
   try {
+    if (copied) await recordFlowsFrom(env, plan, copied.from);
     for (const one of work.projects) {
       for (const project of one.add)
         await addPersonProject(env.ledger, env.home, one.person, project);
@@ -983,6 +993,22 @@ export async function applyFleet(env: FleetEnv, plan: FleetPlan): Promise<FleetA
     );
   }
   return result;
+}
+
+/** Records each new flow's version, as its file now holds it, with where it came from. */
+async function recordFlowsFrom(env: FleetEnv, plan: FleetPlan, from: string): Promise<void> {
+  for (const part of plan.parts) {
+    if (part.kind !== 'flow' || part.action !== 'add') continue;
+    const file = plan.work.files.find((one) => one.rel === `${FLOWS_FOLDER}/${part.name}.toml`);
+    if (!file) continue;
+    await env.ledger.recordFlowVersion(
+      part.name,
+      flowVersionHash(file.text),
+      file.text,
+      true,
+      from,
+    );
+  }
 }
 
 /** The plan in words: each part, the steps to look at, then every finding with its fix. */
@@ -1045,7 +1071,7 @@ export function planJson(plan: FleetPlan): Record<string, unknown> {
     name: plan.name ?? null,
     origin: plan.origin,
     parts: plan.parts,
-    steps: plan.listed,
+    steps: plan.listed.filter((one) => one.what !== 'tools-shell'),
     findings: plan.findings,
     errors: plan.errors,
     warnings: plan.warnings,

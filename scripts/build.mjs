@@ -6,6 +6,8 @@
 // (dist/cli/help-table.json, with each command's `reads` spec) from the compiled program, and
 // dist/build-id.json (a hash of the compiled JS). The UI's entry, with the UI library and React,
 // is also bundled into dist/ui/bundle.js (P28, ADR-0037) before the hash, so the hash covers it.
+// Examples are copied to dist/examples/, and files there whose source in examples/ is gone are
+// removed. Last, the build fails when an example has a problem or docs/setups.md is out of date.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -157,6 +159,22 @@ if (existsSync(examplesSrc)) {
     else cpSync(from, to);
   }
 }
+// Copied examples whose source is gone, and the folders that leaves empty.
+{
+  const clean = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const to = path.join(dir, entry.name);
+      const from = path.join(examplesSrc, path.relative(examplesOut, to));
+      if (entry.isDirectory()) {
+        clean(to);
+        if (!existsSync(from) && readdirSync(to).length === 0) rmSync(to, { recursive: true });
+      } else if (!existsSync(from)) {
+        rmSync(to, { force: true });
+      }
+    }
+  };
+  clean(examplesOut);
+}
 // Help table (P20 phase 1): every command's help text, taken from the compiled Commander program so
 // `--help` and unknown-command suggestions can print without loading it (see src/cli/help-table.ts).
 const { COMMANDS, commandProgram } = await import(
@@ -187,4 +205,25 @@ writeFileSync(
     if (['.ts', '.tsx', '.mts'].some((ext) => existsSync(path.join(srcDir, base + ext)))) continue;
     rmSync(path.join(entry.parentPath, entry.name), { force: true });
   }
+}
+
+// Every example must pass its check, and the docs page made from the setups must match them.
+{
+  const { readExamples } = await import(
+    new URL('../dist/example/manifest.js', import.meta.url).href
+  );
+  const { examples, packs } = await readExamples(examplesOut);
+  const bad = [...packs, ...examples].filter((one) => one.problems.length > 0);
+  for (const one of bad) {
+    for (const problem of one.problems) console.error(`example ${one.name}: ${problem}`);
+  }
+  if (bad.length > 0) process.exit(1);
+}
+try {
+  execFileSync(process.execPath, ['scripts/setups-doc.mjs', '--check'], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+} catch {
+  process.exit(1);
 }
