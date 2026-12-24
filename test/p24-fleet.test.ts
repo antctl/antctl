@@ -25,7 +25,63 @@ import { cli, folder } from './work-helpers.js';
 
 const EXAMPLES = path.join(REPO_DIR, 'examples', 'flows');
 
-/** A colony with the lanes the examples use. */
+/** A check command, then a cheap step that reads its log. */
+const NIGHTLY_CHECK = `name = "nightly-check"
+
+[[step]]
+id = "check"
+cmd = "pnpm test"
+gives = ["check-log"]
+
+[[step]]
+id = "read-log"
+who = "claude-code/haiku"
+does = "Read the check log."
+gets = ["check-log"]
+tools = "none"
+answers = ["ok", "problems"]
+next = { ok = "end", problems = "escalate" }
+`;
+
+/** Three model steps, the last of which may send the work back. */
+const PLAN_BUILD_REVIEW = `name = "plan-build-review"
+
+[[step]]
+id = "plan"
+who = "claude-code/opus"
+does = "Plan the change."
+gets = ["input"]
+gives = ["plan"]
+tools = "read"
+
+[[step]]
+id = "build"
+who = "claude-code/sonnet"
+does = "Build the change as planned."
+gets = ["plan", "review"]
+gives = ["work"]
+tools = "edit"
+
+[[step]]
+id = "review"
+who = "claude-code/opus"
+does = "Review the work against the plan."
+gets = ["plan", "work"]
+gives = ["review"]
+tools = "read"
+answers = ["pass", "fail"]
+next = { pass = "end", fail = "build" }
+loop = { max = 2 }
+`;
+
+/** `source` as a file of its own, for `-f`. */
+function flowFile(name: string, source: string): string {
+  const file = path.join(tempDir(), `${name}.toml`);
+  writeFileSync(file, source);
+  return file;
+}
+
+/** A colony with the lanes the flows use. */
 async function colony(): Promise<string> {
   const home = await folder();
   appendFileSync(
@@ -67,7 +123,7 @@ async function filled(): Promise<string> {
     'flow',
     'nightly-check',
     '-f',
-    path.join(EXAMPLES, 'nightly-check.toml'),
+    flowFile('nightly-check', NIGHTLY_CHECK),
   ]);
   const settings = path.join(home, SETTINGS_FILE);
   writeFileSync(
@@ -239,8 +295,14 @@ describe('fleet save, then fleet apply --dry-run (P24 points 12, 13)', () => {
   // P24 review: "fleet save names a flow by its file, so a renamed copy round-trips as same".
   it('a flow saved under another name than its own `name` key still round-trips as `same`', async () => {
     const home = await colony();
-    // The example's own name is plan-build-review; saved here as `pbr`.
-    await ok(home, ['create', 'flow', 'pbr', '-f', path.join(EXAMPLES, 'plan-build-review.toml')]);
+    // The flow's own name is plan-build-review; saved here as `pbr`.
+    await ok(home, [
+      'create',
+      'flow',
+      'pbr',
+      '-f',
+      flowFile('plan-build-review', PLAN_BUILD_REVIEW),
+    ]);
     await ok(home, ['fleet', 'save', 'main']);
     const dry = await cli(home, [
       'fleet',
@@ -260,7 +322,7 @@ describe('an apply is all or nothing (P24 point 12)', () => {
   const GOOD_PERSON =
     '[[person]]\nname = "newbie"\nlane = "claude-code/haiku"\neverywhere = true\n';
   const GOOD_FLOW =
-    '[[flow]]\nname = "fine"\n\n[[flow.step]]\nwho = "claude-code/haiku"\ndoes = "ok"\n';
+    '[[flow]]\nname = "fine"\n\n[[flow.step]]\nwho = "claude-code/haiku"\ndoes = "ok"\ngets = ["input"]\n';
 
   async function untouched(home: string, before: Awaited<ReturnType<typeof state>>): Promise<void> {
     expect(await state(home)).toEqual(before);
@@ -271,7 +333,7 @@ describe('an apply is all or nothing (P24 point 12)', () => {
   it('writes nothing when one flow section has an error, and reports it with its line and fix', async () => {
     const home = await colony();
     const before = await state(home);
-    const source = `name = "mixed"\n\n${GOOD_PERSON}\n${GOOD_FLOW}\n[[flow]]\nname = "bad"\n\n[[flow.step]]\nwho = "claude-code/haiku"\nnext = "nowhere"\n`;
+    const source = `name = "mixed"\n\n${GOOD_PERSON}\n${GOOD_FLOW}\n[[flow]]\nname = "bad"\n\n[[flow.step]]\nwho = "claude-code/haiku"\nnext = "nowhere"\ngets = ["input"]\n`;
     const file = path.join(tempDir(), 'mixed.toml');
     writeFileSync(file, source);
     const result = await cli(home, ['fleet', 'apply', '-f', file]);

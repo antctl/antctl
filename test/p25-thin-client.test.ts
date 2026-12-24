@@ -55,8 +55,20 @@ interface Out {
   stderr: string;
 }
 
+/**
+ * `process.env` without the marks an agent tool leaves: called from an agent session, a command
+ * could end with the first-run offer, once per session, and read that session's real history.
+ */
+function plainShell(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !/^(CLAUDE|CODEX|GEMINI|OPENCODE|CURSOR|AI_AGENT)/i.test(name),
+    ),
+  );
+}
+
 /** The built `antctl` as its own process, without blocking this one (a daemon here must answer it). */
-function bin(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<Out> {
+function bin(argv: string[], env: NodeJS.ProcessEnv = plainShell()): Promise<Out> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, ...argv], {
       env,

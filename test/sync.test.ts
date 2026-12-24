@@ -268,31 +268,47 @@ describe('antctl person (FR-14.18)', () => {
   });
 });
 
-describe('the first-run question (FR-15.24)', () => {
-  it('is not asked in a folder with nothing to read; asking is recorded once answered', async () => {
-    const home = await readyFleet();
-    const userHome = tempDir();
-    const empty = JSON.parse(
-      (await run(home, userHome, 'sync', '--setup-question', '--json')).stdout,
-    ) as { ask: boolean };
-    expect(empty.ask).toBe(false);
-    // With something to read it asks, once.
-    writeSession(userHome, home, 's-first', 2);
-    const asked = JSON.parse(
-      (await run(home, userHome, 'sync', '--setup-question', '--json')).stdout,
-    ) as { ask: boolean; question?: string };
-    expect(asked.ask).toBe(true);
-    expect(asked.question).toContain('Set this folder up from its history?');
-    // No starts no run and makes no model call; it is recorded, so it is never asked again.
-    const no = await run(home, userHome, 'sync', '--setup-answer', 'no');
-    expect(no.code, no.stderr).toBe(0);
-    const again = JSON.parse(
-      (await run(home, userHome, 'sync', '--setup-question', '--json')).stdout,
-    ) as { ask: boolean };
-    expect(again.ask).toBe(false);
+describe('the first-run answer (FR-15.24)', () => {
+  const answers = (home: string) =>
+    withCore(home, async (ledger) =>
+      (await ledger.history({ type: 'folder.setup_asked' })).map(
+        (row) => (row.body as { answer: string }).answer,
+      ),
+    );
+  const noRuns = async (home: string): Promise<void> => {
     const runs = JSON.parse(await ok(home, ['ledger', 'list', 'runs', '--json'])) as {
       runs: unknown[];
     };
     expect(runs.runs).toHaveLength(0);
+  };
+
+  it('records a no once and a yes with nothing new to read, also after a no, starting no run', async () => {
+    const home = await readyFleet();
+    const userHome = tempDir();
+    const no = await run(home, userHome, 'sync', '--setup-answer', 'no');
+    expect(no.code, no.stderr).toBe(0);
+    expect(no.stdout).toContain('recorded: not now');
+    expect(await answers(home)).toEqual(['no']);
+    await noRuns(home);
+
+    const again = await run(home, userHome, 'sync', '--setup-answer', 'no');
+    expect(again.code, again.stderr).toBe(0);
+    expect(again.stdout).toContain("this folder's question was answered already (no)");
+    expect(await answers(home)).toEqual(['no']);
+
+    const yes = await run(home, userHome, 'sync', '--setup-answer', 'yes');
+    expect(yes.code, yes.stderr).toBe(0);
+    expect(yes.stdout).toContain('nothing new to read since the last sync; nothing started');
+    expect(await answers(home)).toEqual(['no', 'yes']);
+    await noRuns(home);
+  });
+
+  it('records a yes that is the first answer', async () => {
+    const home = await readyFleet();
+    const yes = await run(home, tempDir(), 'sync', '--setup-answer', 'yes');
+    expect(yes.code, yes.stderr).toBe(0);
+    expect(yes.stdout).toContain('nothing started');
+    expect(await answers(home)).toEqual(['yes']);
+    await noRuns(home);
   });
 });

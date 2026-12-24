@@ -1,4 +1,4 @@
-// P24 (words to a flow) checks on flow files: the shipped examples check clean, every kind of
+// P24 (words to a flow) checks on flow files: the shipped example checks clean, every kind of
 // error gets its line and its fix, `explain` and `flow start --dry-run` mark the defaults,
 // `create flow -` writes the file and records it in file history, `flow list` and `flow schema`.
 // The checker is pure and tested directly; the commands run in-process on a scratch colony. No
@@ -49,10 +49,10 @@ async function colony(): Promise<string> {
   return home;
 }
 
-describe('the example flows check clean (P24 point 10)', () => {
-  const names = ['summary', 'plan-build-review', 'nightly-check'];
+describe('the example flow checks clean (P24 point 10)', () => {
+  const names = ['summary'];
 
-  it('ships the three examples', () => {
+  it('ships one example, summary', () => {
     const files = readdirSync(EXAMPLES).filter((file) => file.endsWith('.toml'));
     expect(files.sort()).toEqual(names.map((name) => `${name}.toml`).sort());
   });
@@ -382,9 +382,35 @@ describe('warnings never fail a check (P24 point 4)', () => {
   });
 });
 
+describe('an input no step gets is warned about', () => {
+  const unread = {
+    level: 'warning',
+    key: 'gets',
+    step: 's1',
+    what: "no step gets the flow's input, so what it is started with reaches no one",
+    fix: 'add `gets = ["input"]` to this step',
+  };
+
+  it('is one warning on the first step when no step gets "input"', () => {
+    const findings = check('name = "a"\n\n[[step]]\nwho = "ana"\n');
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ ...unread, line: 3 });
+  });
+
+  it.each([
+    ['the first step gets "input"', '[[step]]\nwho = "ana"\ngets = ["input"]\n'],
+    ['a step gets "input@…"', '[[step]]\nwho = "ana"\ngets = ["input@s1"]\n'],
+    ['a later step gets it', '[[step]]\nwho = "ana"\n\n[[step]]\nwho = "ana"\ngets = ["input"]\n'],
+    ['the flow has a `when`', 'when = "nightly"\n\n[[step]]\nwho = "ana"\n'],
+    ['the first step is a `cmd`', '[[step]]\ncmd = "ls"\n\n[[step]]\nwho = "ana"\n'],
+  ])('is not given when %s', (_name, source) => {
+    expect(check(source).filter((finding) => finding.what === unread.what)).toEqual([]);
+  });
+});
+
 /** A flow of one step with `keys` as the flow's own lines, from line 2 on. */
 const withKeys = (...keys: string[]): string =>
-  ['name = "a"', ...keys, '', '[[step]]', 'who = "ana"', ''].join('\n');
+  ['name = "a"', ...keys, '', '[[step]]', 'who = "ana"', 'gets = ["input"]', ''].join('\n');
 
 const NOT_RUN = {
   when: {
@@ -424,7 +450,7 @@ describe("flow keys that aren't run yet are warned about", () => {
 
   it('`[caps]` written as a table header warns at the line of the header', () => {
     const findings = check(
-      'name = "a"\ninput = "x"\n\n[caps]\ncost = 5\n\n[[step]]\nwho = "ana"\n',
+      'name = "a"\ninput = "x"\n\n[caps]\ncost = 5\n\n[[step]]\nwho = "ana"\ngets = ["input"]\n',
     );
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject(notRun('caps', 4));
@@ -514,7 +540,7 @@ describe('flow check on the command line (P24 point 4)', () => {
   it('prints each finding with its line and fix, and exits non-zero only for an error', async () => {
     const home = await colony();
     const bad = path.join(tempDir(), 'bad.toml');
-    writeFileSync(bad, '[[step]]\nwho = "claude-code/haiku"\nnext = "bild"\n');
+    writeFileSync(bad, '[[step]]\nwho = "claude-code/haiku"\nnext = "bild"\ngets = ["input"]\n');
     const failed = await cli(home, ['flow', 'check', '-f', bad]);
     expect(failed.code).not.toBe(0);
     expect(failed.stdout).toMatch(/error \(line 3, step s1, key next\)/);
@@ -522,7 +548,7 @@ describe('flow check on the command line (P24 point 4)', () => {
     expect(failed.stdout).toMatch(/1 error, 0 warnings/);
 
     const warned = path.join(tempDir(), 'warn.toml');
-    writeFileSync(warned, '[[step]]\nwho = "nobody"\n');
+    writeFileSync(warned, '[[step]]\nwho = "nobody"\ngets = ["input"]\n');
     const passed = await cli(home, ['flow', 'check', '-f', warned]);
     expect(passed.code, passed.stderr).toBe(0);
     expect(passed.stdout).toMatch(/warning \(line 2, step s1, key who\)/);
@@ -618,9 +644,7 @@ describe('create flow, flow list, explain and --dry-run (P24 points 5 to 8)', ()
     const listed = await ok(home, ['flow', 'list']);
     expect(listed).toMatch(/Your flows\n\s+small: 2 steps, 0 errors, 0 warnings; starts by hand/);
     expect(listed).toMatch(/Examples\n/);
-    for (const name of ['summary', 'plan-build-review', 'nightly-check']) {
-      expect(listed).toMatch(new RegExp(`antctl create flow ${name} -f .*${name}\\.toml`));
-    }
+    expect(listed).toMatch(/antctl create flow summary -f .*summary\.toml/);
   });
 
   it('`flow explain` says each step in words and marks what is a default', async () => {
