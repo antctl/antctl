@@ -20,6 +20,7 @@ import { flowVersionHash } from '../flows/version.js';
 import { writeRecorded } from '../history/recorder.js';
 import type { CreationGrants } from '../grants/change.js';
 import { parseToml } from '../files/toml.js';
+import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
@@ -41,6 +42,20 @@ function filesOption(
 /** Commander's collector for an option given more than once. */
 export function collect(value: string, previous: string[] = []): string[] {
   return [...previous, value];
+}
+
+/** `--effort <level>` as its level, null for `--no-effort`, undefined when neither was given. */
+export function effortOption(value: unknown): Effort | null | undefined {
+  if (value === false) return null;
+  if (typeof value !== 'string') return undefined;
+  if (isEffort(value)) return value;
+  throw new UsageError(`"${value}" isn't an effort`, { fix: `use one of ${EFFORTS.join(', ')}` });
+}
+
+/** The effort given to a new person or process. */
+function ownEffort(options: Record<string, unknown>): { effort?: Effort } {
+  const effort = effortOption(options.effort);
+  return effort ? { effort } : {};
 }
 
 /** `key=value` pairs; a value reads as TOML when it can (a number, true, a list), else as text. */
@@ -134,6 +149,10 @@ const personCommand: CommandSpec = {
     command
       .argument('<name>', 'its name: lowercase letters, digits and "-"')
       .requiredOption('--lane <lane>', 'its usual model, e.g. claude-code/sonnet')
+      .option(
+        '--effort <level>',
+        `how hard it thinks unless a job says otherwise: ${EFFORTS.join(', ')}`,
+      )
       .option('--fallback <lane>', 'a model to fall back on, in order (repeatable)', collect)
       .option(
         '--ability <name>',
@@ -173,6 +192,7 @@ const personCommand: CommandSpec = {
         {
           name: String(args[0]),
           lane: String(options.lane),
+          ...ownEffort(options),
           fallbacks: (options.fallback as string[] | undefined) ?? [],
           abilities: (options.ability as string[] | undefined) ?? [],
           projects: (options.project as string[] | undefined) ?? [],
@@ -220,6 +240,7 @@ const processCommand: CommandSpec = {
       .option('--messages', 'a message to it fires it')
       .option('--lane <lane>', 'the lane it runs on')
       .option('--tier <tier>', 'or the tier whose cheapest ready lane it runs on')
+      .option('--effort <level>', `how hard it thinks: ${EFFORTS.join(', ')}`)
       .option('--ability <name>', 'an ability it has (repeatable)', collect)
       .option('--scope <global|project>', 'global, or one project', 'global')
       .option('--skip-if <check>', 'a check that skips a firing with nothing to do')
@@ -247,6 +268,7 @@ const processCommand: CommandSpec = {
           name: String(args[0]),
           reportTo: String(options.reportTo),
           mode: (text('mode') ?? 'once') as 'once',
+          ...ownEffort(options),
           events: (options.event as string[] | undefined) ?? [],
           messages: options.messages === true,
           abilities: (options.ability as string[] | undefined) ?? [],

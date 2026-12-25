@@ -132,6 +132,7 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
         : settings.fallback_lanes;
       const lines = ['[[person]]', valueLine('name', agent.name), valueLine('lane', lane)];
       for (const one of [lane, ...fallbacks]) lanes.add(one);
+      if (settings.effort !== undefined) lines.push(valueLine('effort', settings.effort));
       if (fallbacks.length > 0) lines.push(valueLine('fallbacks', fallbacks));
       if (settings.abilities.length > 0) lines.push(valueLine('abilities', settings.abilities));
       for (const project of places.projects) projects.add(project);
@@ -181,6 +182,7 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
         lanes.add(lane);
       }
       if (settings.tier !== undefined) lines.push(valueLine('tier', settings.tier));
+      if (settings.effort !== undefined) lines.push(valueLine('effort', settings.effort));
       if (settings.abilities.length > 0) lines.push(valueLine('abilities', settings.abilities));
       lines.push(valueLine('scope', share ? 'global' : settings.scope));
       if (settings.scope !== 'global') projects.add(settings.scope);

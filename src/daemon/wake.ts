@@ -13,6 +13,7 @@
 // Items for you wait in your inbox; a process's items are its firings (P06 phase 11); an item that
 // goes with a task's run waits for that run.
 import { parseAgentRef } from '../agents/names.js';
+import { effortFor } from '../agents/effort.js';
 import type { AgentInfo } from '../agents/load.js';
 import { howToAnswer, itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
@@ -271,7 +272,7 @@ export async function wakeLane(
   if (!info?.person || info.state !== 'ready') return { held: `${ref} isn't a ready person` };
   const parallel = checkParallel(await parallelInput(ledger, ref));
   if (!parallel.allowed) return { held: parallel.why };
-  const effort: Effort = deps.settings.runs.effort;
+  const effort: Effort = effortFor(undefined, info, deps.settings.runs.effort);
   const project = wake.goal?.project ?? wake.kept?.project ?? undefined;
   const abilities = info.person.abilities;
   const picked: Picked = pickLane(facts, {

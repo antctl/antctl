@@ -11542,6 +11542,7 @@ export class Ledger {
       chain: [],
       waits_for: [],
       flow_entry: entry,
+      ...(step.effort === undefined ? {} : { effort: step.effort }),
       ...(step.tools === undefined ? {} : { tools: step.tools }),
       ...(step.base === undefined ? {} : { base: step.base }),
       // One branch per flow run: the entry takes over the worktree the run's latest entry left.

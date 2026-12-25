@@ -34,6 +34,7 @@ import {
 } from '../context/build.js';
 import { noteLine, type Note } from '../context/on-demand.js';
 import { repoOfFolder, repoOfWorktree } from '../context/repo.js';
+import { effortFor, effortOfTask } from '../agents/effort.js';
 import { AppError } from '../errors.js';
 import { assignmentProblems } from '../goals/assignment.js';
 import { linksOf } from '../goals/assign.js';
@@ -148,7 +149,7 @@ export interface StartOutcome {
  * starts and ends at once, the task to `awaiting-assigner` with the reason; recorded once.
  */
 export async function refuseStart(
-  deps: Pick<StartDeps, 'ledger' | 'settings'>,
+  deps: Pick<StartDeps, 'ledger' | 'settings' | 'home'>,
   task: TaskRow,
   why: string,
   options: { lane?: string | undefined; why?: string | undefined } = {},
@@ -161,7 +162,7 @@ export async function refuseStart(
     kind,
     agent,
     why: options.why ?? 'the task is queued',
-    effort: task.effort ?? deps.settings.runs.effort,
+    effort: await effortOfTask(deps.home, task, deps.settings.runs.effort),
   });
   await ledger.endRun(run.id, { reason: 'refused', task: 'awaiting-assigner', detail: { why } });
   return { run: (await ledger.run(run.id))!, refused: why };
@@ -585,7 +586,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   }
   const { agent, kind } = agentOfOwner(task.owner);
   const laneName = input.lane ?? task.lane ?? '';
-  const effort: Effort = task.effort ?? settings.runs.effort;
+  const effort: Effort = await effortOfTask(deps.home, task, settings.runs.effort);
   let lanes: LanesFile;
   try {
     lanes = (await readLanes(deps.home)).file;
@@ -1477,7 +1478,7 @@ export interface WakeStart {
 
 /**
  * Starts a person's wake run (FR-09.25, P06 point 0.17): no task, on its default lane (or the lane
- * the dispatcher picked) at the default effort, with its layers and the goal's project, its items
+ * the dispatcher picked) at its own effort or the default, with its layers and the goal's project, its items
  * and how to act on each as its prompt. A goal's wake run holds the goal's claim, its launcher the
  * holder, until it ends. It ends `finished` when its turn ends without a request, and its folder
  * and session leave with it.
@@ -1609,7 +1610,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
         pool: lane.pool,
         efforts: lane.efforts,
       },
-      effort: input.handover ? 'low' : settings.runs.effort,
+      effort: input.handover ? 'low' : effortFor(undefined, info, settings.runs.effort),
       ...(input.handover ? { readReply: true } : {}),
       part: tool.part,
       program: tool.program,

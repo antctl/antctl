@@ -43,6 +43,8 @@ export interface AgentStatus {
   creator: string | null;
   /** A person's default lane then its fallbacks; a process's lane, or its tier. */
   lanes: string[];
+  /** The effort of its runs when nothing nearer names one; none for the default. */
+  effort?: string;
   abilities: string[];
   /** A person's projects, or a process's scope when it's a project. */
   projects: string[];
@@ -218,6 +220,7 @@ export function agentStatus(info: AgentInfo): AgentStatus {
   };
   if (info.person) {
     status.lanes = [info.person.default_lane, ...info.person.fallback_lanes];
+    if (info.person.effort) status.effort = info.person.effort;
     status.abilities = info.person.abilities;
     status.projects = info.projects ?? [];
     status.everywhere = info.everywhere === true;
@@ -225,6 +228,7 @@ export function agentStatus(info: AgentInfo): AgentStatus {
   if (info.process) {
     const p = info.process;
     status.lanes = [p.lane ?? (p.tier ? `tier ${p.tier}` : 'cheapest ready lane')];
+    if (p.effort) status.effort = p.effort;
     status.abilities = p.abilities;
     status.projects = p.scope === 'global' ? [] : [p.scope];
     status.process = {
@@ -502,6 +506,7 @@ export function oneAgentLines(agent: AgentStatus, time: (iso: string) => string)
   if (agent.retiredAt) out.push(`  retired: ${time(agent.retiredAt)}`);
   if (agent.example) out.push(`  ${exampleLine(agent.example)}`);
   if (agent.lanes.length > 0) out.push(`  models: ${agent.lanes.join(', ')}`);
+  if (agent.effort) out.push(`  effort: ${agent.effort}`);
   out.push(`  abilities: ${agent.abilities.join(', ') || 'none'}`);
   if (agent.kind === 'person') {
     const own = agent.projects.join(', ') || 'none';

@@ -2,6 +2,8 @@
 // run's entries and the answer just written, the next move. Pure: no ledger, no file system, no
 // process. The ledger reads the move and writes the entry, its task and the history rows.
 
+import type { Effort } from '../lanes/effort.js';
+
 /** Entries a flow run may make before it holds (`flow_max_entries`). */
 export const MAX_ENTRIES = 100;
 
@@ -31,6 +33,8 @@ export interface SnapStep {
   tools?: string;
   base?: string;
   lane?: string;
+  /** The effort the step names (P69); its actor's own or the settings' when none. */
+  effort?: Effort;
   cwd?: string;
   /** Defaults applied: `["done"]`, `["pass","fail"]` for a cmd step. */
   answers: string[];

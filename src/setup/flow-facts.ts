@@ -57,7 +57,11 @@ export type FlowStep = Omit<SetupStep, 'models'> & { model?: string };
 /** Who does a step: short for the flow's line, and with the model for its own page. */
 function whoOf(step: ExplainedStep, names: FlowNames): Pick<FlowStep, 'who' | 'whoLong' | 'model'> {
   const { actor } = step;
-  const same = (t: string): { who: Piece; whoLong: Piece[] } => ({ who: { t }, whoLong: [{ t }] });
+  const at = step.effort === undefined ? [] : [{ t: `, at ${step.effort} effort` }];
+  const same = (t: string): { who: Piece; whoLong: Piece[] } => ({
+    who: { t },
+    whoLong: [{ t }, ...at],
+  });
   if (actor.kind === 'cmd') return same('runs a command');
   if (actor.kind === 'you') return same('you decide');
   if (actor.kind === 'flow') return same(`runs the flow ${actor.text}`);
@@ -75,7 +79,7 @@ function whoOf(step: ExplainedStep, names: FlowNames): Pick<FlowStep, 'who' | 'w
   const model = lane ?? names.models.get(actor.text);
   return {
     who: { t: actor.text, to },
-    whoLong: [{ t: actor.text, to }, ...(model ? [{ t: `, on ${model}` }] : [])],
+    whoLong: [{ t: actor.text, to }, ...(model ? [{ t: `, on ${model}` }] : []), ...at],
     ...(own === undefined ? {} : { model: own }),
   };
 }

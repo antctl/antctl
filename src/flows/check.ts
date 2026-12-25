@@ -1,6 +1,7 @@
 // The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
 // and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
 import { scheduleProblem } from '../agents/schedule.js';
+import { EFFORTS, isEffort } from '../lanes/effort.js';
 import { nearest } from '../files/nearest.js';
 import { COMMAND } from '../name.js';
 import { flowSchedule } from './when.js';
@@ -144,6 +145,7 @@ const STEP_VALIDATORS: Record<string, Validator> = {
   on_error: thenShape(['after', 'retries', 'then']),
   on_worker_error: thenShape(['after', 'retries', 'then']),
   lane: nonEmpty,
+  effort: (value) => (isEffort(value) ? undefined : `one of ${EFFORTS.join(', ')}`),
   cwd: nonEmpty,
   exit: (value) => {
     if (!isTable(value)) return 'a table from exit code to answer';
@@ -530,6 +532,21 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
       'resume',
       '`resume` only applies to a step run by a lane, person or process',
       'remove `resume`',
+    );
+  }
+  // Only a model has an effort: refused, so nobody counts on one that does nothing (P69).
+  if (
+    raw['effort'] !== undefined &&
+    (isCmd ||
+      typeof raw['flow'] === 'string' ||
+      who === 'you' ||
+      (typeof who === 'string' && who.startsWith('session:')))
+  ) {
+    c.error(
+      step,
+      'effort',
+      '`effort` only applies to a step run by a lane, person or process',
+      'remove `effort`',
     );
   }
   // `cmd` steps and `tools = "full"` aren't findings: `--dry-run` and `fleet apply` list them.

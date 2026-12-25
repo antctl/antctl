@@ -25,6 +25,7 @@ import {
   type PreparedProcess,
   type ProcessSpec,
 } from '../agents/create.js';
+import { effortAboveLimit } from '../agents/effort.js';
 import {
   AGENT_FOLDERS,
   PROCESS_FLOW,
@@ -46,6 +47,8 @@ import { parseFlowValue } from '../flows/parse.js';
 import { flowVersionHash } from '../flows/version.js';
 import { holds } from '../grants/grants.js';
 import { writeRecorded } from '../history/recorder.js';
+import type { Effort } from '../lanes/effort.js';
+import { heldLimits } from '../limits/check-data.js';
 import { changeLimit, checkKey, limitFromText, type ChangeDeps } from '../limits/change.js';
 import { limitText, sameLimit } from '../limits/keys.js';
 import { currentLimits } from '../limits/limits.js';
@@ -228,6 +231,38 @@ async function limitChanges(
   return changes;
 }
 
+/**
+ * What changes about an agent's own effort, or undefined for nothing; null takes it away. One above
+ * its `max_effort`, as it is after this apply, is a finding: none of its runs would start.
+ */
+async function effortChange(
+  env: FleetEnv,
+  part: FleetPart<{ effort?: Effort | null; limits?: Table }>,
+  ref: string,
+  now: Effort | undefined,
+  found: Findings,
+): Promise<{ value: Effort | null; change: string } | undefined> {
+  const { effort: wanted, limits } = part.value;
+  if (wanted === undefined || (wanted ?? undefined) === now) return undefined;
+  if (wanted !== null) {
+    const asked = limits?.['max_effort'];
+    const held = (await heldLimits(env.ledger, ref)).filter(
+      (limit) => asked === undefined || limit.on !== ref,
+    );
+    const why = effortAboveLimit(wanted, [...held, { key: 'max_effort', value: asked }]);
+    if (why) {
+      found.add(
+        'error',
+        part,
+        'effort',
+        why,
+        `use a lower effort, or raise the limit: \`${COMMAND} limit set ${ref.slice(ref.indexOf(':') + 1)} max_effort ${wanted}\``,
+      );
+    }
+  }
+  return { value: wanted, change: `effort ${now ?? '(default)'} -> ${wanted ?? '(default)'}` };
+}
+
 function personSpec(p: FleetPerson): PersonSpec {
   return {
     name: p.name,
@@ -236,6 +271,7 @@ function personSpec(p: FleetPerson): PersonSpec {
     abilities: p.abilities ?? [],
     projects: p.projects ?? [],
     everywhere: p.everywhere === true,
+    ...(p.effort ? { effort: p.effort } : {}),
     ...(p.tools === undefined ? {} : { tools: p.tools }),
     limits: p.limits ?? {},
     texts: {
@@ -255,6 +291,7 @@ function processSpec(p: FleetProcess): ProcessSpec {
     messages: p.messages === true,
     ...(p.lane === undefined ? {} : { lane: p.lane }),
     ...(p.tier === undefined ? {} : { tier: p.tier }),
+    ...(p.effort ? { effort: p.effort } : {}),
     abilities: p.abilities ?? [],
     ...(p.scope === undefined ? {} : { scope: p.scope }),
     ...(p.skipIf === undefined ? {} : { skipIf: p.skipIf }),
@@ -355,6 +392,11 @@ async function planPerson(
     edits.push([['default_lane'], p.lane]);
     changes.push(`lane ${settings.default_lane} -> ${p.lane}`);
   }
+  const effort = await effortChange(env, part, row.ref, settings.effort, found);
+  if (effort) {
+    if (effort.value !== null) edits.push([['effort'], effort.value]);
+    changes.push(effort.change);
+  }
   if (p.fallbacks !== undefined && !sameList(p.fallbacks, settings.fallback_lanes)) {
     edits.push([['fallback_lanes'], p.fallbacks]);
     changes.push(`fallbacks ${listText(settings.fallback_lanes)} -> ${listText(p.fallbacks)}`);
@@ -398,9 +440,10 @@ async function planPerson(
       found.caught(part, 'lane', error);
     }
   }
-  if (edits.length > 0) {
+  if (edits.length > 0 || effort) {
     try {
-      const next = edited(text, edits, tomlFile);
+      let next = edited(text, edits, tomlFile);
+      if (effort?.value === null) next = removeTomlValue(next, ['effort'], tomlFile);
       parsePersonToml(next, tomlFile);
       work.files.push({ rel: `${rel}/${SETTINGS_FILES.person}`, text: next });
     } catch (error) {
@@ -519,6 +562,11 @@ async function planProcess(
   if (p.tier !== undefined && p.tier !== settings.tier) {
     set(['tier'], p.tier, `tier ${settings.tier ?? settings.lane ?? '(none)'} -> ${p.tier}`);
   }
+  const effort = await effortChange(env, part, row.ref, settings.effort, found);
+  if (effort) {
+    if (effort.value !== null) edits.push([['effort'], effort.value]);
+    changes.push(effort.change);
+  }
   if (p.abilities !== undefined && !sameSet(p.abilities, settings.abilities)) {
     set(
       ['abilities'],
@@ -565,7 +613,7 @@ async function planProcess(
       );
     }
   }
-  if (edits.length > 0) {
+  if (edits.length > 0 || effort) {
     try {
       const merged = { ...settings };
       const spec: ProcessSpec = {
@@ -604,6 +652,7 @@ async function planProcess(
       if (p.tier !== undefined && settings.lane !== undefined) {
         next = removeTomlValue(next, ['lane'], tomlFile);
       }
+      if (effort?.value === null) next = removeTomlValue(next, ['effort'], tomlFile);
       parseProcessToml(next, tomlFile);
       work.files.push({ rel: `${rel}/${SETTINGS_FILES.process}`, text: next });
     } catch (error) {

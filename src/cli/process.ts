@@ -6,9 +6,10 @@ import { currentPart } from '../agents/change-part.js';
 import { GLOBAL_SCOPE } from '../agents/files.js';
 import { assertProject, fixedLane, shownRules, shownRulesLines } from '../context/show.js';
 import { UsageError } from '../errors.js';
+import { EFFORTS } from '../lanes/effort.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec } from './context.js';
-import { collect } from './create.js';
+import { collect, effortOption } from './create.js';
 import { guardedLoader } from './open.js';
 import { runPartChange } from './part-change.js';
 import { limitsText, textBlock } from './person.js';
@@ -18,7 +19,7 @@ import { asFileText, textOptions } from './text-option.js';
 const showCommand: CommandSpec = {
   name: 'show',
   summary:
-    'show a process: who it reports to, when it runs, its lane, its process.md and what reaches it',
+    'show a process: who it reports to, when it runs, its lane and effort, its process.md and what reaches it',
   needsHome: true,
   reads: true,
   configure(command) {
@@ -60,6 +61,7 @@ const showCommand: CommandSpec = {
       `  mode: ${p.mode ?? 'once'}`,
       `  runs on: ${when.join(', ') || 'nothing yet'}`,
       `  lane: ${p.lane ?? (p.tier !== undefined ? `the cheapest ready ${p.tier} lane` : '(the default)')}`,
+      `  effort: ${p.effort ?? '(the default)'}`,
       `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
       `  scope: ${p.scope ?? 'global'}`,
       ...(p.skipIf !== undefined ? [`  skips a firing when: ${p.skipIf}`] : []),
@@ -74,7 +76,8 @@ const showCommand: CommandSpec = {
 
 const setCommand: CommandSpec = {
   name: 'set',
-  summary: "change a process's reports, mode, schedule, events, lane, abilities or process.md",
+  summary:
+    "change a process's reports, mode, schedule, events, lane, effort, abilities or process.md",
   needsHome: true,
   configure(command) {
     command
@@ -87,6 +90,8 @@ const setCommand: CommandSpec = {
       .option('--messages <on|off>', 'whether a message to it fires it')
       .option('--lane <lane>', 'the lane it runs on')
       .option('--tier <tier>', 'or the tier whose cheapest ready lane it runs on')
+      .option('--effort <level>', `how hard it thinks: ${EFFORTS.join(', ')}`)
+      .option('--no-effort', 'the default effort')
       .option('--ability <name>', 'an ability it has (repeatable; replaces the list)', collect)
       .option('--no-abilities', 'no abilities')
       .option('--about <text>', 'what it does, step by step, its whole process.md; - reads stdin');
@@ -102,7 +107,9 @@ const setCommand: CommandSpec = {
     }
     const events = options.event as string[] | undefined;
     const abilities = options.ability as string[] | undefined;
+    const effort = effortOption(options.effort);
     const asked =
+      effort !== undefined ||
       ['reportTo', 'mode', 'schedule', 'lane', 'tier'].some((key) => text(key) !== undefined) ||
       events !== undefined ||
       options.events === false ||
@@ -124,6 +131,7 @@ const setCommand: CommandSpec = {
       if (messages !== undefined) p.messages = messages === 'on';
       if (text('lane') !== undefined) p.lane = text('lane')!;
       if (text('tier') !== undefined) p.tier = text('tier')!;
+      if (effort !== undefined) p.effort = effort;
       if (abilities !== undefined) p.abilities = abilities;
       else if (options.abilities === false) p.abilities = [];
       if (about !== undefined) p.text = asFileText(about);

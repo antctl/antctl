@@ -31,6 +31,8 @@ These options work on every command:
 
 `assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--check "<command>"`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer.
 
+`--effort` is `low`, `medium`, `high`, `xhigh` or `max`. The nearest one named wins: the job's `--effort`, then the flow step's `effort`, then the agent's own (`antctl person set <name> --effort high`, `antctl process set <name> --effort high`), then `[runs] effort` in the settings, which is `medium`. A model that doesn't offer that level runs at the nearest one it has.
+
 ### What "done" means
 
 An agent says it is done; antctl says what was checked. `task` and `wait` show it after "done":

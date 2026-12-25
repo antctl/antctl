@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as v from 'valibot';
 import { AGENT_FOLDERS, PROCESS_FLOW, REPORT_TO_YOU, skipIfCheck } from '../agents/files.js';
+import { effortFor } from '../agents/effort.js';
 import { loadAgents, type AgentInfo } from '../agents/load.js';
 import type { CreatorRef } from '../agents/names.js';
 import { nextTime } from '../agents/schedule.js';
@@ -559,7 +560,7 @@ async function fireOne(
       title: `${info.name}: fired by ${firing.text}`,
       owner: info.ref,
       lane: lane.lane,
-      effort: deps.settings.runs.effort,
+      effort: effortFor(undefined, info, deps.settings.runs.effort),
       ...(scope === null ? {} : { project: scope }),
       detail: { lane_why: lane.why },
       brief,

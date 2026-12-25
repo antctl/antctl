@@ -1,6 +1,7 @@
 // A flow's version (core-design section 5, P26 point 10): the hash of its text, and the snapshot a
 // run is pinned to, with every default applied. Pure.
 import { createHash } from 'node:crypto';
+import { isEffort } from '../lanes/effort.js';
 import type { ParsedStep } from './parse.js';
 import { parseFlow } from './parse.js';
 import { answersOf } from './check.js';
@@ -101,6 +102,7 @@ function stepOf(step: ParsedStep, ids: string[]): SnapStep {
     const value = text(raw[key]);
     if (value !== undefined) out[key] = value;
   }
+  if (isEffort(raw['effort'])) out.effort = raw['effort'];
   const loop = raw['loop'];
   if (isTable(loop)) {
     out.loop = {

@@ -9,6 +9,7 @@
 // run the effort within `max_effort`, or, for `low` work, without spare quota or above the tier it
 // ran on. It doesn't choose for anyone: every lane it may return is one the task's agent and
 // assigner may use.
+import { effortOfTask } from '../agents/effort.js';
 import { abilityProblem } from '../agents/load.js';
 import { parseAgentRef } from '../agents/names.js';
 import { parsePersonToml, settingsPath } from '../agents/files.js';
@@ -528,7 +529,7 @@ export function taskLanePicker(deps: {
     const facts = await readPickFacts(deps.ledger, deps.home);
     const goal = task.goal === null ? undefined : await deps.ledger.goal(task.goal);
     const request = await pickRequestFor(deps, task, {
-      effort: task.effort ?? deps.effort,
+      effort: await effortOfTask(deps.home, task, deps.effort),
       low: goal?.priority === 'low',
       skip: failedLanes(facts.lanes, run.lane, reason),
     });

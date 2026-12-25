@@ -345,6 +345,7 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
     };
     if (info.person) {
       facts.push(...(await (await modelsOf(lanes))(info.person.default_lane, info)));
+      if (info.person.effort) fact('Effort', info.person.effort, false);
       fact(
         'Works in',
         info.everywhere ? 'every project' : (info.projects ?? []).join(', '),

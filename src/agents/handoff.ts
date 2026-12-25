@@ -21,6 +21,7 @@ import { checkEffort, checkLane } from '../limits/check.js';
 import { heldLimits } from '../limits/check-data.js';
 import type { PartsLoader } from '../mods/loader.js';
 import { holds } from '../grants/grants.js';
+import { effortFor } from './effort.js';
 import { abilityProblem, type AgentInfo } from './load.js';
 import { agentDir, settingsPath, SETTINGS_FILES } from './files.js';
 
@@ -33,7 +34,7 @@ export interface HandoffDeps {
   lanes: LanesFile;
   agents: readonly AgentInfo[];
   loader: PartsLoader;
-  /** The effort its runs ask for when a task names none (`[runs] effort`). */
+  /** The effort its runs ask for when neither a task nor the person names one (`[runs] effort`). */
   effort: Effort;
 }
 
@@ -98,7 +99,7 @@ export async function handOff(deps: HandoffDeps, input: HandoffInput): Promise<H
     checkLane({ lane: input.lane, vendor: lane!.vendor, assignee: own }),
     checkEffort({
       lane: input.lane,
-      asked: deps.effort,
+      asked: effortFor(undefined, info, deps.effort),
       offered: lane!.efforts as Effort[] | undefined,
       limits: own,
     }),

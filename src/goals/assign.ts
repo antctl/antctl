@@ -3,6 +3,7 @@
 // person or a bare lane, with its brief written from the template; or a move of a task that isn't
 // running to another owner, lane or effort, by its assigner or you. The assigner is the caller. Everything 0.5 can know now is
 // checked at once: an assignment it refuses exits 3 and is recorded, each limit as `limit.refused`.
+import { effortFor } from '../agents/effort.js';
 import { agentRef, parseAgentRef, type CreatorRef } from '../agents/names.js';
 import { writeBrief, type BriefInput } from '../briefs/render.js';
 import { AppError, RefusedError, UsageError } from '../errors.js';
@@ -426,7 +427,11 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
       ])
     : own;
   const links = up ? [...(await linksOf(ledger, up)), ...own] : own;
-  const effort = input.effort ?? deps.settings.runs.effort;
+  const effort = effortFor(
+    input.effort,
+    deps.agents.find((agent) => agent.ref === owner),
+    deps.settings.runs.effort,
+  );
   const command = `assign ${'bare' in input.to ? `--bare --lane ${lane}` : input.to.person}`;
   const review =
     input.reviews === undefined
@@ -598,7 +603,11 @@ export async function moveTask(deps: AssignDeps, id: string, move: Move): Promis
     'bare' in move.to ||
     move.lane !== undefined ||
     (chosen.lane === '' && (await ledger.taskLanePicked(id)));
-  const effort = move.effort ?? task.effort ?? deps.settings.runs.effort;
+  const effort = effortFor(
+    move.effort ?? task.effort,
+    deps.agents.find((agent) => agent.ref === owner),
+    deps.settings.runs.effort,
+  );
   const brief = (await ledger.taskCreated(id))?.body as { brief?: Record<string, unknown> };
   const by = ledger.callerRef();
   // Only its assigner or you move it, and only while it isn't running or final: the ledger refuses

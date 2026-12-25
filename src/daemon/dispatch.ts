@@ -15,6 +15,7 @@
 // run, first within its priority, started on the person's lane after its own checks.
 import { adapterSupports } from '../abilities/supports.js';
 import { parseAgentRef } from '../agents/names.js';
+import { effortOfTask } from '../agents/effort.js';
 import { loadAgents } from '../agents/load.js';
 import type { AgentRef, CreatorRef } from '../agents/names.js';
 import { assignmentProblems } from '../goals/assignment.js';
@@ -379,7 +380,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       continue;
     }
     const bare = owner.startsWith('bare:');
-    const effort: Effort = task.effort ?? settings.runs.effort;
+    const effort: Effort = await effortOfTask(deps.home, task, settings.runs.effort);
     // 2. The assignment's limits, again, since limits change.
     const problems = await assignmentProblems(
       { ledger, home: deps.home, lanes: facts.lanes, agents, loader: deps.loader },

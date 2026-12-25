@@ -6,6 +6,7 @@
 // and 7); `--json` gives the same as one object. It also shows how long the job was expected to take
 // and, while its latest run is running, what that run does now and did last.
 import { UsageError } from '../errors.js';
+import { effortOfTask } from '../agents/effort.js';
 import { isEffort, EFFORTS, type Effort } from '../lanes/effort.js';
 import { readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import { resolveLane } from '../lanes/resolve.js';
@@ -236,7 +237,7 @@ async function run(
             ledger,
             task.id,
             task.lane,
-            task.effort ?? settings.runs.effort,
+            await effortOfTask(ctx.home.dir, task, settings.runs.effort),
             moveUpAfter,
           )
         : undefined;

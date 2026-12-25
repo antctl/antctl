@@ -11,6 +11,7 @@ import { decodeText } from '../files/text.js';
 import { formatTomlValue, type TomlEditValue } from '../files/toml-edit.js';
 import { writeTextFile } from '../files/write.js';
 import { writeRecorded } from '../history/recorder.js';
+import type { Effort } from '../lanes/effort.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import type { AgentRow, Ledger, RecordedFile } from '../ledger/ledger.js';
 import type { PartsLoader } from '../mods/loader.js';
@@ -41,6 +42,7 @@ import { limitLines } from '../limits/copies.js';
 import { startingGrants, type CreationGrants, type StartingGrants } from '../grants/change.js';
 import { giverText, grantLines, holds } from '../grants/grants.js';
 import { treeLimits } from '../limits/limits.js';
+import { effortAboveLimit } from './effort.js';
 import { abilityProblem, laneProblem } from './load.js';
 import { badName, type AgentKind } from './names.js';
 import { exampleOfFiles, filesHash, partFoldersIn } from '../example/manifest.js';
@@ -84,6 +86,8 @@ export interface PersonSpec {
   texts?: Readonly<Partial<Record<(typeof PERSON_FILES)[number], string>>>;
   /** The tool level of its runs (`tools` in `person.toml`). */
   tools?: ToolLevel;
+  /** The effort of its runs when nothing nearer names one (`effort` in `person.toml`). */
+  effort?: Effort;
   /** Limits asked for, as typed (`--limit key=value`). */
   limits?: CreationLimits;
   /** Credentials and sites asked for (`--credential`, `--site`). */
@@ -152,6 +156,8 @@ export interface ProcessSpec {
   messages?: boolean;
   lane?: string;
   tier?: string;
+  /** The effort of its runs (`effort` in `process.toml`). */
+  effort?: Effort;
   abilities?: readonly string[];
   /** `global` or a project. */
   scope?: string;
@@ -258,6 +264,12 @@ function refuse(problems: string[]): void {
   throw new UsageError(problems.join('; '));
 }
 
+/** Refuses an effort of its own above the `max_effort` it starts with. */
+function refuseEffort(effort: Effort | undefined, starting: StartingLimits): void {
+  const why = effortAboveLimit(effort, starting.entries);
+  if (why) refuse([why]);
+}
+
 /** `key = value` lines; undefined values are left out. */
 function tomlLines(entries: [string, TomlEditValue | undefined][]): string[] {
   return entries
@@ -307,6 +319,7 @@ export function personToml(spec: PersonSpec, copyLines: CopyLines = NO_COPIES): 
     `# ${spec.name}'s settings. The lanes and abilities are yours to change.`,
     ...tomlLines([
       ['default_lane', spec.lane],
+      ['effort', spec.effort],
       ['fallback_lanes', [...(spec.fallbacks ?? [])]],
       ['abilities', [...(spec.abilities ?? [])]],
       ['tools', spec.tools],
@@ -326,6 +339,7 @@ export function processToml(spec: ProcessSpec, copyLines: CopyLines = NO_COPIES)
       ['report_to', spec.reportTo],
       ['lane', spec.lane],
       ['tier', spec.tier],
+      ['effort', spec.effort],
       ['abilities', [...(spec.abilities ?? [])]],
       ['scope', spec.scope ?? GLOBAL_SCOPE],
     ]),
@@ -452,6 +466,7 @@ export async function preparePerson(env: CreateEnv, asked: PersonSpec): Promise<
     spec.limits ?? {},
     env.record !== false,
   );
+  refuseEffort(spec.effort, starting);
   const grants = await startingGrants(env.ledger, env.home, 'person', spec.name, spec.grants ?? {});
   const copied = copiedFrom(spec.files, [...entries.keys()]);
   return {
@@ -620,6 +635,7 @@ export async function prepareProcess(env: CreateEnv, spec: ProcessSpec): Promise
     spec.limits ?? {},
     env.record !== false,
   );
+  refuseEffort(spec.effort, starting);
   const grants = await startingGrants(
     env.ledger,
     env.home,

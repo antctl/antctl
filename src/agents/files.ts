@@ -9,6 +9,7 @@ import { TOOL_LEVELS } from '../adapters/contract.js';
 import { FileError } from '../files/file-error.js';
 import { parseToml, validateToml, type TomlTable } from '../files/toml.js';
 import { scanTomlLines } from '../files/toml-lines.js';
+import { EFFORTS } from '../lanes/effort.js';
 import { TIERS } from '../lanes/lanes-file.js';
 import type { AgentKind } from './names.js';
 
@@ -92,8 +93,12 @@ const plain = v.union(
   'must be plain text, a number, true or false, or a list of them',
 );
 
+/** The effort of its runs when nothing nearer names one (P69); antctl.toml's `[runs] effort` when left out. */
+const effort = v.optional(v.picklist(EFFORTS, `must be one of ${EFFORTS.join(', ')}`));
+
 const PersonSchema = v.object({
   default_lane: laneName,
+  effort,
   fallback_lanes: v.optional(v.array(laneName), []),
   /** Its tasks may move to another vendor's lanes on their own (FR-13.20); antctl.toml's when left out. */
   fallback_any_vendor: v.optional(v.boolean()),
@@ -122,6 +127,7 @@ const ProcessSchema = v.object({
   report_to: v.optional(v.pipe(v.string(), v.minLength(1, "can't be empty"))),
   lane: v.optional(laneName),
   tier: v.optional(v.string()),
+  effort,
   abilities: v.optional(nameList, []),
   scope: v.optional(v.pipe(v.string(), v.minLength(1, "can't be empty")), GLOBAL_SCOPE),
   skip_if: v.optional(SkipIfSchema),

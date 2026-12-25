@@ -6,6 +6,7 @@
 // is created again); a task that has had a run must appear unchanged. Each new task gets the
 // assignment checks at once, and a refusal names every bad entry.
 import * as v from 'valibot';
+import { effortFor } from '../agents/effort.js';
 import type { AgentInfo } from '../agents/load.js';
 import { agentRef, parseAgentRef } from '../agents/names.js';
 import { AppError, RefusedError, UsageError } from '../errors.js';
@@ -228,7 +229,11 @@ export async function writePlan(
         problem(`its worktree: ${error.message}`);
       }
     }
-    const effort: Effort = entry.effort ?? deps.settings.runs.effort;
+    const effort: Effort = effortFor(
+      entry.effort,
+      deps.agents.find((agent) => agent.ref === owner),
+      deps.settings.runs.effort,
+    );
     const chain = goal.planner === 'you' ? [] : [goal.planner];
     for (const found of await assignmentProblems(deps, {
       assigner: goal.planner,

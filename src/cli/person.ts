@@ -14,10 +14,11 @@ import { assertProject, fixedLane, shownRules, shownRulesLines } from '../contex
 import { UsageError } from '../errors.js';
 import { formatTomlValue, type TomlEditValue } from '../files/toml-edit.js';
 import { holds } from '../grants/grants.js';
+import { EFFORTS } from '../lanes/effort.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
-import { collect } from './create.js';
+import { collect, effortOption } from './create.js';
 import { guardedLoader, redactionNotices, withLedger } from './open.js';
 import { runPartChange } from './part-change.js';
 import { withReadLedger } from './read-ledger.js';
@@ -128,7 +129,7 @@ export function limitsText(limits: Readonly<Record<string, unknown>> | undefined
 const showCommand: CommandSpec = {
   name: 'show',
   summary:
-    'show a person: its lane, abilities, projects, limits, grants, person.md and rules, and what reaches it in a project',
+    'show a person: its lane, effort, abilities, projects, limits, grants, person.md and rules, and what reaches it in a project',
   needsHome: true,
   reads: true,
   configure(command) {
@@ -171,6 +172,7 @@ const showCommand: CommandSpec = {
     const lines = [
       `person ${name}`,
       `  lane: ${p.lane}`,
+      `  effort: ${p.effort ?? '(the default)'}`,
       `  fallbacks: ${(p.fallbacks ?? []).join(', ') || 'none'}`,
       `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
       `  tools: ${p.tools ?? '(the default)'}`,
@@ -194,12 +196,17 @@ const showCommand: CommandSpec = {
 
 const setCommand: CommandSpec = {
   name: 'set',
-  summary: "change a person's lane, fallbacks, abilities, tools, person.md or rules",
+  summary: "change a person's lane, effort, fallbacks, abilities, tools, person.md or rules",
   needsHome: true,
   configure(command) {
     command
       .argument('<name>', 'the person')
       .option('--lane <lane>', 'its usual model, e.g. claude-code/sonnet')
+      .option(
+        '--effort <level>',
+        `how hard it thinks unless a job says otherwise: ${EFFORTS.join(', ')}`,
+      )
+      .option('--no-effort', 'the default effort')
       .option(
         '--fallback <lane>',
         'a model to fall back on, in order (repeatable; replaces the list)',
@@ -220,8 +227,10 @@ const setCommand: CommandSpec = {
     const texts = await textOptions(ctx, options, { about: '--about', rules: '--rules' });
     const fallbacks = options.fallback as string[] | undefined;
     const abilities = options.ability as string[] | undefined;
+    const effort = effortOption(options.effort);
     const asked =
       typeof options.lane === 'string' ||
+      effort !== undefined ||
       fallbacks !== undefined ||
       options.fallbacks === false ||
       abilities !== undefined ||
@@ -235,6 +244,7 @@ const setCommand: CommandSpec = {
     }
     await runPartChange(ctx, 'person', name, `person set ${name}`, (p) => {
       if (typeof options.lane === 'string') p.lane = options.lane;
+      if (effort !== undefined) p.effort = effort;
       if (fallbacks !== undefined) p.fallbacks = fallbacks;
       else if (options.fallbacks === false) p.fallbacks = [];
       if (abilities !== undefined) p.abilities = abilities;

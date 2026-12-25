@@ -1,6 +1,7 @@
 // The flow file's key table (core-design section 3): the one list `flow schema` prints and the parser
 // and the checker read, so they can't drift apart.
 import { BASES, TOOL_LEVELS } from '../adapters/contract.js';
+import { EFFORTS } from '../lanes/effort.js';
 
 export { BASES, TOOL_LEVELS };
 
@@ -234,6 +235,14 @@ export const STEP_KEYS: readonly KeyDef[] = [
     default: "the actor's own lane",
     meaning: 'Overrides the lane the step runs on.',
     example: '"claude-code/haiku"',
+  },
+  {
+    name: 'effort',
+    where: 'step',
+    type: EFFORTS.join(' | '),
+    default: "the actor's own, else `[runs] effort` in the settings",
+    meaning: 'How hard the step thinks; the nearest level its lane offers is used.',
+    example: '"high"',
   },
   {
     name: 'cwd',

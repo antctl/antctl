@@ -95,7 +95,7 @@ function setupLines(colony: string): string[] {
     `  a new person: \`${COMMAND} create person <name> --lane <lane> --about "<what it does>" --rules "<its rules>"\``,
     `  one more rule: \`${COMMAND} rule add <person> "<rule>"\`; see them: \`${COMMAND} rule list <person>\`; remove one: \`${COMMAND} rule rm <person> <n>\``,
     `  a rule for every agent: \`${COMMAND} rule add everyone "<rule>"\`; for everyone in a project: \`${COMMAND} rule add project:<name> "<rule>"\`; only the owner can change those`,
-    `  a person's lane, fallbacks, abilities, tools, person.md or whole rules: \`${COMMAND} person set <name> …\`; see it: \`${COMMAND} person show <name>\``,
+    `  a person's lane, effort, fallbacks, abilities, tools, person.md or whole rules: \`${COMMAND} person set <name> …\`; see it: \`${COMMAND} person show <name>\``,
     `  its projects: \`${COMMAND} person add-project|remove-project <name> <project>\``,
     `  a new process: \`${COMMAND} create process <name> --report-to <you|person> --schedule "<cron>" --about "<what it does>"\`; change one: \`${COMMAND} process set <name> …\``,
     `  limits and grants: \`${COMMAND} limit set|remove\`, \`${COMMAND} grant|revoke\``,

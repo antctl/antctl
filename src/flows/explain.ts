@@ -47,6 +47,8 @@ export interface ExplainedStep {
   /** For a cmd step: exit code to answer. */
   exit?: Valued<Record<string, string>>;
   lane?: string;
+  /** The effort the step names; none when its actor's own, or the default, is used. */
+  effort?: string;
   cwd?: string;
   fanout: boolean;
   /** For a model step a loop can come back to: whether it resumes its earlier session (P27 point 5). */
@@ -189,6 +191,8 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
   }
   const lane = str(raw['lane']);
   if (lane !== undefined) explained.lane = lane;
+  const effort = str(raw['effort']);
+  if (effort !== undefined) explained.effort = effort;
   const cwd = str(raw['cwd']);
   if (cwd !== undefined) explained.cwd = cwd;
   return explained;
@@ -292,7 +296,7 @@ export function explainLines(explained: Explained): string[] {
   explained.steps.forEach((step, index) => {
     lines.push('');
     lines.push(
-      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}`,
+      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}`,
     );
     if (step.brief !== undefined) lines.push(`   brief: ${step.brief}`);
     const io: string[] = [];

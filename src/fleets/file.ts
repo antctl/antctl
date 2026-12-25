@@ -6,6 +6,7 @@ import { parse, TomlError } from 'smol-toml';
 import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
 import { PROCESS_MODES } from '../agents/files.js';
 import { nearest } from '../files/nearest.js';
+import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
 import { scanFlowLines, type LineSource } from '../flows/parse.js';
 import type { Finding } from '../flows/schema.js';
 import type { SettingsTable } from '../settings/fleet.js';
@@ -21,6 +22,8 @@ type Table = Record<string, unknown>;
 export interface FleetPerson {
   name: string;
   lane: string;
+  /** Its own effort (P69); null takes it away, which only `person set --no-effort` asks for. */
+  effort?: Effort | null;
   fallbacks?: string[];
   abilities?: string[];
   projects?: string[];
@@ -42,6 +45,8 @@ export interface FleetProcess {
   messages?: boolean;
   lane?: string;
   tier?: string;
+  /** Its own effort (P69); null takes it away, which only `process set --no-effort` asks for. */
+  effort?: Effort | null;
   abilities?: string[];
   scope?: string;
   skipIf?: string;
@@ -164,6 +169,7 @@ type Kind = 'string' | 'strings' | 'boolean' | 'table';
 const PERSON_KEYS: Record<string, [Kind, string]> = {
   name: ['string', 'name'],
   lane: ['string', 'lane'],
+  effort: ['string', 'effort'],
   fallbacks: ['strings', 'fallbacks'],
   abilities: ['strings', 'abilities'],
   projects: ['strings', 'projects'],
@@ -184,6 +190,7 @@ const PROCESS_KEYS: Record<string, [Kind, string]> = {
   messages: ['boolean', 'messages'],
   lane: ['string', 'lane'],
   tier: ['string', 'tier'],
+  effort: ['string', 'effort'],
   abilities: ['strings', 'abilities'],
   scope: ['string', 'scope'],
   skip_if: ['string', 'skipIf'],
@@ -285,6 +292,24 @@ function need(
     key,
     what: `\`${key}\` is missing`,
     fix,
+  });
+}
+
+/** A finding for an `effort` that is no level. */
+function checkEffortLevel(
+  findings: FleetFinding[],
+  section: string,
+  line: number | undefined,
+  value: unknown,
+): void {
+  if (value === undefined || isEffort(value)) return;
+  findings.push({
+    section,
+    level: 'error',
+    ...(line === undefined ? {} : { line }),
+    key: 'effort',
+    what: `\`effort\` must be one of ${EFFORTS.join(', ')}`,
+    fix: `use one of ${EFFORTS.join(', ')}`,
   });
 }
 
@@ -396,6 +421,7 @@ export function parseFleet(source: string, origin: string): FleetFile {
       'lane',
       'give its lane, e.g. `lane = "claude-code/sonnet"`',
     );
+    checkEffortLevel(findings, section, lineOf('effort'), entry.effort);
     if (entry.tools !== undefined && !(TOOL_LEVELS as readonly string[]).includes(entry.tools)) {
       findings.push({
         section,
@@ -434,6 +460,7 @@ export function parseFleet(source: string, origin: string): FleetFile {
       'text',
       "write its flow (process.md) as `text = '''...'''`",
     );
+    checkEffortLevel(findings, section, lineOf('effort'), entry.effort);
     if (entry.mode !== undefined && !(PROCESS_MODES as readonly string[]).includes(entry.mode)) {
       findings.push({
         section,
