@@ -279,7 +279,8 @@ async function stillMarked(deps: GitEnv, root: string, copy: CopyToJoin): Promis
 /** One copy to join: its folder, and the commit it was made from. */
 export interface CopyToJoin {
   id: string;
-  dir: string;
+  /** Its folder, where a conflict is marked; without one a conflict is only told. */
+  dir?: string;
   base: string;
   /** Its last commit. */
   head: string;
@@ -349,7 +350,9 @@ export async function joinCopies(
     }
     for (const copy of left) {
       const one = await joinOne(deps, root, { base: copy.base, ours: at, theirs: copy.head });
-      await gitOut(deps, copy.dir, ['reset', '--quiet', '--hard', one.commit]);
+      if (copy.dir !== undefined) {
+        await gitOut(deps, copy.dir, ['reset', '--quiet', '--hard', one.commit]);
+      }
       conflicts.push({
         id: copy.id,
         files: one.conflict?.files ?? [],

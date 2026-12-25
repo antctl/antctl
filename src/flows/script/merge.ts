@@ -125,7 +125,7 @@ export async function mergeCopies(
     if (row.task === null) continue;
     await ledger.recordHarness(
       MERGE_EVENTS.merged,
-      { task: row.task, commit: head, into: 'folder', files: one.files.length },
+      { task: row.task, commit: head, route: 'folder', files: one.files.length },
       { project },
     );
   }

@@ -33,6 +33,7 @@ import { MERGE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { git, gitOut, gitWhy } from '../worktrees/git.js';
 import { WORK_DIR } from '../worktrees/worktrees.js';
+import { copyBase, joinTask } from './join.js';
 import { keptRules, readRules, type MergeRules } from './rules.js';
 import { undoToReapply } from './state.js';
 import { projectFolder } from '../history/project.js';
@@ -244,6 +245,11 @@ export async function mergeTask(deps: HostDeps, input: MergeInput): Promise<Merg
     return refused(ledger, task, input.by, `another merge of ${task.project} is in progress`);
   }
   try {
+    // One that worked in a copy of the folder as it was is joined into the folder (P74).
+    const base = work.type === 'commit' ? await copyBase(ledger, task.id) : undefined;
+    if (base !== undefined) {
+      return await joinTask(deps, { task, repo, commit, base, by: input.by });
+    }
     const rules = (await keptRules(deps.home, task.project)) ?? (await readRules(deps, repo));
     if (work.type === 'pr') {
       if (!repo.github) {
