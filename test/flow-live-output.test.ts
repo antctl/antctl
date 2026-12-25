@@ -324,13 +324,13 @@ describe('what the tree says of an agent by its last report', () => {
     return { ...found, id };
   }
 
-  it('blocked, while the task itself still is, it has not ended, and is not marked', async () => {
-    const { ledger, node, id } = await reported('blocked');
+  it('blocked, naming nothing that would start it again, it is marked blocked, with why', async () => {
+    const { ledger, node, id } = await reported('blocked', 'no key');
     expect((await ledger.task(id))!.state).toBe('blocked');
     const shown = await node(id);
-    expect(shown.state).toBe('queued');
-    expect(shown.blocked).toBeUndefined();
-    expect(shown.failure).toBeNull();
+    expect(shown.state).toBe('failed');
+    expect(shown.blocked).toBe(true);
+    expect(shown.failure).toBe('no key');
   });
 
   it('blocked and back with its assigner it has failed, and is marked blocked', async () => {
