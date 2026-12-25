@@ -3846,13 +3846,20 @@ export class Ledger {
 
   /** A run's turns and how many of them were a redo (a flow step's follow-up), from its `run.turn` rows (P27 point 1). */
   async runTurns(run: string): Promise<{ turns: number; followUps: number }> {
+    // Only the rows of its own time are read: a flow's page asks this for every step.
+    const row = this.db.prepare('SELECT started_at, ended_at FROM runs WHERE id = ?').get(run);
+    const since = String(row?.started_at ?? '');
+    const until =
+      typeof row?.ended_at === 'string'
+        ? new Date(Date.parse(row.ended_at) + 60_000).toISOString()
+        : '9';
     const raw = this.db
       .prepare(
         `SELECT count(*) AS turns,
                 coalesce(SUM(CASE WHEN json_extract(body, '$.prompt_kind') = 'redo' THEN 1 ELSE 0 END), 0) AS redos
-         FROM history WHERE type = 'run.turn' AND json_extract(body, '$.run') = ?`,
+         FROM history WHERE type = 'run.turn' AND at >= ? AND at <= ? AND json_extract(body, '$.run') = ?`,
       )
-      .get(run);
+      .get(since, until, run);
     return { turns: Number(raw?.turns ?? 0), followUps: Number(raw?.redos ?? 0) };
   }
 
