@@ -2,6 +2,7 @@
 // and the checker read, so they can't drift apart.
 import { BASES, TOOL_LEVELS } from '../adapters/contract.js';
 import { EFFORTS } from '../lanes/effort.js';
+import { API_TEXT } from './script/guide.js';
 
 export { BASES, TOOL_LEVELS };
 
@@ -33,6 +34,38 @@ export interface KeyDef {
 }
 
 export const FLOW_KEYS: readonly KeyDef[] = [
+  {
+    name: 'for',
+    where: 'flow',
+    type: 'string',
+    default: 'none',
+    meaning: 'What the flow does, in a few words; with it or `fits` it is a part other work can take in.',
+    example: '"clicks through every screen in a real browser"',
+  },
+  {
+    name: 'fits',
+    where: 'flow',
+    type: 'string',
+    default: 'none',
+    meaning: 'When it belongs in a job, in your words.',
+    example: '"what a person sees on a screen could have changed"',
+  },
+  {
+    name: 'important',
+    where: 'flow',
+    type: 'boolean',
+    default: 'false',
+    meaning: 'As a part, it may be left out of a job only with a reason.',
+    example: 'true',
+  },
+  {
+    name: 'projects',
+    where: 'flow',
+    type: 'string[]',
+    default: 'every project',
+    meaning: 'The projects its parts are for.',
+    example: '["shop"]',
+  },
   {
     name: 'name',
     where: 'flow',
@@ -87,6 +120,30 @@ export const FLOW_KEYS: readonly KeyDef[] = [
 ];
 
 export const STEP_KEYS: readonly KeyDef[] = [
+  {
+    name: 'for',
+    where: 'step',
+    type: 'string',
+    default: 'none',
+    meaning: 'What the step does, in a few words; with it or `fits` it is a part other work can take in.',
+    example: '"clicks through every screen in a real browser"',
+  },
+  {
+    name: 'fits',
+    where: 'step',
+    type: 'string',
+    default: 'none',
+    meaning: 'When it belongs in a job, in your words.',
+    example: '"what a person sees on a screen could have changed"',
+  },
+  {
+    name: 'important',
+    where: 'step',
+    type: 'boolean',
+    default: 'false',
+    meaning: 'As a part, it may be left out of a job only with a reason.',
+    example: 'true',
+  },
   {
     name: 'id',
     where: 'step',
@@ -172,19 +229,11 @@ export const STEP_KEYS: readonly KeyDef[] = [
   {
     name: 'next',
     where: 'step',
-    type: 'step id | { <answer> = step id } | step id[]',
+    type: 'step id | { <answer> = step id }',
     default: 'the following step, then end',
-    meaning: 'Where the flow goes: one step, a step per answer, or a list of parallel branches.',
+    meaning:
+      'Where the flow goes: one step, or a step per answer. Work side by side is for a flow written as a script.',
     example: '{ pass = "end", fail = "build" }',
-  },
-  {
-    name: 'join',
-    where: 'step',
-    type: 'all | any | number',
-    default: 'all',
-    meaning: 'On a step reached from parallel branches: how many must arrive.',
-    example: '"all"',
-    sketch: true,
   },
   {
     name: 'loop',
@@ -193,15 +242,6 @@ export const STEP_KEYS: readonly KeyDef[] = [
     default: '{ max = 3, then = "escalate" }',
     meaning: 'Back-edge entries allowed per pass, then where the flow goes.',
     example: '{ max = 2 }',
-  },
-  {
-    name: 'fanout',
-    where: 'step',
-    type: 'table',
-    default: 'none',
-    meaning: 'Workers per lane or alias, with join, their tools and base, and integrate.',
-    example: '{ lanes = { gemini = 3 }, tools = "edit" }',
-    sketch: true,
   },
   {
     name: 'timeout',
@@ -218,15 +258,6 @@ export const STEP_KEYS: readonly KeyDef[] = [
     default: '{ retries = 1, then = "escalate" }',
     meaning: 'What happens when the step breaks.',
     example: '{ retries = 1, then = "escalate" }',
-  },
-  {
-    name: 'on_worker_error',
-    where: 'step',
-    type: '{ after?: string, retries?: number, then: string }',
-    default: '{ retries = 1, then = "lost" }',
-    meaning: "What happens when one of a fan-out's workers breaks.",
-    example: '{ retries = 1, then = "lost" }',
-    sketch: true,
   },
   {
     name: 'lane',
@@ -310,14 +341,12 @@ export const LOOP_MAX = 3;
 export const INLINE_MAX_BYTES = 32 * 1024;
 
 export const ON_ERROR_DEFAULT = { retries: 1, then: 'escalate' } as const;
-export const ON_WORKER_ERROR_DEFAULT = { retries: 1, then: 'lost' } as const;
 
 /** A cmd step's exit-code map when it has no `exit`. */
 export const EXIT_DEFAULT = { '0': 'pass', '1': 'fail', other: 'error' } as const;
 
 /** What a `then` may name besides a step, end, escalate or the step's own answers. */
 export const ERROR_THEN_EXTRA = ['another'] as const;
-export const WORKER_ERROR_THEN_EXTRA = ['another', 'lost'] as const;
 
 /** The key's definition, if it's one of the flow's or a step's. */
 export function keyDef(where: 'flow' | 'step', name: string): KeyDef | undefined {
@@ -347,7 +376,6 @@ export function schemaJson(): {
       loop_max: LOOP_MAX,
       inline_max_bytes: INLINE_MAX_BYTES,
       on_error: ON_ERROR_DEFAULT,
-      on_worker_error: ON_WORKER_ERROR_DEFAULT,
       exit: EXIT_DEFAULT,
     },
   };
@@ -384,6 +412,12 @@ export function schemaLines(): string[] {
     `Tool levels: ${TOOL_LEVELS.join(', ')}`,
     `Bases: ${BASES.join(', ')}, or a file`,
     `Defaults: loop max ${LOOP_MAX}; inputs up to ${INLINE_MAX_BYTES / 1024} kB are inlined`,
-    'Sketch keys are checked but the first engine does not run them.',
+    'Sketch keys are checked but not run.',
+    '',
+    'Work whose shape is only known while it runs is a flow written as a script, `flows/<name>.js`:',
+    '',
+    ...API_TEXT.split('\n'),
+    '',
+    'Lines at the top of a script: // for:, // fits:, // important, // projects:, // input:, // at once:, // starts: <schedule> in <project>, // may change, // lead: <who>.',
   ];
 }

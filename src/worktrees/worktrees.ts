@@ -20,6 +20,7 @@ import { isFinalTask } from '../ledger/states.js';
 import { BRANCH_PREFIX } from '../name.js';
 import type { RunResult } from '../proc/run.js';
 import { unlinkShared } from './deps.js';
+import { commitOfNow } from './copies.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
 
 /** Your colony's folder of worktrees and shared stores (ADR-0013). */
@@ -29,14 +30,15 @@ export const WORK_DIR = 'work';
 export const REMOVE_TRIES = 3;
 
 /** What a task's worktree is (FR-06.01). */
-export type WorktreeChoice = 'fresh' | 'own' | 'mine' | `on:${string}`;
+export type WorktreeChoice = 'fresh' | 'copy' | 'own' | 'mine' | `on:${string}`;
 
 /** The choices as text, for help and messages. */
-export const WORKTREE_CHOICES = 'fresh (a new copy), own, mine or on:<task>';
+export const WORKTREE_CHOICES =
+  'fresh (from the main branch), copy (of the folder as it is now), own, mine or on:<task>';
 
 /** `text` as a worktree choice, or undefined when it isn't one. */
 export function parseWorktreeChoice(text: string): WorktreeChoice | undefined {
-  if (text === 'fresh' || text === 'own' || text === 'mine') return text;
+  if (text === 'fresh' || text === 'copy' || text === 'own' || text === 'mine') return text;
   if (/^on:\S+$/.test(text)) return text as `on:${string}`;
   return undefined;
 }
@@ -114,6 +116,12 @@ const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 export async function choiceOf(ledger: Ledger, task: string): Promise<WorktreeChoice | undefined> {
   const body = (await ledger.taskCreated(task))?.body as { worktree?: unknown } | undefined;
+  // The copy a step of a flow script made, whoever worked in it last (P74).
+  const copy = typeof body?.worktree === 'string' ? /^copy-of:([^/]+)\/(.+)$/.exec(body.worktree) : null;
+  if (copy !== null) {
+    const holder = await ledger.scriptCopyHolder(copy[1]!, copy[2]!);
+    return holder === task ? 'own' : `on:${holder ?? copy[2]!}`;
+  }
   const choice =
     typeof body?.worktree === 'string' ? parseWorktreeChoice(body.worktree) : undefined;
   const from = handedFrom(choice);
@@ -273,7 +281,14 @@ async function make(
   kind: WorktreeRow['kind'],
   pathOf: (n: number) => string,
 ): Promise<PreparedWorktree> {
-  const base = await mainBase(deps, input.repo, input.project);
+  const base: Base =
+    input.choice === 'copy'
+      ? {
+          branch: 'the folder as it is now',
+          commit: await commitOfNow(deps.git, input.repo),
+          from: 'your checkout',
+        }
+      : await mainBase(deps, input.repo, input.project);
   const slot = await freeSlot(deps, input.repo, pathOf, (n) =>
     taskBranch(input.agent, input.task, n),
   );

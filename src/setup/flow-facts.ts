@@ -4,6 +4,7 @@ import type { Known } from '../flows/check.js';
 import { explainFlow, inlineValue, type ExplainedStep } from '../flows/explain.js';
 import type { ParsedFlow } from '../flows/parse.js';
 import { LOOP_MAX } from '../flows/schema.js';
+import { formOf, headerOf } from '../flows/script/header.js';
 import { resolveLane } from '../lanes/resolve.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import { flowSchedule } from '../flows/when.js';
@@ -192,8 +193,27 @@ export function flowStarts(parsed: ParsedFlow): string {
   return one === undefined ? 'started by hand' : `starts ${scheduleWords(one.schedule).long}`;
 }
 
-/** The first comment line of a flow's file. */
+/** A flow written as a script, for what only reads its head: when it starts, and its input (P74). */
+export function scriptAsFlow(source: string, origin: string): ParsedFlow {
+  const { header } = headerOf(source);
+  return {
+    origin,
+    flow: {
+      ...(header.starts === undefined ? {} : { when: header.starts }),
+      ...(header.input === undefined ? {} : { input: header.input }),
+    },
+    steps: [],
+    lineOf: () => undefined,
+  };
+}
+
+/** What a flow's file says it does: its `for` line when a script has one, else its first comment line. */
 export const flowAbout = (source: string): string => {
+  if (formOf(source) === 'script') {
+    const { header } = headerOf(source);
+    const said = header.for ?? /^\s*\/\/\s*(.+)$/m.exec(source)?.[1]?.trim() ?? '';
+    return `${said}${said === '' || /[.!?]$/.test(said) ? '' : '.'} A script: its steps are decided while it runs.`.trim();
+  }
   const first = source.replace(/^\ufeff/, '').split(/\r?\n/, 1)[0] ?? '';
   return first.startsWith('#') ? first.replace(/^#+\s*/, '').trim() : '';
 };

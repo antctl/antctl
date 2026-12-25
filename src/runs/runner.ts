@@ -81,6 +81,7 @@ import { followUpPrompt } from '../flows/brief.js';
 import type { SnapStep } from '../flows/engine.js';
 import type { ReadOutput } from '../flows/answer.js';
 import { flowTurn, installFlowLaneResolver } from '../flows/run.js';
+import { repliesToScript } from '../flows/script/reply.js';
 import type { OutputTypes } from '../reports/types.js';
 import { AWAKE_TICK_MS, AwakeClock, AwakeDeadline, whenPassed } from '../proc/awake.js';
 import type { Launcher, LaunchPlace } from '../runtime/native.js';
@@ -1016,7 +1017,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     if (flow) installFlowLaneResolver(deps.home);
     /** Why the last flow turn gave no answer, for its follow-up. */
     let flowProblem:
-      | { why: 'missing' | 'ambiguous' | 'unaskable'; ambiguous?: string[]; detail?: string }
+      | {
+          why: 'missing' | 'ambiguous' | 'unaskable' | 'shape';
+          ambiguous?: string[];
+          detail?: string;
+        }
       | undefined;
 
     /** One turn: `turn` 1 starts the session, later ones resume it with `message`. */
@@ -1377,7 +1382,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       // A one-answer step whose reply has no ANSWER line at all takes its one answer, with no
       // follow-up. A line naming something not allowed, or two answers, is still a problem.
       let implied = false;
-      const only = flow!.step.answers.length === 1 ? flow!.step.answers[0] : undefined;
+      // A script's agent has its own reading, which knows a reply with no answer in it (P74).
+      const only =
+        flow!.step.answers.length === 1 && !repliesToScript(flow!.step)
+          ? flow!.step.answers[0]
+          : undefined;
       if (
         turn.problem?.why === 'missing' &&
         finished &&

@@ -1,0 +1,130 @@
+// How the steps of a script's run share the folder and the computer (P74): at most so many at once,
+// and those that may write take turns in one place, so no edit is lost and no check runs on half a
+// change. Read once for a pass of the dispatcher, then kept up as it starts runs.
+import type { ToolLevel } from '../../adapters/contract.js';
+import type { Ledger, TaskRow } from '../../ledger/ledger.js';
+import type { SnapStep } from '../engine.js';
+import type { ScriptCall } from './calls.js';
+
+/** Where a step works: the project's folder, or the copy made by a step. */
+type Place = string;
+const FOLDER: Place = '';
+
+interface Load {
+  live: number;
+  /** Who writes in each place now. */
+  writers: Map<Place, string>;
+}
+
+/** Whether a step may change files: a command, or an agent with more than reading. */
+export function mayWrite(step: SnapStep, tools: ToolLevel | undefined): boolean {
+  if (step.actor.kind === 'cmd') return true;
+  const level = step.tools ?? tools ?? 'full';
+  return level !== 'none' && level !== 'read';
+}
+
+export class Turns {
+  /** By the run at the top: a flow that is a part shares the limit of the run it is a part of. */
+  private readonly loads = new Map<string, Load>();
+  private readonly tops = new Map<string, { top: string; atOnce: number; script: boolean }>();
+
+  private constructor(
+    private readonly ledger: Ledger,
+    private readonly toolsOf: (task: TaskRow) => ToolLevel | undefined,
+  ) {}
+
+  static async read(
+    ledger: Ledger,
+    toolsOf: (task: TaskRow) => ToolLevel | undefined,
+  ): Promise<Turns> {
+    const turns = new Turns(ledger, toolsOf);
+    if (!(await ledger.scriptsLive())) return turns;
+    for (const run of await ledger.runningRuns()) {
+      const task = run.task === null ? undefined : await ledger.task(run.task);
+      if (task?.flowEntry) await turns.take(task);
+    }
+    return turns;
+  }
+
+  /** The step of a task, the run it counts for, and where it works; none for a run with no script above it. */
+  private async of(task: TaskRow): Promise<
+    | { step: SnapStep; top: string; atOnce: number; place: Place; shared: boolean; load: Load }
+    | undefined
+  > {
+    if (task.flowEntry === null) return undefined;
+    const entry = await this.ledger.flowEntry(task.flowEntry);
+    if (!entry) return undefined;
+    let known = this.tops.get(entry.run);
+    if (known === undefined) {
+      let run = await this.ledger.flowRun(entry.run);
+      while (run?.parentEntry) {
+        const parent = await this.ledger.flowEntry(run.parentEntry);
+        const above = parent ? await this.ledger.flowRun(parent.run) : undefined;
+        if (!above) break;
+        run = above;
+      }
+      const state = run ? await this.ledger.scriptState(run.id) : undefined;
+      known = {
+        top: run?.id ?? entry.run,
+        atOnce: state?.options.atOnce ?? 0,
+        script: state !== undefined,
+      };
+      this.tops.set(entry.run, known);
+    }
+    if (!known.script) return undefined;
+    const flow = await this.ledger.flowSnapshot(entry.run);
+    const step = flow.steps.find((one) => one.id === entry.step);
+    if (!step) return undefined;
+    let load = this.loads.get(known.top);
+    if (load === undefined) this.loads.set(known.top, (load = { live: 0, writers: new Map() }));
+    return {
+      step,
+      ...known,
+      place: placeOf(step, flow.steps),
+      shared: step.call?.shared === true,
+      load,
+    };
+  }
+
+  /** Why a step can't start now, in words for whoever watches; undefined when it can. */
+  async why(task: TaskRow): Promise<string | undefined> {
+    const one = await this.of(task);
+    if (!one) return undefined;
+    if (one.atOnce > 0 && one.load.live >= one.atOnce) {
+      return `${one.atOnce} of its flow work already (at once: ${one.atOnce})`;
+    }
+    if (one.shared || !mayWrite(one.step, this.toolsOf(task))) return undefined;
+    const writer = one.load.writers.get(one.place);
+    if (writer === undefined) return undefined;
+    const out =
+      one.step.actor.kind === 'cmd'
+        ? "shared: true lets it run beside it"
+        : "tools: 'read' or copy: true lets it work beside it";
+    return `waits for its turn in the ${one.place === FOLDER ? 'folder' : 'copy'}: ${writer} may write there now (${out})`;
+  }
+
+  /** Counts a step that works now. */
+  async take(task: TaskRow): Promise<void> {
+    const one = await this.of(task);
+    if (!one) return;
+    one.load.live += 1;
+    if (!one.shared && mayWrite(one.step, this.toolsOf(task))) {
+      one.load.writers.set(one.place, one.step.id);
+    }
+  }
+}
+
+/** Where a step works: the copy it is in, or the folder. */
+function placeOf(step: SnapStep, steps: readonly SnapStep[]): Place {
+  const call: ScriptCall | undefined = step.call;
+  if (call?.in !== undefined) return call.in;
+  if (call?.copy !== true) return FOLDER;
+  return copyStep(step, steps);
+}
+
+/** The step a copy is named by: the one that made it, a conversation's first turn. */
+export function copyStep(step: SnapStep, steps: readonly SnapStep[]): string {
+  const talk = step.call?.talk;
+  if (talk === undefined) return step.id;
+  return steps.find((one) => one.call?.talk === talk)?.id ?? step.id;
+}

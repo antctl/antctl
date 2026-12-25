@@ -44,6 +44,7 @@ import { renameWithRetry, writeTextFile } from '../files/write.js';
 import { nearest } from '../files/nearest.js';
 import { checkFlow, summary, type Known } from '../flows/check.js';
 import { parseFlowValue } from '../flows/parse.js';
+import { checkScript } from '../flows/script/header.js';
 import { flowVersionHash } from '../flows/version.js';
 import { holds } from '../grants/grants.js';
 import { writeRecorded } from '../history/recorder.js';
@@ -731,6 +732,57 @@ async function planFlows(
       continue;
     }
     seen.add(flow.name);
+    const script = flow.table['script'];
+    if (script !== undefined) {
+      if (typeof script !== 'string' || flow.table['step'] !== undefined) {
+        found.add(
+          'error',
+          part,
+          'script',
+          'a flow is either a script, as text, or has steps',
+          "keep one: `script = '''…'''`, or [[flow.step]]",
+        );
+        continue;
+      }
+      for (const finding of checkScript(script, `${flow.name}.js`))
+        found.all.push({ ...finding, section: flow.section });
+      // What it runs is only known while it runs, so all of it is to be looked at.
+      listed.push({ section: flow.section, step: 'script', what: 'cmd', text: script });
+      const at = `${FLOWS_FOLDER}/${flow.name}.js`;
+      const now = await readOptional(path.join(env.home, ...at.split('/')));
+      const steps = await readOptional(
+        path.join(env.home, FLOWS_FOLDER, `${flow.name}.toml`),
+      );
+      if (steps !== undefined) {
+        found.add(
+          'error',
+          part,
+          'script',
+          `the colony has a flow ${flow.name} made of steps already`,
+          'give this one another name',
+        );
+        continue;
+      }
+      const same = now?.trimEnd() === script.trimEnd();
+      if (!same) work.files.push({ rel: at, text: script });
+      parts.push({
+        kind: 'flow',
+        name: flow.name,
+        action: now === undefined ? 'add' : same ? 'same' : 'change',
+        changes: now === undefined || same ? [] : ['another script'],
+      });
+      continue;
+    }
+    if (existsSync(path.join(env.home, FLOWS_FOLDER, `${flow.name}.js`))) {
+      found.add(
+        'error',
+        part,
+        'name',
+        `the colony has a flow ${flow.name} written as a script already`,
+        'give this one another name',
+      );
+      continue;
+    }
     const parsed = parseFlowValue(flow.table, `${file.origin} (${flow.section})`, flow.lines);
     for (const finding of checkFlow(parsed, known))
       found.all.push({ ...finding, section: flow.section });
@@ -1048,7 +1100,9 @@ export async function applyFleet(
 async function recordFlowsFrom(env: FleetEnv, plan: FleetPlan, from: string): Promise<void> {
   for (const part of plan.parts) {
     if (part.kind !== 'flow' || part.action !== 'add') continue;
-    const file = plan.work.files.find((one) => one.rel === `${FLOWS_FOLDER}/${part.name}.toml`);
+    const file = plan.work.files.find((one) =>
+      [`${FLOWS_FOLDER}/${part.name}.toml`, `${FLOWS_FOLDER}/${part.name}.js`].includes(one.rel),
+    );
     if (!file) continue;
     await env.ledger.recordFlowVersion(
       part.name,

@@ -1,0 +1,129 @@
+// The copies the agents of a flow script work in (P74 phase 4): whether one holds anything, and
+// joining several into the project's folder, one after another.
+import { existsSync } from 'node:fs';
+import { AppError } from '../../errors.js';
+import {
+  MERGE_EVENTS,
+  WORKTREE_EVENTS,
+  type Ledger,
+  type ScriptCallRow,
+  type ScriptState,
+  type WorktreeRow,
+} from '../../ledger/ledger.js';
+import { copyChanged, joinCopies, type CopyToJoin } from '../../worktrees/copies.js';
+import { gitOut, type GitEnv } from '../../worktrees/git.js';
+import { worktreeDir } from '../../worktrees/worktrees.js';
+
+interface Deps {
+  ledger: Ledger;
+  home: string;
+  git: () => GitEnv;
+}
+
+/** The step a copy is named by: a conversation's first turn, or the step that made it. */
+function makerOf(state: ScriptState, one: ScriptCallRow): string | undefined {
+  if (one.call.in !== undefined) return one.call.in;
+  if (one.call.copy !== true) return undefined;
+  const talk = one.call.talk;
+  return talk === undefined
+    ? one.step
+    : (state.calls.find((call) => call.call.talk === talk)?.step ?? one.step);
+}
+
+/** The folder of a copy now, whoever of its agents worked in it last. */
+async function copyRow(
+  deps: Deps,
+  run: string,
+  maker: string,
+): Promise<WorktreeRow | undefined> {
+  const task = await deps.ledger.scriptCopyHolder(run, maker);
+  const row = task === undefined ? undefined : await deps.ledger.worktreeOf(task);
+  return row && existsSync(worktreeDir(deps.home, row.path)) ? row : undefined;
+}
+
+/** Notes, once, which copy an agent's work is in; none when it changed nothing. */
+export async function noteCopy(deps: Deps, state: ScriptState, one: ScriptCallRow): Promise<void> {
+  const maker = makerOf(state, one);
+  if (maker === undefined || one.call.kind === 'cmd') return;
+  if (state.outputs.some((output) => output.entry === one.entry && output.name === 'copy')) return;
+  const row = await copyRow(deps, state.run.id, maker);
+  const changed =
+    row !== undefined &&
+    row.base !== null &&
+    (await copyChanged(deps.git(), worktreeDir(deps.home, row.path), row.base));
+  await deps.ledger.recordFlowOutputs(one.entry, [
+    { name: 'copy', kind: 'text', value: changed ? maker : '' },
+  ]);
+}
+
+export interface MergeValue {
+  merged: string[];
+  conflicts: { copy: string; files: string[] }[];
+  files: string[];
+}
+
+/** Joins the copies named into the project's folder; undefined while another of the project is at it. */
+export async function mergeCopies(
+  deps: Deps,
+  state: ScriptState,
+  copies: readonly string[],
+): Promise<MergeValue | undefined> {
+  const { ledger, home } = deps;
+  const project = state.run.project;
+  const folder = project === null ? undefined : (await ledger.project(project))?.path;
+  if (!folder) throw new AppError('the flow works in no project, so there is nothing to join into');
+  const git = deps.git();
+  const list: (CopyToJoin & { row: WorktreeRow })[] = [];
+  for (const id of [...new Set(copies)]) {
+    const row = await copyRow(deps, state.run.id, id);
+    if (row === undefined || row.base === null) {
+      throw new AppError(`the copy of ${id} is gone, so its work can't be joined`);
+    }
+    const dir = worktreeDir(home, row.path);
+    // What a command left there uncommitted goes with it.
+    if ((await gitOut(git, dir, ['status', '--porcelain'])) !== '') {
+      await gitOut(git, dir, ['add', '--all']);
+      await gitOut(git, dir, [
+        '-c',
+        'user.name=antctl',
+        '-c',
+        'user.email=antctl@localhost',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '--quiet',
+        '--no-verify',
+        '-m',
+        `What was left in the copy of ${id}`,
+      ]);
+    }
+    const head = await gitOut(git, dir, ['rev-parse', 'HEAD']);
+    list.push({ id, dir, base: row.base, head, row });
+  }
+  const done = await joinCopies(git, folder, list);
+  for (const one of done.conflicts) {
+    const { row } = list.find((copy) => copy.id === one.id)!;
+    // Its own changes count from the folder as it is now.
+    await ledger.recordWorktree(WORKTREE_EVENTS.handover, {
+      path: row.path,
+      from: row.task,
+      to: row.task,
+      base: one.base,
+      why: 'a conflict to solve',
+    });
+  }
+  for (const one of done.joined) {
+    const { row, head } = list.find((copy) => copy.id === one.id)!;
+    if (row.task === null) continue;
+    await ledger.recordHarness(
+      MERGE_EVENTS.merged,
+      { task: row.task, commit: head, into: 'folder', files: one.files.length },
+      { project },
+    );
+  }
+  return {
+    merged: done.joined.map((one) => one.id),
+    conflicts: done.conflicts.map((one) => ({ copy: one.id, files: one.files })),
+    files: done.files,
+  };
+}

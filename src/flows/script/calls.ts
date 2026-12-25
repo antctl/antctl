@@ -184,3 +184,73 @@ export interface CallResult {
   step: string;
   value: unknown;
 }
+
+/** One finished call as the ledger holds it: its answer, and what its step gave. */
+export interface FinishedCall {
+  call: ScriptCall;
+  step: string;
+  answer: string;
+  source: string;
+  raw: string;
+  outputs: { name: string; kind: 'text' | 'file'; value: string }[];
+}
+
+/** Whether a call's step ended well: an agent's answer, not an error, a stop or `blocked`. */
+const went = (one: FinishedCall): boolean =>
+  one.source === 'report' || one.source === 'exit' || one.source === 'timeout';
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** What a finished call gives its script. */
+export function valueOf(one: FinishedCall): unknown {
+  const { call } = one;
+  const given = (name: string): string | undefined =>
+    one.outputs.filter((output) => output.name === name).at(-1)?.value;
+  const everything = (): Record<string, unknown> =>
+    Object.fromEntries(one.outputs.map((output) => [output.name, output.value]));
+  switch (call.kind) {
+    case 'cmd':
+    case 'check': {
+      const code = /^exit (-?\d+)/.exec(one.raw);
+      return {
+        ok: one.answer === 'pass',
+        exit: code === null ? null : Number(code[1]),
+        text: given(PRINTED_OUTPUT) ?? '',
+      };
+    }
+    case 'ask':
+      if (one.source === 'timeout') return { answer: one.answer, note: null, byItself: true };
+      if (!went(one)) return null;
+      return { answer: given(ANSWER_OUTPUT) ?? one.answer, note: given('note') ?? null };
+    case 'part':
+    case 'flow':
+      if (!went(one) || one.answer === 'error') return null;
+      return {
+        answer: one.answer,
+        gave: Object.fromEntries(
+          Object.entries(everything()).map(([name, value]) => [
+            name,
+            name === 'result' ? parsed(String(value)) : value,
+          ]),
+        ),
+      };
+    case 'merge': {
+      const text = given(ANSWER_OUTPUT);
+      return text === undefined ? null : parsed(text);
+    }
+    default: {
+      if (one.answer !== 'done') return null;
+      const text = given(ANSWER_OUTPUT) ?? '';
+      const value = call.gives === undefined || call.gives === 'text' ? text : parsed(text);
+      if (call.copy !== true && call.in === undefined) return value;
+      const copy = given('copy');
+      return { answer: value, copy: copy === undefined || copy === '' ? null : copy };
+    }
+  }
+}

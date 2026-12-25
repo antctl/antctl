@@ -3,6 +3,7 @@
 // the answer lines that apply to the step. Pure; it follows P22's slim worker wording.
 import type { FlowSnapshot, SnapStep } from './engine.js';
 import { RESERVED_ANSWERS } from './schema.js';
+import { replyAgain, repliesToScript, replyLines } from './script/reply.js';
 
 export interface BriefInput {
   flow: FlowSnapshot;
@@ -10,6 +11,10 @@ export interface BriefInput {
   /** The step's `gets`, resolved: a `file` input's `value` is its path. */
   inputs: { name: string; kind: 'text' | 'file'; value: string; bytes: number }[];
   inlineMax: number;
+  /** A script's agent that starts anew in a conversation: what was said in it so far (P74). */
+  soFar?: { said: string; answer: string }[];
+  /** Whether its agents may say that the flow's plan is wrong (P74). */
+  doubts?: boolean;
 }
 
 export interface Brief {
@@ -66,6 +71,17 @@ export function entryBrief(input: BriefInput): Brief {
   const { step, inputs, inlineMax } = input;
   const flags = inlineFlags(inputs, inlineMax);
   const parts: string[] = [];
+  const scripted = step.call !== undefined && repliesToScript(step);
+  if (scripted && step.call!.does !== undefined) parts.push(step.call!.does);
+  if (input.soFar !== undefined && input.soFar.length > 0) {
+    parts.push(
+      [
+        '# Your conversation so far',
+        ...input.soFar.flatMap((one) => [`You were told:\n${one.said}`, `You answered:\n${one.answer}`]),
+        '# Now',
+      ].join('\n\n'),
+    );
+  }
   parts.push(step.does ?? `Do the step "${step.id}" of the flow "${input.flow.name}".`);
   const files: string[] = [];
   const inlined: string[] = [];
@@ -80,7 +96,12 @@ export function entryBrief(input: BriefInput): Brief {
   });
   if (inlined.length > 0) parts.push(inlined.join('\n\n'));
   if (listed.length > 0) parts.push(['Read these files first:', ...listed].join('\n'));
-  parts.push(answerLines(step).join('\n'));
+  parts.push(
+    (scripted
+      ? replyLines(step.call!, { doubts: input.doubts === true })
+      : answerLines(step)
+    ).join('\n'),
+  );
   return { text: parts.join('\n\n'), raisedToRead: files.length > 0, files };
 }
 
@@ -90,11 +111,12 @@ export function entryBrief(input: BriefInput): Brief {
  */
 export function followUpPrompt(
   step: SnapStep,
-  why: 'missing' | 'ambiguous' | 'unaskable',
+  why: 'missing' | 'ambiguous' | 'unaskable' | 'shape',
   ambiguous?: string[],
   /** Why the question couldn't be asked, for `unaskable`. */
   detail?: string,
 ): string {
+  if (step.call !== undefined && repliesToScript(step)) return replyAgain(step.call, detail);
   const problem =
     why === 'unaskable'
       ? `Your question couldn't be asked (${detail ?? 'no such addressee'}). Choose yourself and give your answer, or ask \`you\`.`

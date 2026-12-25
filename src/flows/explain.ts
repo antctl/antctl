@@ -4,7 +4,7 @@ import { scheduleWords } from '../setup/starts.js';
 import { answersOf, nextEdges } from './check.js';
 import { flowSchedule } from './when.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
-import { EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT, ON_WORKER_ERROR_DEFAULT } from './schema.js';
+import { EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT } from './schema.js';
 
 /** A value, and whether it's the default because the file didn't say. */
 export interface Valued<T> {
@@ -43,14 +43,12 @@ export interface ExplainedStep {
   loop?: { max: Valued<number>; then: Valued<string> };
   timeout?: { after?: string; retries?: number; then?: string };
   on_error: { retries: Valued<number>; then: Valued<string> };
-  on_worker_error?: { retries: Valued<number>; then: Valued<string> };
   /** For a cmd step: exit code to answer. */
   exit?: Valued<Record<string, string>>;
   lane?: string;
   /** The effort the step names; none when its actor's own, or the default, is used. */
   effort?: string;
   cwd?: string;
-  fanout: boolean;
   /** For a model step a loop can come back to: whether it resumes its earlier session (P27 point 5). */
   resume?: Valued<boolean>;
 }
@@ -146,7 +144,6 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
     routes,
     parallel,
     on_error: errorOf(raw['on_error'], ON_ERROR_DEFAULT),
-    fanout: raw['fanout'] !== undefined,
   };
   const does = str(raw['does']);
   const first = does?.split(/\r?\n/).find((line) => line.trim() !== '');
@@ -168,9 +165,6 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
     if (typeof timeout['retries'] === 'number') explained.timeout.retries = timeout['retries'];
     const then = str(timeout['then']);
     if (then !== undefined) explained.timeout.then = then;
-  }
-  if (raw['on_worker_error'] !== undefined || explained.fanout) {
-    explained.on_worker_error = errorOf(raw['on_worker_error'], ON_WORKER_ERROR_DEFAULT);
   }
   if (typeof raw['cmd'] === 'string') {
     const exit = tableOf(raw['exit']);
@@ -343,11 +337,6 @@ export function explainLines(explained: Explained): string[] {
     lines.push(
       `   on error: ${mark(`${step.on_error.retries.value} retries`, step.on_error.retries.default)}, then ${mark(step.on_error.then.value, step.on_error.then.default)}`,
     );
-    if (step.on_worker_error !== undefined) {
-      lines.push(
-        `   on worker error: ${mark(`${step.on_worker_error.retries.value} retries`, step.on_worker_error.retries.default)}, then ${mark(step.on_worker_error.then.value, step.on_worker_error.then.default)}`,
-      );
-    }
   });
   return lines;
 }

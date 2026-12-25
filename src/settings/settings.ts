@@ -218,6 +218,8 @@ export interface Settings {
   deliverQuestions: boolean;
   /** How often at most a session is reminded of a question it was told and that still waits (P65); 0 never. */
   remindMs: number;
+  /** Flows written as scripts (P74): steps of one run at once, changes of its plan while it runs, and who decides on those. */
+  flows: { atOnce: number; maxChanges: number; lead?: string };
   /** Whether the daemon asks npm for a new antctl version once a day and commands tell of it (P53). */
   updateCheck: boolean;
 }
@@ -334,6 +336,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiAutoOpen: true,
   deliverQuestions: true,
   remindMs: 30 * 60_000,
+  flows: { atOnce: 6, maxChanges: 3 },
   updateCheck: true,
 };
 
@@ -494,6 +497,17 @@ export const SettingsFileSchema = v.object({
   deliver_questions: v.optional(v.boolean()),
   remind_minutes: v.optional(v.pipe(v.number(), v.minValue(0, "can't be negative"))),
   update_check: v.optional(v.boolean()),
+  flows: v.optional(
+    v.object({
+      at_once: v.optional(
+        v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(0, "can't be negative")),
+      ),
+      max_changes: v.optional(
+        v.pipe(v.number(), v.integer('must be a whole number'), v.minValue(0, "can't be negative")),
+      ),
+      lead: v.optional(v.string()),
+    }),
+  ),
   ui: v.optional(
     v.object({
       scrollback: v.optional(
@@ -633,6 +647,11 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
     deliverQuestions: file.deliver_questions ?? defaults.deliverQuestions,
     remindMs: file.remind_minutes === undefined ? defaults.remindMs : file.remind_minutes * 60_000,
     updateCheck: file.update_check ?? defaults.updateCheck,
+    flows: {
+      atOnce: file.flows?.at_once ?? defaults.flows.atOnce,
+      maxChanges: file.flows?.max_changes ?? defaults.flows.maxChanges,
+      ...(file.flows?.lead ? { lead: file.flows.lead } : {}),
+    },
   };
 }
 

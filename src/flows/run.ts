@@ -22,6 +22,7 @@ import { COMMAND } from '../name.js';
 import { git as gitRun, type GitEnv } from '../worktrees/git.js';
 import { choiceOf, handedFrom, worktreeDir } from '../worktrees/worktrees.js';
 import { askAddressee, type Report } from '../reports/report.js';
+import type { CreatorRef } from '../agents/names.js';
 import { checkFlow, summary } from './check.js';
 import { inlineValue } from './explain.js';
 import { entryBrief, inlineFlags, type Brief } from './brief.js';
@@ -34,6 +35,9 @@ import { flowVersionHash } from './version.js';
 import { inputHashes } from './resume.js';
 import { changesBaseOf, changesSince } from './changes.js';
 import { gitEnvOf } from '../worktrees/git.js';
+import { ANSWER_OUTPUT } from './script/calls.js';
+import { checkScript, formOf, headerOf } from './script/header.js';
+import { readReply, repliesToScript } from './script/reply.js';
 
 // ---------------------------------------------------------------------------------------------
 // flow start
@@ -41,6 +45,14 @@ import { gitEnvOf } from '../worktrees/git.js';
 /** What `flow start` was asked. */
 export interface FlowStartInput {
   name: string;
+  /** The flow's text, for one that isn't saved (P74: `flow start -f`). */
+  source?: { source: string; origin: string } | undefined;
+  /** For a script (P74): what the start says of it; its header and the settings say the rest. */
+  script?: { atOnce?: number; check?: string; mayChange?: boolean; lead?: string } | undefined;
+  /** A run that is a part of another: the entry it is, and who started that (P74). */
+  parentEntry?: string | undefined;
+  startedBy?: string | undefined;
+  fromTask?: string | undefined;
   /** `--input`: the run's input as text. */
   input?: string | undefined;
   /** `--input-file`: the run's input from a file (read as text; a big one is passed as a path). */
@@ -75,7 +87,14 @@ export async function startFlowRun(
   if (input.input !== undefined && input.inputFile !== undefined) {
     throw new UsageError('give --input or --input-file, not both');
   }
-  const from = await readFlowSource(ctx, input.name, undefined);
+  const from = input.source ?? (await readFlowSource(ctx, input.name, undefined));
+  if (formOf(from.source) === 'script') return startScriptRun(ctx, ledger, input, project, from);
+  if (input.script?.check !== undefined || input.script?.atOnce !== undefined) {
+    throw new UsageError(
+      `flow ${input.name} is a file of steps, which takes no --check and no --at-once`,
+      { fix: 'put the command in a step of it (`cmd = …`); its steps run one at a time' },
+    );
+  }
   const parsed = parseFlow(from.source, from.origin);
   if (parsed.syntax !== undefined) {
     throw new UsageError(
@@ -93,26 +112,9 @@ export async function startFlowRun(
       },
     );
   }
-  let text: string | undefined = input.input;
-  let kind: 'text' | 'file' = 'text';
-  if (input.inputFile !== undefined) {
-    const file = path.resolve(ctx.io.cwd, input.inputFile);
-    let size: number;
-    try {
-      size = statSync(file).size;
-    } catch {
-      throw new UsageError(`--input-file ${input.inputFile} can't be read`, {
-        fix: 'give a file that exists',
-      });
-    }
-    if (size > INLINE_MAX_BYTES) {
-      // A big input is passed as a path, which the first step reads (raised to read).
-      text = file;
-      kind = 'file';
-    } else {
-      text = await readTextFile(file);
-    }
-  }
+  const given = await startInput(ctx, input);
+  let { text } = given;
+  const { kind } = given;
   // No `--input` or `--input-file`: the flow's own `input` (a table is given as its TOML-like line).
   if (text === undefined) {
     const own = parsed.flow['input'];
@@ -136,16 +138,7 @@ export async function startFlowRun(
   }
   const version = flowVersionHash(from.source);
   await ledger.recordFlowVersion(input.name, version, from.source, counts.errors === 0);
-  // The folder as the run finds it, so `changes` works with no worktree (P42 point 7).
-  const folder =
-    project === null ? undefined : ((await ledger.project(project))?.path ?? undefined);
-  const changesBase =
-    folder === undefined
-      ? undefined
-      : await changesBaseOf(
-          gitEnvOf({ home: ctx.home.dir, env: ctx.io.env, settings: await ctx.settings() }),
-          folder,
-        );
+  const changesBase = await folderNow(ctx, ledger, project);
   const started = await ledger.startFlow({
     flow: input.name,
     source: from.source,
@@ -155,6 +148,111 @@ export async function startFlowRun(
     valid: counts.errors === 0,
     ...(input.session === undefined ? {} : { session: input.session }),
     ...(changesBase === undefined ? {} : { changesBase }),
+    ...partOf(input),
+  });
+  return { ...started, findings, version };
+}
+
+/** The run's input as its start gave it: text, or the path of a file too big to pass on. */
+async function startInput(
+  ctx: Context,
+  input: FlowStartInput,
+): Promise<{ text: string | undefined; kind: 'text' | 'file' }> {
+  if (input.inputFile === undefined) return { text: input.input, kind: 'text' };
+  const file = path.resolve(ctx.io.cwd, input.inputFile);
+  let size: number;
+  try {
+    size = statSync(file).size;
+  } catch {
+    throw new UsageError(`--input-file ${input.inputFile} can't be read`, {
+      fix: 'give a file that exists',
+    });
+  }
+  // A big input is passed as a path, which the first step reads (raised to read).
+  return size > INLINE_MAX_BYTES
+    ? { text: file, kind: 'file' }
+    : { text: await readTextFile(file), kind: 'text' };
+}
+
+/** The folder as the run finds it, so `changes` works with no worktree (P42 point 7). */
+async function folderNow(
+  ctx: Context,
+  ledger: Ledger,
+  project: string | null,
+): Promise<{ commit: string; files: string[] } | undefined> {
+  const folder =
+    project === null ? undefined : ((await ledger.project(project))?.path ?? undefined);
+  return folder === undefined
+    ? undefined
+    : changesBaseOf(
+        gitEnvOf({ home: ctx.home.dir, env: ctx.io.env, settings: await ctx.settings() }),
+        folder,
+      );
+}
+
+const partOf = (
+  input: FlowStartInput,
+): { parentEntry?: string; startedBy?: CreatorRef; fromTask?: string } => ({
+  ...(input.parentEntry === undefined ? {} : { parentEntry: input.parentEntry }),
+  ...(input.startedBy === undefined ? {} : { startedBy: input.startedBy as CreatorRef }),
+  ...(input.fromTask === undefined ? {} : { fromTask: input.fromTask }),
+});
+
+/**
+ * Starts the run of a flow written as a script (P74): the script is compiled, never run here, and
+ * kept as the flow's version; the background helper makes its first calls.
+ */
+async function startScriptRun(
+  ctx: Context,
+  ledger: Ledger,
+  input: FlowStartInput,
+  project: string | null,
+  from: { source: string; origin: string },
+): Promise<FlowStarted> {
+  const findings = checkScript(from.source, `${input.name}.js`);
+  const wrong = findings.find((one) => one.level === 'error');
+  if (wrong !== undefined) {
+    throw new UsageError(
+      `${from.origin}${wrong.line === undefined ? '' : `, line ${wrong.line}`}: ${wrong.what}`,
+      { fix: wrong.fix },
+    );
+  }
+  const { header } = headerOf(from.source);
+  const settings = (await ctx.settings()).flows;
+  const { text = header.input, kind } = await startInput(ctx, input);
+  if (kind === 'file') {
+    throw new UsageError(
+      `--input-file is over ${INLINE_MAX_BYTES / 1024} kB, more than a script is given as its input`,
+      { fix: 'give its path as the input (--input "<path>"), for an agent of the flow to read' },
+    );
+  }
+  if (/\binput\b/.test(from.source) && header.input === undefined && (text ?? '').trim() === '') {
+    throw new UsageError(`flow ${input.name} uses its input, and there is none`, {
+      fix: 'give --input or --input-file, or a line `// input: …` at the top of the script',
+    });
+  }
+  const version = flowVersionHash(from.source);
+  const { partsFor } = await import('./script/parts.js');
+  const changesBase = await folderNow(ctx, ledger, project);
+  const lead = input.script?.lead ?? header.lead;
+  const started = await ledger.startFlow({
+    flow: input.name,
+    source: from.source,
+    ...(text === undefined ? {} : { input: text }),
+    inputKind: 'text',
+    project,
+    ...(input.session === undefined ? {} : { session: input.session }),
+    ...(changesBase === undefined ? {} : { changesBase }),
+    ...partOf(input),
+    script: {
+      atOnce: input.script?.atOnce ?? header.atOnce ?? settings.atOnce,
+      // One written for this job may be changed while it runs; a saved one is yours, and only
+      // when you say so.
+      mayChange: input.script?.mayChange ?? header.mayChange ?? input.source !== undefined,
+      ...(input.script?.check === undefined ? {} : { check: input.script.check }),
+      ...(lead === undefined ? {} : { lead }),
+      parts: await partsFor(ctx.home.dir, project),
+    },
   });
   return { ...started, findings, version };
 }
@@ -173,6 +271,8 @@ export interface EntryPlan {
   inputs: StepInput[];
   /** A hash of each input's value by name, taken before staging, kept with the run so a loop back can tell what changed. */
   hashes: Record<string, string>;
+  /** Whether a script's agents may say that the flow's plan is wrong (P74). */
+  doubts: boolean;
 }
 
 /** What a step's brief calls the note you gave with your answer. */
@@ -236,8 +336,36 @@ export async function entryPlan(
     writeFileSync(file, one.value, 'utf8');
     inputs[at] = { name: one.name, kind: 'file', value: file, bytes: one.bytes };
   });
-  const brief = entryBrief({ flow, step, inputs, inlineMax: INLINE_MAX_BYTES });
-  return { entry, run, flow, step, brief, inputs, hashes };
+  const script = step.call === undefined ? undefined : (await ledger.scriptState(run.id))?.options;
+  const brief = entryBrief({
+    flow,
+    step,
+    inputs,
+    inlineMax: INLINE_MAX_BYTES,
+    soFar: await saidSoFar(ledger, run, flow, step),
+    doubts: script?.mayChange === true,
+  });
+  return { entry, run, flow, step, brief, inputs, hashes, doubts: script?.mayChange === true };
+}
+
+/** What was said in a script's conversation before this turn, for an agent that starts anew in it (P74). */
+async function saidSoFar(
+  ledger: Ledger,
+  run: FlowRunRow,
+  flow: FlowSnapshot,
+  step: SnapStep,
+): Promise<{ said: string; answer: string }[]> {
+  const talk = step.call?.talk;
+  if (talk === undefined) return [];
+  const earlier = flow.steps.filter((one) => one.call?.talk === talk && one.index < step.index);
+  if (earlier.length === 0) return [];
+  const entries = await ledger.flowEntries(run.id);
+  const outputs = await ledger.flowOutputs(run.id, { name: ANSWER_OUTPUT });
+  return earlier.flatMap((one) => {
+    const ids = new Set(entries.filter((entry) => entry.step === one.id).map((entry) => entry.id));
+    const answer = outputs.filter((output) => ids.has(output.entry)).at(-1)?.value;
+    return answer === undefined ? [] : [{ said: one.call!.text, answer }];
+  });
 }
 
 /** What `changes` is when the run has no git worktree, no difference or git fails (P27 point 6). */
@@ -309,7 +437,15 @@ export async function stepInputs(
   const entries = await ledger.flowEntries(run.id);
   const stepOf = new Map(entries.map((one) => [one.id, one.step]));
   const inputs: StepInput[] = [];
+  // A part gets what its script gave it, by name (P74).
+  const given = step.call?.inputs;
+  if (given !== undefined) {
+    for (const [name, value] of Object.entries(given)) {
+      inputs.push({ name, kind: 'text', value, bytes: Buffer.byteLength(value, 'utf8') });
+    }
+  }
   for (const get of step.gets) {
+    if (given !== undefined && (get !== 'changes' || given[get] !== undefined)) continue;
     if (get === 'input') {
       inputs.push({
         name: 'input',
@@ -350,6 +486,15 @@ export async function stepInputs(
   return inputs;
 }
 
+/** True when a task is what antctl does itself for a script: a flow as a part, or joining copies (P74). */
+export async function isHarnessStep(ledger: Ledger, task: TaskRow): Promise<boolean> {
+  if (task.flowEntry === null || task.lane !== 'cmd/local') return false;
+  const entry = await ledger.flowEntry(task.flowEntry);
+  if (!entry) return false;
+  const flow = await ledger.flowSnapshot(entry.run);
+  return flow.steps.find((one) => one.id === entry.step)?.actor.kind === 'harness';
+}
+
 /** True when a task is a flow's `cmd` step: the daemon runs it itself, with no lane or model. */
 export async function cmdStepOf(
   ledger: Ledger,
@@ -370,13 +515,14 @@ export async function cmdStepOf(
  * The worker prompt of a flow step, on the slim base (P22): the same short text as the report's
  * slim base without its STATUS block, since the step's brief ends with the step's own answer block.
  */
-export function flowSlimPrompt(level: ToolLevel): string {
+export function flowSlimPrompt(level: ToolLevel, step?: SnapStep): string {
+  const scripted = step !== undefined && repliesToScript(step);
   return [
     `You are a worker run by ${COMMAND} for one step of a flow. Do only that step.`,
     'Work from the brief and the files it names. If something you need is missing or unreadable, answer blocked and say what is missing.',
     'Tools: read a file before editing it; keep edits small; run only commands the step needs. Never invent files, results or test output; say what you did not run.',
     'Be short: at most 120 words besides what the step asks you to write.',
-    ...(level === 'shell' || level === 'full'
+    ...(!scripted && (level === 'shell' || level === 'full')
       ? [
           `You can also hand your answer in by running \`${COMMAND} report --answer <answer> --summary "<up to 3 lines>"\`; it wins over the block.`,
         ]
@@ -385,7 +531,9 @@ export function flowSlimPrompt(level: ToolLevel): string {
 }
 
 /** What every first prompt of a flow step ends with besides the brief's own block. */
-export function flowReportLines(level: ToolLevel): string[] {
+export function flowReportLines(level: ToolLevel, step?: SnapStep): string[] {
+  // A script's agent answers with its reply (P74).
+  if (step !== undefined && repliesToScript(step)) return [];
   return level === 'shell' || level === 'full'
     ? [
         `Or hand your answer in by running \`${COMMAND} report --answer <answer> --summary "<up to 3 lines>" [--outputs name=path] [--unsure "<text>"] [--ask "<you or person:<name>> | <question>"]\`.`,
@@ -402,7 +550,7 @@ export interface FlowTurn {
   outputs: ReadOutput[];
   /** True when `report --answer` gave the answer (the command wins). */
   fromCommand: boolean;
-  problem?: { why: 'missing' | 'ambiguous'; ambiguous?: string[] };
+  problem?: { why: 'missing' | 'ambiguous' | 'shape'; ambiguous?: string[]; detail?: string };
 }
 
 /**
@@ -414,6 +562,7 @@ export interface FlowTurn {
  * error of the step until drivers exist.
  */
 export function flowTurn(text: string | null, step: SnapStep, handed?: Report): FlowTurn {
+  if (repliesToScript(step)) return scriptTurn(text ?? '', step);
   const read = readAnswer(text ?? '', step);
   const named =
     handed?.answer === undefined ? undefined : readAnswer(`ANSWER: ${handed.answer}`, step).answer;
@@ -475,6 +624,33 @@ export function flowTurn(text: string | null, step: SnapStep, handed?: Report): 
       unsure: status === 'needs-decision' && ask ? ask.question : (unsure ?? 'none'),
       ...(to === undefined ? {} : { to }),
       ...(ask ? { ask } : {}),
+    },
+  };
+}
+
+/** A turn of an agent a script called (P74): its reply is its answer. */
+function scriptTurn(text: string, step: SnapStep): FlowTurn {
+  const read = readReply(text, step.call!);
+  if (read.answer === undefined) {
+    return {
+      outputs: [],
+      fromCommand: false,
+      problem: { why: 'shape', detail: read.problem ?? 'it is empty' },
+    };
+  }
+  const to = read.ask === undefined ? undefined : askAddressee(read.ask.to);
+  return {
+    outputs: read.outputs,
+    fromCommand: false,
+    report: {
+      status: read.answer,
+      summary: read.summary,
+      outputs: [],
+      unsure: read.ask?.question ?? 'none',
+      next: 'none',
+      answer: read.answer,
+      ...(to === undefined ? {} : { to }),
+      ...(read.ask === undefined ? {} : { ask: read.ask }),
     },
   };
 }

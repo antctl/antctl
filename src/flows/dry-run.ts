@@ -143,12 +143,6 @@ export function dryRun(
         what: 'the actor is picked at run time, so its price is open',
       });
     }
-    if (step.fanout) {
-      unforecast.push({
-        step: step.id,
-        what: 'a fan-out runs a number of workers set at run time',
-      });
-    }
   });
   const result: DryRun = {
     explained,

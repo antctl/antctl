@@ -1,0 +1,21 @@
+// What a flow script can use, in words (P74): for the guide, `flow schema`, and the lead of a flow
+// that has to write one. Facts only: when to use a flow, and which shape it has, is for whoever does
+// the job to judge.
+
+export const API_TEXT = `A flow script is plain JavaScript with await. It has only these:
+agent(text, { who, tools, gives, effort, label, shared, copy, in, changes })
+  gives a job to an agent and gives back its answer, or null when it failed after one more try.
+  who: a person, a process or a model, e.g. 'claude-code/haiku'.
+  tools: 'none', 'read' (a model's own when not said), 'edit', 'shell', 'full'.
+  gives: the shape of the answer: 'text', 'number', 'yes/no' (true or false), 'a|b', ['text'], { name: 'text', 'maybe?': 'number' }, { '*': 'text' }.
+  changes: true gives it what the flow changed so far.
+open(who, { does, tools, gives, label, ... }) gives an agent that keeps its conversation: await a.say(text), again and again.
+cmd(command, { label, shared, in }) gives { ok, exit, text }.
+ask(question, { answers, after, then }) asks the owner and gives { answer, note }; with after ('30m') and then it goes on by itself.
+part(name, inputs, { label }) runs a ready part of the owner's: { answer, gave: { name: text } }. parts is the list: { name, for, fits, important, gets }.
+all([...]) waits for all. first([...]) takes the first that gives something and stops the others.
+group(name) puts what comes next under a heading. log(text) says something to whoever watches.
+input is what the flow was started with. before is what was done before its plan was changed.
+Agents that only read work side by side. Those that may write, and commands, take turns in the folder; shared: true lets one work beside the others there.
+copy: true gives an agent a copy of the folder as it is now (git only): its answer is then { answer, copy }. in: x lets a later agent or command work in that copy. await merge([x, y]) puts their changes into the folder: { merged, conflicts: [{ copy, files }], files }; a conflict is marked in that copy, for an agent with in: conflict to solve and merge again.
+No files, network, clock or random numbers in the script itself: use cmd. End with return: that is the flow's result.`;

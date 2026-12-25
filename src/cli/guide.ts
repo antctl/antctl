@@ -4,8 +4,9 @@
 // flow's keys, the answer block a step ends with, and the example flows' paths. After starting work
 // it also says what to do when a helper looks odd. The first-run offer goes on top (`sync/offer.ts`),
 // so the command runs in the caller's process, where the calling session is known.
-import { ONE_AGENT_FIRST } from '../abilities/index.js';
+import { SHAPE_FACTS } from '../abilities/index.js';
 import { exampleFlows } from '../flows/load.js';
+import { API_TEXT } from '../flows/script/guide.js';
 import { FLOW_KEYS, STEP_KEYS, type KeyDef } from '../flows/schema.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { GUIDE_COUNT_MS, offerOnTop } from '../sync/offer.js';
@@ -152,7 +153,9 @@ function sections(
       id: 'how-many',
       title: 'How many agents, and checking the work',
       lines: [
-        `${ONE_AGENT_FIRST} On a small job more agents cost more and seldom do it better.`,
+        SHAPE_FACTS,
+        `One agent: \`${COMMAND} assign\`. Several whose order is known before: a flow of steps. Several whose number or order comes out of the work itself: a flow written as a script, which can also start from text that isn't saved (\`${COMMAND} flow start -f - --input "…"\`).`,
+        `What the owner has ready for this project, with when each belongs: \`${COMMAND} flow parts\`.`,
         `When a command can tell whether the work is right, give it with the job: \`${COMMAND} assign "<job>" --check "npm test"\`. ${PRODUCT_NAME} runs it when the agent says done. A failure goes back to the agent once, then comes to you.`,
         '"done, not checked" means nobody but the agent looked: say so when you pass the result on. A passed check isn\'t proof either, since the agent can edit what the command runs.',
       ],
@@ -185,6 +188,16 @@ function sections(
         ...FLOW_KEYS.map((key) => `  ${keyLine(key)}`),
         'Each [[step]] has these (exactly one of who, cmd and flow):',
         ...STEP_KEYS.map((key) => `  ${keyLine(key)}`),
+      ],
+    },
+    {
+      id: 'script',
+      title: 'A flow written as a script',
+      lines: [
+        ...API_TEXT.split('\n'),
+        '',
+        `Save it with \`${COMMAND} create flow <name> -f -\`, or run it once with \`${COMMAND} flow start -f - --input "…"\`. \`--check "<command>"\` holds the run when that fails at the end; \`--may-change\` lets its agents have its plan changed while it runs.`,
+        `One that broke is held and keeps what is done: \`${COMMAND} flow output <run> --script\`, repair it, \`${COMMAND} flow change <run> -f -\`.`,
       ],
     },
     {

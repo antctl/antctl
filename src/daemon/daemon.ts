@@ -63,6 +63,7 @@ import {
 import { CommandRunner } from './commands.js';
 import { currentBuild, removeDaemonFile, writeDaemonFile } from './daemon-file.js';
 import { startScheduledFlows } from '../flows/schedule.js';
+import { ScriptDriver } from '../flows/script/drive.js';
 import { endKeptOf } from '../runs/start.js';
 import { fireProcesses } from './fire.js';
 import { freeDeadLeases, reconcile, type Reconciled } from './reconcile.js';
@@ -107,7 +108,12 @@ export interface DaemonDeps {
   /** A line for the daemon's log. */
   log: (line: string) => void;
   /** Starts a flow as `flow start` does, for the flows with a schedule (P63); none in most tests. */
-  startFlow?: (name: string, project: string | null) => Promise<string>;
+  startFlow?: (
+    name: string,
+    project: string | null,
+    /** Set when it is a part of a script's run (P74). */
+    part?: { parentEntry: string; startedBy: string; fromTask: string; input: string },
+  ) => Promise<string>;
   /** How a process's liveness is judged (ADR-0028); for tests. */
   isAlive?: (process: ProcessId) => Promise<boolean>;
   /** How the pipe starts launchers; for tests. */
@@ -291,6 +297,21 @@ export class Daemon {
     });
     this.runtimes = deps.runtimes ?? new Runtimes({ env: deps.env });
     this.native = terminals.state.on ? new NativeRuntime({ terminals, env: deps.env }) : NATIVE;
+    this.scripts = new ScriptDriver({
+      ledger: deps.ledger,
+      home: deps.home,
+      log: deps.log,
+      poke: () => {
+        this.lastActive = Date.now();
+        this.poke();
+      },
+      settings: () => this.settings!,
+      git: () => gitEnvOf({ home: deps.home, env: deps.env, settings: this.settings! }),
+      start: (name, project, part) => {
+        if (deps.startFlow === undefined) throw new RefusedError('no flow can be started here');
+        return deps.startFlow(name, project, part);
+      },
+    });
     this.upkeep = new ModUpkeep({
       ledger: deps.ledger,
       home: deps.home,
@@ -527,6 +548,7 @@ export class Daemon {
       await this.loopDone;
       await Promise.allSettled([...this.served.values()].map((one) => one.done));
       await this.checkingLimits;
+      await this.scripts.settled();
       await ledger.recordDaemon(DAEMON_EVENTS.stopped, { pid: process.pid, why });
       await this.upkeep.settled();
     } finally {
@@ -825,6 +847,8 @@ export class Daemon {
     if (this.stopping) return undefined;
     // A flow step whose `timeout` ran out: its live run stopped first, then its answer (P26 point 9).
     await step('timing out flow steps', () => this.applyTimeouts());
+    // The scripts of flows something is new for (P74), beside this pass; each pokes when it moved.
+    await step('moving flow scripts on', () => this.scripts.pass());
     // 8. Ready work to the dispatcher, in the runtime picked for the runs it starts now.
     this.picked = await this.runtimes.pick(settings);
     const result = await this.dispatchPass(settings, this.picked);
@@ -841,6 +865,9 @@ export class Daemon {
     this.logDispatched(result);
     return result;
   }
+
+  /** Moves the runs of flow scripts on (P74). */
+  private readonly scripts: ScriptDriver;
 
   /** Keeps the computer awake for the backlog (P55). */
   private readonly awake = new KeepAwake((line) => this.deps.log(line));
@@ -1029,6 +1056,13 @@ export class Daemon {
     } catch (error) {
       this.deps.log(
         `timing out flow steps failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      await this.scripts.pass();
+    } catch (error) {
+      this.deps.log(
+        `moving flow scripts on failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     const result = await this.dispatchPass(settings, this.picked);

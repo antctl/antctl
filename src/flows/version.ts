@@ -7,6 +7,9 @@ import { parseFlow } from './parse.js';
 import { answersOf } from './check.js';
 import { EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT } from './schema.js';
 import { MAX_ENTRIES, type FlowSnapshot, type SnapStep } from './engine.js';
+import { MAX_SCRIPT_ENTRIES, stepOfCall, type ScriptCall } from './script/calls.js';
+
+export { labelOf, MAX_SCRIPT_ENTRIES, stepName } from './script/calls.js';
 
 /** The sha256 of the file's text with line endings normalised to LF, as hex. */
 export function flowVersionHash(source: string): string {
@@ -154,4 +157,27 @@ export function snapshotOf(source: string, name: string): FlowSnapshot {
     loopMax: LOOP_MAX,
     maxEntries: MAX_ENTRIES,
   };
+}
+
+/**
+ * The steps of a script's run (P74): one for each call it has made so far. The rest of antctl reads
+ * a run's steps from here, whether a file lists them or a script asks for them as it goes.
+ */
+export function scriptSnapshot(
+  name: string,
+  hash: string,
+  calls: readonly { step: string; call: ScriptCall }[],
+): FlowSnapshot {
+  return {
+    name,
+    hash,
+    steps: calls.map((one, index) => scriptStep(one.call, one.step, index)),
+    loopMax: LOOP_MAX,
+    maxEntries: MAX_SCRIPT_ENTRIES,
+  };
+}
+
+/** One call as a step; a part's step is read as its flow's file has it. */
+export function scriptStep(call: ScriptCall, id: string, index: number): SnapStep {
+  return stepOfCall(call, id, index, (raw) => stepOf({ id, index, idDefaulted: false, raw }, []));
 }

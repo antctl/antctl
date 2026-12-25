@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { APP_DIR } from '../app.js';
 import { BUILT_IN_DIR } from '../mods/loader.js';
@@ -9,13 +10,13 @@ import { checkFlow, summary } from '../flows/check.js';
 import {
   countsText,
   findingLines,
-  flowFile,
   flowName,
   flowRel,
   knownActors,
   readFileOrStdin,
 } from '../flows/load.js';
 import { parseFlow } from '../flows/parse.js';
+import { checkScript, formOf } from '../flows/script/header.js';
 import { flowVersionHash } from '../flows/version.js';
 import { writeRecorded } from '../history/recorder.js';
 import type { CreationGrants } from '../grants/change.js';
@@ -307,14 +308,23 @@ const flowCommand: CommandSpec = {
   async run(ctx, args, options) {
     const name = flowName(String(args[0]));
     const from = await readFileOrStdin(ctx, String(options.file));
-    const target = flowFile(ctx.home.dir, name);
-    const replaced = existsSync(target);
+    const form = formOf(from.source);
+    const rel = flowRel(name, form);
+    const target = path.join(ctx.home.dir, rel);
+    const other = flowRel(name, form === 'script' ? 'steps' : 'script');
+    // One name is one flow: written the other way, the earlier file goes; file history keeps it.
+    const instead = existsSync(path.join(ctx.home.dir, other));
+    const replaced = instead || existsSync(target);
     const { findings, recorded } = await withLedger(ctx, async (ledger) => {
-      const found = checkFlow(parseFlow(from.source, from.origin), await knownActors(ctx, ledger));
+      const found =
+        form === 'script'
+          ? checkScript(from.source, `${name}.js`)
+          : checkFlow(parseFlow(from.source, from.origin), await knownActors(ctx, ledger));
       // The source text as given, so its comments stay; file history keeps any flow it replaces.
       const written = await writeRecorded(ledger, ctx.home.dir, async () => {
         await writeTextFile(target, from.source);
-        return [flowRel(name)];
+        if (instead) await rm(path.join(ctx.home.dir, other), { force: true });
+        return instead ? [rel, other] : [rel];
       });
       // Its version is recorded at once, so a start finds it and a later edit is a new one.
       await ledger.recordFlowVersion(
@@ -328,13 +338,13 @@ const flowCommand: CommandSpec = {
     const counts = summary(findings);
     if (ctx.json) {
       ctx.io.stdout(
-        `${JSON.stringify({ flow: name, path: flowRel(name), replaced, ...counts, findings })}\n`,
+        `${JSON.stringify({ flow: name, path: rel, replaced, ...counts, findings })}\n`,
       );
     } else {
       const lines = [
         replaced
-          ? `replaced flow ${name} in ${flowRel(name)}; file history keeps the old one`
-          : `created flow ${name} in ${flowRel(name)}`,
+          ? `replaced flow ${name} in ${rel}; file history keeps the old one`
+          : `created flow ${name} in ${rel}`,
         ...findingLines(findings),
         `${countsText(counts)}${counts.errors > 0 ? "; it's saved, and a start refuses it until the errors are fixed" : ''}`,
       ];

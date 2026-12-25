@@ -80,6 +80,7 @@ import { removeRunDir, runDirs } from './folder.js';
 import { runTask, type RunOutcome, type RunRequest, type RunnerDeps } from './runner.js';
 import { entryPlan, flowReportLines, flowSlimPrompt, raisedToRead } from '../flows/run.js';
 import { changedInputs, resumeBrief, resumedEntry } from '../flows/resume.js';
+import { sayText } from '../flows/script/reply.js';
 import { INLINE_MAX_BYTES } from '../flows/schema.js';
 import {
   askedOf,
@@ -91,6 +92,7 @@ import {
   usedOf,
   wantedOf,
 } from './slim.js';
+import { partsFor, partsSection } from '../flows/script/parts.js';
 import type { Settings } from '../settings/settings.js';
 import { LONG_PATHS_ENV, git as gitRun, gitEnvOf, gitOut, isGitRepo } from '../worktrees/git.js';
 import { diskUse } from '../disk/measure.js';
@@ -633,8 +635,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   const problems = await assignmentProblems(
     { ledger, home: deps.home, lanes, agents, loader: deps.loader },
     {
-      // A flow's entry has the engine for its assigner, which holds no limits: it is you here.
-      assigner: (flowOfAssigner(task.assigner) === undefined ? task.assigner : 'you') as CreatorRef,
+      // A flow's step is given out by whoever started the flow, with that one's limits (P74).
+      assigner: await ledger.assignedBy(task),
       chain: task.chain,
       links: await linksOf(ledger, task),
       laneByAssigner: await ledger.taskLanePicked(task.id),
@@ -671,7 +673,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         deps.notice?.(
           `note: base file ${wanted.baseFile} can't be read (${file.problem}); using the slim prompt`,
         );
-      baseBody = plan ? flowSlimPrompt(used.tools) : slimPrompt(used.tools);
+      baseBody = plan ? flowSlimPrompt(used.tools, plan.step) : slimPrompt(used.tools);
     }
   }
 
@@ -853,7 +855,12 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   let freshWhy: string | undefined;
   if (!resume && plan) {
     const entries = await ledger.flowEntries(plan.run.id);
-    const back = resumedEntry(plan.flow, entries, plan.entry);
+    // A turn of a script's conversation goes on in the session of the turn before (P74).
+    const saying = plan.step.call?.kind === 'say' ? plan.step.call : undefined;
+    const back =
+      saying === undefined
+        ? resumedEntry(plan.flow, entries, plan.entry)
+        : entries.find((one) => one.id === plan.entry.carriedFrom);
     if (back) {
       const last = (await ledger.runs(back.task)).filter((run) => run.state === 'ended').at(-1);
       const before = last ? await ledger.runContext(last.id) : undefined;
@@ -879,12 +886,20 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
           resume = {
             session: last.session,
             totals: await ledger.usageTotals(last.id),
-            message: resumeBrief({
+            message:
+              saying !== undefined
+                ? [
+                    sayText(saying, { doubts: plan.doubts }),
+                    ...changeSections(deps.home, before, context, changed),
+                  ]
+                    .join('\n')
+                    .trim()
+                : resumeBrief({
               step: plan.step,
               changed: changedInputs(plan.inputs, plan.hashes, was),
               inlineMax: INLINE_MAX_BYTES,
               files: changeSections(deps.home, before, context, changed).join('\n').trim(),
-              reportLines: flowReportLines(used.tools),
+              reportLines: flowReportLines(used.tools, plan.step),
             }),
           };
         }
@@ -915,6 +930,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   const files =
     trim.lists === false && (used.tools === 'read' || used.tools === 'edit') && project
       ? await fileListLines(gitEnvOf(deps), worktree?.dir ?? inFolder?.folder ?? '')
+      : [];
+  // The owner's ready ways of working, for a job of its own (P74); a flow says itself what it takes in.
+  const ready =
+    plan === undefined && kind === 'task' && task.kind !== 'ask' && project !== undefined
+      ? partsSection(partsFor(deps.home, project), hasShell(used.tools))
       : [];
   /** The first prompt: of a resumed session, without what that session holds. */
   const promptFor = async (resumed: boolean): Promise<string> =>
@@ -947,10 +967,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
               : [],
       ),
       ...section('The files', resumed ? [] : files),
+      ...section('Ready parts', resumed ? [] : ready),
       // How to end, on every first prompt at every level and base (P22).
       ...section(
         'How to report',
-        plan ? flowReportLines(used.tools) : reportLines(used.tools, builtInSlim),
+        plan ? flowReportLines(used.tools, plan.step) : reportLines(used.tools, builtInSlim),
       ),
     ]
       .join('\n')

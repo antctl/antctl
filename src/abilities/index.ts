@@ -14,9 +14,9 @@ import { resolveNeeds } from './needs.js';
 /** The line every index starts with. */
 export const INDEX_RULE = "Read an ability's full text only when you're about to use it.";
 
-/** How many agents a job needs (P70 point 4): advice, here and in `guide`; no code acts on it. */
-export const ONE_AGENT_FIRST =
-  'Start with one agent. Add more when the parts are independent, one agent failed, or a mistake is expensive.';
+/** What more agents cost and give (P70 point 4, P74): facts, here and in `guide`; the shape is the doer's to judge. */
+export const SHAPE_FACTS =
+  'How many agents a job takes, and how they work together, is yours to judge from the job. Each one more reads the project anew; parts that need the same files wait for each other; a second look finds what the first one missed.';
 
 /**
  * The cheap-work rule (FR-13.01, DESIGN A7): how to give out work, at the head of the index so it
@@ -25,7 +25,7 @@ export const ONE_AGENT_FIRST =
  */
 export const CHEAP_WORK_RULE: readonly string[] = [
   'Giving out work:',
-  `- ${ONE_AGENT_FIRST}`,
+  `- ${SHAPE_FACTS}`,
   '- Give each piece of work to the cheapest lane that can do it well, at the lowest effort that does it well. A large volume of work with a detailed brief goes to cheap lanes, several in parallel, at low effort; an unclear task, design choices or a tricky problem goes to a strong lane or a higher effort.',
   '- A higher effort on the same lane is often cheaper than a stronger lane: try it first.',
   '- Write briefs detailed enough for a cheap lane.',

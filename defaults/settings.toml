@@ -62,6 +62,14 @@ react_minutes = 5
 # sleep and whoever turned them on is asked whether they go on. 0 means no limit.
 talk_turns = 20
 
+[flows]
+# For a flow written as a script: how many of its steps work at once, 0 for no limit...
+at_once = 6
+# ...and how often its lead may change its plan while it runs, when it was started with leave for that.
+max_changes = 3
+# Who that lead is, a person or a model, is left out until you want one, e.g.:
+# lead = "claude-code/opus"
+
 [ask]
 # Minutes `{{command}} ask` waits for the answers before it prints what came.
 timeout_minutes = 5

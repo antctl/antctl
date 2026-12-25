@@ -33,6 +33,8 @@ export interface ReplayOutput {
   /** Calls the script no longer waits for (`first`). */
   dropped: string[];
   logs: string[];
+  /** Finished calls it never asked for: only after an edit. */
+  unused: string[];
 }
 
 type Open = { resolve: (value: unknown) => void; call: Record<string, unknown> };
@@ -336,7 +338,7 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
   process.off('unhandledRejection', failed);
 
   const calls = [...open.values()].map((one) => one.call);
-  const out = { calls, dropped: [...dropped], logs };
+  const out = { calls, dropped: [...dropped], logs, unused: [...early.keys()] };
   const done = ended as { state: 'done' | 'failed'; value?: unknown; why?: string } | undefined;
   if (done?.state === 'failed') return { state: 'failed', why: done.why!, ...out };
   if (done?.state === 'done') {
@@ -385,6 +387,7 @@ async function main(): Promise<void> {
       calls: [],
       dropped: [],
       logs: [],
+      unused: [],
     } satisfies ReplayOutput);
   }
   process.stdout.write(text, () => process.exit(0));

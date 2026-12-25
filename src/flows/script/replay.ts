@@ -26,6 +26,7 @@ export async function replayScript(input: ReplayInput): Promise<ReplayOutput> {
     calls: [],
     dropped: [],
     logs: [],
+    unused: [],
   });
   return new Promise((resolve) => {
     const child = spawn(

@@ -86,7 +86,9 @@ async function handedOnThrough(
   ) {
     seen.add(at.id);
     tasks.push(at.id);
-    if (parseAgentRef(at.assigner)) assigners.unshift(at.assigner);
+    // A flow's step was given out by whoever started the flow (P74).
+    const by = await ledger.assignedBy(at);
+    if (parseAgentRef(by)) assigners.unshift(by);
   }
   return { assigners, tasks };
 }

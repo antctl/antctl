@@ -38,6 +38,7 @@ import {
   type Move,
   type SnapStep,
 } from '../flows/engine.js';
+import type { ScriptCall } from '../flows/script/calls.js';
 import { isEffort, type Effort } from '../lanes/effort.js';
 import type { ToolCap } from '../lanes/lanes-file.js';
 import { COMMAND } from '../name.js';
@@ -465,6 +466,8 @@ export const FLOW_EVENTS = {
   driver: 'flow.driver',
   /** A schedule's start that failed (P63). */
   notStarted: 'flow.not-started',
+  /** What a script's lead did while you were away, told in one line (P74). */
+  told: 'flow.told',
 } as const;
 
 /** What a request to you for a flow's `you` step, or a held flow, is for (`purpose`). */
@@ -498,6 +501,52 @@ export interface FlowRunRow {
   startedBy: string;
   startedAt: string;
   endedAt: string | null;
+  /** `script`: its steps are the calls a script makes (P74); `harness`: its file lists them. */
+  driver: string;
+  /** How often its plan was changed while it ran (P74). */
+  epoch: number;
+  /** The entry of the run that started it as a part; none for a run of its own. */
+  parentEntry: string | null;
+}
+
+/** What a script's run was started with, besides its script (P74). */
+export interface ScriptOptions {
+  /** Agents and commands of it at work at once; 0 for no limit. */
+  atOnce: number;
+  /** A command run when the script is done: it belongs to the run, so no script can drop it. */
+  check?: string;
+  /** Whether its agents may have its plan changed while it runs, and who decides on that. */
+  mayChange?: boolean;
+  lead?: string;
+  /** The parts the script and its agents were told of, as they were at the start. */
+  parts?: unknown[];
+}
+
+/** One call of a script's run as the ledger holds it: its latest entry (a try after an error is a new one). */
+export interface ScriptCallRow {
+  entry: string;
+  task: string;
+  step: string;
+  call: ScriptCall;
+  /** How often the plan had been changed when it was made. */
+  epoch: number;
+  seq: number;
+  /** Its answer; none while it is at work. */
+  answer: string | null;
+  source: string | null;
+  raw: string;
+  answeredSeq: number | null;
+}
+
+/** Everything the script's driver needs of a run (P74). */
+export interface ScriptState {
+  run: FlowRunRow;
+  source: string;
+  options: ScriptOptions;
+  calls: ScriptCallRow[];
+  outputs: FlowOutputRow[];
+  /** What was decided on its plan while it ran, in order. */
+  edits: { seq: number; at: string; by: string; patch: Record<string, unknown> }[];
 }
 
 /** An entry of a flow run, with its answer when it has one. */
@@ -519,6 +568,9 @@ export interface FlowEntryRow {
   answer: string | null;
   source: AnswerSource | null;
   answeredAt: string | null;
+  /** What a script's call is known by, and the turn of its conversation before this one (P74). */
+  callId: string;
+  carriedFrom: string;
   /** Answers that came after the first one and were ignored. */
   late: number;
   /** True when a one-answer step's reply named no answer and its only answer was taken (P27 point 4). */
@@ -1396,8 +1448,9 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [FLOW_EVENTS.state]: ['run', 'state', 'why', 'by'],
   [FLOW_EVENTS.warn]: ['run', 'what'],
   [FLOW_EVENTS.side]: ['run'],
-  [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch'],
+  [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch', 'version'],
   [FLOW_EVENTS.notStarted]: ['flow', 'why'],
+  [FLOW_EVENTS.told]: ['flow', 'run', 'why'],
   [RUN_RESTS]: ['run', 'task', 'on'],
   [BACKLOG_FIRST]: ['task', 'by'],
   [KEPT_EVENTS.on]: ['kept', 'agent', 'goal', 'project', 'until', 'by'],
@@ -2605,6 +2658,14 @@ export function setFlowLaneResolver(resolver: FlowLaneResolver | undefined): voi
   flowLaneResolver = resolver;
 }
 
+/** Whether a flow run takes a step's answer: a script's agents go on while it is held (P74). */
+function flowTakesAnswers(run: FlowRunRow): boolean {
+  return run.state === 'running' || (run.driver === 'script' && run.state === 'held');
+}
+
+/** The end of an id, as commands take it. */
+const shortRef = (id: string): string => id.slice(-8);
+
 /** A command step's answer from its exit code: the step's `exit` map, else 0 pass, 1 fail, other error. */
 function exitAnswer(step: SnapStep, code: number): string {
   const mapped = step.exit[String(code)] ?? step.exit.other;
@@ -2627,6 +2688,10 @@ function toFlowRun(raw: Record<string, unknown>): FlowRunRow {
     startedBy: String(raw.started_by),
     startedAt: String(raw.started_at),
     endedAt: typeof raw.ended_at === 'string' ? raw.ended_at : null,
+    driver: String(raw.driver ?? 'harness'),
+    epoch: Number(raw.epoch ?? 0),
+    parentEntry:
+      typeof raw.parent_entry === 'string' && raw.parent_entry !== '' ? raw.parent_entry : null,
   };
 }
 
@@ -2647,6 +2712,8 @@ function toFlowEntry(raw: Record<string, unknown>): FlowEntryRow {
     answer: typeof raw.answer === 'string' ? raw.answer : null,
     source: typeof raw.source === 'string' ? (raw.source as AnswerSource) : null,
     answeredAt: typeof raw.answered_at === 'string' ? raw.answered_at : null,
+    callId: String(raw.branch ?? ''),
+    carriedFrom: String(raw.carried_from ?? ''),
     late: Number(raw.late ?? 0),
     implied: Number(raw.implied ?? 0) === 1,
   };
@@ -11159,21 +11226,28 @@ export class Ledger {
     session?: string | undefined;
     /** The folder as the run found it, for `changes` without a worktree (P42 point 7). */
     changesBase?: { commit: string; files: string[] } | undefined;
+    /** Set for a script (P74): what its run was started with. */
+    script?: ScriptOptions | undefined;
+    /** The entry of another run this one is a part of: its end is that step's. */
+    parentEntry?: string | undefined;
+    fromTask?: string | undefined;
   }): Promise<{ run: FlowRunRow; entry: FlowEntryRow | undefined; task: TaskRow | undefined }> {
     const mod = await this.loadFlowModule();
     const hash = mod.flowVersionHash(input.source);
-    const snapshot = mod.snapshotOf(input.source, input.flow);
+    const snapshot =
+      input.script === undefined ? mod.snapshotOf(input.source, input.flow) : undefined;
     const startedBy: CreatorRef =
       this.caller.kind === 'core' ? (input.startedBy ?? 'you') : this.creatorRef('start a flow');
     const project = input.project ?? null;
     const text = input.input ?? '';
     const run = uuidv7();
     const goal = uuidv7();
-    const first = firstMove(snapshot);
+    const first = snapshot === undefined ? undefined : firstMove(snapshot);
     // Where the run hangs (P40 point 7): under the task whose run starts it, else the main session.
     const fromTask =
-      this.caller.kind === 'run' && this.caller.task !== null ? this.caller.task : undefined;
-    flowSnapshots.set(`${input.flow}\n${hash}`, snapshot);
+      input.fromTask ??
+      (this.caller.kind === 'run' && this.caller.task !== null ? this.caller.task : undefined);
+    if (snapshot !== undefined) flowSnapshots.set(`${input.flow}\n${hash}`, snapshot);
     this.db.write(`start flow ${input.flow}`, () => {
       if (
         project !== null &&
@@ -11215,6 +11289,8 @@ export class Ledger {
           input_kind: input.inputKind ?? 'text',
           started_by: startedBy,
           state: 'running',
+          ...(input.script === undefined ? {} : { driver: 'script', options: input.script }),
+          ...(input.parentEntry === undefined ? {} : { parent_entry: input.parentEntry }),
           ...(input.changesBase === undefined ? {} : { changes_base: input.changesBase }),
           ...(fromTask === undefined
             ? input.session === undefined
@@ -11225,6 +11301,8 @@ export class Ledger {
         project,
         this.caller,
       );
+      // A script's first steps are its first calls: the background helper runs it (P74).
+      if (snapshot === undefined || first === undefined) return;
       const started = this.flowRunInside(run)!;
       this.flowApplyMoveInside(started, snapshot, undefined, first, 'the flow has no first step');
     });
@@ -11398,10 +11476,18 @@ export class Ledger {
   /** The snapshot of the version a run is pinned to. Inside a write (the module is loaded). */
   private flowSnapshotInside(run: FlowRunRow): FlowSnapshot {
     const key = `${run.flow}\n${run.version}`;
-    const cached = flowSnapshots.get(key);
+    const cached = run.driver === 'script' ? undefined : flowSnapshots.get(key);
     if (cached) return cached;
     if (flowVersionModule === undefined) {
       throw new AppError('the flow module is not loaded; a flow run needs it to move on');
+    }
+    // A script's steps are the calls it has made so far (P74).
+    if (run.driver === 'script') {
+      return flowVersionModule.scriptSnapshot(
+        run.flow,
+        run.version,
+        this.scriptStepsInside(run.id),
+      );
     }
     const raw = this.db
       .prepare('SELECT blob FROM flow_versions WHERE flow = ? AND hash = ?')
@@ -11466,15 +11552,17 @@ export class Ledger {
     from: Record<string, unknown> | undefined,
     move: { step: string; pass: number; via: string },
     errors = 0,
+    /** The call of a script this step is (P74). */
+    made?: { call: ScriptCall; epoch: number; carriedFrom?: string; worktree?: string },
   ): string | undefined {
     const step = flow.steps.find((one) => one.id === move.step);
     if (step === undefined) return undefined;
     const fromEntry = from === undefined ? '' : String(from.id);
     const there = this.db
       .prepare(
-        "SELECT 1 AS found FROM flow_entries WHERE run = ? AND from_entry = ? AND step = ? AND branch = ''",
+        'SELECT 1 AS found FROM flow_entries WHERE run = ? AND from_entry = ? AND step = ? AND branch = ?',
       )
-      .get(run.id, fromEntry, step.id);
+      .get(run.id, fromEntry, step.id, made?.call.id ?? '');
     if (there) return undefined;
     const n = Number(
       this.db
@@ -11483,7 +11571,7 @@ export class Ledger {
     );
     const entry = uuidv7();
     const task = uuidv7();
-    const kind = `${flow.name}/${step.id}`;
+    const kind = `${flow.name}/${made?.call.label ?? step.id}`;
     const bad = badKind(kind);
     if (bad) throw new RefusedError(`flow ${flow.name} step ${step.id}: ${bad}`);
 
@@ -11516,6 +11604,7 @@ export class Ledger {
         lane = actor.name;
         break;
       case 'cmd':
+      case 'harness':
         owner = 'bare:cmd/local';
         lane = 'cmd/local';
         break;
@@ -11526,7 +11615,8 @@ export class Ledger {
         break;
     }
 
-    const handedOver = this.flowWorktreeInside(run.id);
+    // A script says for each call where it works; its steps share no branch (P74).
+    const handedOver = made === undefined ? this.flowWorktreeInside(run.id) : undefined;
     const hang = this.flowHangInside(run.id);
     const body: Record<string, unknown> = {
       task,
@@ -11547,6 +11637,7 @@ export class Ledger {
       ...(step.base === undefined ? {} : { base: step.base }),
       // One branch per flow run: the entry takes over the worktree the run's latest entry left.
       ...(handedOver === undefined ? {} : { worktree: `on:${String(handedOver.task)}` }),
+      ...(made?.worktree === undefined ? {} : { worktree: made.worktree }),
     };
     this.replayWork(
       this.insertRow(
@@ -11568,10 +11659,11 @@ export class Ledger {
         task,
         from_entry: fromEntry,
         via: move.via,
-        branch: '',
-        fork: '',
+        branch: made?.call.id ?? '',
+        fork: made === undefined || made.epoch === 0 ? '' : String(made.epoch),
         retry: errors,
-        carried_from: '',
+        carried_from: made?.carriedFrom ?? '',
+        ...(made === undefined ? {} : { call: made.call }),
         ...(step.timeout === undefined
           ? {}
           : { due_at: new Date(Date.now() + step.timeout.afterMs).toISOString() }),
@@ -11699,6 +11791,10 @@ export class Ledger {
   /** What a `you` step asks you, and how to answer it. */
   private flowYouQuestion(run: FlowRunRow, step: SnapStep): string {
     const does = step.does === undefined ? '' : `: ${step.does.trim()}`;
+    if (step.call !== undefined) {
+      const takes = step.answers.length === 0 ? '"<your words>"' : `<${step.answers.join('|')}>`;
+      return `flow ${run.flow} asks${does}. Answer with \`${COMMAND} flow answer ${run.id} ${takes}\`.`;
+    }
     return `flow ${run.flow} waits for you at ${step.id}${does}. Answer with \`${COMMAND} flow answer ${run.id} <${step.answers.join('|')}>\`.`;
   }
 
@@ -11735,6 +11831,7 @@ export class Ledger {
     });
     if (!(closed instanceof Refusal))
       this.withdrawInside('goal', run.goal, `goal ${run.goal} is done`);
+    this.flowPartEndedInside(run, 'done');
   }
 
   /** Holds a flow run with `why`, and asks you what to do. Inside a write. */
@@ -11745,9 +11842,13 @@ export class Ledger {
   ): void {
     this.flowRowInside(FLOW_EVENTS.state, { run: run.id, state: 'held', why }, run.project);
     const at = from === undefined ? 'its start' : String(from.step);
+    const id = shortRef(run.id);
     this.raiseRequestInside({
       to: 'you',
-      question: `flow ${run.flow} holds at ${at}: ${why}; \`${COMMAND} flow answer ${run.id} <step>\` goes on there, \`${COMMAND} flow stop ${run.id}\` ends it`,
+      question:
+        run.driver === 'script'
+          ? `flow ${run.flow} holds, with everything done so far kept: ${why}; \`${COMMAND} flow change ${id} -f <script>\` goes on with a repaired script, \`${COMMAND} flow answer ${id} go\` tries again as it is, \`${COMMAND} flow stop ${id}\` ends it`
+          : `flow ${run.flow} holds at ${at}: ${why}; \`${COMMAND} flow answer ${run.id} <step>\` goes on there, \`${COMMAND} flow stop ${run.id}\` ends it`,
       goal: run.goal,
       via: 'core',
       purpose: FLOW_HOLD_PURPOSE,
@@ -11761,6 +11862,7 @@ export class Ledger {
       .all(goal)) {
       const run = this.flowRunInside(String(raw.id))!;
       this.flowRowInside(FLOW_EVENTS.state, { run: run.id, state: 'ended', why }, run.project);
+      this.flowPartEndedInside(run, 'stopped');
     }
   }
 
@@ -11792,6 +11894,10 @@ export class Ledger {
         { run: run.id, entry: entryId, answer, source, late: true },
         run.project,
       );
+      return;
+    }
+    if (run.driver === 'script') {
+      this.scriptAnswerInside(run, entry, answer, source, { ...options, raw });
       return;
     }
     if (run.state !== 'running') return;
@@ -11879,6 +11985,10 @@ export class Ledger {
       run.project,
     );
     this.flowSettleTaskInside(task, source, counts === 1);
+    if (step?.call !== undefined) {
+      this.scriptEnterInside(run, step.call, { from: entry, errors });
+      return;
+    }
     this.flowEnterInside(
       run,
       flow,
@@ -11913,7 +12023,7 @@ export class Ledger {
     const task = run.task!;
     const entryId = String(entry.id);
     const flowRun = this.flowRunInside(String(entry.run));
-    if (!flowRun || flowRun.state !== 'running') return;
+    if (!flowRun || !flowTakesAnswers(flowRun)) return;
     const answered = this.db
       .prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?')
       .get(entryId);
@@ -11942,7 +12052,12 @@ export class Ledger {
     // A `command` run's exit is the answer, by the step's `exit` map.
     if (run.kind === 'command' && end.exit !== undefined) {
       const answer = step === undefined ? 'error' : exitAnswer(step, end.exit);
-      this.flowAnswerInside(entryId, answer, 'exit', { raw: end.tail ?? `exit ${end.exit}` });
+      // A script gets the exit code itself (P74), so it leads what is kept.
+      const raw =
+        step?.call === undefined
+          ? (end.tail ?? `exit ${end.exit}`)
+          : `exit ${end.exit}\n${(end.tail ?? '').slice(-1900)}`;
+      this.flowAnswerInside(entryId, answer, 'exit', { raw });
       return;
     }
     const state = String(this.db.prepare('SELECT state FROM tasks WHERE id = ?').get(task)?.state);
@@ -11996,7 +12111,7 @@ export class Ledger {
 
   /** An entry's task was cancelled: the answer is recorded and the run holds. Inside a write. */
   private flowCancelledInside(run: FlowRunRow, entry: Record<string, unknown>, why: string): void {
-    if (run.state !== 'running') return;
+    if (!flowTakesAnswers(run)) return;
     const entryId = String(entry.id);
     if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) return;
     this.flowRowInside(
@@ -12004,7 +12119,9 @@ export class Ledger {
       { run: run.id, entry: entryId, answer: 'cancelled', source: 'move' },
       run.project,
     );
-    this.flowHoldInside(run, entry, `its task was cancelled (${why})`);
+    // A script goes on: the call it made gives it nothing (P74).
+    if (run.driver !== 'script')
+      this.flowHoldInside(run, entry, `its task was cancelled (${why})`);
   }
 
   /**
@@ -12028,7 +12145,7 @@ export class Ledger {
    * it, is settled. Inside a write.
    */
   private flowStoppedInside(run: FlowRunRow, entry: Record<string, unknown>, by: string): void {
-    if (run.state !== 'running') return;
+    if (!flowTakesAnswers(run)) return;
     const entryId = String(entry.id);
     const task = String(entry.task);
     if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) return;
@@ -12052,7 +12169,9 @@ export class Ledger {
     if (waiting.length > 0) {
       this.settleItemsInside(`id IN (${waiting.map(() => '?').join(', ')})`, waiting);
     }
-    this.flowHoldInside(run, entry, `${by} stopped step ${String(entry.step)}`);
+    if (run.driver !== 'script') {
+      this.flowHoldInside(run, entry, `${by} stopped step ${String(entry.step)}`);
+    }
   }
 
   /** True when `task` is, or is under, a flow step someone stopped. Inside a write. */
@@ -12086,7 +12205,7 @@ export class Ledger {
     const entry = this.flowEntryOfTaskInside(task);
     if (!entry) return;
     const run = this.flowRunInside(String(entry.run));
-    if (!run || run.state !== 'running') return;
+    if (!run || !flowTakesAnswers(run)) return;
     const entryId = String(entry.id);
     switch (to) {
       case 'done': {
@@ -12140,7 +12259,7 @@ export class Ledger {
       });
     }
     const run = this.flowRunInside(String(entry.run))!;
-    if (run.state !== 'running') {
+    if (!flowTakesAnswers(run)) {
       throw new RefusedError(
         `flow run ${run.id} is ${run.state}; it takes no answer to a step now`,
       );
@@ -12158,7 +12277,9 @@ export class Ledger {
       throw new RefusedError(`step ${step.id} of flow run ${run.id} is answered already`);
     }
     const wanted = value.trim().toLowerCase();
-    const answer = step.answers.find((one) => one.toLowerCase() === wanted);
+    // A script's question with no answers named takes any words (P74).
+    const free = step.call !== undefined && step.answers.length === 0;
+    const answer = free ? 'answered' : step.answers.find((one) => one.toLowerCase() === wanted);
     if (answer === undefined) {
       throw new RefusedError(
         `step ${step.id} takes ${step.answers.map((one) => `"${one}"`).join(', ')}, not "${value.trim()}"`,
@@ -12170,6 +12291,16 @@ export class Ledger {
       byFlow: true,
     });
     if (moved instanceof Refusal) throw new RefusedError(moved.message);
+    if (step.call !== undefined) {
+      const said = free ? value.trim() : answer;
+      for (const [name, text] of [
+        ['answer', said],
+        ['note', note],
+      ] as const) {
+        if (text === undefined) continue;
+        this.flowOutputInside(run, String(entry.id), { name, kind: 'text', value: text });
+      }
+    }
     this.flowAnswerInside(String(entry.id), answer, 'report', { by, raw: note, why: answer });
   }
 
@@ -12190,6 +12321,14 @@ export class Ledger {
     this.checkFlowCaller(found, 'answer');
     await this.loadFlowModule();
     const who = by ?? this.callerRef() ?? actorOf(this.caller);
+    if (found.state === 'held' && found.driver === 'script' && value.trim() !== 'end') {
+      if (value.trim() !== 'go') {
+        throw new UsageError(`flow run ${found.id} is held`, {
+          fix: `\`${COMMAND} flow answer ${shortRef(found.id)} go\` tries again as it is, \`end\` ends it, \`${COMMAND} flow change ${shortRef(found.id)} -f <script>\` goes on with a repaired script; a question of it is answered with \`${COMMAND} answer <id>\``,
+        });
+      }
+      return { run: await this.scriptGoOn(found.id, `resumed by ${who}`, who), entry: undefined };
+    }
     if (found.state === 'held') {
       if (note !== undefined) {
         throw new UsageError(`flow run ${found.id} is held, and going on takes no note`, {
@@ -12313,6 +12452,7 @@ export class Ledger {
         { run: found.id, state: 'ended', why: 'stopped', by: who },
         found.project,
       );
+      this.flowPartEndedInside(found, 'stopped');
     });
     const goal = await this.goal(found.goal);
     const closed =
@@ -12362,7 +12502,7 @@ export class Ledger {
       const entry = this.db.prepare('SELECT * FROM flow_entries WHERE id = ?').get(entryId);
       if (!entry) return false;
       const run = this.flowRunInside(String(entry.run));
-      if (!run || run.state !== 'running') return false;
+      if (!run || !flowTakesAnswers(run)) return false;
       if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) {
         return false;
       }
@@ -12401,20 +12541,7 @@ export class Ledger {
     const rows: HistoryRow[] = [];
     this.db.write('record flow outputs', () => {
       for (const output of outputs) {
-        rows.push(
-          this.flowRowInside(
-            FLOW_EVENTS.output,
-            {
-              run,
-              entry: entryId,
-              name: output.name,
-              kind: output.kind,
-              value: output.value,
-              bytes: output.bytes ?? Buffer.byteLength(output.value, 'utf8'),
-            },
-            project,
-          ),
-        );
+        rows.push(this.flowOutputInside({ id: run, project }, entryId, output));
       }
     });
     return this.db
@@ -12423,6 +12550,469 @@ export class Ledger {
       )
       .all(...rows.map((row) => row.id))
       .map(toFlowOutput);
+  }
+
+  /** One output of a step, or of the run itself (no entry). Inside a write. */
+  private flowOutputInside(
+    run: { id: string; project: string | null },
+    entry: string,
+    output: { name: string; kind: 'text' | 'file'; value: string; bytes?: number },
+  ): HistoryRow {
+    return this.flowRowInside(
+      FLOW_EVENTS.output,
+      {
+        run: run.id,
+        entry,
+        name: output.name,
+        kind: output.kind,
+        value: output.value,
+        bytes: output.bytes ?? Buffer.byteLength(output.value, 'utf8'),
+      },
+      run.project,
+    );
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Flows written as scripts (P74). A script's run has `driver = 'script'`; each call it makes is an
+  // entry with its task, `branch` holding what the call is known by and `fork` how often the plan had
+  // been changed. The script itself runs in the background helper (`flows/script/drive.ts`), which
+  // reads `scriptState` and writes what came of a replay with `scriptAdvance`, in one transaction.
+  // ---------------------------------------------------------------------------------------------
+
+  /** The calls a script's run has made, in order, each once: its step and what it asks. */
+  private scriptStepsInside(run: string): { step: string; call: ScriptCall }[] {
+    const seen = new Set<string>();
+    const out: { step: string; call: ScriptCall }[] = [];
+    for (const raw of this.db
+      .prepare(
+        `SELECT e.step, json_extract(h.body, '$.call') AS call
+           FROM flow_entries e JOIN history h ON h.id = e.history_id WHERE e.run = ? ORDER BY e.seq`,
+      )
+      .all(run)) {
+      const step = String(raw.step);
+      if (seen.has(step) || typeof raw.call !== 'string') continue;
+      seen.add(step);
+      out.push({ step, call: JSON.parse(raw.call) as ScriptCall });
+    }
+    return out;
+  }
+
+  /** Enters a call of a script: its step, entry and task. Inside a write. */
+  private scriptEnterInside(
+    run: FlowRunRow,
+    call: ScriptCall,
+    again?: { from: Record<string, unknown>; errors: number },
+  ): string | undefined {
+    const mod = flowVersionModule!;
+    const steps = this.scriptStepsInside(run.id);
+    const epoch = again === undefined ? run.epoch : Number(again.from.fork || 0);
+    if (again === undefined) {
+      const there = this.db
+        .prepare('SELECT 1 AS found FROM flow_entries WHERE run = ? AND fork = ? AND branch = ?')
+        .get(run.id, epoch === 0 ? '' : String(epoch), call.id);
+      if (there) return undefined;
+    }
+    const id =
+      again === undefined
+        ? mod.stepName(mod.labelOf(call.label), new Set(steps.map((one) => one.step)))
+        : String(again.from.step);
+    const named = { ...call, label: mod.labelOf(call.label) };
+    const step = mod.scriptStep(named, id, steps.length);
+    // The turn of its conversation before this one, whichever plan it was made by.
+    const before =
+      call.talk === undefined
+        ? undefined
+        : this.db
+            .prepare(
+              `SELECT e.id, e.task FROM flow_entries e JOIN history h ON h.id = e.history_id
+               WHERE e.run = ? AND json_extract(h.body, '$.call.talk') = ? AND e.id <> ?
+               ORDER BY e.seq DESC LIMIT 1`,
+            )
+            .get(run.id, call.talk, again === undefined ? '' : String(again.from.id));
+    const worktree = this.scriptCopyInside(run.id, call, before);
+    return this.flowEnterInside(
+      run,
+      { ...mod.scriptSnapshot(run.flow, run.version, steps), steps: [step] },
+      again?.from,
+      { step: id, pass: again === undefined ? 1 : Number(again.from.pass), via: again ? 'retry' : 'call' },
+      again?.errors ?? 0,
+      {
+        call: named,
+        epoch,
+        ...(before === undefined ? {} : { carriedFrom: String(before.id) }),
+        ...(worktree === undefined ? {} : { worktree }),
+      },
+    );
+  }
+
+  /** The copy of the folder a call works in, as its task's worktree choice; none for the folder itself. */
+  private scriptCopyInside(
+    run: string,
+    call: ScriptCall,
+    before: Record<string, unknown> | undefined,
+  ): string | undefined {
+    if (call.in !== undefined) return `copy-of:${run}/${call.in}`;
+    if (call.copy !== true) return undefined;
+    if (before === undefined) return 'copy';
+    const first = this.db
+      .prepare(
+        `SELECT e.step FROM flow_entries e JOIN history h ON h.id = e.history_id
+         WHERE e.run = ? AND json_extract(h.body, '$.call.talk') = ? ORDER BY e.seq LIMIT 1`,
+      )
+      .get(run, call.talk!)?.step;
+    return `copy-of:${run}/${String(first)}`;
+  }
+
+  /** The task that holds the copy a step of a script made: the one that worked in it last. */
+  async scriptCopyHolder(run: string, step: string): Promise<string | undefined> {
+    const task = this.db
+      .prepare(
+        `SELECT w.task FROM worktrees w JOIN flow_entries e ON e.task = w.task
+           JOIN history h ON h.id = e.history_id
+          WHERE e.run = ? AND w.removed_at IS NULL
+            AND (e.step = ? OR json_extract(h.body, '$.call.in') = ?
+              OR json_extract(h.body, '$.call.talk') = (
+                SELECT json_extract(h2.body, '$.call.talk') FROM flow_entries e2
+                  JOIN history h2 ON h2.id = e2.history_id WHERE e2.run = ? AND e2.step = ? LIMIT 1))
+          ORDER BY e.seq DESC LIMIT 1`,
+      )
+      .get(run, step, step, run, step)?.task;
+    return typeof task === 'string' ? task : undefined;
+  }
+
+  /** A script's step ended: another try after an error, else its answer; the script goes on from it. */
+  private scriptAnswerInside(
+    run: FlowRunRow,
+    entry: Record<string, unknown>,
+    answer: string,
+    source: AnswerSource,
+    options: { raw?: string | undefined; why?: string | undefined; by?: string | undefined; implied?: boolean | undefined },
+  ): void {
+    if (!flowTakesAnswers(run)) return;
+    const flow = this.flowSnapshotInside(run);
+    const step = flow.steps.find((one) => one.id === String(entry.step));
+    const why = options.why ?? options.raw ?? answer;
+    if (source === 'error' && step !== undefined && Number(entry.retry) < step.onError.retries) {
+      this.flowRetryInside(run, flow, entry, why, 1);
+      return;
+    }
+    const raw = options.raw ?? (source === 'error' ? why.slice(-2000) : undefined);
+    this.flowRowInside(
+      FLOW_EVENTS.answer,
+      {
+        run: run.id,
+        entry: String(entry.id),
+        answer,
+        source,
+        ...(raw === undefined || raw === '' ? {} : { raw }),
+        ...(options.by === undefined ? {} : { by: options.by }),
+        ...(options.implied === true ? { implied: true } : {}),
+      },
+      run.project,
+    );
+    this.flowSettleTaskInside(String(entry.task), source, source === 'error');
+  }
+
+  /** The end of a run that is a part of another: its step's answer, with what the run gave. Inside a write. */
+  private flowPartEndedInside(run: FlowRunRow, answer: 'done' | 'stopped'): void {
+    if (run.parentEntry === null) return;
+    const entry = this.db.prepare('SELECT * FROM flow_entries WHERE id = ?').get(run.parentEntry);
+    if (!entry) return;
+    if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(run.parentEntry))
+      return;
+    const parent = this.flowRunInside(String(entry.run));
+    if (!parent) return;
+    const latest = new Map<string, FlowOutputRow>();
+    for (const row of this.db
+      .prepare('SELECT * FROM flow_outputs WHERE run = ? ORDER BY seq')
+      .all(run.id)
+      .map(toFlowOutput)) {
+      if (row.name !== 'log') latest.set(row.name, row);
+    }
+    for (const row of latest.values()) this.flowOutputInside(parent, run.parentEntry, row);
+    this.flowAnswerInside(run.parentEntry, answer, answer === 'done' ? 'report' : 'move');
+  }
+
+  /** Whether any script's run is at work or held: a pass with none looks no further. */
+  async scriptsLive(): Promise<boolean> {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 AS found FROM flow_runs WHERE driver = 'script' AND state <> 'ended' LIMIT 1",
+        )
+        .get() !== undefined
+    );
+  }
+
+  /** Who gave a task out, for the limits it counts against: a flow's step, whoever started the flow. */
+  async assignedBy(task: { assigner: string }): Promise<CreatorRef> {
+    const flow = flowOfAssigner(task.assigner);
+    if (flow === undefined) return task.assigner as CreatorRef;
+    const by = this.flowRunInside(flow)?.startedBy ?? 'you';
+    return (parseAgentRef(by) === undefined ? 'you' : by) as CreatorRef;
+  }
+
+  /** Everything the script's driver needs of a run; undefined for a run that isn't a script's. */
+  async scriptState(runId: string): Promise<ScriptState | undefined> {
+    const run = this.flowRunInside(runId);
+    if (!run || run.driver !== 'script') return undefined;
+    const started = this.db
+      .prepare(
+        `SELECT json_extract(h.body, '$.options') AS options
+           FROM flow_runs r JOIN history h ON h.id = r.history_id WHERE r.id = ?`,
+      )
+      .get(run.id);
+    const latest = new Map<string, ScriptCallRow>();
+    for (const raw of this.db
+      .prepare(
+        `SELECT e.*, json_extract(h.body, '$.call') AS call, a.answer, a.source, a.raw, a.seq AS answered_seq
+           FROM flow_entries e JOIN history h ON h.id = e.history_id
+           LEFT JOIN flow_answers a ON a.entry = e.id WHERE e.run = ? ORDER BY e.seq`,
+      )
+      .all(run.id)) {
+      if (typeof raw.call !== 'string') continue;
+      // Another try is another entry of the same step: the latest one counts.
+      latest.set(String(raw.step), {
+        entry: String(raw.id),
+        task: String(raw.task),
+        step: String(raw.step),
+        call: JSON.parse(raw.call) as ScriptCall,
+        epoch: Number(raw.fork || 0),
+        seq: Number(raw.seq),
+        answer: typeof raw.answer === 'string' ? raw.answer : null,
+        source: typeof raw.source === 'string' ? raw.source : null,
+        raw: String(raw.raw ?? ''),
+        answeredSeq: typeof raw.answered_seq === 'number' ? raw.answered_seq : null,
+      });
+    }
+    const edits = this.db
+      .prepare('SELECT seq, patch, by, at FROM flow_edits WHERE run = ? ORDER BY seq')
+      .all(run.id)
+      .map((raw) => ({
+        seq: Number(raw.seq),
+        at: String(raw.at),
+        by: String(raw.by),
+        patch: (JSON.parse(String(raw.patch)) ?? {}) as Record<string, unknown>,
+      }));
+    return {
+      run,
+      source: String(
+        this.db
+          .prepare('SELECT blob FROM flow_versions WHERE flow = ? AND hash = ?')
+          .get(run.flow, run.version)?.blob ?? '',
+      ),
+      options: {
+        atOnce: 0,
+        ...(typeof started?.options === 'string'
+          ? (JSON.parse(started.options) as Partial<ScriptOptions>)
+          : {}),
+      },
+      calls: [...latest.values()].sort((a, b) => a.seq - b.seq),
+      outputs: await this.flowOutputs(run.id),
+      edits,
+    };
+  }
+
+  /**
+   * What came of a replay, in one write: the new calls entered, the script's lines kept, and the
+   * run ended or held. Nothing when the run moved on meanwhile (another script, stopped).
+   */
+  async scriptAdvance(
+    runId: string,
+    was: { version: string; epoch: number },
+    move: {
+      calls?: readonly ScriptCall[];
+      logs?: readonly string[];
+      end?: { value: string };
+      hold?: string;
+    },
+  ): Promise<{ entered: string[]; ended: boolean; held: boolean } | undefined> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness moves a script on');
+    await this.loadFlowModule();
+    return this.db.write(`move script run ${runId}`, () => {
+      const run = this.flowRunInside(runId);
+      if (!run || run.state !== 'running') return undefined;
+      if (run.version !== was.version || run.epoch !== was.epoch) return undefined;
+      const told = Number(
+        this.db
+          .prepare(
+            "SELECT count(*) AS n FROM flow_outputs WHERE run = ? AND name = 'log' AND entry = ?",
+          )
+          .get(run.id, run.epoch === 0 ? '' : String(run.epoch))!.n,
+      );
+      for (const line of (move.logs ?? []).slice(told)) {
+        this.flowOutputInside(run, run.epoch === 0 ? '' : String(run.epoch), {
+          name: 'log',
+          kind: 'text',
+          value: line.slice(0, 4000),
+        });
+      }
+      const entered: string[] = [];
+      let made = Number(
+        this.db.prepare('SELECT count(*) AS n FROM flow_entries WHERE run = ?').get(run.id)!.n,
+      );
+      const most = flowVersionModule!.MAX_SCRIPT_ENTRIES;
+      for (const call of move.calls ?? []) {
+        if (made >= most) {
+          this.flowHoldInside(run, undefined, `it made ${most} calls; a script that never ends stops here`);
+          return { entered, ended: false, held: true };
+        }
+        const entry = this.scriptEnterInside(run, call);
+        if (entry === undefined) continue;
+        entered.push(entry);
+        made += 1;
+      }
+      if (move.hold !== undefined) {
+        this.flowHoldInside(run, undefined, move.hold);
+        return { entered, ended: false, held: true };
+      }
+      if (move.end !== undefined) {
+        this.flowOutputInside(run, '', { name: 'result', kind: 'text', value: move.end.value });
+        this.flowEndInside(run, 'done');
+        return { entered, ended: true, held: false };
+      }
+      return { entered, ended: false, held: false };
+    });
+  }
+
+  /** Settles a step antctl did itself, with no run: what it gave and its answer (P74). */
+  async scriptSettle(
+    entryId: string,
+    answer: string,
+    outputs: readonly { name: string; kind: 'text' | 'file'; value: string }[] = [],
+    why?: string,
+  ): Promise<void> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness settles a step');
+    await this.loadFlowModule();
+    this.db.write(`settle flow entry ${entryId}`, () => {
+      const entry = this.db.prepare('SELECT * FROM flow_entries WHERE id = ?').get(entryId);
+      const run = entry ? this.flowRunInside(String(entry.run)) : undefined;
+      if (!entry || !run || !flowTakesAnswers(run)) return;
+      if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) return;
+      for (const output of outputs) this.flowOutputInside(run, entryId, output);
+      this.flowAnswerInside(entryId, answer, answer === 'error' ? 'error' : 'report', { why });
+    });
+  }
+
+  /** A call its script no longer waits for: it is answered `dropped`, and its live run stopped (P74). */
+  async scriptDrop(entryId: string, why: string): Promise<boolean> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness drops a call');
+    await this.loadFlowModule();
+    const task = this.db.write(`drop flow entry ${entryId}`, () => {
+      const entry = this.db.prepare('SELECT * FROM flow_entries WHERE id = ?').get(entryId);
+      const run = entry ? this.flowRunInside(String(entry.run)) : undefined;
+      if (!entry || !run || run.state === 'ended') return undefined;
+      if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) {
+        return undefined;
+      }
+      this.flowRowInside(
+        FLOW_EVENTS.answer,
+        { run: run.id, entry: entryId, answer: 'dropped', source: 'move', raw: why },
+        run.project,
+      );
+      return String(entry.task);
+    });
+    if (task === undefined) return false;
+    const now = await this.task(task);
+    const live = (await this.runs(task)).some((one) => one.state === 'running');
+    if (live) await this.stopTask(task, why);
+    else if (now !== undefined && !isFinalTask(now.state)) {
+      if (now.state === 'waiting-decision') {
+        this.db.write(`withdraw what ${task} asked`, () => this.withdrawInside('task', task, why));
+      }
+      await this.moveTask(task, 'dropped', why);
+    }
+    return true;
+  }
+
+  /** A held script's run goes on as it is: the hold's question is withdrawn and the script runs again. */
+  async scriptGoOn(runId: string, why: string, by: string): Promise<FlowRunRow> {
+    this.db.write(`go on with ${runId}`, () => this.scriptGoOnInside(runId, why, by));
+    return this.flowRunInside(runId)!;
+  }
+
+  private scriptGoOnInside(runId: string, why: string, by: string): void {
+    const run = this.flowRunInside(runId)!;
+    if (run.state !== 'held') return;
+    for (const raw of this.db
+      .prepare(
+        `SELECT r.id FROM requests r JOIN history h ON h.id = r.history_id
+         WHERE r.goal = ? AND r.state = 'open' AND json_extract(h.body, '$.purpose') = ?`,
+      )
+      .all(run.goal, FLOW_HOLD_PURPOSE)) {
+      this.withdrawRequestInside(String(raw.id), `flow run ${run.id} goes on`);
+    }
+    this.flowRowInside(
+      FLOW_EVENTS.state,
+      { run: run.id, state: 'running', why: '', by },
+      run.project,
+    );
+    // What it says of itself goes with the plan's edits, not with a state a person reads.
+    this.flowRowInside(FLOW_EVENTS.edit, { run: run.id, by, patch: { goOn: why } }, run.project);
+  }
+
+  /**
+   * Another script for a run that is at work or held (P74). `repair`: it is run from the top, and
+   * calls it makes unchanged keep their results. `goOn`: it starts from here, with what was done so
+   * far as its `before`. Every change is kept, with who, why and the script before.
+   */
+  async changeScript(
+    runRef: string,
+    change: { source: string; how: 'repair' | 'goOn'; why?: string; lead?: string },
+    by?: string,
+  ): Promise<FlowRunRow> {
+    const found = await this.flowRun(runRef);
+    if (!found) throw new UsageError(`there's no flow run ${runRef}`);
+    if (found.driver !== 'script') {
+      throw new RefusedError(`flow run ${found.id} isn't a script's: its steps are its file's`, {
+        fix: `change the flow's file for its next run, or \`${COMMAND} flow stop ${shortRef(found.id)}\``,
+      });
+    }
+    this.checkFlowCaller(found, 'change');
+    const mod = await this.loadFlowModule();
+    const hash = mod.flowVersionHash(change.source);
+    const who = by ?? this.callerRef() ?? actorOf(this.caller);
+    this.db.write(`change the script of ${found.id}`, () => {
+      const run = this.flowRunInside(found.id)!;
+      if (run.state === 'ended') throw new RefusedError(`flow run ${run.id} has ended`);
+      this.flowVersionInside(run.flow, hash, change.source, true);
+      this.flowRowInside(
+        FLOW_EVENTS.edit,
+        {
+          run: run.id,
+          by: who,
+          patch: {
+            how: change.how,
+            from: run.version,
+            to: hash,
+            ...(change.why === undefined ? {} : { why: change.why }),
+            ...(change.lead === undefined ? {} : { lead: change.lead }),
+          },
+        },
+        run.project,
+      );
+      this.flowRowInside(
+        FLOW_EVENTS.driver,
+        {
+          run: run.id,
+          driver: 'script',
+          version: hash,
+          epoch: change.how === 'goOn' ? run.epoch + 1 : run.epoch,
+        },
+        run.project,
+      );
+      this.scriptGoOnInside(run.id, 'its script was changed', who);
+    });
+    return this.flowRunInside(found.id)!;
+  }
+
+  /** What the lead decided when it left the plan as it is, so the same doubt doesn't wake it again (P74). */
+  async scriptDecided(runId: string, patch: Record<string, unknown>): Promise<void> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness records this');
+    this.db.write(`record a decision on ${runId}`, () => {
+      const run = this.flowRunInside(runId);
+      if (run) this.flowRowInside(FLOW_EVENTS.edit, { run: runId, by: 'core', patch }, run.project);
+    });
   }
 
   /** A cost warning told to you for a flow run (`flow.warn`); sets `flow_cost.warned`. */
@@ -12641,9 +13231,14 @@ export class Ledger {
         if (text('run') === null) break;
         this.db
           .prepare(
-            'UPDATE flow_runs SET driver = coalesce(?, driver), epoch = coalesce(?, epoch) WHERE id = ?',
+            'UPDATE flow_runs SET driver = coalesce(?, driver), epoch = coalesce(?, epoch), version = coalesce(?, version) WHERE id = ?',
           )
-          .run(text('driver'), typeof body.epoch === 'number' ? body.epoch : null, text('run'));
+          .run(
+            text('driver'),
+            typeof body.epoch === 'number' ? body.epoch : null,
+            text('version'),
+            text('run'),
+          );
         break;
       default:
         // flow.side: defined for step 9, no cache yet.

@@ -3,6 +3,7 @@
 // its plan turns out wrong), `may change` (whether agents may change it), `at once`, `starts` (a
 // schedule) and `input`. And its check: the text is compiled, never run. Pure.
 import vm from 'node:vm';
+import { scheduleProblem } from '../../agents/schedule.js';
 import type { Finding } from '../schema.js';
 
 export interface ScriptHeader {
@@ -82,6 +83,14 @@ export function headerOf(source: string): { header: ScriptHeader; findings: Find
       case 'starts': {
         // `0 7 * * 1-5` or `0 7 * * 1-5 in shop`.
         const parts = /^(.*?)(?:\s+in\s+([\w.-]+))?$/.exec(value)!;
+        const schedule = parts[1]!.trim();
+        const problem = scheduleProblem(schedule);
+        if (problem !== undefined) {
+          bad(
+            `starts is "${schedule}", which isn't a schedule: ${problem}`,
+            'e.g. `// starts: 0 7 * * 1-5 in shop`: minute, hour, day, month, weekday, then the project',
+          );
+        }
         header.starts = {
           schedule: parts[1]!.trim(),
           ...(parts[2] === undefined ? {} : { project: parts[2] }),

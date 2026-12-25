@@ -23,18 +23,20 @@ import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import type { Known } from './check.js';
 import type { Finding } from './schema.js';
+import type { FlowForm } from './script/header.js';
 
 /** The folder of your flows in your colony. */
 export { FLOWS_FOLDER };
 
-/** A flow's file in your colony, relative with forward slashes. */
-export function flowRel(name: string): string {
-  return `${FLOWS_FOLDER}/${name}.toml`;
+/** A flow's file in your colony, relative with forward slashes: steps in `.toml`, a script in `.js` (P74). */
+export function flowRel(name: string, form: FlowForm = 'steps'): string {
+  return `${FLOWS_FOLDER}/${name}.${form === 'script' ? 'js' : 'toml'}`;
 }
 
-/** A flow's file in your colony. */
+/** A flow's file in your colony: the one that is there, else where one of steps would be. */
 export function flowFile(home: string, name: string): string {
-  return path.join(home, FLOWS_FOLDER, `${name}.toml`);
+  const script = path.join(home, FLOWS_FOLDER, `${name}.js`);
+  return existsSync(script) ? script : path.join(home, FLOWS_FOLDER, `${name}.toml`);
 }
 
 /** A flow name, or a usage error saying why it can't be one. */
@@ -64,7 +66,11 @@ export async function readFileOrStdin(ctx: Context, file: string): Promise<FlowS
     return { source: await ctx.io.readAll(), origin: '-', name: 'stdin' };
   }
   const abs = setupPath(ctx, file, '-f');
-  return { source: await readTextFile(abs), origin: file, name: path.basename(file, '.toml') };
+  return {
+    source: await readTextFile(abs),
+    origin: file,
+    name: path.basename(file).replace(/\.(toml|js)$/, ''),
+  };
 }
 
 /** The flow a command was asked about: `<name>` in your colony, or `-f <file|->`. */
@@ -91,7 +97,11 @@ export async function readFlowSource(
       fix: `see yours with \`${COMMAND} flow list\`, or check a file with \`-f <file>\``,
     });
   }
-  return { source: await readTextFile(target), origin: flowRel(name), name };
+  return {
+    source: await readTextFile(target),
+    origin: flowRel(name, target.endsWith('.js') ? 'script' : 'steps'),
+    name,
+  };
 }
 
 /** The persons, processes and lanes the checker looks actors up in. */
@@ -161,7 +171,7 @@ export function exampleFlows(ctx?: Context): ExampleFlow[] {
   const dir = exampleFlowsDir(ctx);
   let files: string[];
   try {
-    files = readdirSync(dir).filter((file) => file.endsWith('.toml'));
+    files = readdirSync(dir).filter((file) => /\.(toml|js)$/.test(file));
   } catch {
     return [];
   }
@@ -171,10 +181,11 @@ export function exampleFlows(ctx?: Context): ExampleFlow[] {
     try {
       const first = readFileSync(full, 'utf8').split('\n')[0] ?? '';
       if (first.startsWith('#')) description = first.replace(/^#\s*/, '');
+      if (first.startsWith('//')) description = first.replace(/^\/\/\s*(for:\s*)?/, '');
     } catch {
       // An unreadable example is listed without a description.
     }
-    return { name: path.basename(file, '.toml'), path: full, description };
+    return { name: file.replace(/\.(toml|js)$/, ''), path: full, description };
   });
 }
 

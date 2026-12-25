@@ -54,7 +54,8 @@ import {
 } from '../runs/start.js';
 import { worktreeKey, worktreeWait } from '../worktrees/worktrees.js';
 import { startCmd } from '../flows/cmd.js';
-import { cmdStepOf } from '../flows/run.js';
+import { cmdStepOf, isHarnessStep } from '../flows/run.js';
+import { Turns } from '../flows/script/turns.js';
 import { copyWait, needsNewCopy } from '../browser/copies.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import {
@@ -297,6 +298,12 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   };
   /** The person worktrees a run started in this pass takes (P08 point 0.8). */
   const worktreesTaken = new Set<string>();
+  /** What the steps of a script's run leave free for the next one (P74). */
+  const turns = await Turns.read(ledger, (task) =>
+    task.owner?.startsWith('bare:')
+      ? settings.runs.tools
+      : (agents.find((one) => one.ref === task.owner)?.person?.tools ?? settings.runs.tools),
+  );
   /** Whether this pass ran the cleanup job for a budget already. */
   const disk = { cleaned: false };
   // A task that waited for disk and isn't queued any more waits no longer.
@@ -337,6 +344,14 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       result.held.push({ task: task.id, why: paused });
       continue;
     }
+    // What antctl does itself for a script, another flow's run or joining copies, is the script
+    // driver's (P74); and a script's steps go so many at once, those that write one after another.
+    if (await isHarnessStep(ledger, task)) continue;
+    const turn = await turns.why(task);
+    if (turn !== undefined) {
+      result.held.push({ task: task.id, why: turn });
+      continue;
+    }
     // A flow's `cmd` step (P26 point 7): the daemon runs it itself, so it's told apart here, before
     // any lane, pool, quota or limit lookup. It works in the flow run's worktree or the project's
     // folder, which must be free first.
@@ -348,6 +363,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       }
       try {
         const { run, done } = await cmdStart({ task, why: 'a cmd step: the daemon runs it' });
+        await turns.take(task);
         result.done.push(done.catch(() => undefined));
         result.started.push({
           task: task.id,
@@ -382,13 +398,12 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     const bare = owner.startsWith('bare:');
     const effort: Effort = await effortOfTask(deps.home, task, settings.runs.effort);
     // 2. The assignment's limits, again, since limits change.
+    const givenBy = await ledger.assignedBy(task);
     const problems = await assignmentProblems(
       { ledger, home: deps.home, lanes: facts.lanes, agents, loader: deps.loader },
       {
-        // A flow's entry has the engine for its assigner, which holds no limits: it is you here.
-        assigner: (flowOfAssigner(task.assigner) === undefined
-          ? task.assigner
-          : 'you') as CreatorRef,
+        // A flow's step is given out by whoever started the flow, with that one's limits (P74).
+        assigner: givenBy,
         chain: task.chain,
         links: await linksOf(ledger, task),
         laneByAssigner: await ledger.taskLanePicked(task.id),
@@ -405,7 +420,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       continue;
     }
     // 3. A slot under `max_parallel` (bare lanes count against their assigner).
-    const counted = bare ? (parseAgentRef(task.assigner) ? task.assigner : undefined) : owner;
+    const counted = bare ? (parseAgentRef(givenBy) ? givenBy : undefined) : owner;
     if (counted) {
       const parallel = checkParallel(await parallelInput(ledger, counted, task.id));
       if (!parallel.allowed) {
@@ -415,7 +430,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     }
     // Work handed on counts against the agent that handed it, as well as against the one doing it
     // (P44 point 4); the tasks above this one, which wait on it, aren't counted.
-    const handedBy = parseAgentRef(task.assigner) ? task.assigner : undefined;
+    const handedBy = parseAgentRef(givenBy) ? givenBy : undefined;
     if (handedBy !== undefined && handedBy !== counted) {
       const parallel = checkParallel(await parallelInput(ledger, handedBy, task.id, true));
       if (!parallel.allowed) {
@@ -540,6 +555,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         result.refused.push({ task: task.id, why: 'refused at the start' });
       } else {
         rate.take(picked.lane);
+        await turns.take(task);
         result.started.push({ task: task.id, run: run.id, lane: picked.lane, why: picked.why });
       }
       if (task.goal !== null) lastStarts.set(task.goal, new Date(now).toISOString());

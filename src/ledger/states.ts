@@ -86,7 +86,16 @@ const TASK_MOVES: Record<TaskState | '', readonly TaskState[]> = {
   '': ['queued'],
   // A task left out of a new plan version before it had a run is dropped (ADR-0022 point 9).
   // `waiting-decision`: a flow's `you` step waits for `flow answer` from the start (P26 point 3).
-  queued: ['running', 'awaiting-assigner', 'waiting-quota', 'dropped', 'waiting-decision'],
+  // `done`, `failed`: a flow step antctl did itself, with no run (P74).
+  queued: [
+    'running',
+    'awaiting-assigner',
+    'waiting-quota',
+    'dropped',
+    'waiting-decision',
+    'done',
+    'failed',
+  ],
   running: [
     'done',
     'in-review',

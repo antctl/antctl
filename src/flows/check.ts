@@ -17,7 +17,6 @@ import {
   SPECIAL_TARGETS,
   STEP_KEYS,
   TOOL_LEVELS,
-  WORKER_ERROR_THEN_EXTRA,
   keyDef,
   type Finding,
   type KeyDef,
@@ -129,21 +128,20 @@ const STEP_VALIDATORS: Record<string, Validator> = {
   answers: (value) =>
     isStrings(value) && value.length > 0 ? undefined : 'a non-empty list of strings',
   next: (value) => {
-    if (typeof value === 'string' || isStrings(value)) return undefined;
+    if (typeof value === 'string') return undefined;
     if (isTable(value) && Object.values(value).every((item) => typeof item === 'string')) {
       return undefined;
     }
-    return 'a step id, a table from answer to step id, or a list of step ids';
+    return isStrings(value)
+      ? 'one step: a flow of steps does one at a time, and several at once are for a flow written as a script (`flow schema`)'
+      : 'a step id, or a table from answer to step id';
   },
-  join: (value) =>
-    value === 'all' || value === 'any' || isCount(value, 1)
-      ? undefined
-      : '`all`, `any` or a number',
+  for: text,
+  fits: text,
+  important: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
   loop: thenShape(['max', 'then']),
-  fanout: table,
   timeout: thenShape(['after', 'retries', 'then']),
   on_error: thenShape(['after', 'retries', 'then']),
-  on_worker_error: thenShape(['after', 'retries', 'then']),
   lane: nonEmpty,
   effort: (value) => (isEffort(value) ? undefined : `one of ${EFFORTS.join(', ')}`),
   cwd: nonEmpty,
@@ -333,7 +331,7 @@ export function nextEdges(step: ParsedStep, ids: string[]): Edge[] {
 /** The `then` targets of a step's loop, timeout and error keys. */
 function thenTargets(raw: Table): string[] {
   const out: string[] = [];
-  for (const key of ['loop', 'timeout', 'on_error', 'on_worker_error']) {
+  for (const key of ['loop', 'timeout', 'on_error']) {
     const value = raw[key];
     if (isTable(value) && typeof value['then'] === 'string') out.push(value['then']);
   }
@@ -343,18 +341,14 @@ function thenTargets(raw: Table): string[] {
 function checkThen(
   c: Checker,
   step: ParsedStep,
-  key: 'loop' | 'timeout' | 'on_error' | 'on_worker_error',
+  key: 'loop' | 'timeout' | 'on_error',
   answers: string[],
 ): void {
   const value = step.raw[key];
   if (!isTable(value) || typeof value['then'] !== 'string') return;
   const then = value['then'];
   const extra: readonly string[] =
-    key === 'on_error'
-      ? ERROR_THEN_EXTRA
-      : key === 'on_worker_error'
-        ? WORKER_ERROR_THEN_EXTRA
-        : [];
+    key === 'on_error' ? ERROR_THEN_EXTRA : [];
   const allowed = [...c.byId.keys(), ...SPECIAL_TARGETS, ...answers, ...extra];
   if (allowed.includes(then)) return;
   const close = nearest(then, allowed);
@@ -488,19 +482,9 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
     c.warn(
       step,
       'flow',
-      'sub-flows are a sketch: the first engine does not run them',
-      "inline the sub-flow's steps into this flow",
+      'a step of a file can\'t be another flow',
+      "write this flow as a script: part('<flow>', …) runs another one",
     );
-  }
-  for (const key of ['fanout', 'join', 'on_worker_error'] as const) {
-    if (raw[key] !== undefined) {
-      c.warn(
-        step,
-        key,
-        `\`${key}\` is a sketch: the first engine does not run it`,
-        `remove \`${key}\`, or keep it for a later version`,
-      );
-    }
   }
   if (typeof raw['does'] === 'string' && /^\s*(SIDE|RETRY):/m.test(raw['does'])) {
     c.warn(
@@ -620,7 +604,7 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
     );
   }
 
-  for (const key of ['loop', 'timeout', 'on_error', 'on_worker_error'] as const) {
+  for (const key of ['loop', 'timeout', 'on_error'] as const) {
     checkThen(c, step, key, answers);
   }
 

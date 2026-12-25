@@ -1,0 +1,43 @@
+// What another script would keep of a run (P74): it is run once against what is finished, nothing is
+// written, and the finished steps it no longer asks for the same way are named.
+import type { Ledger } from '../../ledger/ledger.js';
+import { OWN_KINDS, valueOf } from './calls.js';
+import { replayScript } from './replay.js';
+
+export async function changePreview(
+  ledger: Ledger,
+  run: string,
+  source: string,
+): Promise<{ kept?: number; again?: string[]; why?: string }> {
+  const state = await ledger.scriptState(run);
+  if (!state) return {};
+  const finished = state.calls
+    .filter((one) => one.answer !== null && one.epoch === state.run.epoch)
+    .filter((one) => !OWN_KINDS.has(one.call.kind))
+    .sort((a, b) => a.answeredSeq! - b.answeredSeq!);
+  const out = await replayScript({
+    file: `${state.run.flow}.js`,
+    source,
+    input: state.run.input,
+    before: [],
+    parts: state.options.parts ?? [],
+    finished: finished.map((one) => ({
+      id: one.call.id,
+      step: one.step,
+      value: valueOf({
+        call: one.call,
+        step: one.step,
+        answer: one.answer!,
+        source: one.source ?? 'report',
+        raw: one.raw,
+        outputs: state.outputs.filter((output) => output.entry === one.entry),
+      }),
+    })),
+  });
+  const again = finished.filter((one) => out.unused.includes(one.call.id)).map((one) => one.step);
+  return {
+    kept: finished.length - again.length,
+    again,
+    ...(out.state === 'failed' ? { why: out.why ?? 'it failed' } : {}),
+  };
+}

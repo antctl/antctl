@@ -12,6 +12,7 @@ import { readTextFile } from '../files/text.js';
 import { FLOW_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { parseFlow } from './parse.js';
+import { headerOf } from './script/header.js';
 import { flowSchedule, type FlowSchedule } from './when.js';
 
 /** What a flow's schedule counts from, and what it did last. */
@@ -68,10 +69,12 @@ export async function startScheduledFlows(
   if (!existsSync(folder) || (await ledger.holdActive())) return {};
   let nextAt: number | undefined;
   for (const file of readdirSync(folder)) {
-    if (!file.endsWith('.toml') || file.startsWith('.')) continue;
-    const name = file.slice(0, -'.toml'.length);
+    if (!/\.(toml|js)$/.test(file) || file.startsWith('.')) continue;
+    const name = file.replace(/\.(toml|js)$/, '');
+    const text = await readTextFile(path.join(folder, file));
+    // A script says it at its top: `// starts: 0 7 * * 1-5 in shop` (P74).
     const one = flowSchedule(
-      parseFlow(await readTextFile(path.join(folder, file)), file).flow['when'],
+      file.endsWith('.js') ? headerOf(text).header.starts : parseFlow(text, file).flow['when'],
     );
     if (!one) continue;
     const keep = async (state: Omit<Kept, 'key'>): Promise<void> =>

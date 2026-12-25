@@ -26,8 +26,11 @@ import type { Context } from '../cli/context.js';
 import { nextFiring } from '../daemon/fire.js';
 import { AppError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
-import { checkFlow } from '../flows/check.js';
+import { checkFlow, type Known } from '../flows/check.js';
+import type { Finding } from '../flows/schema.js';
 import { knownActors } from '../flows/load.js';
+import { checkScript } from '../flows/script/header.js';
+import { scriptAsFlow } from './flow-facts.js';
 import { parseFlow, type ParsedFlow } from '../flows/parse.js';
 import { nextFlowStart } from '../flows/schedule.js';
 import { flowSchedule } from '../flows/when.js';
@@ -81,6 +84,16 @@ import {
 } from './words.js';
 
 /** What one read looked at: a stamp for each path, and where the ledger's history ended. */
+/** A flow of the colony as its file has it, whichever way it is written (P74). */
+interface FlowRead {
+  name: string;
+  file: string;
+  text: string;
+  parsed: ParsedFlow;
+  script: boolean;
+  findings: (known: Known) => Finding[];
+}
+
 interface Seen {
   end: number;
   stamps: Map<string, string>;
@@ -198,24 +211,33 @@ export function setupReader(
   /** Every flow of the colony, by name; its file is looked at before it is read. */
   const readFlows = async (
     seen: Seen,
-  ): Promise<{ name: string; file: string; text: string; parsed: ParsedFlow }[]> => {
+  ): Promise<FlowRead[]> => {
     const dir = path.join(home, FLOWS_FOLDER);
     look(seen, dir);
     let names: string[] = [];
     try {
       names = readdirSync(dir)
-        .filter((file) => file.endsWith('.toml'))
-        .map((file) => file.slice(0, -'.toml'.length))
+        .filter((file) => /\.(toml|js)$/.test(file) && !file.startsWith('.'))
         .sort();
     } catch {
       // No flows yet.
     }
-    const out = [];
-    for (const name of names) {
-      const file = path.join(dir, `${name}.toml`);
+    const out: FlowRead[] = [];
+    for (const fileName of names) {
+      const file = path.join(dir, fileName);
+      const name = fileName.replace(/\.(toml|js)$/, '');
       look(seen, file);
       const text = await textOf(file);
-      out.push({ name, file, text, parsed: parseFlow(text, file) });
+      const script = fileName.endsWith('.js');
+      const parsed = script ? scriptAsFlow(text, file) : parseFlow(text, file);
+      out.push({
+        name,
+        file,
+        text,
+        parsed,
+        script,
+        findings: (known) => (script ? checkScript(text, fileName) : checkFlow(parsed, known)),
+      });
     }
     return out;
   };
@@ -280,15 +302,15 @@ export function setupReader(
       (!here ? out.others : itself ? out.byItself : out.jobs).push(row);
     }
     const known = await knownActors(ctx, ledger);
-    for (const { name, parsed } of await readFlows(seen)) {
+    for (const { name, parsed, script, findings } of await readFlows(seen)) {
       const steps = parsed.steps.length;
       const itself = parsed.syntax ? undefined : flowSchedule(parsed.flow['when']);
-      const count = `${steps} step${steps === 1 ? '' : 's'}`;
+      const count = script ? 'a script' : `${steps} step${steps === 1 ? '' : 's'}`;
       const row: SetupRow = {
         id: `flow:${name}`,
         name,
         note: parsed.syntax ? '' : itself ? scheduleWords(itself.schedule).short : count,
-        wrong: checkFlow(parsed, known).some((one) => one.level === 'error'),
+        wrong: findings(known).some((one) => one.level === 'error'),
       };
       if (itself && !row.wrong) {
         const at = await nextFlowStart(ledger, name, itself);
@@ -508,7 +530,7 @@ export function setupReader(
     const known = await knownActors(ctx, ledger);
     const names: FlowNames = { known, lanes, models };
     const linesOf = await modelsOf(lanes);
-    const errors = checkFlow(parsed, known).filter((one) => one.level === 'error');
+    const errors = found.findings(known).filter((one) => one.level === 'error');
     const said = errors.slice(0, 3).map((one): SetupNotice => {
       const at = [
         ...(one.step === undefined ? [] : [`step ${one.step}`]),

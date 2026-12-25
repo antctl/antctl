@@ -211,12 +211,29 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
   const flowsDir = path.join(env.home, FLOWS_FOLDER);
   if (existsSync(flowsDir)) {
     const files = readdirSync(flowsDir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && entry.name.endsWith('.toml'))
+      .filter((entry) => entry.isFile() && /\.(toml|js)$/.test(entry.name))
       .map((entry) => entry.name)
       .sort();
     for (const fileName of files) {
-      const flow = fileName.slice(0, -'.toml'.length);
+      const flow = fileName.replace(/\.(toml|js)$/, '');
       try {
+        // One written as a script goes in whole, its models named for the other computer when shared.
+        if (fileName.endsWith('.js')) {
+          const text = await readTextFile(path.join(flowsDir, fileName));
+          const script =
+            share === undefined
+              ? text
+              : text
+                  .replace(/^(\/\/\s*starts:.*?)\s+in\s+[\w.-]+\s*$/gim, '$1')
+                  .replace(/(['"`])([\w.-]+\/[^'"`\s]+)\1/g, (all, quote: string, lane: string) =>
+                    share.lanes.lanes[lane]
+                      ? `${quote}${String(laneFor(lane, `flow ${flow}`))}${quote}`
+                      : all,
+                  );
+          out.push(flowLines({ name: flow, script }).join('\n'));
+          counts.flows += 1;
+          continue;
+        }
         const table = parse(await readTextFile(path.join(flowsDir, fileName))) as Table;
         // Named by its file, as `fleet apply` writes it back, whatever its own `name` says.
         const rest = { ...table };
