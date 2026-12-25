@@ -2533,7 +2533,7 @@
   },
   {
     "id": "FR-17.16",
-    "title": "Stop is the only action",
+    "title": "Stop",
     "tag": "v1",
     "frd": "FRD-17"
   },
@@ -2772,6 +2772,12 @@
     "frd": "FRD-17"
   },
   {
+    "id": "FR-17.56",
+    "title": "Select and copy text",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
     "id": "FR-17.57",
     "title": "Persons that are on",
     "tag": "v1",
@@ -2780,6 +2786,12 @@
   {
     "id": "FR-17.58",
     "title": "A left session in the UI and the sidebar",
+    "tag": "v1",
+    "frd": "FRD-17"
+  },
+  {
+    "id": "FR-17.59",
+    "title": "Suggest flows",
     "tag": "v1",
     "frd": "FRD-17"
   },
