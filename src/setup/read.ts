@@ -54,7 +54,7 @@ import type {
   SetupRow,
   SetupSource,
 } from '../ui/setup/types.js';
-import { MODELS } from '../ui/setup/types.js';
+import { MODELS, SUGGEST } from '../ui/setup/types.js';
 import {
   actorId,
   flowAbout,
@@ -67,6 +67,7 @@ import {
 import { modelLines } from './fallbacks.js';
 import { modelFacts, type ModelUse } from './model-facts.js';
 import { atText, scheduleWords, startWords } from './starts.js';
+import { suggester } from './suggest.js';
 import {
   dayText,
   firstSentence,
@@ -85,6 +86,8 @@ interface Seen {
   stamps: Map<string, string>;
   /** Whether the background helper ran, when that was asked. */
   helper?: boolean;
+  /** How far Suggest flows was, when it was asked. */
+  suggested?: number;
 }
 
 /** A file's or folder's `mtime:size`, or `missing`. */
@@ -130,8 +133,13 @@ function namedIn(who: unknown, name: string): boolean {
 }
 
 /** The reader of the Setup screen's facts for the folder `folder`, over the ledger given. */
-export function setupReader(ctx: Context, ledger: Ledger, folder: string): SetupSource {
+export function setupReader(
+  ctx: Context,
+  ledger: Ledger,
+  folder: string,
+): SetupSource & { close(): void } {
   const home = ctx.home.dir;
+  const suggest = suggester(ctx, ledger, folder);
   let listSeen: Seen | undefined;
   let itemSeen: Seen | undefined;
 
@@ -684,6 +692,13 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
 
   const item = async (id: string): Promise<SetupItem | undefined> => {
     if (id === MODELS) return { kind: 'models', models: await models() };
+    if (id === SUGGEST) {
+      const seen = await begin();
+      seen.suggested = suggest.version();
+      const now = await suggest.item();
+      itemSeen = seen;
+      return { kind: 'suggest', suggest: now };
+    }
     const [, kind, name = ''] = /^(agent|flow|job):(.*)$/.exec(id) ?? [];
     if (kind === 'agent') {
       const found = await agent(name);
@@ -700,10 +715,15 @@ export function setupReader(ctx: Context, ledger: Ledger, folder: string): Setup
   return {
     list,
     item,
+
+    suggest: async (answer) => suggest.answer(answer),
+    close: () => suggest.close(),
     async changed() {
       const reads = [listSeen, itemSeen].filter((one) => one !== undefined);
       if (reads.length === 0) return false;
       if ((await ledger.historyEnd()) !== Math.min(...reads.map((one) => one.end))) return true;
+      const suggested = itemSeen?.suggested;
+      if (suggested !== undefined && suggested !== suggest.version()) return true;
       const helper = itemSeen?.helper;
       if (helper !== undefined && helper !== (await helperRuns())) return true;
       return reads.some((one) => [...one.stamps].some(([file, stamp]) => stampOf(file) !== stamp));

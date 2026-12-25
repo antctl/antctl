@@ -31,7 +31,7 @@ import {
   targetAt,
 } from './move.js';
 import type { Line } from '../model.js';
-import { MODELS } from './types.js';
+import { MODELS, SUGGEST } from './types.js';
 import type {
   ClickTarget,
   DrawnLine,
@@ -134,6 +134,7 @@ const problemText = (error: unknown): string =>
 /** What is shown, by name, for the header of a narrow window. */
 function titleOf(s: State): string {
   if (s.sel === MODELS) return 'Models and plans';
+  if (s.sel === SUGGEST) return 'Suggest flows';
   if (s.sel === '' || isOthers(s.sel)) return '';
   const step =
     s.item?.kind === 'flow' && s.step !== undefined ? s.item.flow.steps[s.step] : undefined;
@@ -208,7 +209,9 @@ export function Setup(props: SetupProps) {
 
   // The state lives in a ref, so keys, clicks and reads that come between two draws each see what
   // the one before did.
-  const state = useRef(START);
+  const state = useRef<State>(
+    props.pick === undefined ? START : { ...START, sel: props.pick, side: 'right' },
+  );
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const geometry = useRef(g);
   geometry.current = g;
@@ -262,7 +265,19 @@ export function Setup(props: SetupProps) {
       const current = (): boolean => !closed.current && pick === picks.current;
       try {
         const item = await setup.item(id);
-        if (current()) update({ item, itemProblem: undefined, gone: !item });
+        if (!current()) return;
+        // Suggest flows counts first: once its buttons are there, the keys go to them.
+        const was = state.current.item;
+        const other =
+          item?.kind === 'suggest' &&
+          was?.kind === 'suggest' &&
+          item.suggest.now.state !== was.suggest.now.state;
+        update({
+          item,
+          itemProblem: undefined,
+          gone: !item,
+          ...(other ? { cursor: undefined, spot: 0 } : {}),
+        });
       } catch (error) {
         if (current()) update({ itemProblem: problemText(error) });
       }
@@ -421,8 +436,14 @@ export function Setup(props: SetupProps) {
       if (target.kind === 'fold') toggleFold(target.id);
       else if (target.kind === 'link') go({ id: target.id });
       else if (target.kind === 'step') go({ step: target.index, beside: target.beside === true });
+      else if (target.kind === 'suggest') {
+        void setup.suggest(target.answer).then(
+          () => load(SUGGEST),
+          (error: unknown) => update({ itemProblem: problemText(error) }),
+        );
+      }
     },
-    [toggleFold, go],
+    [toggleFold, go, setup, load, update],
   );
 
   /** One step back: help, where a name or step was opened, the right side, the list, Work. */
@@ -526,9 +547,7 @@ export function Setup(props: SetupProps) {
     };
     const click = (target: ClickTarget): void => {
       const now = geometry.current;
-      if (target.kind === 'fold' || target.kind === 'link' || target.kind === 'step') {
-        return follow(target);
-      }
+      if (target.kind !== 'row' && target.kind !== 'button') return follow(target);
       if (target.kind === 'row') {
         if (isOthers(target.id)) return toggleOthers(target.id);
         return select(target.id, {

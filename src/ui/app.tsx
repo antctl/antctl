@@ -57,6 +57,7 @@ import {
   STATE_WORDS,
   stopScope,
   type Geometry,
+  type Header,
   type Line,
   type Row,
   type Seg,
@@ -75,6 +76,7 @@ import { markedLine, Selection, type Side } from './select.js';
 import type { HiddenStore } from './hidden.js';
 import { isWheel, type UiMouse, type TerminalEvent } from './mouse.js';
 import { Setup } from './setup/screen.js';
+import { SUGGEST } from './setup/types.js';
 import type { UiSource, Watch } from './source.js';
 
 export interface UiProps {
@@ -301,8 +303,11 @@ export function Ui(props: UiProps) {
   const [help, setHelp] = useState(false);
   // The Setup screen is open: this one rests behind it, and comes back as it was left.
   const [inSetup, setInSetup] = useState(false);
+  // The row Setup opens on, and whether Work has the button that leads to Suggest flows (P68).
+  const [setupPick, setSetupPick] = useState<string | undefined>(undefined);
+  const [suggest, setSuggest] = useState(false);
   // Where the header's Setup button was last drawn, for clicks.
-  const setupButton = useRef<{ from: number; to: number } | undefined>(undefined);
+  const setupButton = useRef<Pick<Header, 'button' | 'suggest'>>({});
   // How many pages of older roots the tree shows besides the first (P45), per UI session.
   const [pages, setPages] = useState(0);
   const [note, setNote] = useState<string | undefined>(undefined);
@@ -388,6 +393,7 @@ export function Ui(props: UiProps) {
         const next = await source.read();
         void source.daemon?.().then(setDaemon, () => undefined);
         void source.update?.().then(setUpdate, () => undefined);
+        void source.suggestOpen?.().then(setSuggest, () => undefined);
         setData(next);
         setProblem(undefined);
         onData.current?.(next);
@@ -699,8 +705,9 @@ export function Ui(props: UiProps) {
     );
   }, [confirm, source, readAgain, data]);
 
-  const openSetup = useCallback(() => {
+  const openSetup = useCallback((pick?: string) => {
     setHelp(false);
+    setSetupPick(pick);
     setInSetup(true);
   }, []);
   const backToWork = useCallback(() => setInSetup(false), []);
@@ -767,6 +774,7 @@ export function Ui(props: UiProps) {
     if (input === 't' && hasTools) return setOpened((o) => ({ all: !o.all, but: new Set() }));
     if (input === 'x') return toggleHide();
     if (input === 'X') return setShowHidden((v) => !v);
+    if (input === 'f' && source.setup && data) return openSetup(SUGGEST);
     if (input === '?') return setHelp(true);
     if (input === 'q') return exit();
   };
@@ -830,10 +838,12 @@ export function Ui(props: UiProps) {
     clickAt.current = (x, y) => {
       const c = live.current;
       // The header's Setup button, on the first line; the mouse counts columns from 1.
-      const button0 = setupButton.current;
       if (y === 1) {
-        const on = button0 && c.confirm === undefined && x > button0.from && x <= button0.to;
-        return on ? openSetup : undefined;
+        const { button, suggest: other } = setupButton.current;
+        const on = (area: Header['button']): boolean =>
+          area !== undefined && c.confirm === undefined && x > area.from && x <= area.to;
+        if (on(other)) return () => openSetup(SUGGEST);
+        return on(button) ? () => openSetup() : undefined;
       }
       if (y === c.g.live.y + c.g.live.h) {
         // The key bar, the last line: a click presses the key.
@@ -901,6 +911,7 @@ export function Ui(props: UiProps) {
         depth={depth}
         mouse={props.mouse}
         copy={props.copy}
+        pick={setupPick}
         refreshMs={props.refreshMs}
         onWork={backToWork}
         onWaiting={toWaiting}
@@ -937,8 +948,9 @@ export function Ui(props: UiProps) {
     daemon,
     update,
     source.setup !== undefined,
+    suggest,
   );
-  setupButton.current = header.button;
+  setupButton.current = header;
   const stop = stopScope(data, sel);
   /** Line `row` of a side, with what is selected of it marked. */
   const marked = <T extends Line | string>(line: T, side: string, row: number): T =>

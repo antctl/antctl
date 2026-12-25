@@ -1,5 +1,5 @@
 // Moving, scrolling and finding a click on the Setup screen (P56): pure functions over drawn lines.
-import { MODELS } from './types.js';
+import { MODELS, SUGGEST } from './types.js';
 import type {
   ClickArea,
   ClickTarget,
@@ -34,6 +34,7 @@ export function rowIds(list: SetupList, othersOpen: ReadonlySet<OthersId>): stri
     ...ids(jobs),
     ...others('others:job'),
     MODELS,
+    SUGGEST,
   ];
 }
 

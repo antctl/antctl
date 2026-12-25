@@ -1,7 +1,9 @@
 // The right side of the Setup screen (P56): every line of an agent, a flow, a flow's step, a job, and
 // of the models and plans. Pure functions from facts to lines whose names and `▸` lines a click finds.
+import { COMMAND, PRODUCT_NAME } from '../../name.js';
 import { fit, lineWidth, pad, wrapParts, wrapText } from '../lines.js';
-import type { Line } from '../model.js';
+import { clockText, type Line } from '../model.js';
+import { tokensText } from '../../scorecard/tokens.js';
 import {
   drawn,
   hang,
@@ -27,6 +29,7 @@ import type {
   SetupModels,
   SetupNotice,
   SetupStep,
+  SetupSuggest,
 } from './types.js';
 
 const len = (text: string): number => [...text].length;
@@ -359,6 +362,88 @@ function modelsPage(page: Page, models: SetupModels): void {
   page.last('To change who uses what, tell your session: "let reviewer use another model".');
 }
 
+/** Suggest flows (P68): what it is, what it would read and use, and the two answers. */
+function suggestPage(page: Page, one: SetupSuggest): void {
+  const { width } = page;
+  const { now } = one;
+  const over = now.state !== 'looking' && now.state !== 'asks' && one.last !== undefined;
+  page.title('Suggest flows', over ? `last looked on ${one.last}` : '');
+  page.gap();
+  const say = (text: string, tone?: Line[number]['tone']): void =>
+    page.block(wrapText(oneLine(text), width, { tone }));
+  say(
+    PRODUCT_NAME +
+      ' can look at how you worked in this folder before, and suggest flows, agents and jobs that fit. Nothing is made until you say yes to a suggestion.',
+  );
+  page.gap();
+  if (one.problem !== undefined) {
+    say(`It couldn't start: ${one.problem}`, 'bad');
+    page.gap();
+  }
+  if (now.state === 'counting') {
+    return say(
+      'Counting what there is to read. With many past sessions this takes some seconds…',
+      'dim',
+    );
+  }
+  if (now.state === 'starting') return say('Starting…', 'run');
+  if (now.state === 'failed') return say(`It can't tell what there is to read: ${now.why}`, 'bad');
+  if (now.state === 'no-model') {
+    return say(`No model is ready to read it. Run \`${COMMAND} doctor\` to see why.`, 'wait');
+  }
+  if (now.state !== 'ready' && now.state !== 'looking' && now.state !== 'asks') {
+    return say(`There is nothing ${one.last === undefined ? '' : 'new '}to read here.`, 'muted');
+  }
+  if (now.state === 'looking') {
+    say(`It has been looking since ${clockText(now.since)}. This takes a few minutes.`, 'run');
+    return say(whereTo(one.session), 'muted');
+  }
+  if (now.state === 'asks') {
+    return say(
+      now.session === undefined
+        ? 'The suggestions are ready. They wait for your next agent session in this folder.'
+        : `The suggestions are ready. They wait for you in '${now.session}'.`,
+      'wait',
+    );
+  }
+  const reads = [
+    ...(now.sessions > 0 ? [plural(now.sessions, 'past session')] : []),
+    ...(now.commits > 0 ? [plural(now.commits, 'commit')] : []),
+  ];
+  page.facts([
+    { label: 'Reads', value: reads.join(', ') || "this folder's instruction files" },
+    {
+      label: 'Uses',
+      value: `about ${tokensText(now.tokens)} tokens${now.models.length > 0 ? `, mostly on ${now.models.join(' and ')}` : ''}`,
+    },
+  ]);
+  page.gap();
+  say(whereTo(one.session));
+  page.gap();
+  if (one.answer === 'no' && one.last === undefined) {
+    say('You said not now, so no session asks about it here. You can still start it.', 'muted');
+    page.gap();
+  }
+  const button = (text: string, answer: 'yes' | 'no'): Span => ({
+    t: text,
+    tone: 'accent',
+    bold: true,
+    to: { kind: 'suggest', answer },
+  });
+  page.block([
+    [
+      button('[ Start ]', 'yes'),
+      ...(one.answer !== undefined ? [] : [{ t: '   ' }, button('[ Not now ]', 'no')]),
+    ],
+  ]);
+}
+
+/** Where the suggestions will be. */
+const whereTo = (session: string | undefined): string =>
+  session === undefined
+    ? 'The suggestions go to your next agent session in this folder.'
+    : `The suggestions go to your session '${session}'.`;
+
 /** Every line of a picked item, or of one of its steps, `width` wide, with `open` folds open. */
 export function itemLines(
   item: SetupItem,
@@ -370,6 +455,7 @@ export function itemLines(
   if (item.kind === 'agent') agentPage(page, item.agent);
   else if (item.kind === 'job') jobPage(page, item.job);
   else if (item.kind === 'models') modelsPage(page, item.models);
+  else if (item.kind === 'suggest') suggestPage(page, item.suggest);
   else if (step !== undefined && item.flow.steps[step]) stepPage(page, item.flow, step);
   else flowPage(page, item.flow);
   return page.lines;

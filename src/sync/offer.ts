@@ -20,6 +20,8 @@ import type { Settings } from '../settings/settings.js';
 const COUNT_MS = 350;
 /** The same for `guide`: a session reads it once, so a busy computer must not cost it the offer. */
 export const GUIDE_COUNT_MS = 1500;
+/** The same for the UI, which counts beside its work. */
+const UI_COUNT_MS = 10_000;
 /** How long a finished count of a folder is used again. */
 const KEEP_MS = 24 * 60 * 60_000;
 /** The offer's own ledger open waits no longer than this for a lock, ms. */
@@ -63,6 +65,19 @@ export async function folderOpen(ledger: Ledger, folder: string): Promise<boolea
   if ((await setupAnswer(ledger, folder)) !== undefined) return false;
   const rows = await ledger.history({ type: SYNC_EVENTS.requested });
   return !rows.some((row) => (row.body as { folder?: unknown }).folder === folder);
+}
+
+/**
+ * Whether the UI's Work screen has its button (FR-17.59): the folder has no answer yet, a model is
+ * ready and there are past sessions to read. The count is the offer's own, kept for a day.
+ */
+export async function suggestHere(asker: Asker, ledger: Ledger, at: string): Promise<boolean> {
+  const folder = spaceOf(at);
+  if (!(await folderOpen(ledger, folder))) return false;
+  const lanes = [...(await ledger.laneStates()).values()];
+  if (!lanes.some((lane) => lane.state === 'ready')) return false;
+  const past = await pastSessions(asker, ledger, await asker.settings(), folder, UI_COUNT_MS);
+  return past.tools.some(([, sessions]) => sessions > 0);
 }
 
 /** True when the call comes from an agent session, outside every run, in a set-up colony. */
@@ -163,6 +178,25 @@ async function keptCount(ledger: Ledger, folder: string): Promise<Count | undefi
   return Date.now() - kept.at < KEEP_MS ? { tools: kept.tools, finished: true } : undefined;
 }
 
+/** The kept count of `folder`, else a new one, kept when it finished in time. */
+async function pastSessions(
+  asker: Asker,
+  ledger: Ledger,
+  settings: Settings,
+  folder: string,
+  limitMs: number,
+): Promise<Count> {
+  const kept = await keptCount(ledger, folder);
+  if (kept) return kept;
+  const past = await count(asker, ledger, settings, folder, limitMs);
+  if (past.finished) {
+    const { coreCaller } = await import('../cli/caller.js');
+    const text = JSON.stringify({ at: Date.now(), tools: past.tools });
+    await ledger.as(coreCaller()).setCursor(countName(folder), text);
+  }
+  return past;
+}
+
 /**
  * What there is to offer in the call's folder, or nothing. `once` is the end-of-command offer: it
  * is given once per session and folder, and doesn't count again after a count that ran out of time
@@ -189,16 +223,7 @@ async function offer(
   const { coreCaller } = await import('../cli/caller.js');
   const core = ledger.as(coreCaller());
   const settings = await asker.settings();
-  let past = await keptCount(ledger, folder);
-  if (!past) {
-    past = await count(asker, ledger, settings, folder, limitMs);
-    if (past.finished) {
-      await core.setCursor(
-        countName(folder),
-        JSON.stringify({ at: Date.now(), tools: past.tools }),
-      );
-    }
-  }
+  const past = await pastSessions(asker, ledger, settings, folder, limitMs);
   const total = past.tools.reduce((sum, [, sessions]) => sum + sessions, 0);
   if (total === 0) {
     if (once && !past.finished) await core.setCursor(asked, new Date().toISOString());

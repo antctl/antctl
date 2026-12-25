@@ -7,6 +7,7 @@ import { othersOf, spotsOf } from './move.js';
 import { clean, drawn, hang, oneLine, paragraphs } from './text.js';
 import {
   MODELS,
+  SUGGEST,
   type ButtonId,
   type ClickArea,
   type DrawnLine,
@@ -118,6 +119,7 @@ export function listLines(
     ...group('Flows', list.flows),
     ...group('Jobs', list.jobs, 'others:job'),
     pick([mark(MODELS), { t: 'Models and plans', bold: sel === MODELS }], MODELS),
+    pick([mark(SUGGEST), { t: 'Suggest flows', bold: sel === SUGGEST }], SUGGEST),
   ];
 }
 
@@ -175,7 +177,7 @@ export function helpLines(width: number): DrawnLine[] {
     ...paragraphs(
       [
         'Setup shows the agents, flows and jobs you have, what each may do, and who uses which model.',
-        'You change them by telling your session.',
+        'You change them by telling your session. Suggest flows looks at how you worked here before.',
       ],
       width,
     ),

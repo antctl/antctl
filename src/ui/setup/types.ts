@@ -167,20 +167,43 @@ export interface SetupModels {
   unused: { name: string; plan: string }[];
 }
 
+/** Suggest flows: what antctl would read of the folder's past work, and how far that is (P68). */
+export interface SetupSuggest {
+  folder: string;
+  /** The answer to the folder's first-run question, `yes` or `no`; none yet when absent. */
+  answer?: string;
+  /** When it last looked: `Dec 24`. */
+  last?: string;
+  /** The open session the suggestions would go to. */
+  session?: string;
+  /** Why the last start failed. */
+  problem?: string;
+  now:
+    | { state: 'counting' | 'nothing' | 'no-model' | 'starting' }
+    | { state: 'failed'; why: string }
+    | { state: 'ready'; sessions: number; commits: number; tokens: number; models: string[] }
+    | { state: 'looking'; since: string }
+    /** The suggestions wait for you, in `session` when one is open. */
+    | { state: 'asks'; session?: string };
+}
+
 /** What the right side shows of a picked row. */
 export type SetupItem =
   | { kind: 'agent'; agent: SetupAgent }
   | { kind: 'flow'; flow: SetupFlow }
   | { kind: 'job'; job: SetupJob }
-  | { kind: 'models'; models: SetupModels };
+  | { kind: 'models'; models: SetupModels }
+  | { kind: 'suggest'; suggest: SetupSuggest };
 
-/** Where Setup's facts come from. Nothing here writes. */
+/** Where Setup's facts come from. Only `suggest` starts something. */
 export interface SetupSource {
   list(): Promise<SetupList>;
   /** What the row `id` stands for; undefined when it is no longer there. */
   item(id: string): Promise<SetupItem | undefined>;
   /** Whether the ledger, or a file looked for by the last `list` or `item`, changed since. */
   changed(): Promise<boolean>;
+  /** The answer to Suggest flows: `yes` starts it, `no` is kept for the folder. */
+  suggest(answer: 'yes' | 'no'): Promise<void>;
 }
 
 /** The `▸` lines: an agent's, a flow's, a step's, a job's and the models'. */
@@ -205,6 +228,8 @@ export type ButtonId =
 export type OthersId = 'others:agent' | 'others:job';
 /** The list row `Models and plans`. */
 export const MODELS = 'models';
+/** The list row `Suggest flows`. */
+export const SUGGEST = 'suggest';
 
 /** What a click finds. */
 export type ClickTarget =
@@ -214,7 +239,9 @@ export type ClickTarget =
   /** A name: goes to that agent, flow or job. */
   | { kind: 'link'; id: ItemId }
   /** Opens a step of the flow shown; `beside` from the step next to it. */
-  | { kind: 'step'; index: number; beside?: boolean };
+  | { kind: 'step'; index: number; beside?: boolean }
+  /** Answers Suggest flows. */
+  | { kind: 'suggest'; answer: 'yes' | 'no' };
 
 /** From column `from` up to, not including, `to`, counted from 0 in the line. */
 export interface ClickArea {
@@ -283,6 +310,8 @@ export interface SetupProps {
   /** Puts selected text on the clipboard (P64). */
   copy?: ((text: string) => Promise<Copied>) | undefined;
   refreshMs: number;
+  /** The row to open it on; the first agent when none is named. */
+  pick?: string | undefined;
   /** Back to Work as it was left. */
   onWork(): void;
   /** Back to Work, on the first row that waits for you. */

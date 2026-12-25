@@ -15,6 +15,7 @@
 //   or found nothing new, so one that fails leaves the folder unanswered; a later yes syncs too.
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
+import { Option } from 'commander';
 import { FLOWS_FOLDER } from '../agents/files.js';
 import { personPlaces } from '../agents/person-projects.js';
 import { daemonIsUp } from '../desk/since.js';
@@ -25,6 +26,7 @@ import type { ModHost } from '../host/client.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { projectSession } from '../sessions/route.js';
 import { SESSION_TEXT_MARK } from '../runs/logs.js';
 import type { Settings } from '../settings/settings.js';
 import {
@@ -58,6 +60,8 @@ interface SyncOptions {
   show?: string;
   folder?: string;
   setupAnswer?: string;
+  /** The proposals go to the project's open agent session, not to the caller (the UI's button). */
+  forProject?: boolean;
   /** Called once the sync has started or found nothing new, with the ledger open as the caller. */
   done?: (ledger: Ledger) => Promise<void>;
 }
@@ -197,7 +201,9 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
     const lanes = await syncLanes(deps, folder, plan);
     const estimated = estimate(plan, lanes);
     if (ctx.json && options.list) {
-      ctx.io.stdout(`${JSON.stringify({ ...planBody(plan), estimate: estimated }, null, 2)}\n`);
+      ctx.io.stdout(
+        `${JSON.stringify({ ...planBody(plan), estimate: estimated, anything: plan.anything, ready: lanes.size > 0 }, null, 2)}\n`,
+      );
       return false;
     }
     ctx.io.stdout(
@@ -231,17 +237,20 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
       }
     }
     const name = (await currentCopy(core)) ?? (await copyAnalyzer(ctx, ledger));
-    const open = await openTask(core, name);
-    if (open) {
+    const busy = await openTask(core, name);
+    if (busy) {
       throw new RefusedError(
-        `the analyzer's task ${shortId(open.id)} is still ${open.state}; sync again once it ends`,
-        { fix: `\`${COMMAND} task ${shortId(open.id)}\` shows what it waits for` },
+        `the analyzer's task ${shortId(busy.id)} is still ${busy.state}; sync again once it ends`,
+        { fix: `\`${COMMAND} task ${shortId(busy.id)}\` shows what it waits for` },
       );
     }
     const brief = await briefText(ctx, core, plan, lanes);
     const caller = ledger.verifiedCaller;
     const by = caller.kind === 'local' || caller.kind === 'owner' ? 'you' : actorOf(caller);
-    const noted = await callingSession(ctx, ledger, { join: true });
+    const open = options.forProject ? await projectSession(core, folder) : undefined;
+    const noted = options.forProject
+      ? open && { session: open }
+      : await callingSession(ctx, ledger, { join: true });
     const task = await fireNow(
       {
         ledger: core,
@@ -328,7 +337,12 @@ async function recordAnswer(ledger: Ledger, folder: string, answer: 'yes' | 'no'
 }
 
 /** Records the first-run answer for `folder`; yes syncs it with `--yes` first. */
-export async function answerSetup(ctx: Context, folder: string, answer: string): Promise<void> {
+export async function answerSetup(
+  ctx: Context,
+  folder: string,
+  answer: string,
+  forProject = false,
+): Promise<void> {
   const said = answer.trim().toLowerCase();
   const yes = ['', 'y', 'yes'].includes(said);
   if (!yes && !['n', 'no'].includes(said)) {
@@ -351,6 +365,7 @@ export async function answerSetup(ctx: Context, folder: string, answer: string):
   await sync(ctx, undefined, {
     yes: true,
     folder,
+    forProject,
     ...(already === 'yes' ? {} : { done: (ledger) => recordAnswer(ledger, folder, 'yes') }),
   });
 }
@@ -381,14 +396,17 @@ export const syncCommand: CommandSpec = {
         'print a source with secrets removed: a tool (with a session id or memory), git or files',
       )
       .option('--folder <path>', 'the folder (default: the one it runs in)')
-      .option('--setup-answer <yes|no>', "record the folder's first-run answer; yes syncs it");
+      .option('--setup-answer <yes|no>', "record the folder's first-run answer; yes syncs it")
+      .addOption(new Option('--for-project').hideHelp());
   },
   async run(ctx, args, options) {
     const opts = options as SyncOptions;
     const hint = typeof args[0] === 'string' && args[0].trim() !== '' ? args[0] : undefined;
     const folder = syncFolder(ctx, opts.folder);
     if (opts.show !== undefined) return show(ctx, opts.show, hint, folder);
-    if (opts.setupAnswer !== undefined) return answerSetup(ctx, folder, opts.setupAnswer);
+    if (opts.setupAnswer !== undefined) {
+      return answerSetup(ctx, folder, opts.setupAnswer, opts.forProject);
+    }
     return sync(ctx, hint, opts);
   },
 };

@@ -818,11 +818,15 @@ function projectWords(data: TreeData | undefined, folder: string): Line {
 
 /** The header's button that opens the Setup screen. */
 const SETUP_BUTTON = '[ Setup ]';
+/** The one before it that opens Suggest flows, while the folder's question has no answer (P68). */
+const SUGGEST_BUTTON = '[ Suggest flows ]';
 
 /** The header line, and the columns of its Setup button, counted from 0, up to not including `to`. */
 export interface Header {
   line: Line;
   button?: { from: number; to: number };
+  /** The columns of its Suggest flows button. */
+  suggest?: { from: number; to: number };
 }
 
 /**
@@ -838,6 +842,7 @@ export function headerLine(
   daemon: boolean | undefined,
   update?: string,
   setup = false,
+  suggest = false,
 ): Header {
   const name: Line = [
     { t: WORDMARK[0], tone: 'text', bold: true },
@@ -877,6 +882,9 @@ export function headerLine(
       ...(update === undefined || gone >= 1
         ? []
         : [{ t: `  update: ${update}`, tone: 'muted' as const }]),
+      ...(suggest && setup && gone < 7
+        ? [{ t: '  ' }, { t: SUGGEST_BUTTON, tone: 'accent' as const, bold: true }]
+        : []),
       ...(setup ? [{ t: '  ' }, { t: SETUP_BUTTON, tone: 'accent' as const, bold: true }] : []),
       ...(gone >= 3 ? [] : [{ t: `  ${clockText(now.toISOString())}`, tone: 'dim' as const }]),
     ];
@@ -892,9 +900,13 @@ export function headerLine(
   const room = Math.max(0, width - lineWidth(right) - 1);
   const line = fitLine([...fitLine(left, room), { t: ' ' }, ...right], width);
   if (!setup) return { line };
-  const at = right.findIndex((s) => s.t === SETUP_BUTTON);
-  const from = room + 1 + lineWidth(right.slice(0, at));
-  return { line, button: { from, to: from + SETUP_BUTTON.length } };
+  const place = (text: string): { from: number; to: number } | undefined => {
+    const at = right.findIndex((s) => s.t === text);
+    const from = room + 1 + lineWidth(right.slice(0, at));
+    return at < 0 ? undefined : { from, to: from + text.length };
+  };
+  const first = place(SUGGEST_BUTTON);
+  return { line, button: place(SETUP_BUTTON)!, ...(first ? { suggest: first } : {}) };
 }
 
 /** Where a jump to what waits for you lands, and what has to open for it to show. */
@@ -1161,6 +1173,7 @@ export const HELP_LINES: [string, string][] = [
   ['drag', 'select text on one side; letting go copies it (ctrl+c copies again, esc lets go)'],
   ['2 clicks', 'copy one word: an id, a path'],
   ['tab', 'Setup: your agents and how each is set up (or click [ Setup ] at the top)'],
+  ['f', 'Suggest flows from how you worked here before; it asks before it starts'],
   ['q', `close the UI; the work goes on (${COMMAND} ui opens it again)`],
 ];
 

@@ -2,6 +2,16 @@
 
 antctl is a command-line tool that runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine, on the plans you already have. This page takes you from the install to your first finished job.
 
+## The short way
+
+In your project's folder, tell the agent session you already work in (Claude Code, Codex, Antigravity CLI or OpenCode):
+
+> Install antctl with `npm i -g antctl`, run `antctl guide`, and set it up for this project.
+
+The session installs it, learns how it works, and asks you whether antctl may look at how you worked in this folder before. On yes you get a few suggestions that fit the project and the models you have. Nothing is made until you say yes to one. [What happens then](guides/set-up-from-your-past-work.md), step by step.
+
+The rest of this page does the same by hand.
+
 ## Install
 
 You need Node 24 or newer.
@@ -83,7 +93,9 @@ It reads:
 - the instruction files of the folder and your tools' memory for it;
 - the folder's commits.
 
-Secrets are removed from what it reads. You can also run `antctl sync` yourself at any time. `antctl sync --list` shows what it would read and starts nothing.
+Secrets are removed from what it reads. You can also run `antctl sync` yourself at any time. `antctl sync --list` shows what it would read and starts nothing. In the UI, `Suggest flows` does the same with a button; see [The UI](the-ui.md#suggest-flows).
+
+[Get flows that fit how you already work](guides/set-up-from-your-past-work.md) shows one from start to end.
 
 ## Watching it
 
@@ -114,6 +126,7 @@ A finished task may wait for your decision. `antctl task <id> accept` takes it. 
 A ready setup is the quickest start: one command makes a flow or a person for a common job, with the models you have.
 
 - [Ready setups](setups.md): what each one makes, and the command that makes it
+- [Get flows that fit how you already work](guides/set-up-from-your-past-work.md)
 - [Have Gemini or GPT review what Claude Code wrote](guides/review-with-another-model.md)
 - [Use Codex and Gemini from Claude Code](guides/codex-and-gemini-from-claude-code.md)
 - [Run several agents at once with git worktrees](guides/parallel-agents.md)

@@ -70,12 +70,23 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `x`           | Hide the row and everything under it. Only the view changes.               |
 | `X`           | Show or hide the hidden items.                                             |
 | `tab`         | Open Setup, and go back. A click on `[ Setup ]` opens it too.              |
+| `f`           | Open `Suggest flows` on Setup.                                             |
 | `?`           | Show the icons and keys.                                                   |
 | `q`           | Close the UI. The work goes on.                                            |
 
 In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all. A click on a key in the bar does the same as pressing it, on Setup too.
 
 A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
+
+## Suggest flows
+
+The last row of Setup, `Suggest flows`, lets antctl look at how you worked in this folder before and suggest flows, agents and jobs that fit. It first shows what it would read and about how many tokens that uses. Nothing starts before you press `[ Start ]`.
+
+- The suggestions go to the agent session you last used in this project, or to the next one you open there. Answer them in that session; nothing is made until you say yes to a suggestion.
+- You can close the UI after the start. It goes on in the background.
+- `[ Not now ]` is kept for this folder: no session asks about it there again. The row stays, so you can start it later.
+
+Until you gave an answer for the folder, the work screen shows `[ Suggest flows ]` at the top when there is past work to read. `f` opens the row at any time.
 
 ## Copying text
 
@@ -103,7 +114,7 @@ Agents and jobs that work only in other projects are behind `▸ N more in other
 
 An agent takes a fallback when its own model can't be used, for example because its plan is used up. `picked by antctl` means the agent names no fallback, so antctl takes another model of the same vendor. On the work screen, the first line of such an agent says which model it runs on and why.
 
-Setup only reads. To change something, tell your session.
+Apart from `Suggest flows`, Setup only reads. To change something, tell your session.
 
 A line that starts with `▸` has more behind it: press `enter` or click it to open it. An underlined name takes you to that agent, flow or job; `←` and `→` go between the names on one line. `[ ← Work ]` or `tab` takes you back to the work, which is as you left it; `esc` goes back one step at a time. `!` marks something that can't run; the right side says why.
 

@@ -12,6 +12,16 @@ import { inScope, scopeOf, sessionOpen } from './outside.js';
 
 export { scopeOf, inScope };
 
+/** The folder a sync's task reads, when no session started it (the UI did, FR-17.59). */
+async function syncFolderOf(ledger: Ledger, task: TaskRow): Promise<string | undefined> {
+  if (!task.owner?.startsWith('process:')) return undefined;
+  const { SYNC_EVENTS } = await import('../sync/sources.js');
+  const rows = await ledger.history({ type: SYNC_EVENTS.requested });
+  const body = rows.map((row) => row.body as Record<string, unknown>);
+  const folder = body.find((one) => one.task === task.id)?.folder;
+  return typeof folder === 'string' ? folder : undefined;
+}
+
 /** The folder a request's work belongs to, as the notice and the delivery find it; undefined if unknown. */
 export async function requestFolder(
   ledger: Ledger,
@@ -20,7 +30,7 @@ export async function requestFolder(
 ): Promise<string | undefined> {
   const task = request.task === null ? undefined : await ledger.task(request.task);
   if (task) {
-    const folder = await sessionFolder(ledger, task);
+    const folder = (await sessionFolder(ledger, task)) ?? (await syncFolderOf(ledger, task));
     if (folder !== undefined) return folder;
     if (task.project !== null) return (await ledger.project(task.project))?.path ?? undefined;
   }
@@ -123,6 +133,15 @@ export function lastActive(
         b.lastActiveAt.localeCompare(a.lastActiveAt) ||
         b.startedAt.localeCompare(a.startedAt),
     )[0];
+}
+
+/** The agent session of `folder`'s project that was last active; none when none is open there. */
+export async function projectSession(
+  ledger: Ledger,
+  folder: string,
+): Promise<SessionRow | undefined> {
+  const found = lastActive(await ledger.sessions(), await scopeOf(ledger, folder));
+  return found?.tool === 'shell' ? undefined : found;
 }
 
 /**

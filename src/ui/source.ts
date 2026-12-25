@@ -77,6 +77,8 @@ export interface UiSource {
   stop(task: string): Promise<string[]>;
   /** Stops a flow run as `flow stop <run>` does. */
   stopFlow?(run: string): Promise<string[]>;
+  /** Whether Work has the button to Suggest flows: the folder's question has no answer yet (P68). */
+  suggestOpen?(): Promise<boolean>;
   /** What the Setup screen shows (P56); without it there is no such screen. */
   setup?: SetupSource;
   /** The watch-only terminal follower. */
@@ -216,9 +218,11 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     return { kind: 'log', lines: [], chat: joined.chat, note: 'it stays on; this is all of it' };
   };
   let joined: { key: string; chat: JoinedChat } | undefined;
+  /** Whether the folder was still open to suggestions, and the ledger's end it was read at. */
+  let suggested: { at: number; open: boolean } | undefined;
   // The Setup screen's reader is loaded when first asked, so the UI opens as fast without it.
-  let reader: Promise<SetupSource> | undefined;
-  const setup = (): Promise<SetupSource> =>
+  let reader: Promise<SetupSource & { close(): void }> | undefined;
+  const setup = (): NonNullable<typeof reader> =>
     (reader ??= import('../setup/read.js').then((read) => read.setupReader(ctx, ledger, resolved)));
   return {
     screen,
@@ -226,6 +230,15 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       list: async () => (await setup()).list(),
       item: async (id) => (await setup()).item(id),
       changed: async () => (await setup()).changed(),
+      suggest: async (answer) => (await setup()).suggest(answer),
+    },
+    async suggestOpen() {
+      const at = await ledger.historyEnd();
+      if (suggested?.at !== at && suggested?.open !== false) {
+        const { suggestHere } = await import('../sync/offer.js');
+        suggested = { at, open: await suggestHere(ctx, ledger, resolved) };
+      }
+      return suggested?.open === true;
     },
     async liveOutput(node) {
       if (!node.flow) return undefined;
@@ -320,6 +333,7 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     },
     async close() {
       await screen.close().catch(() => undefined);
+      if (reader) (await reader.catch(() => undefined))?.close();
       await ledger.close();
     },
   };
