@@ -1,0 +1,31 @@
+name: Something went wrong
+description: A command, the UI or an agent run did not do what you expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Paste the command and its message if there was one.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What `antctl doctor` prints
+      description: It names your versions and agent tools. It also shows folder paths with your user name; take out what you do not want to share.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: Leave it empty if you do not know.
