@@ -8,6 +8,7 @@
 // same finished calls always lead to the same place. That stops mistakes. It isn't a security wall.
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { shapeProblem } from './shape.js';
 
 /** What the parent writes to stdin. */
 export interface ReplayInput {
@@ -71,7 +72,8 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
   const dropped = new Set<string>();
   const logs: string[] = [];
   /** The step each finished call was, so a copy can be named by the value its maker gave. */
-  const idOf = new WeakMap<object, string>();
+  /** The call behind each promise a script holds; a later turn of a talk gets its id when it is asked. */
+  const callOf = new WeakMap<object, { id?: string; off?: boolean }>();
   let group: string | undefined;
   let ended: { state: 'done' | 'failed'; value?: unknown; why?: string } | undefined;
 
@@ -130,7 +132,7 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
         open.set(id, { resolve, call: { id, ...call } });
       });
     }
-    idOf.set(promise, id);
+    callOf.set(promise, { id });
     return promise;
   };
   const heading = (): Record<string, unknown> => (group === undefined ? {} : { group });
@@ -142,6 +144,8 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
     const { in: where, ...rest } = options;
     const copy = copyOf(what, where);
     if (copy !== undefined && rest.copy === true) wrong(`${what}: give copy or in, not both`);
+    const shape = rest.gives === undefined ? undefined : shapeProblem(rest.gives, `${what}'s gives`);
+    if (shape !== undefined) wrong(shape);
     return { ...rest, ...(copy === undefined ? {} : { in: copy }) };
   };
 
@@ -149,10 +153,15 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
     agent(text: unknown, given?: unknown): Promise<unknown> {
       const job = checkText('agent', text);
       const options = agentOptions('agent', checkOptions('agent', given));
+      // A conflict that merge left: whoever works there is told what it is.
+      const how = (given as { in?: { how?: unknown } } | undefined)?.in?.how;
+      const conflict = Array.isArray(how)
+        ? `\n\nA merge left conflicts in this folder:\n${how.map((one) => `- ${String(one)}`).join('\n')}`
+        : '';
       if (typeof options.who !== 'string' || options.who.trim() === '') {
         wrong("agent needs who: a person, a process or a model, e.g. { who: 'claude-code/haiku' }");
       }
-      return ask({ kind: 'agent', label: 'agent', ...options, text: job, ...heading() });
+      return ask({ kind: 'agent', label: 'agent', ...options, text: job + conflict, ...heading() });
     },
     open(who: unknown, given?: unknown): { say: (text: unknown) => Promise<unknown> } {
       const name = checkText('open', who);
@@ -173,8 +182,11 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           const said_group = heading();
           turn += 1;
           const number = turn;
-          last = last.then(() =>
-            ask({
+          const mine: { id?: string; off?: boolean } = {};
+          last = last.then(() => {
+            // Another one was first before its turn came.
+            if (mine.off === true) return null;
+            const asked = ask({
               kind: 'say',
               label: 'say',
               ...options,
@@ -183,8 +195,11 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
               turn: number,
               text: said,
               ...said_group,
-            }),
-          );
+            });
+            mine.id = callOf.get(asked)!.id!;
+            return asked;
+          });
+          callOf.set(last, mine);
           return last;
         },
       };
@@ -268,10 +283,10 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
     async first(list: unknown): Promise<unknown> {
       if (!Array.isArray(list) || list.length === 0) wrong('first takes a list of calls');
       const calls = list as unknown[];
-      const ids = calls.map((one) =>
-        typeof one === 'object' && one !== null ? idOf.get(one) : undefined,
+      const known = calls.map((one) =>
+        typeof one === 'object' && one !== null ? callOf.get(one) : undefined,
       );
-      if (ids.some((id) => id === undefined)) {
+      if (known.some((one) => one === undefined)) {
         wrong('first takes the calls themselves, e.g. first([agent(…), agent(…)])');
       }
       // The first that gives something; `null` when none does.
@@ -284,8 +299,14 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           });
         }
       });
-      for (const id of ids as string[]) {
-        if (open.delete(id)) dropped.add(id);
+      for (const one of known) {
+        one!.off = true;
+        const waits = one!.id === undefined ? undefined : open.get(one!.id);
+        if (waits === undefined) continue;
+        open.delete(one!.id!);
+        dropped.add(one!.id!);
+        // Whoever else waits for it, e.g. the next turn of its talk, goes on with nothing.
+        waits.resolve(null);
       }
       return value;
     },

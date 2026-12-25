@@ -8,7 +8,7 @@ export async function changePreview(
   ledger: Ledger,
   run: string,
   source: string,
-): Promise<{ kept?: number; again?: string[]; why?: string }> {
+): Promise<{ kept?: number; again?: string[]; twins?: string[]; why?: string }> {
   const state = await ledger.scriptState(run);
   if (!state) return {};
   const finished = state.calls
@@ -35,7 +35,15 @@ export async function changePreview(
     })),
   });
   const again = finished.filter((one) => out.unused.includes(one.call.id)).map((one) => one.step);
+  // The same call made fewer times than before: the ones left get the first results.
+  const hash = (id: string): string => id.split(':')[0]!;
+  const gone = finished.filter((one) => out.unused.includes(one.call.id));
+  const twins = finished
+    .filter((one) => !out.unused.includes(one.call.id))
+    .filter((one) => gone.some((other) => hash(other.call.id) === hash(one.call.id)))
+    .map((one) => one.step);
   return {
+    ...(twins.length === 0 ? {} : { twins }),
     kept: finished.length - again.length,
     again,
     ...(out.state === 'failed' ? { why: out.why ?? 'it failed' } : {}),

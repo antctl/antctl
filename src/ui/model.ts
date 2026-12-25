@@ -727,7 +727,11 @@ export function secondLine(data: TreeData, row: Row): string {
     return [
       when(),
       ...(n.started === null ? [] : by()),
-      ...(flow?.of == null ? [] : [`${flow.reached ?? 0} of ${flow.of} steps`]),
+      ...(flow?.of == null
+        ? flow?.reached
+          ? [`${flow.reached} step${flow.reached === 1 ? '' : 's'}${n.ended === null ? ' so far' : ''}`]
+          : []
+        : [`${flow.reached ?? 0} of ${flow.of} steps`]),
       shortId(n.id),
       ...(n.ended !== null && n.result !== null && n.result !== n.state ? [n.result] : []),
     ].join(' · ');
@@ -747,7 +751,9 @@ export function secondLine(data: TreeData, row: Row): string {
       ? flow?.via === 'retry'
         ? 'retried after an error'
         : flow?.after == null
-          ? 'first step'
+          ? // A script's step says what it was asked; the order is the script's.
+            [flow?.group, flow?.asks].filter((one) => one != null).join(': ') ||
+            (flow?.asks === undefined ? 'first step' : null)
           : flow.via === 'answer'
             ? `moved here by an answer after ${flow.after.step}`
             : `after ${flow.after.step}: ${flow.after.answer ?? '…'}`

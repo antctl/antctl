@@ -140,6 +140,9 @@ export interface TreeFlowInfo {
   of?: number | null;
   /** When the session it went to was told about what this waits for; none until it was (P42 point 4). */
   told?: string | null;
+  /** A step of a flow script: the first line of what it was asked, and the heading it is under (P74). */
+  asks?: string | null;
+  group?: string | null;
   /** A step: what it gave, each output by name with its first line (P43); shown at the end of its second line. */
   preview?: string | null;
 }
@@ -914,7 +917,8 @@ export async function buildTree(
         ),
         input,
         reached: new Set((facts.entries.get(run.id) ?? []).map((one) => one.step)).size,
-        of: facts.snapshots.get(run.id)?.steps.length ?? null,
+        // A script's steps are only known as it asks for them.
+        of: run.driver === 'script' ? null : (facts.snapshots.get(run.id)?.steps.length ?? null),
         // P42 point 4: set from the delivery record once the tree is built
         told: null,
       },

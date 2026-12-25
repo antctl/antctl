@@ -29,6 +29,7 @@ import { leadBrief, readDecision } from './lead.js';
 import { mergeCopies, noteCopy } from './merge.js';
 import { flowFiles } from './parts.js';
 import { replayScript } from './replay.js';
+import { Turns } from './turns.js';
 
 export interface DriveDeps {
   ledger: Ledger;
@@ -38,6 +39,8 @@ export interface DriveDeps {
   poke: () => void;
   settings: () => Settings;
   git: () => GitEnv;
+  /** Removes what an ended run kept: its conversations and copies. */
+  clean: (run: string) => Promise<void>;
   /** Starts a flow as a part of a run's step. */
   start: (
     name: string,
@@ -51,34 +54,50 @@ const short = (id: string): string => id.slice(-8);
 export class ScriptDriver {
   /** Where each run was when its script was last run. */
   private readonly seen = new Map<string, string>();
-  private readonly busy = new Map<string, Promise<void>>();
+  /** The runs it has seen at work, until they are cleaned up after. */
+  private readonly live = new Set<string>();
+  private readonly busy = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: DriveDeps) {}
 
   /** Looks at every running script; each is moved on beside the caller, one step at a time. */
   async pass(): Promise<void> {
     const { ledger } = this.deps;
-    if (!(await ledger.scriptsLive())) {
-      this.seen.clear();
-      return;
+    // What a run kept for its next steps goes when it has ended, however it did.
+    for (const id of this.live) {
+      const run = await ledger.flowRun(id);
+      if (run !== undefined && run.state !== 'ended') continue;
+      this.live.delete(id);
+      this.seen.delete(id);
+      await this.deps.clean(id).catch((error: unknown) => {
+        this.deps.log(`cleaning up after flow run ${short(id)} failed: ${String(error)}`);
+      });
     }
+    if (!(await ledger.scriptsLive())) return;
     for (const run of await ledger.flowRuns({ state: 'running' })) {
-      if (run.driver !== 'script' || this.busy.has(run.id)) continue;
+      if (run.driver !== 'script') continue;
+      this.live.add(run.id);
+      if (this.busy.has(run.id)) continue;
       const mark = await this.mark(run);
       if (this.seen.get(run.id) === mark) continue;
       const work = this.move(run.id)
-        .then(() => {
-          this.seen.set(run.id, mark);
+        .then((waits) => {
+          // One that waits for its turn in the folder is looked at again at the next pass.
+          if (waits) this.seen.delete(run.id);
+          else this.seen.set(run.id, mark);
+          return waits;
         })
         .catch((error: unknown) => {
           // It is tried again at the next pass; a fault of ours never holds the owner's flow.
+          this.seen.delete(run.id);
           this.deps.log(
             `script of flow run ${short(run.id)}: ${error instanceof Error ? error.message : String(error)}`,
           );
         })
         .finally(() => {
           this.busy.delete(run.id);
-          this.deps.poke();
+          // One that failed or waits is looked at again at the next pass, not at once.
+          if (this.seen.get(run.id) === mark) this.deps.poke();
         });
       this.busy.set(run.id, work);
     }
@@ -98,8 +117,17 @@ export class ScriptDriver {
     return [run.version, run.epoch, answered, edits, state!.calls.length].join(':');
   }
 
-  /** One move of one run. */
-  private async move(id: string): Promise<void> {
+  /** One move of one run; true when something waits for its turn. */
+  private async move(id: string): Promise<boolean> {
+    this.waits = this.waits.filter((one) => one !== id);
+    await this.moved(id);
+    return this.waits.includes(id);
+  }
+
+  /** The runs whose joining waits for a writer in the folder. */
+  private waits: string[] = [];
+
+  private async moved(id: string): Promise<void> {
     const { ledger } = this.deps;
     const state = await ledger.scriptState(id);
     if (!state || state.run.state !== 'running') return;
@@ -166,7 +194,7 @@ export class ScriptDriver {
       const one = state.calls.find(
         (call) => call.call.id === drop && call.epoch === state.run.epoch && call.answer === null,
       );
-      if (one !== undefined) await ledger.scriptDrop(one.entry, 'another one was first');
+      if (one !== undefined) await ledger.scriptDrop(one.entry, 'another one was first', was);
     }
     if (out.state === 'done') {
       if (await this.checked(state)) return;
@@ -553,9 +581,14 @@ export class ScriptDriver {
     }
   }
 
-  /** Joins the copies a `merge` names. */
+  /** Joins the copies a `merge` names, once nobody of the flow writes in the folder; new writers wait. */
   private async join(state: ScriptState, one: ScriptCallRow): Promise<void> {
     try {
+      const turns = await Turns.read(this.deps.ledger);
+      if (turns.writerIn(state.run.project) !== undefined) {
+        this.waits.push(state.run.id);
+        return;
+      }
       const value = await mergeCopies(this.deps, state, one.call.copies ?? []);
       if (value === undefined) return;
       await this.deps.ledger.scriptSettle(one.entry, 'done', [

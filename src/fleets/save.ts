@@ -230,7 +230,7 @@ export async function buildFleet(env: SaveEnv, name: string): Promise<SavedFleet
                       ? `${quote}${String(laneFor(lane, `flow ${flow}`))}${quote}`
                       : all,
                   );
-          out.push(flowLines({ name: flow, script }).join('\n'));
+          out.push(['[[flow]]', `name = ${formatTomlValue(flow)}`, `script = ${textValue(script)}`].join('\n'));
           counts.flows += 1;
           continue;
         }

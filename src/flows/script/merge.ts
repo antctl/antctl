@@ -12,7 +12,7 @@ import {
 } from '../../ledger/ledger.js';
 import { copyChanged, joinCopies, type CopyToJoin } from '../../worktrees/copies.js';
 import { gitOut, type GitEnv } from '../../worktrees/git.js';
-import { worktreeDir } from '../../worktrees/worktrees.js';
+import { removeWorktree, worktreeDir } from '../../worktrees/worktrees.js';
 
 interface Deps {
   ledger: Ledger;
@@ -52,9 +52,20 @@ export async function noteCopy(deps: Deps, state: ScriptState, one: ScriptCallRo
   ]);
 }
 
+/** Removes the copies of an ended run; what was committed in them stays on their branches. */
+export async function cleanScriptCopies(deps: Deps, run: string): Promise<void> {
+  const tasks = new Set((await deps.ledger.flowEntries(run)).map((one) => one.task));
+  for (const row of await deps.ledger.worktrees()) {
+    if (row.task === null || !tasks.has(row.task) || row.kind !== 'task') continue;
+    if ((await deps.ledger.runningRuns()).some((one) => one.task === row.task)) continue;
+    await removeWorktree({ ...deps, git: deps.git() }, row, { why: 'its flow run ended' });
+  }
+}
+
 export interface MergeValue {
   merged: string[];
-  conflicts: { copy: string; files: string[] }[];
+  /** `how`: one line for each file, for whoever solves it. */
+  conflicts: { copy: string; files: string[]; how: string[] }[];
   files: string[];
 }
 
@@ -98,6 +109,7 @@ export async function mergeCopies(
   }
   const done = await joinCopies(git, folder, list);
   for (const one of done.conflicts) {
+    if (one.base === undefined) continue;
     const { row } = list.find((copy) => copy.id === one.id)!;
     // Its own changes count from the folder as it is now.
     await ledger.recordWorktree(WORKTREE_EVENTS.handover, {
@@ -119,7 +131,7 @@ export async function mergeCopies(
   }
   return {
     merged: done.joined.map((one) => one.id),
-    conflicts: done.conflicts.map((one) => ({ copy: one.id, files: one.files })),
+    conflicts: done.conflicts.map((one) => ({ copy: one.id, files: one.files, how: one.how })),
     files: done.files,
   };
 }

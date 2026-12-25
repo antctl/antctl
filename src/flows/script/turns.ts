@@ -6,14 +6,12 @@ import type { Ledger, TaskRow } from '../../ledger/ledger.js';
 import type { SnapStep } from '../engine.js';
 import type { ScriptCall } from './calls.js';
 
-/** Where a step works: the project's folder, or the copy made by a step. */
+/** Where a step works: a project's folder, whichever flow it is in, or the copy a step made. */
 type Place = string;
-const FOLDER: Place = '';
+const folderOf = (project: string | null): Place => `folder:${project ?? ''}`;
 
 interface Load {
   live: number;
-  /** Who writes in each place now. */
-  writers: Map<Place, string>;
 }
 
 /** Whether a step may change files: a command, or an agent with more than reading. */
@@ -26,6 +24,10 @@ export function mayWrite(step: SnapStep, tools: ToolLevel | undefined): boolean 
 export class Turns {
   /** By the run at the top: a flow that is a part shares the limit of the run it is a part of. */
   private readonly loads = new Map<string, Load>();
+  /** Who writes in each place now. */
+  private readonly writers = new Map<Place, string>();
+  /** The step that joins copies into a folder now, or waits to. */
+  private readonly joins = new Map<Place, string>();
   private readonly tops = new Map<string, { top: string; atOnce: number; script: boolean }>();
 
   private constructor(
@@ -35,7 +37,7 @@ export class Turns {
 
   static async read(
     ledger: Ledger,
-    toolsOf: (task: TaskRow) => ToolLevel | undefined,
+    toolsOf: (task: TaskRow) => ToolLevel | undefined = () => undefined,
   ): Promise<Turns> {
     const turns = new Turns(ledger, toolsOf);
     if (!(await ledger.scriptsLive())) return turns;
@@ -43,7 +45,46 @@ export class Turns {
       const task = run.task === null ? undefined : await ledger.task(run.task);
       if (task?.flowEntry) await turns.take(task);
     }
+    for (const run of await ledger.flowRuns({ state: 'running' })) {
+      if (run.driver !== 'script') continue;
+      const joins = (await ledger.scriptState(run.id))?.calls.find(
+        (one) => one.call.kind === 'merge' && one.answer === null,
+      );
+      if (joins !== undefined) turns.joins.set(folderOf(run.project), joins.step);
+    }
     return turns;
+  }
+
+  /** Which step of a flow may be writing in a project's folder now. */
+  writerIn(project: string | null): string | undefined {
+    return this.writers.get(folderOf(project));
+  }
+
+  private loadOf(top: string): Load {
+    let load = this.loads.get(top);
+    if (load === undefined) this.loads.set(top, (load = { live: 0 }));
+    return load;
+  }
+
+  /** The run at the top of the one a step is in, and what it was started with. */
+  private async topOf(id: string): Promise<{ top: string; atOnce: number; script: boolean }> {
+    let known = this.tops.get(id);
+    if (known !== undefined) return known;
+    let run = await this.ledger.flowRun(id);
+    while (run?.parentEntry) {
+      const parent = await this.ledger.flowEntry(run.parentEntry);
+      const above = parent ? await this.ledger.flowRun(parent.run) : undefined;
+      if (!above) break;
+      run = above;
+    }
+    const state = run ? await this.ledger.scriptState(run.id) : undefined;
+    known = {
+      top: run?.id ?? id,
+      atOnce: state?.options.atOnce ?? 0,
+      script: state !== undefined,
+    };
+    this.tops.set(id, known);
+    return known;
   }
 
   /** The step of a task, the run it counts for, and where it works; none for a run with no script above it. */
@@ -56,35 +97,17 @@ export class Turns {
     if (task.flowEntry === null) return undefined;
     const entry = await this.ledger.flowEntry(task.flowEntry);
     if (!entry) return undefined;
-    let known = this.tops.get(entry.run);
-    if (known === undefined) {
-      let run = await this.ledger.flowRun(entry.run);
-      while (run?.parentEntry) {
-        const parent = await this.ledger.flowEntry(run.parentEntry);
-        const above = parent ? await this.ledger.flowRun(parent.run) : undefined;
-        if (!above) break;
-        run = above;
-      }
-      const state = run ? await this.ledger.scriptState(run.id) : undefined;
-      known = {
-        top: run?.id ?? entry.run,
-        atOnce: state?.options.atOnce ?? 0,
-        script: state !== undefined,
-      };
-      this.tops.set(entry.run, known);
-    }
+    const known = await this.topOf(entry.run);
     if (!known.script) return undefined;
     const flow = await this.ledger.flowSnapshot(entry.run);
     const step = flow.steps.find((one) => one.id === entry.step);
     if (!step) return undefined;
-    let load = this.loads.get(known.top);
-    if (load === undefined) this.loads.set(known.top, (load = { live: 0, writers: new Map() }));
     return {
       step,
       ...known,
-      place: placeOf(step, flow.steps),
+      place: placeOf(entry.run, task.project, step, flow.steps),
       shared: step.call?.shared === true,
-      load,
+      load: this.loadOf(known.top),
     };
   }
 
@@ -96,13 +119,17 @@ export class Turns {
       return `${one.atOnce} of its flow work already (at once: ${one.atOnce})`;
     }
     if (one.shared || !mayWrite(one.step, this.toolsOf(task))) return undefined;
-    const writer = one.load.writers.get(one.place);
+    const joins = this.joins.get(one.place);
+    if (joins !== undefined) {
+      return `waits for its turn in the folder: ${joins} joins copies into it`;
+    }
+    const writer = this.writers.get(one.place);
     if (writer === undefined) return undefined;
     const out =
       one.step.actor.kind === 'cmd'
         ? 'shared: true lets it run beside it'
         : "tools: 'read' or copy: true lets it work beside it";
-    return `waits for its turn in the ${one.place === FOLDER ? 'folder' : 'copy'}: ${writer} may write there now (${out})`;
+    return `waits for its turn in the ${one.place.startsWith('folder:') ? 'folder' : 'copy'}: ${writer} may write there now (${out})`;
   }
 
   /** Counts a step that works now. */
@@ -111,17 +138,22 @@ export class Turns {
     if (!one) return;
     one.load.live += 1;
     if (!one.shared && mayWrite(one.step, this.toolsOf(task))) {
-      one.load.writers.set(one.place, one.step.id);
+      this.writers.set(one.place, one.step.id);
     }
   }
 }
 
 /** Where a step works: the copy it is in, or the folder. */
-function placeOf(step: SnapStep, steps: readonly SnapStep[]): Place {
+function placeOf(
+  run: string,
+  project: string | null,
+  step: SnapStep,
+  steps: readonly SnapStep[],
+): Place {
   const call: ScriptCall | undefined = step.call;
-  if (call?.in !== undefined) return call.in;
-  if (call?.copy !== true) return FOLDER;
-  return copyStep(step, steps);
+  if (call?.in !== undefined) return `copy:${run}/${call.in}`;
+  if (call?.copy !== true) return folderOf(project);
+  return `copy:${run}/${copyStep(step, steps)}`;
 }
 
 /** The step a copy is named by: the one that made it, a conversation's first turn. */

@@ -12475,7 +12475,8 @@ export class Ledger {
       .prepare(
         `SELECT e.id, e.run, e.task, e.step, e.due_at FROM flow_entries e
          JOIN flow_runs r ON r.id = e.run LEFT JOIN flow_answers a ON a.entry = e.id
-         WHERE e.due_at IS NOT NULL AND e.due_at <= ? AND a.entry IS NULL AND r.state = 'running'
+         WHERE e.due_at IS NOT NULL AND e.due_at <= ? AND a.entry IS NULL
+           AND (r.state = 'running' OR (r.state = 'held' AND r.driver = 'script'))
          ORDER BY e.due_at, e.seq`,
       )
       .all(now)
@@ -12909,13 +12910,19 @@ export class Ledger {
   }
 
   /** A call its script no longer waits for: it is answered `dropped`, and its live run stopped (P74). */
-  async scriptDrop(entryId: string, why: string): Promise<boolean> {
+  async scriptDrop(
+    entryId: string,
+    why: string,
+    was?: { version: string; epoch: number },
+  ): Promise<boolean> {
     if (this.caller.kind !== 'core') throw new RefusedError('only the harness drops a call');
     await this.loadFlowModule();
     const task = this.db.write(`drop flow entry ${entryId}`, () => {
       const entry = this.db.prepare('SELECT * FROM flow_entries WHERE id = ?').get(entryId);
       const run = entry ? this.flowRunInside(String(entry.run)) : undefined;
       if (!entry || !run || run.state === 'ended') return undefined;
+      // The script that wanted it gone was changed meanwhile: the new one says what it wants.
+      if (was && (run.version !== was.version || run.epoch !== was.epoch)) return undefined;
       if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) {
         return undefined;
       }

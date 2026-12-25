@@ -1239,6 +1239,11 @@ const changeCommand: CommandSpec = {
         how === 'goOn'
           ? 'it starts from here; what is done is in `before`'
           : `${preview.kept} finished step${preview.kept === 1 ? '' : 's'} kept, ${preview.again?.length ?? 0} no longer asked for the same way${preview.again?.length ? ` (${preview.again.join(', ')})` : ''}`;
+      if (how === 'repair' && preview.twins !== undefined) {
+        ctx.io.stderr(
+          `note: the new script makes a call less often than before, so ${preview.twins.join(', ')} keep${preview.twins.length === 1 ? 's' : ''} the earliest result; give it another label to have it done again\n`,
+        );
+      }
       if (options.dryRun === true) {
         if (ctx.json) ctx.io.stdout(`${JSON.stringify({ ...preview, run: preview.run.id })}\n`);
         else

@@ -84,7 +84,7 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 ## How it works
 
 - **Agents.** A person is an agent with a name, a model and rules. A process is a job that runs on its own, on a schedule or an event. Your session can create either from a plain request.
-- **Flows.** A flow is a set of steps and who does each one. You can check, explain and run them. See [Flows](https://antctl.com/docs/flows/).
+- **Flows.** A flow is a set of steps and who does each one. You can check, explain and run them. When the steps only become clear during the work, a flow can be a [script](https://antctl.com/docs/flow-scripts/) that decides them. See [Flows](https://antctl.com/docs/flows/).
 - **The background helper.** `antctl daemon --detach` starts it. It starts and watches the runs. Closing a terminal or the UI does not stop the work. `antctl daemon stop` stops it.
 - **The ledger.** antctl writes everything that happens to a local ledger, so you can look at it later: `antctl history`, `antctl ledger`, `antctl stats`.
 - **Limits.** `antctl lane` pauses a model or a whole tool. `antctl limit` sets a limit on a person, a process or a project. Nothing is limited until you ask.

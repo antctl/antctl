@@ -113,6 +113,8 @@ export function stepActor(step: SnapStep | undefined, model: string): string {
       return model || 'a model';
     case 'session':
       return 'a session';
+    case 'harness':
+      return step.actor.what === 'flow' ? 'a flow' : 'joins copies';
     default:
       return model || 'step';
   }
@@ -148,13 +150,20 @@ export function stepInfo(
     outputFile: cmd !== null && given?.kind === 'file' ? given.value : null,
     // The run row sets the branch once its steps are known.
     branch: null,
-    waitingFor: waiting ? `you: ${step!.answers.join(' or ')}` : null,
+    waitingFor: waiting ? `you: ${step!.answers.join(' or ') || 'your words'}` : null,
     answers: you ? step!.answers : null,
     question: waiting ? asked.id : null,
     summary: you ? summaryOf(run, facts.steps, facts.allOutputs, null, null) : null,
     input: null,
     after: from === undefined ? null : { step: stepLabel(from), answer: from.answer },
     via: entry.via,
+    asks:
+      step?.call === undefined || cmd !== null
+        ? null
+        : step.call.kind === 'lead'
+          ? 'looks at the plan of the flow'
+          : fit(first(step.call.text), PREVIEW_LINE),
+    group: step?.call?.group ?? null,
     reached: null,
     of: null,
     // P42 point 4: set from the delivery record once the tree is built
@@ -242,7 +251,7 @@ export function runWaiting(
   const open = steps.filter((one) => one.flow?.answer === null);
   const you = open.find((one) => one.flow?.question !== null && one.flow?.question !== undefined);
   if (you?.flow)
-    return `you, at ${you.flow.step}: ${you.flow.answers?.join(' or ') ?? 'an answer'}`;
+    return `you, at ${you.flow.step}: ${you.flow.answers?.join(' or ') || 'an answer'}`;
   const asking = open.find((one) => one.state === 'asking');
   if (asking?.flow) return `a decision at ${asking.flow.step}`;
   const at = open.at(-1);

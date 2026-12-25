@@ -74,6 +74,8 @@ A shorter one, where the review sends the work back, is in [Have another model r
 
 A flow with several agents can use more tokens than one prompt. What you get for it is a plan, a test and a second opinion.
 
+When you can't know the steps before the work starts, or several agents should work at the same time, write the flow as a script: see [Flows written as a script](flow-scripts.md).
+
 ## Starting a flow
 
 A flow starts when you or an agent starts it, or by itself on a schedule in its file:
@@ -98,6 +100,8 @@ antctl flow show <run>            # each step's state, answer, cost and outputs
 antctl flow wait <run>            # wait until the run is done or needs a decision
 antctl flow answer <run> <text>   # answer a step that is for you; --note "<text>" tells the next step more
 antctl flow output <run> [name]   # a run's latest output of that name
+antctl flow change <run> -f <file> # give a script's run a repaired script; what is done is kept
+antctl flow parts                 # flows and steps other work can take in
 antctl flow stop <run>            # stop a run
 antctl flow schema                # a flow file's keys and what they mean
 ```

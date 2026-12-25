@@ -122,8 +122,10 @@ const same = (a: Blob | undefined, b: Blob | undefined): boolean =>
   a?.sha === b?.sha && a?.mode === b?.mode;
 
 export interface JoinConflict {
-  /** The files both sides changed in the same place. */
+  /** The files both sides changed in a way that can't be put together. */
   files: string[];
+  /** For each of them, what is in the copy now and what is left to do, in words. */
+  how: string[];
 }
 
 interface Joined {
@@ -154,6 +156,11 @@ async function joinOne(
     };
     const take = new Map<string, Blob | undefined>();
     const conflicts: string[] = [];
+    const how: string[] = [];
+    const clash = (name: string, what: string): void => {
+      conflicts.push(name);
+      how.push(`${name}: ${what}`);
+    };
     for (const [name, change] of their) {
       const own = mine.get(name);
       if (own === undefined) {
@@ -161,12 +168,21 @@ async function joinOne(
         continue;
       }
       if (same(own.after, change.after)) continue;
-      const text = own.after !== undefined && change.after !== undefined;
-      const links = [own.after, change.after].some((one) => one?.mode.startsWith('1') === false);
-      if (!text || links) {
-        // One side deleted it, or it is a link: nobody can merge that by lines.
-        conflicts.push(name);
+      if (own.after === undefined || change.after === undefined) {
+        clash(
+          name,
+          own.after === undefined
+            ? 'deleted in the folder, changed in this copy; it is here as this copy has it: delete it, or leave it to bring it back'
+            : 'deleted in this copy, changed in the folder; it is here as the folder has it: delete it, or leave it',
+        );
         take.set(name, change.after ?? own.after);
+        continue;
+      }
+      const plain = (one: Blob | undefined): boolean =>
+        one === undefined || one.mode === '100644' || one.mode === '100755';
+      if (![own.after, change.after, change.before].every(plain)) {
+        clash(name, "a link both changed; it is here as this copy has it");
+        take.set(name, change.after);
         continue;
       }
       const [a, o, b] = [
@@ -188,11 +204,12 @@ async function joinOne(
         b,
       ]);
       // The exit is the number of conflicts; a file that isn't text can't be merged at all.
-      if (merged.code !== 0) conflicts.push(name);
       if (merged.code === null || merged.code < 0 || merged.code >= 128) {
+        clash(name, "not a text file and both changed it; it is here as this copy has it");
         take.set(name, change.after);
         continue;
       }
+      if (merged.code !== 0) clash(name, 'both changed the same lines; both are marked in it');
       const sha = await gitOut(loose, dir, ['hash-object', '-w', '--no-filters', '--', a]);
       take.set(name, { mode: change.after!.mode, sha });
     }
@@ -215,26 +232,48 @@ async function joinOne(
     return {
       commit,
       files: names,
-      ...(conflicts.length === 0 ? {} : { conflict: { files: conflicts } }),
+      ...(conflicts.length === 0 ? {} : { conflict: { files: conflicts, how } }),
     };
   });
 }
 
-/** Puts the files of `to` that differ from `from` into the folder; your index stays as it is. */
-async function writeOut(deps: GitEnv, root: string, from: string, to: string): Promise<string[]> {
+/**
+ * Puts the files of `to` that differ from `from` into the folder, when the folder is still as `from`:
+ * looked at last, with everything ready to write. Your index stays as it is; undefined when a file was
+ * saved meanwhile.
+ */
+async function writeOut(
+  deps: GitEnv,
+  root: string,
+  from: string,
+  to: string,
+): Promise<string[] | undefined> {
   const changes = await changedFiles(deps, root, from, to);
   const kept = [...changes].filter(([, one]) => one.after !== undefined).map(([name]) => name);
-  await inTemp(async (dir) => {
+  const still = await inTemp(async (dir) => {
     const own = withIndex(deps, path.join(dir, 'index'));
     await gitOut(own, root, ['read-tree', to]);
+    if ((await commitOfNow(deps, root)) !== from) return false;
     for (let at = 0; at < kept.length; at += 50) {
       await gitOut(own, root, ['checkout-index', '--force', '--', ...kept.slice(at, at + 50)]);
     }
+    return true;
   });
+  if (!still) return undefined;
   for (const [name, one] of changes) {
     if (one.after === undefined) rmSync(path.join(root, name), { force: true });
   }
   return [...changes.keys()].sort();
+}
+
+/** The files of a copy that still have the marks of an earlier conflict. */
+async function stillMarked(deps: GitEnv, root: string, copy: CopyToJoin): Promise<string[]> {
+  const names = [...(await changedFiles(deps, root, copy.base, copy.head)).keys()];
+  if (names.length === 0) return [];
+  const found = await git(deps, root, ['grep', '-l', '-z', '^<<<<<<< the folder', copy.head]);
+  if (found.code !== 0) return [];
+  const marked = found.stdout.split('\0').map((one) => one.slice(copy.head.length + 1));
+  return names.filter((name) => marked.includes(name));
 }
 
 /** One copy to join: its folder, and the commit it was made from. */
@@ -248,8 +287,11 @@ export interface CopyToJoin {
 
 export interface JoinResult {
   joined: { id: string; files: string[] }[];
-  /** Left out: the folder's present files are in the copy now, the conflict's marks in these ones. */
-  conflicts: { id: string; files: string[]; base: string }[];
+  /**
+   * Left out: the folder's present files are in the copy now, the conflict's marks in these ones. With
+   * no `base` the copy is as it was: it still has marks nobody solved.
+   */
+  conflicts: { id: string; files: string[]; how: string[]; base?: string }[];
   /** Every file the folder got. */
   files: string[];
 }
@@ -269,29 +311,51 @@ export async function joinCopies(
     const now = await commitOfNow(deps, folder);
     let at = now;
     const joined: JoinResult['joined'] = [];
-    const left: { copy: CopyToJoin; files: string[] }[] = [];
+    const conflicts: JoinResult['conflicts'] = [];
+    let left: CopyToJoin[] = [];
     for (const copy of copies) {
-      const one = await joinOne(deps, root, { base: copy.base, ours: at, theirs: copy.head });
-      if (one.conflict !== undefined) {
-        left.push({ copy, files: one.conflict.files });
-        continue;
+      const marked = await stillMarked(deps, root, copy);
+      if (marked.length === 0) left.push(copy);
+      else {
+        conflicts.push({
+          id: copy.id,
+          files: marked,
+          how: marked.map((name) => `${name}: the marks of the conflict are still in it`),
+        });
       }
-      at = one.commit;
-      joined.push({ id: copy.id, files: one.files });
+    }
+    // One that didn't fit may do so after another: tried again as long as any gets in.
+    for (let before = -1; left.length > 0 && left.length !== before; ) {
+      before = left.length;
+      const again: CopyToJoin[] = [];
+      for (const copy of left) {
+        const one = await joinOne(deps, root, { base: copy.base, ours: at, theirs: copy.head });
+        if (one.conflict !== undefined) {
+          again.push(copy);
+          continue;
+        }
+        at = one.commit;
+        joined.push({ id: copy.id, files: one.files });
+      }
+      left = again;
     }
     // Someone saved a file meanwhile: done again on what is there now.
-    if ((await commitOfNow(deps, folder)) !== now) {
+    const files = at === now ? [] : await writeOut(deps, root, now, at);
+    if (files === undefined) {
       if (tries < 5) continue;
       throw new AppError('the folder keeps changing while copies are joined into it', {
         fix: 'try again when nothing else writes there',
       });
     }
-    const files = await writeOut(deps, root, now, at);
-    const conflicts: JoinResult['conflicts'] = [];
-    for (const { copy } of left) {
+    for (const copy of left) {
       const one = await joinOne(deps, root, { base: copy.base, ours: at, theirs: copy.head });
       await gitOut(deps, copy.dir, ['reset', '--quiet', '--hard', one.commit]);
-      conflicts.push({ id: copy.id, files: one.conflict?.files ?? [], base: at });
+      conflicts.push({
+        id: copy.id,
+        files: one.conflict?.files ?? [],
+        how: one.conflict?.how ?? [],
+        base: at,
+      });
     }
     return { joined, conflicts, files };
   }

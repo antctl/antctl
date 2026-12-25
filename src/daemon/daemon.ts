@@ -307,6 +307,14 @@ export class Daemon {
       },
       settings: () => this.settings!,
       git: () => gitEnvOf({ home: deps.home, env: deps.env, settings: this.settings! }),
+      clean: async (run) => {
+        const settings = this.settings!;
+        const { cleanFlowKept } = await import('../runs/start.js');
+        await cleanFlowKept(this.startDeps(settings), run);
+        const { cleanScriptCopies } = await import('../flows/script/merge.js');
+        const git = gitEnvOf({ home: deps.home, env: deps.env, settings });
+        await cleanScriptCopies({ ledger: deps.ledger, home: deps.home, git: () => git }, run);
+      },
       start: (name, project, part) => {
         if (deps.startFlow === undefined) throw new RefusedError('no flow can be started here');
         return deps.startFlow(name, project, part);
