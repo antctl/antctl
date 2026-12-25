@@ -178,7 +178,7 @@ Rules load whole at each start. Everything else an agent knows (knowledge, lesso
 | `helpers` | List the helpers (subagents) of every agent session in the folder. |
 | `browser` | antctl's browser profile: log in once, or finish a step by hand.   |
 
-A job that needs its own copy of the project works in a git worktree. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
+A job that needs its own copy of the project works in a git worktree: `--worktree fresh` starts from the main branch, `--worktree copy` from your folder as it is now, changes you have not committed included. `antctl merge` puts the work of such a `copy` into your folder, not on a branch. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
 
 ## Setup and limits
 
