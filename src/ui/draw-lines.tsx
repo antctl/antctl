@@ -2,6 +2,7 @@
 import { Text } from 'ink';
 import { selectedToneColor, selectionColor, toneColor, type ColorDepth } from './color.js';
 import type { Line, Seg } from './model.js';
+import { reversed } from './select.js';
 
 /** A piece's colour: its tone, or on the selection the tone that reads on its background (P42). */
 const segColor = (seg: Seg, depth: ColorDepth): string | undefined =>
@@ -30,7 +31,8 @@ export function Lines({ lines, depth }: { lines: readonly (Line | string)[]; dep
                 {...(seg.bold ? { bold: true } : {})}
                 {...(seg.under ? { underline: true } : {})}
               >
-                {seg.t}
+                {/* Reversed by itself, so what is selected shows without colours too (P64). */}
+                {seg.marked ? reversed(seg.t) : seg.t}
               </Text>
             ))}
           </Text>

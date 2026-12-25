@@ -103,6 +103,8 @@ export function wrapLine(line: Line, width: number): Line[] {
   let chars = line.flatMap((seg) => [...seg.t].map((c) => ({ c, seg })));
   while (chars.at(-1)?.c === ' ') chars.pop();
   const out: Line[] = [];
+  // What stood between this line and the one before; none for the first.
+  let join: string | undefined;
   const push = (part: typeof chars): void => {
     const segs: Seg[] = [];
     let last: Seg | undefined;
@@ -111,6 +113,7 @@ export function wrapLine(line: Line, width: number): Line[] {
       else segs.push({ ...seg, t: c });
       last = seg;
     }
+    if (join !== undefined && segs[0]) segs[0] = { ...segs[0], join };
     out.push(segs);
   };
   while (chars.length > width) {
@@ -119,38 +122,76 @@ export function wrapLine(line: Line, width: number): Line[] {
     while (at > 0 && chars[at]!.c !== ' ') at--;
     if (at === 0) at = width;
     push(chars.slice(0, at));
+    const end = at;
     while (chars[at]?.c === ' ') at++;
+    join = ' '.repeat(at - end);
     chars = chars.slice(at);
   }
   if (chars.length > 0) push(chars);
   return out;
 }
 
+/** One line of a wrapped text: its indent, its words, and what stood before them when it goes on. */
+export interface WrappedLine {
+  indent: string;
+  text: string;
+  join?: string;
+}
+
 /** A text cut into lines of `width`; the next lines of an item start with `indent`. */
-export function wrap(text: string, width: number, indent = ''): string[] {
-  const out: string[] = [];
+export function wrapParts(text: string, width: number, indent = ''): WrappedLine[] {
+  const out: WrappedLine[] = [];
+  // A word longer than a whole line (a path, an id) is broken where the line ends.
+  const room = Math.max(1, width - [...indent].length);
   for (const para of text.split(/\r?\n/)) {
-    let line = '';
-    // A word longer than a whole line (a path, an id) is broken where the line ends.
-    const room = Math.max(1, width - [...indent].length);
-    const words = para
-      .split(/\s+/)
-      .filter(Boolean)
-      .flatMap((word) => {
-        const chars = [...word];
-        if (chars.length <= room) return [word];
-        const parts: string[] = [];
-        for (let i = 0; i < chars.length; i += room) parts.push(chars.slice(i, i + room).join(''));
-        return parts;
-      });
-    for (const word of words) {
-      const next = line === '' ? word : `${line} ${word}`;
-      if (line !== '' && [...next].length > width) {
+    let line: WrappedLine | undefined;
+    const add = (word: string, gap: string): void => {
+      const shown = gap.replace(/\t/g, '  ').replace(/\s/g, ' ');
+      if (!line) line = { indent: '', text: word };
+      else if ([...line.indent, ...line.text, ...shown, ...word].length > width) {
         out.push(line);
-        line = indent + word;
-      } else line = next;
+        line = { indent, text: word, join: gap };
+      } else line.text += shown + word;
+    };
+    for (const [, gap = '', word = ''] of para.matchAll(/(\s*)(\S+)/g)) {
+      const chars = [...word];
+      if (chars.length <= room) add(word, gap);
+      else {
+        for (let i = 0; i < chars.length; i += room) {
+          add(chars.slice(i, i + room).join(''), i === 0 ? gap : '');
+        }
+      }
     }
-    out.push(line);
+    out.push(line ?? { indent: '', text: '' });
   }
   return out;
+}
+
+/** `wrapParts` as plain texts. */
+export const wrap = (text: string, width: number, indent = ''): string[] =>
+  wrapParts(text, width, indent).map((one) => one.indent + one.text);
+
+/**
+ * A text wrapped as coloured lines: the first after `first`, the next ones after `next` (an indent as
+ * wide by default). A line that only goes on is marked so, and copying takes the text alone (P64).
+ */
+export function wrapText(
+  text: string,
+  width: number,
+  opts: { tone?: Tone | undefined; indent?: string; first?: Line; next?: string } = {},
+): Line[] {
+  const { tone, indent = '', first = [] } = opts;
+  const next = opts.next ?? ' '.repeat(lineWidth(first));
+  return wrapParts(text, width, indent).map((one, i): Line => {
+    const lead = (i === 0 ? '' : next) + one.indent;
+    return [
+      ...(i === 0 ? first : []),
+      ...(lead === '' ? [] : [{ t: lead, deco: true }]),
+      {
+        t: one.text,
+        ...(tone === undefined ? {} : { tone }),
+        ...(one.join === undefined ? {} : { join: one.join }),
+      },
+    ];
+  });
 }

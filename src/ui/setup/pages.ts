@@ -1,6 +1,6 @@
 // The right side of the Setup screen (P56): every line of an agent, a flow, a flow's step, a job, and
 // of the models and plans. Pure functions from facts to lines whose names and `▸` lines a click finds.
-import { fit, lineWidth, pad, wrap } from '../lines.js';
+import { fit, lineWidth, pad, wrapParts, wrapText } from '../lines.js';
 import type { Line } from '../model.js';
 import {
   drawn,
@@ -68,10 +68,12 @@ class Page {
   about(text: string): void {
     const about = oneLine(text).trim();
     if (about === '') return;
-    const [one = '', ...rest] = wrap(about, this.width);
-    this.block(
-      [one, ...(rest.length > 0 ? [fit(rest.join(' '), this.width)] : [])].map((t) => [{ t }]),
-    );
+    const [one, ...rest] = wrapParts(about, this.width);
+    const more = rest.map((part, i) => (i === 0 ? '' : (part.join ?? ' ')) + part.text).join('');
+    this.block([
+      [{ t: one?.text ?? '' }],
+      ...(rest.length > 0 ? [[{ t: fit(more, this.width), join: rest[0]!.join ?? ' ' }]] : []),
+    ]);
   }
 
   /** Why it can't run, or that it is paused: before anything else. */
@@ -126,7 +128,7 @@ class Page {
 
   last(text: string): void {
     this.gap();
-    this.block(wrap(text, this.width).map((t) => [{ t, tone: 'muted' }]));
+    this.block(wrapText(text, this.width, { tone: 'muted' }));
   }
 }
 
@@ -342,7 +344,7 @@ function modelsPage(page: Page, models: SetupModels): void {
     }
     for (const model of plan.models) {
       const shown = fit(oneLine(model.name), space - 1);
-      page.block(hangSpans([{ t: `   ${pad(shown, space)}` }], linked(model.users), width));
+      page.block(hangSpans([{ t: '   ' }, { t: pad(shown, space) }], linked(model.users), width));
     }
   }
   page.gap();

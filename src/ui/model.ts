@@ -50,6 +50,15 @@ export interface Seg {
   selected?: boolean;
   /** Underlined: a name to click. */
   under?: boolean;
+  /**
+   * The first text of a line that goes on from the one before, which ended only because the side is
+   * no wider: what stood between the two (P64).
+   */
+  join?: string;
+  /** Drawn, but no part of the text: an indent, a mark before it. Copying leaves it out (P64). */
+  deco?: boolean;
+  /** Part of what is selected with the mouse (P64). */
+  marked?: boolean;
 }
 export type Line = Seg[];
 
@@ -1149,6 +1158,8 @@ export const HELP_LINES: [string, string][] = [
     'click',
     'a row selects it; its arrow, or a group row, folds it; a key in the bottom line works too',
   ],
+  ['drag', 'select text on one side; letting go copies it (ctrl+c copies again, esc lets go)'],
+  ['2 clicks', 'copy one word: an id, a path'],
   ['tab', 'Setup: your agents and how each is set up (or click [ Setup ] at the top)'],
   ['q', `close the UI; the work goes on (${COMMAND} ui opens it again)`],
 ];

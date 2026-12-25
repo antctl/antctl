@@ -199,6 +199,8 @@ export function helpLines(width: number): DrawnLine[] {
       ['click a step', 'open that step of the flow'],
       ['wheel', 'scroll'],
       ['click a key', 'in the last line: the same as pressing it'],
+      ['drag', 'select text on one side; letting go copies it, ctrl+c copies it again'],
+      ['double click', 'copy one word: a name, an id, a path'],
       ['click what waits', 'go to what waits for you, on Work'],
     ]),
     ...heading('Marks'),
@@ -325,6 +327,23 @@ export function drawSetup(view: SetupView): DrawnLine[] {
     areas: [],
   });
 
+  /** The bottom border, with what was said just now under the right side. */
+  const bottom = (): DrawnLine => {
+    const plain = border('└', '┴', '┘');
+    if (view.said === undefined) return plain;
+    const { x, w } = (g.narrow ? sides[0]! : rightSide).area;
+    const said = fit(` ${view.said} `, w);
+    const chars = [...plain.line.map((seg) => seg.t).join('')];
+    return {
+      line: [
+        { t: chars.slice(0, x).join(''), tone: 'dim' },
+        { t: said, tone: 'ok' },
+        { t: chars.slice(x + len(said)).join(''), tone: 'dim' },
+      ],
+      areas: [],
+    };
+  };
+
   const body = Array.from({ length: g.list.h }, (_, y): DrawnLine => {
     const line: Line = [{ t: '│', tone: 'dim' }];
     const areas: ClickArea[] = [];
@@ -355,7 +374,7 @@ export function drawSetup(view: SetupView): DrawnLine[] {
     header(view, g.narrow),
     border('┌', '┬', '┐'),
     ...body,
-    border('└', '┴', '┘'),
+    bottom(),
     keys(view, g.narrow),
   ];
   return Array.from(

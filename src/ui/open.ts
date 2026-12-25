@@ -9,6 +9,7 @@ import { UsageError } from '../errors.js';
 import { COMMAND } from '../name.js';
 import { keepStartTimes } from '../proc/start-time.js';
 import { startUi } from './app.js';
+import { copyText } from './clipboard.js';
 import { colorDepth, setColorDepth } from './color.js';
 import { hiddenStore } from './hidden.js';
 import { startHerdrStatus } from './herdr-status.js';
@@ -41,7 +42,8 @@ export async function openUi(
   const depth = colorDepth(ctx.io.env, output);
   const source = await openSource(ctx, folder, options.session);
   const mouse = new UiMouse(input, output);
-  mouse.set({ tracking: 'buttons', focus: false });
+  // Drags too: the UI selects text by itself (P64).
+  mouse.set({ tracking: 'drag', focus: false });
   const herdr = startHerdrStatus({ env: ctx.io.env, write: (text) => void output.write(text) });
   // The UI's own title counts the project's open sessions (P46 point 5).
   const title = startUiTitle({ write: (text) => void output.write(text) });
@@ -59,6 +61,7 @@ export async function openUi(
           title.report(data);
         },
         hidden: hiddenStore(ctx.home.dir, folder),
+        copy: (text) => copyText(text, (codes) => void output.write(codes), ctx.io.env),
       },
       { stdin: input, stdout: output },
     );

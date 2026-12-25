@@ -77,6 +77,18 @@ In a narrow window the key bar at the bottom leaves some keys out; `?` lists the
 
 A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
 
+## Copying text
+
+Drag over text and let go: it is on your clipboard, and the bottom of the right side says so. A double click copies one word, such as an id or a path. This works on Setup too.
+
+- Only the side where you started is selected, never the tree and the right side together.
+- You get the text as it was written: a sentence, path or command that was wrapped comes back as one line.
+- Drag past the top or the bottom to scroll and take more than fits.
+- While something is selected that side holds still, also when the agent goes on writing. `esc`, a click or a key lets go of it.
+- `ctrl+c` copies again what is selected. With nothing selected it closes the UI.
+
+Over SSH, antctl asks your terminal to copy. Most terminals do; some need it turned on in their settings. On Linux it uses `wl-copy` or `xclip` when you have one of them.
+
 ## Setup
 
 Setup is a second screen, for looking at what you have set up. Open it with `tab` or the `[ Setup ]` button. The list is on the left, and what you pick shows on the right:

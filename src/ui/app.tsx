@@ -5,7 +5,15 @@
 // src/ui/model.ts as lines of coloured pieces; this file keeps the state, the keys and the mouse,
 // and draws.
 import { Box, render, Text, useApp, useInput, useWindowSize, type Instance, type Key } from 'ink';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { TreeData, TreeNode } from '../tree/build.js';
 import type { Timeline } from '../tree/timeline.js';
 import { shortId } from '../cli/ids.js';
@@ -13,9 +21,10 @@ import { LOGO_LINES } from '../logo.js';
 import { COMMAND } from '../name.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { chatLines, textLines, type ChatLines } from './chat.js';
+import { copiedText, type Copied } from './clipboard.js';
 import type { ColorDepth } from './color.js';
 import { Lines } from './draw-lines.js';
-import { fitLine, lineWidth, pad, titleLine, wrap, wrapLine } from './lines.js';
+import { fitLine, lineWidth, pad, titleLine, wrapLine, wrapText } from './lines.js';
 import {
   HELP_LINES,
   GROUP_LABEL,
@@ -53,7 +62,16 @@ import {
   type Seg,
   type Tone,
 } from './model.js';
-import { arrowCol, layoutTree, lastTop, rowAtLine, topFor, treeLines } from './tree-lines.js';
+import {
+  arrowCol,
+  layoutTree,
+  lastTop,
+  rowAtLine,
+  topFor,
+  treeLines,
+  type TreeLayout,
+} from './tree-lines.js';
+import { markedLine, Selection, type Side } from './select.js';
 import type { HiddenStore } from './hidden.js';
 import { isWheel, type UiMouse, type TerminalEvent } from './mouse.js';
 import { Setup } from './setup/screen.js';
@@ -69,6 +87,8 @@ export interface UiProps {
   onData?: (data: TreeData) => void;
   /** Where the hidden rows are kept between runs (P40); without it they are forgotten at close. */
   hidden?: HiddenStore | undefined;
+  /** Puts selected text on the clipboard (P64). */
+  copy?: ((text: string) => Promise<Copied>) | undefined;
 }
 
 /** What a narrow window drops from the key bar, the first first; the help lists them all. */
@@ -187,9 +207,11 @@ function logLines(lines: readonly string[], width: number): Line[] {
     // A tab takes more than one column, and a very deep indent leaves no room for the words.
     const lead = indent.replace(/\t/g, '  ').slice(0, Math.max(0, width - 10));
     if (body === '') return [[{ t: '' }]];
-    return wrap(body, Math.max(10, width - lead.length), '  ').map((part): Line => [
-      tone ? { t: lead + part, tone } : { t: lead + part },
-    ]);
+    return wrapText(body, Math.max(10, width - lead.length), {
+      tone,
+      indent: '  ',
+      first: lead === '' ? [] : [{ t: lead }],
+    });
   });
 }
 
@@ -211,6 +233,12 @@ interface LiveBody {
   head: Line[];
 }
 
+/** What a side was drawn from, kept while something in it is selected (P64). */
+type SideView =
+  | { kind: 'tree'; data: TreeData; treeRows: Row[]; layout: TreeLayout }
+  | { kind: 'item'; body: LiveBody }
+  | { kind: 'help' };
+
 const blank = (width: number): Line => [{ t: ' '.repeat(width) }];
 
 /** What fits in the box of a pane: exactly `height` lines. */
@@ -228,6 +256,36 @@ export function Ui(props: UiProps) {
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [sel, setSel] = useState('');
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  // What is selected with the mouse, and what was said when it was copied (P64).
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const [copied, setCopied] = useState<string | undefined>(undefined);
+  const sides = useRef<Side<SideView>[]>([]);
+  const clickAt = useRef<(x: number, y: number) => (() => void) | undefined>(() => undefined);
+  const copyWith = useRef(props.copy);
+  copyWith.current = props.copy;
+  const [marking] = useState(
+    () =>
+      new Selection<SideView>({
+        sides: () => sides.current,
+        click: (x, y) => clickAt.current(x, y),
+        copy: (text) => {
+          const { mark } = marking;
+          void copyWith.current?.(text).then(
+            // Said only while it is still selected.
+            (how) => marking.mark === mark && setCopied(copiedText(text, how)),
+            () => undefined,
+          );
+        },
+        changed: () => {
+          setCopied(undefined);
+          redraw();
+        },
+      }),
+  );
+  useEffect(() => () => marking.stop(), [marking]);
+  // Another size wraps the lines anew: what was selected is elsewhere.
+  useEffect(() => void marking.clear(), [marking, columns, screenRows]);
+  const held = marking.mark?.view;
   // The rows hidden (P40), kept per folder; the button shows them again, dim.
   const [hide, setHide] = useState<ReadonlySet<string>>(() => new Set(props.hidden?.load() ?? []));
   const [showHidden, setShowHidden] = useState(false);
@@ -534,10 +592,16 @@ export function Ui(props: UiProps) {
 
   // Keeps the selection in the tree window and off a row that went (a folded branch).
   // A tree scrolled with the wheel stays where it is until the selection moves.
-  const heights = layout?.heights ?? [];
+  // While something in the tree is selected, it stays as it was (P64).
+  const heldTree = held?.kind === 'tree' ? held : undefined;
+  const shownRows = heldTree?.treeRows ?? treeRows;
+  const shownLayout = heldTree?.layout ?? layout;
+  const allTreeLines = useMemo(() => shownLayout?.lines.flat() ?? [], [shownLayout]);
+  const heights = shownLayout?.heights ?? [];
+  const holds = held !== undefined;
   const shownSel = useRef(sel);
   useEffect(() => {
-    if (!data) return;
+    if (!data || holds) return;
     if (!treeRows.some((r) => r.id === sel)) setSel(treeRows[0]?.id ?? '');
     const moved = shownSel.current !== sel;
     shownSel.current = sel;
@@ -551,7 +615,7 @@ export function Ui(props: UiProps) {
           )
         : Math.max(0, Math.min(t, lastTop(heights, g.tree.h))),
     );
-  }, [data, treeRows, sel, g.tree.h, layout]);
+  }, [data, treeRows, sel, g.tree.h, layout, holds]);
   const scrollTree = useCallback(
     (by: number) => setTop((t) => Math.max(0, Math.min(t + by, lastTop(heights, g.tree.h)))),
     [heights, g.tree.h],
@@ -706,13 +770,23 @@ export function Ui(props: UiProps) {
     if (input === '?') return setHelp(true);
     if (input === 'q') return exit();
   };
-  useInput(press, { isActive: !inSetup });
+  // With text selected, `ctrl+c` copies it and `esc` only lets go of it; other keys do both (P64).
+  const typed = (input: string, key: Partial<Key>): void => {
+    if (marking.mark) {
+      if (key.ctrl && input === 'c') return void marking.copy();
+      marking.clear();
+      if (key.escape) return;
+    }
+    press(input, key);
+  };
+  useInput(typed, { isActive: !inSetup });
 
   // The mouse: a click on a row selects it, on a group or an arrow folds it; on Stop asks to stop; the
-  // wheel scrolls the tree or the right side, whichever is under it.
+  // wheel scrolls the tree or the right side, whichever is under it. A drag selects text (P64), so a
+  // click is what the button went down on, done when it goes up in the same place.
   const live = useRef({
     g,
-    treeRows,
+    treeRows: shownRows,
     top,
     sel,
     zoom,
@@ -721,13 +795,14 @@ export function Ui(props: UiProps) {
     heights,
     scrollSide,
     showMore,
+    askStop,
     confirm,
     inSetup,
     press,
   });
   live.current = {
     g,
-    treeRows,
+    treeRows: shownRows,
     top,
     sel,
     zoom,
@@ -736,6 +811,7 @@ export function Ui(props: UiProps) {
     heights,
     scrollSide,
     showMore,
+    askStop,
     confirm,
     inSetup,
     press,
@@ -751,30 +827,18 @@ export function Ui(props: UiProps) {
   useEffect(() => {
     const mouse = props.mouse;
     if (!mouse) return;
-    const handle = (event: TerminalEvent): void => {
-      if (event.kind !== 'mouse') return;
-      const { x, y, button, action } = event.event;
+    clickAt.current = (x, y) => {
       const c = live.current;
       // The header's Setup button, on the first line; the mouse counts columns from 1.
       const button0 = setupButton.current;
-      if (button === 'left' && action === 'press' && y === 1) {
-        if (button0 && c.confirm === undefined && x > button0.from && x <= button0.to) openSetup();
-        return;
+      if (y === 1) {
+        const on = button0 && c.confirm === undefined && x > button0.from && x <= button0.to;
+        return on ? openSetup : undefined;
       }
-      if (isWheel(button)) {
-        if (c.zoom) return;
-        const by = button === 'wheelDown' ? 3 : -3;
-        const onSide = c.g.stacked ? y >= c.g.live.y : x > c.g.tree.w;
-        if (onSide) c.scrollSide(by);
-        else c.scrollTree(by);
-        return;
-      }
-      if (button !== 'left' || action !== 'press') return;
       if (y === c.g.live.y + c.g.live.h) {
         // The key bar, the last line: a click presses the key.
         const area = drawn.current.keys.find((one) => x > one.from && x <= one.to);
-        if (area) c.press(area.input, area.key);
-        return;
+        return area && (() => live.current.press(area.input, area.key));
       }
       if (!c.zoom && x >= c.g.tree.x && x < c.g.tree.x + c.g.tree.w) {
         const at = y - c.g.tree.y;
@@ -782,16 +846,16 @@ export function Ui(props: UiProps) {
           // A row may take two lines: the lines map to their row by the rows' heights.
           const found = rowAtLine(c.heights, c.top, at);
           const row = found === undefined ? undefined : c.treeRows[found];
-          if (row?.section === 'hidden') setShowHidden((v) => !v);
-          else if (row?.pager) c.showMore();
-          else if (row && row.note === undefined) {
-            const arrow = c.g.tree.x + arrowCol(row);
-            if (row.group || row.flowGroup || (row.kids > 0 && x >= arrow && x <= arrow + 1)) {
-              toggleFold(row.id);
-            }
+          if (row?.section === 'hidden') return () => setShowHidden((v) => !v);
+          if (row?.pager) return () => live.current.showMore();
+          if (!row || row.note !== undefined) return undefined;
+          const arrow = c.g.tree.x + arrowCol(row);
+          const folds =
+            row.group || row.flowGroup || (row.kids > 0 && x >= arrow && x <= arrow + 1);
+          return () => {
+            if (folds) toggleFold(row.id);
             select(row.id);
-          }
-          return;
+          };
         }
       }
       // The footer's Stop sits at the right of the terminal's last line.
@@ -803,19 +867,30 @@ export function Ui(props: UiProps) {
           const at = foot.lastIndexOf(word);
           return at >= 0 && x >= from + at && x < from + at + word.length;
         };
-        if (on(YES)) c.press('y', {});
-        else if (on(NO)) c.press('n', {});
-        return;
+        if (on(YES)) return () => live.current.press('y', {});
+        if (on(NO)) return () => live.current.press('n', {});
+        return undefined;
       }
-      if (y === footY && x >= c.g.live.x + c.g.live.w - 12) return askStop();
+      if (y === footY && x >= c.g.live.x + c.g.live.w - 12) return () => live.current.askStop();
       const group = x >= c.g.live.x ? drawn.current.groups[y - drawn.current.y] : undefined;
-      if (group !== undefined) toggleTools(group);
+      return group === undefined ? undefined : () => toggleTools(group);
+    };
+    const handle = (event: TerminalEvent): void => {
+      if (event.kind !== 'mouse') return;
+      const { x, y, button } = event.event;
+      const c = live.current;
+      if (!isWheel(button)) return marking.handle(event.event);
+      if (c.zoom) return;
+      const by = button === 'wheelDown' ? 3 : -3;
+      const onSide = c.g.stacked ? y >= c.g.live.y : x > c.g.tree.w;
+      if (onSide) c.scrollSide(by);
+      else c.scrollTree(by);
     };
     return mouse.on((event) => {
       // Looked at now, not later: the click that leaves Setup must not also act here.
       if (!live.current.inSetup) queueMicrotask(() => handle(event));
     });
-  }, [props.mouse, select, askStop, toggleFold, toggleTools, openSetup]);
+  }, [props.mouse, marking, select, toggleFold, toggleTools, openSetup]);
 
   if (inSetup && source.setup && data && facts) {
     return (
@@ -825,6 +900,7 @@ export function Ui(props: UiProps) {
         facts={facts}
         depth={depth}
         mouse={props.mouse}
+        copy={props.copy}
         refreshMs={props.refreshMs}
         onWork={backToWork}
         onWaiting={toWaiting}
@@ -864,13 +940,25 @@ export function Ui(props: UiProps) {
   );
   setupButton.current = header.button;
   const stop = stopScope(data, sel);
+  /** Line `row` of a side, with what is selected of it marked. */
+  const marked = <T extends Line | string>(line: T, side: string, row: number): T =>
+    marking.mark?.side === side ? (markedLine(line, row, marking.mark) as T) : line;
+  const treeFrom = heights.slice(0, top).reduce((n, h) => n + h, 0);
   const body = zoom ? undefined : (
     <Box flexDirection="column" width={g.tree.w}>
       <Lines
         lines={[
           titleLine('Tree', '', g.tree.w),
           ...fill(
-            treeLines(data, treeRows, sel, g.tree.w, g.tree.h, top, layout),
+            treeLines(
+              heldTree?.data ?? data,
+              shownRows,
+              sel,
+              g.tree.w,
+              g.tree.h,
+              top,
+              shownLayout,
+            ).map((line, i) => marked(line, 'tree', treeFrom + i)),
             g.tree.h,
             blank(g.tree.w),
           ),
@@ -894,7 +982,7 @@ export function Ui(props: UiProps) {
     screenView: screen.view,
     confirm,
     stop,
-    note,
+    note: copied ?? note,
     output: output !== undefined && output.id === node?.id ? output.text : undefined,
     reading:
       (outFile !== null || source.keptOutput !== undefined) &&
@@ -909,13 +997,16 @@ export function Ui(props: UiProps) {
 
   // The right side is the selected item itself (P43); Enter shows it full size. What is taller than
   // the pane scrolls from its top (a run, a question), or from its end (a log).
-  const room = Math.max(1, g.live.h - liveBody.head.length - 1);
-  let rows: (Line | string)[] = liveBody.rows;
+  // With something selected in it, it stays as it was; its last line goes on (P64).
+  const itemBody = held?.kind === 'item' ? held.body : liveBody;
+  const room = Math.max(1, g.live.h - itemBody.head.length - 1);
+  let rows: (Line | string)[] = itemBody.rows;
+  let bodyFrom = 0;
   let shownGroups: (number | undefined)[] = [];
   // A page keeps one line of the last one in view.
   const page = Math.max(1, room - 1);
-  if (liveBody.scroll !== undefined) {
-    const { lines, groups, anchor } = liveBody.scroll;
+  if (itemBody.scroll !== undefined) {
+    const { lines, groups, anchor } = itemBody.scroll;
     const most = Math.max(0, lines.length - room);
     const base = anchor === 'bottom' ? most : 0;
     let by = scroll;
@@ -929,18 +1020,77 @@ export function Ui(props: UiProps) {
     if (by !== scroll) setScroll(by);
     bounds.current = { min: -base, max: most - base, page };
     const from = Math.max(0, Math.min(most, base + by));
+    bodyFrom = from;
     rows = fill(
-      lines.slice(from, from + room).map((line) => fitLine(line, liveW)),
+      lines
+        .slice(from, from + room)
+        .map((line, i) => fitLine(marked(line, 'body', from + i), liveW)),
       room,
       blank(liveW),
     );
     shownGroups = groups?.slice(from, from + room) ?? [];
   } else {
     bounds.current = { min: 0, max: 0, page };
-    rows = fill(rows, room, blank(liveW));
+    rows = fill(
+      rows.map((line, i) => marked(line, 'body', i)),
+      room,
+      blank(liveW),
+    );
   }
-  const shown: (Line | string)[] = [...liveBody.head, ...rows, liveBody.foot];
-  const overlay = help ? helpLines(liveW, g.live.h) : undefined;
+  const head = itemBody.head.map((line, i) => marked(line, 'head', i));
+  const shown: (Line | string)[] = [...head, ...rows, liveBody.foot];
+  const helpText = help ? helpLines(liveW, g.live.h) : undefined;
+  const overlay = helpText?.map((line, i) => marked(line, 'help', i));
+  if (overlay && copied !== undefined) {
+    overlay[overlay.length - 1] = fitLine([{ t: copied, tone: 'muted' }], liveW);
+  }
+  // Where text can be selected: each side, the lines at the top of the right one apart.
+  const item = { x: g.live.x + (padLeft1 ? 1 : 0), w: liveW };
+  const itemView = { kind: 'item' as const, body: itemBody };
+  const bodyY = g.live.y + itemBody.head.length;
+  sides.current = [
+    ...(zoom || !shownLayout
+      ? []
+      : [
+          {
+            ...{ id: 'tree', x: g.tree.x, y: g.tree.y, w: g.tree.w, h: g.tree.h },
+            lines: allTreeLines,
+            from: treeFrom,
+            view: {
+              kind: 'tree' as const,
+              data: heldTree?.data ?? data,
+              treeRows: shownRows,
+              layout: shownLayout,
+            },
+            columns: true,
+            scroll: scrollTree,
+          },
+        ]),
+    ...(helpText
+      ? [
+          {
+            ...{ id: 'help', ...item, y: g.live.y, h: g.live.h },
+            lines: helpText,
+            from: 0,
+            view: { kind: 'help' as const },
+          },
+        ]
+      : [
+          {
+            ...{ id: 'head', ...item, y: g.live.y, h: itemBody.head.length },
+            lines: itemBody.head,
+            from: 0,
+            view: itemView,
+          },
+          {
+            ...{ id: 'body', ...item, y: bodyY, h: room },
+            lines: itemBody.scroll?.lines ?? itemBody.rows,
+            from: bodyFrom,
+            view: itemView,
+            ...(itemBody.scroll ? { scroll: scrollSide } : {}),
+          },
+        ]),
+  ];
   const keys = keyLine(
     zoom,
     stop !== undefined,
@@ -951,7 +1101,7 @@ export function Ui(props: UiProps) {
     hasTools,
   );
   drawn.current = {
-    y: g.live.y + liveBody.head.length,
+    y: bodyY,
     groups: overlay ? [] : shownGroups,
     foot: overlay ? '' : liveBody.foot.map((seg) => seg.t).join(''),
     keys: keyAreas(keys, columns),
@@ -1086,11 +1236,15 @@ function hasTerminal(node: TreeNode): boolean {
 
 /** A label and its value, the value wrapped under itself. */
 function kvLines(label: string, value: string, width: number, tone?: Tone): Line[] {
-  return wrap(value, Math.max(10, width - 13)).map((text, i): Line => [
-    { t: i === 0 ? `${pad(label, 12)} ` : ' '.repeat(13), tone: 'muted' },
-    tone === undefined ? { t: text } : { t: text, tone },
-  ]);
+  return wrapText(value, Math.max(10, width - 13), {
+    tone,
+    first: [{ t: `${pad(label, 12)} `, tone: 'muted' }],
+  });
 }
+
+/** A question, every line of it behind a `?`. */
+const askedLines = (text: string, width: number, tone: Tone): Line[] =>
+  wrapText(text, width - 2, { tone, first: [{ t: '? ', tone, deco: true }], next: '? ' });
 
 /** What a waiting question says, how to answer it and when its session was told (P43, P46 point 3). */
 function questionLines(data: TreeData, node: TreeNode, width: number): Line[] {
@@ -1104,7 +1258,7 @@ function questionLines(data: TreeData, node: TreeNode, width: number): Line[] {
   const asked = data.questions.find((q) => q.id === flow.question)?.text;
   const lines: Line[] = [[{ t: ' ' }]];
   if (asked !== undefined) {
-    for (const text of wrap(asked, width - 2)) lines.push([{ t: `? ${text}`, tone: 'wait' }]);
+    lines.push(...askedLines(asked, width, 'wait'));
   }
   if (answers !== null && answers.length > 0) {
     lines.push([
@@ -1131,7 +1285,7 @@ function runRows(
   const flow = node.flow!;
   const input = detail?.input ?? flow.input ?? node.title;
   const lines: Line[] = [[{ t: 'input', tone: 'muted' }]];
-  for (const text of wrap(input === '' ? '(none)' : input, width)) lines.push([{ t: text }]);
+  lines.push(...wrapText(input === '' ? '(none)' : input, width));
   lines.push([{ t: ' ' }]);
   if (node.ended === null) {
     const now = flow.waitingFor ?? [look.word, look.text].join(' ').trim();
@@ -1166,7 +1320,7 @@ function youRows(
   if (flow.question === null) {
     const brief = entry?.brief ?? null;
     if (brief !== null) {
-      for (const text of wrap(brief, width - 2)) lines.push([{ t: `? ${text}`, tone: 'muted' }]);
+      lines.push(...askedLines(brief, width, 'muted'));
     }
     if (flow.answers != null && flow.answers.length > 0) {
       lines.push([
@@ -1191,12 +1345,16 @@ function youRows(
 /** The command in up to `most` lines, the first after `$ `, with `…` when there is more. */
 function promptLines(command: string, width: number, most: number): Line[] {
   const room = Math.max(1, width - 2);
-  const all = wrap(command, room);
+  const all = wrapText(command, room, {
+    tone: 'accent',
+    first: [{ t: '$ ', tone: 'accent', deco: true }],
+  });
   const kept = all.slice(0, most);
   if (all.length > most) {
-    kept[most - 1] = `${[...kept[most - 1]!].slice(0, room - 1).join('')}…`;
+    const text = kept[most - 1]!.at(-1)!;
+    text.t = `${[...text.t].slice(0, room - 1).join('')}…`;
   }
-  return kept.map((text, i): Line => [{ t: `${i === 0 ? '$ ' : '  '}${text}`, tone: 'accent' }]);
+  return kept;
 }
 
 /**
@@ -1225,7 +1383,7 @@ function commandRows(
   } else if (node.state === 'queued') why = 'Not started yet.';
   else if (final === undefined && a.reading) why = 'Reading its output…';
   const printed: Line[] = none
-    ? wrap(why, a.width).map((t): Line => [{ t, tone: 'dim' }])
+    ? wrapText(why, a.width, { tone: 'dim' })
     : textLines(text.trimEnd(), a.width, 'text');
   const command = promptLines(flow.command ?? '', a.width, Math.max(1, Math.min(3, bodyH - 2)));
   const label: Line = [{ t: 'command', tone: 'muted' }];
@@ -1262,15 +1420,16 @@ function askLines(
         tone: open ? 'wait' : 'muted',
       },
     ]);
-    for (const text of wrap(ask.question, width - 2)) {
-      lines.push([{ t: `? ${text}`, tone: open ? 'wait' : 'text' }]);
-    }
+    lines.push(...askedLines(ask.question, width, open ? 'wait' : 'text'));
     if (!open) {
       const when = ask.answered === null ? '' : ` at ${clockText(ask.answered, data.now)}`;
       lines.push([{ t: `answered${ask.by ? ` by ${ask.by}` : ''}${when}`, tone: 'ok' }]);
-      for (const text of wrap(ask.answer ?? '', width - 2)) {
-        lines.push([{ t: `  ${text}`, tone: 'text' }]);
-      }
+      lines.push(
+        ...wrapText(ask.answer ?? '', width - 2, {
+          tone: 'text',
+          first: [{ t: '  ', deco: true }],
+        }),
+      );
     }
     lines.push([{ t: ' ' }]);
   }
@@ -1341,7 +1500,7 @@ function liveOf(a: LiveArgs): LiveBody {
     if (all.length > most) all[most - 1] = [...all[most - 1]!, ...all[most]!];
     return all.slice(0, most).map((line) => fitLine(line, width));
   };
-  const watchOnly = fitLine([{ t: 'watch only', tone: 'muted' }], width);
+  const watchOnly = fitLine([{ t: a.note ?? 'watch only', tone: 'muted' }], width);
   const scrolled = (head: Line[], lines: Line[], foot: Line): LiveBody => ({
     head: topLines(head),
     rows: [],
@@ -1500,17 +1659,22 @@ function liveOf(a: LiveArgs): LiveBody {
   let foot: Line;
   if (a.confirm === node.id && a.stop) {
     const by = startedBy(data, node);
+    // The two answers always show: a long name gives way to them.
+    const answers: Line = [
+      { t: YES.slice(0, 1), tone: 'accent', bold: true },
+      { t: `${YES.slice(1)}  ` },
+      { t: NO.slice(0, 1), tone: 'accent', bold: true },
+      { t: NO.slice(1) },
+    ];
+    const asked: Line = [
+      { t: 'Stop ', tone: 'text' },
+      { t: node.agent, bold: true },
+      ...(a.stop.under > 0 ? [{ t: ` and ${a.stop.under} under it` }] : []),
+      { t: `? ${by} is told.` },
+    ];
+    const room = Math.max(0, width - lineWidth(answers) - 2);
     foot = fitLine(
-      [
-        { t: 'Stop ', tone: 'text' },
-        { t: node.agent, bold: true },
-        ...(a.stop.under > 0 ? [{ t: ` and ${a.stop.under} under it` }] : []),
-        { t: `? ${by} is told.  ` },
-        { t: YES.slice(0, 1), tone: 'accent', bold: true },
-        { t: `${YES.slice(1)}  ` },
-        { t: NO.slice(0, 1), tone: 'accent', bold: true },
-        { t: NO.slice(1) },
-      ],
+      [...fitLine(asked, Math.min(room, lineWidth(asked))), { t: '  ' }, ...answers],
       width,
     );
   } else {

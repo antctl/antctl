@@ -1,6 +1,7 @@
 // What the parts of the Setup screen share (P56; DESIGN A10 "Setup"): the facts it shows, where they
 // come from, and what a drawn line holds. The facts come from src/setup/read.ts, the lines from
 // draw.ts, and screen.tsx keeps the state.
+import type { Copied } from '../clipboard.js';
 import type { ColorDepth } from '../color.js';
 import type { HeaderFacts, Line } from '../model.js';
 import type { UiMouse } from '../mouse.js';
@@ -267,6 +268,8 @@ export interface SetupView {
   cursor: number | undefined;
   /** Which of the cursor line's areas the keys are on. */
   spot: number;
+  /** Said at the bottom of the right side: that something was copied (P64). */
+  said?: string | undefined;
 }
 
 export interface SetupProps {
@@ -277,6 +280,8 @@ export interface SetupProps {
   facts: HeaderFacts;
   depth: ColorDepth;
   mouse?: UiMouse | undefined;
+  /** Puts selected text on the clipboard (P64). */
+  copy?: ((text: string) => Promise<Copied>) | undefined;
   refreshMs: number;
   /** Back to Work as it was left. */
   onWork(): void;

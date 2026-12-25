@@ -1,9 +1,11 @@
 // The Setup screen (P56): keeps what you picked, opened and scrolled, reads the facts, and takes
 // your keys and mouse. The lines come from draw.ts, the moving from move.ts. It only reads.
 import { Box, Text, useApp, useInput, useWindowSize, type Key } from 'ink';
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { copiedText } from '../clipboard.js';
 import { Lines } from '../draw-lines.js';
 import { isWheel, type TerminalEvent } from '../mouse.js';
+import { charsAt, markedLine, plainText, Selection, type Side } from '../select.js';
 import {
   drawSetup,
   emptyLines,
@@ -28,6 +30,7 @@ import {
   startLine,
   targetAt,
 } from './move.js';
+import type { Line } from '../model.js';
 import { MODELS } from './types.js';
 import type {
   ClickTarget,
@@ -214,6 +217,36 @@ export function Setup(props: SetupProps) {
   const picks = useRef(0);
   const busy = useRef(false);
 
+  // What is selected with the mouse, and what was said when it was copied (P64).
+  const said = useRef<string | undefined>(undefined);
+  const sides = useRef<Side<DrawnLine[]>[]>([]);
+  const clickAt = useRef<(x: number, y: number) => (() => void) | undefined>(() => undefined);
+  const copyWith = useRef(props.copy);
+  copyWith.current = props.copy;
+  const [marking] = useState(
+    () =>
+      new Selection<DrawnLine[]>({
+        sides: () => sides.current,
+        click: (x, y) => clickAt.current(x, y),
+        copy: (text) => {
+          const { mark } = marking;
+          void copyWith.current?.(text).then(
+            (how) => {
+              // Said only while it is still selected.
+              if (closed.current || marking.mark !== mark) return;
+              said.current = copiedText(text, how);
+              redraw();
+            },
+            () => undefined,
+          );
+        },
+        changed: () => {
+          said.current = undefined;
+          if (!closed.current) redraw();
+        },
+      }),
+  );
+
   const update = useCallback((patch: Partial<State>, pick = false) => {
     if (closed.current) return;
     let next = { ...state.current, ...patch };
@@ -317,7 +350,8 @@ export function Setup(props: SetupProps) {
   useEffect(() => {
     closed.current = false;
     const refresh = async (first: boolean): Promise<void> => {
-      if (busy.current) return;
+      // While something is selected the screen holds still.
+      if (busy.current || marking.mark) return;
       busy.current = true;
       try {
         const s = state.current;
@@ -334,19 +368,21 @@ export function Setup(props: SetupProps) {
     const timer = setInterval(() => void refresh(false), refreshMs);
     return () => {
       closed.current = true;
+      marking.stop();
       clearInterval(timer);
     };
-  }, [setup, refreshMs, read, update]);
+  }, [setup, refreshMs, read, update, marking]);
 
   // A new window size wraps the lines anew: the pick and the cursor stay in view.
   useEffect(() => {
+    marking.clear();
     const s = state.current;
     const now = geometry.current;
     const right = sideLines(s, now);
     const rightTop =
       s.cursor === undefined ? s.rightTop : followCursor(right, s.rightTop, s.cursor, now.right.h);
     update({ rightTop }, true);
-  }, [columns, rows, update]);
+  }, [columns, rows, update, marking]);
 
   /** Opens or closes a fold; the cursor then stands on its `▸` line. */
   const toggleFold = useCallback(
@@ -453,7 +489,15 @@ export function Setup(props: SetupProps) {
     // Past the last line with text one way, the lines beyond it come into view.
     update({ cursor, spot: 0, rightTop: followCursor(lines, s.rightTop, cursor, area.h) });
   };
-  useInput(press);
+  // With text selected, `ctrl+c` copies it and `esc` only lets go of it; other keys do both (P64).
+  useInput((input, key) => {
+    if (marking.mark) {
+      if (key.ctrl && input === 'c') return void marking.copy();
+      marking.clear();
+      if (key.escape) return;
+    }
+    press(input, key);
+  });
 
   // The mouse listener reads what was drawn last from here.
   const screen = useRef<DrawnLine[]>([]);
@@ -461,9 +505,14 @@ export function Setup(props: SetupProps) {
   live.current = { small, props, back, press };
   useEffect(() => {
     if (!mouse) return;
+    // What the button went down on, done when it goes up in the same place.
+    clickAt.current = (x, y) => {
+      const target = targetAt(screen.current, x, y);
+      return target && (() => click(target));
+    };
     const handle = (event: TerminalEvent): void => {
       if (event.kind !== 'mouse' || closed.current || live.current.small) return;
-      const { x, y, button, action } = event.event;
+      const { x, button } = event.event;
       const s = state.current;
       const now = geometry.current;
       if (isWheel(button)) {
@@ -473,9 +522,10 @@ export function Setup(props: SetupProps) {
         const onRight = now.narrow ? s.side === 'right' : x - 1 >= now.right.x - 1;
         return update(onRight ? { rightTop: s.rightTop + by } : { listTop: s.listTop + by });
       }
-      if (button !== 'left' || action !== 'press') return;
-      const target = targetAt(screen.current, x, y);
-      if (!target) return;
+      marking.handle(event.event);
+    };
+    const click = (target: ClickTarget): void => {
+      const now = geometry.current;
       if (target.kind === 'fold' || target.kind === 'link' || target.kind === 'step') {
         return follow(target);
       }
@@ -499,16 +549,25 @@ export function Setup(props: SetupProps) {
       update({ side: 'list', help: false, past: [] }, true);
     };
     return mouse.on((event) => queueMicrotask(() => handle(event)));
-  }, [mouse, select, follow, toggleOthers, update]);
+  }, [mouse, marking, select, follow, toggleOthers, update]);
 
   if (small) {
     screen.current = [];
+    sides.current = [];
     return <Text>Make this window bigger (at least 60 × 12) to see your setup.</Text>;
   }
 
   const s = state.current;
-  const left = leftLines(s, g);
-  const right = s.help ? helpLines(g.right.w) : sideLines(s, g);
+  const { mark } = marking;
+  const left = mark?.side === 'list' ? mark.view : leftLines(s, g);
+  const right =
+    mark?.side === 'right' ? mark.view : s.help ? helpLines(g.right.w) : sideLines(s, g);
+  const marked = (lines: DrawnLine[], side: string): DrawnLine[] =>
+    mark?.side !== side
+      ? lines
+      : lines.map((one, row) => ({ ...one, line: markedLine(one.line, row, mark) as Line }));
+  const listTop = clampTop(s.listTop, left.length, g.list.h);
+  const rightTop = clampTop(s.help ? s.helpTop : s.rightTop, right.length, g.right.h);
   screen.current = drawSetup({
     cols: columns,
     rows,
@@ -517,13 +576,39 @@ export function Setup(props: SetupProps) {
     side: s.side,
     help: s.help,
     picked: titleOf(s),
-    list: left,
-    listTop: clampTop(s.listTop, left.length, g.list.h),
-    right,
-    rightTop: clampTop(s.help ? s.helpTop : s.rightTop, right.length, g.right.h),
+    list: marked(left, 'list'),
+    listTop,
+    right: marked(right, 'right'),
+    rightTop,
     cursor: s.help ? undefined : s.cursor,
     spot: s.spot,
+    said: said.current,
   });
+  // Both sides are drawn in one line, so a column is looked up in all of it.
+  const side = (id: 'list' | 'right', lines: DrawnLine[], from: number): Side<DrawnLine[]> => {
+    const area = g[id];
+    return {
+      ...{ id, x: area.x + 1, y: area.y + 1, w: area.w, h: area.h },
+      lines: lines.map((one) => one.line),
+      from,
+      view: lines,
+      columns: id === 'list',
+      columnAt: (x, y) => {
+        const { from: a, to: b } = charsAt(plainText(screen.current[y - 1]?.line ?? []), x - 1);
+        return { from: a - area.x, to: b - area.x };
+      },
+      scroll: (by) => {
+        const now = state.current;
+        if (id === 'list') update({ listTop: now.listTop + by });
+        else if (now.help) update({ helpTop: now.helpTop + by });
+        else update({ rightTop: now.rightTop + by });
+      },
+    };
+  };
+  sides.current = [
+    ...(!g.narrow || (s.side === 'list' && !s.help) ? [side('list', left, listTop)] : []),
+    ...(!g.narrow || s.side === 'right' || s.help ? [side('right', right, rightTop)] : []),
+  ];
   return (
     <Box flexDirection="column">
       <Lines lines={screen.current.map((l) => l.line)} depth={props.depth} />

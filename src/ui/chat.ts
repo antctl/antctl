@@ -5,7 +5,7 @@ import { open, stat } from 'node:fs/promises';
 import { SECRET_PATTERNS } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 import { plainText, resultText, toolCall } from '../runs/doing.js';
-import { fit, wrap } from './lines.js';
+import { fit, wrapText } from './lines.js';
 import type { Line, Tone } from './model.js';
 
 /** One use of a tool: `ok` is undefined while it runs, null when the tool didn't say. */
@@ -369,9 +369,11 @@ export function textLines(text: string, width: number, tone?: Tone): Line[] {
     const lead = indent.replace(/\t/g, '  ').slice(0, Math.max(0, width - 10));
     // The text of a list item stays beside its mark.
     const hang = ' '.repeat(/^(?:[-*•]|\d+[.)])\s+/.exec(body)?.[0].length ?? 0);
-    return wrap(body, Math.max(10, width - lead.length), hang).map((part): Line => [
-      tone ? { t: lead + part, tone } : { t: lead + part },
-    ]);
+    return wrapText(body, Math.max(10, width - lead.length), {
+      tone,
+      indent: hang,
+      first: lead === '' ? [] : [{ t: lead }],
+    });
   });
 }
 

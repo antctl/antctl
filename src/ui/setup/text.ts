@@ -1,6 +1,6 @@
 // Text for the Setup screen (P56): taken clean from files, wrapped, and drawn as lines whose parts a
 // click finds.
-import { fitLine, lineWidth, wrap, wrapLine } from '../lines.js';
+import { fitLine, lineWidth, wrapLine, wrapText } from '../lines.js';
 import type { Line, Seg, Tone } from '../model.js';
 import type { ClickArea, ClickTarget, DrawnLine, Piece } from './types.js';
 
@@ -71,23 +71,22 @@ export const linked = (pieces: readonly Piece[], tone?: Tone): Span[] =>
     ...(to === undefined ? {} : { under: true, to: { kind: 'link', id: to } as const }),
   }));
 
+/** The start of an item, its indent marked as no part of the text (P64). */
+const started = (first: Line): Line =>
+  first.map((seg, i) => (i === 0 && seg.t.trim() === '' ? { ...seg, deco: true } : seg));
+
 /** Spans wrapped under `first`, the next lines indented as far as `first` is wide. */
 export const hangSpans = (first: Line, spans: Span[], width: number): Span[][] => {
   const indent = lineWidth(first);
   return wrapLine(spans, Math.max(1, width - indent)).map((part, i) => [
-    ...(i === 0 ? first : [{ t: ' '.repeat(indent) }]),
+    ...(i === 0 ? started(first) : [{ t: ' '.repeat(indent), deco: true }]),
     ...part,
   ]);
 };
 
 /** `text` wrapped under `first`, the next lines indented as far as `first` is wide. */
-export const hang = (first: Line, text: string, width: number, tone?: Tone): Line[] => {
-  const indent = lineWidth(first);
-  return wrap(text, Math.max(1, width - indent)).map((part, i) => [
-    ...(i === 0 ? first : [{ t: ' '.repeat(indent) }]),
-    tone ? { t: part, tone } : { t: part },
-  ]);
-};
+export const hang = (first: Line, text: string, width: number, tone?: Tone): Line[] =>
+  wrapText(text, Math.max(1, width - lineWidth(first)), { first: started(first), tone });
 
 /** A line that starts something of its own: a heading, a list item, a quote, a table row, a rule. */
 const OWN_LINE = /^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|[>|]|-{3,}$|\*{3,}$)/;
@@ -122,15 +121,20 @@ export const prose = (text: string, width: number): Line[] => {
     if (one.text === '') return [[]];
     // The next lines of a list item stand under its words, not under its mark.
     const mark = /^(?:[-*+]|\d+[.)])\s+/.exec(one.text)?.[0] ?? '';
-    return hang([{ t: ' '.repeat(3 + one.lead) + mark }], one.text.slice(mark.length), width);
+    const lead = ' '.repeat(one.lead) + mark;
+    return hang(
+      [{ t: '   ' }, ...(lead === '' ? [] : [{ t: lead }])],
+      one.text.slice(mark.length),
+      width,
+    );
   });
 };
 
 export const numbered = (rules: string[], width: number): Line[] =>
-  rules.flatMap((rule, i) => hang([{ t: `   ${i + 1}. ` }], plain(rule), width));
+  rules.flatMap((rule, i) => hang([{ t: '   ' }, { t: `${i + 1}. ` }], plain(rule), width));
 
 /** Paragraphs wrapped to `width`; an empty one is a blank line. */
 export const paragraphs = (texts: string[], width: number, tone?: Tone): DrawnLine[] =>
   texts.flatMap((text) =>
-    wrap(text, Math.max(1, width)).map((t) => drawn([tone ? { t, tone } : { t }], width)),
+    wrapText(text, Math.max(1, width), { tone }).map((line) => drawn(line, width)),
   );
