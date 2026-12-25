@@ -46,7 +46,7 @@ const yes = (value: string): boolean => !/^(no|false|off)$/i.test(value.trim());
 export function headerOf(source: string): { header: ScriptHeader; findings: Finding[] } {
   const header: ScriptHeader = {};
   const findings: Finding[] = [];
-  const lines = source.replace(/^﻿/, '').split(/\r?\n/);
+  const lines = source.replace(/^\ufeff/, '').split(/\r?\n/);
   for (const [at, line] of lines.entries()) {
     const text = line.trim();
     if (text === '') continue;

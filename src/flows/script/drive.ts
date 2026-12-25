@@ -23,7 +23,14 @@ import type { GitEnv } from '../../worktrees/git.js';
 import { isGitRepo } from '../../worktrees/git.js';
 import { nearest } from '../../files/nearest.js';
 import { parseFlow } from '../parse.js';
-import { ANSWER_OUTPUT, DOUBT_OUTPUT, OWN_KINDS, valueOf, type ScriptCall } from './calls.js';
+import {
+  ANSWER_OUTPUT,
+  DOUBT_OUTPUT,
+  OWN_KINDS,
+  PRINTED_OUTPUT,
+  valueOf,
+  type ScriptCall,
+} from './calls.js';
 import { scriptProblem } from './header.js';
 import { leadBrief, readDecision } from './lead.js';
 import { mergeCopies, noteCopy } from './merge.js';
@@ -51,9 +58,14 @@ export interface DriveDeps {
 
 const short = (id: string): string => id.slice(-8);
 
+/** After so many faults of ours in a row a run is held. */
+const MOST_FAULTS = 5;
+
 export class ScriptDriver {
   /** Where each run was when its script was last run. */
   private readonly seen = new Map<string, string>();
+  /** How often in a row moving a run failed for a reason of ours. */
+  private readonly faults = new Map<string, number>();
   /** The runs it has seen at work, until they are cleaned up after. */
   private readonly live = new Set<string>();
   private readonly busy = new Map<string, Promise<unknown>>();
@@ -87,12 +99,25 @@ export class ScriptDriver {
           else this.seen.set(run.id, mark);
           return waits;
         })
+        .then(
+          () => {
+            this.faults.delete(run.id);
+          },
+          async (error: unknown) => {
+            // Tried again at the next passes; one that stays holds the run, so nothing hangs unsaid.
+            const why = error instanceof Error ? error.message : String(error);
+            const times = (this.faults.get(run.id) ?? 0) + 1;
+            this.faults.set(run.id, times);
+            this.seen.delete(run.id);
+            this.deps.log(`script of flow run ${short(run.id)}: ${why}`);
+            if (times < MOST_FAULTS) return;
+            this.faults.delete(run.id);
+            const now = await this.deps.ledger.scriptState(run.id);
+            if (now) await this.hold(now, `${COMMAND} couldn't move it on: ${why}`);
+          },
+        )
         .catch((error: unknown) => {
-          // It is tried again at the next pass; a fault of ours never holds the owner's flow.
-          this.seen.delete(run.id);
-          this.deps.log(
-            `script of flow run ${short(run.id)}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          this.deps.log(`flow run ${short(run.id)} couldn't be held: ${String(error)}`);
         })
         .finally(() => {
           this.busy.delete(run.id);
@@ -138,6 +163,10 @@ export class ScriptDriver {
     }
     // While the lead thinks, or its check runs, the script starts nothing new.
     if (open.some((one) => OWN_KINDS.has(one.call.kind))) return;
+    // Which copy an agent worked in is noted once it ends, also when the plan changes right after.
+    for (const one of state.calls) {
+      if (one.answer !== null) await noteCopy(this.deps, state, one);
+    }
     if (await this.decided(state)) return;
     if (await this.doubted(state)) return;
 
@@ -145,8 +174,6 @@ export class ScriptDriver {
       .filter((one) => one.answer !== null && one.epoch === state.run.epoch)
       .filter((one) => !OWN_KINDS.has(one.call.kind))
       .sort((a, b) => a.answeredSeq! - b.answeredSeq!);
-    // What a copy holds is noted once, when its agent ends: it may be joined or changed later.
-    for (const one of finished) await noteCopy(this.deps, state, one);
     const outputs = await ledger.flowOutputs(id);
     const result = (one: ScriptCallRow): unknown =>
       valueOf({
@@ -155,7 +182,11 @@ export class ScriptDriver {
         answer: one.answer!,
         source: one.source ?? 'report',
         raw: one.raw,
-        outputs: outputs.filter((output) => output.entry === one.entry),
+        outputs: outputs
+          .filter((output) => output.entry === one.entry)
+          .map((output) =>
+            output.kind === 'file' ? { ...output, value: textOf(output) } : output,
+          ),
       });
     const before = state.calls
       .filter((one) => one.answer !== null && one.epoch < state.run.epoch)
@@ -190,11 +221,14 @@ export class ScriptDriver {
       }
       fresh.push(ready.call);
     }
-    for (const drop of out.dropped) {
-      const one = state.calls.find(
-        (call) => call.call.id === drop && call.epoch === state.run.epoch && call.answer === null,
-      );
-      if (one !== undefined) await ledger.scriptDrop(one.entry, 'another one was first', was);
+    // At work, but not wanted: another was first, or a repaired script no longer asks for it.
+    const wanted = new Set(asked.map((call) => call.id));
+    for (const one of open) {
+      if (one.epoch !== state.run.epoch || wanted.has(one.call.id)) continue;
+      const why = out.dropped.includes(one.call.id)
+        ? 'another one was first'
+        : 'the script no longer asks for it';
+      await ledger.scriptDrop(one.entry, why, was);
     }
     if (out.state === 'done') {
       if (await this.checked(state)) return;
@@ -287,11 +321,19 @@ export class ScriptDriver {
   private async doubted(state: ScriptState): Promise<boolean> {
     if (state.options.mayChange !== true) return false;
     const since = Math.max(
-      state.edits.filter((one) => one.patch.goOn === undefined).at(-1)?.seq ?? 0,
+      state.edits
+        .filter((one) => one.patch.goOn === undefined && one.patch.lead === undefined)
+        .at(-1)?.seq ?? 0,
       ...state.calls.filter((one) => one.call.kind === 'lead').map((one) => one.seq),
       0,
     );
-    const doubts = state.outputs.filter((one) => one.name === DOUBT_OUTPUT && one.seq > since);
+    // Raised while the lead thought about another one, it still counts; about an earlier plan it doesn't.
+    const now = new Set(
+      state.calls.filter((one) => one.epoch === state.run.epoch).map((one) => one.entry),
+    );
+    const doubts = state.outputs.filter(
+      (one) => one.name === DOUBT_OUTPUT && one.seq > since && now.has(one.entry),
+    );
     if (doubts.length === 0) return false;
     const stepOf = new Map(state.calls.map((one) => [one.entry, one.step]));
     const why = doubts
@@ -362,12 +404,15 @@ export class ScriptDriver {
     const { ledger } = this.deps;
     const lead = state.calls.filter((one) => one.call.kind === 'lead').at(-1);
     if (lead === undefined || lead.answer === null) return false;
-    if (state.edits.some((one) => one.patch.lead === lead.entry)) return false;
     // Held and told to go on by you: the lead's word is over.
     if (state.edits.some((one) => one.patch.goOn !== undefined && one.seq > lead.answeredSeq!)) {
       return false;
     }
     const cause = lead.call.group;
+    const said = state.edits.find((one) => one.patch.lead === lead.entry)?.patch;
+    // Said to stop, and the helper went down before it was done: done now.
+    if (said?.decision === 'stop') return this.stopped(state, String(said.why ?? ''), cause);
+    if (said !== undefined) return false;
     const text = (await ledger.flowOutputs(state.run.id))
       .filter((one) => one.entry === lead.entry && one.name === ANSWER_OUTPUT)
       .at(-1)?.value;
@@ -423,20 +468,7 @@ export class ScriptDriver {
         decision: 'stop',
         why: decision.why,
       });
-      // The check is what the owner asked for: only they can let the run end without it.
-      if (cause === 'check') {
-        await this.hold(state, `${lastWhy(lead)} (its lead: ${decision.why})`);
-        return true;
-      }
-      for (const one of open)
-        await ledger.scriptDrop(one.entry, 'the flow was stopped by its lead');
-      await this.tell(state, `its lead stopped it: ${decision.why}`);
-      await ledger.scriptAdvance(
-        state.run.id,
-        { version: state.run.version, epoch: state.run.epoch },
-        { end: { value: `Stopped by its lead: ${decision.why}`, why: 'stopped by its lead' } },
-      );
-      return true;
+      return this.stopped(state, decision.why, cause);
     }
     const repair = cause !== 'doubt';
     if (!repair) {
@@ -465,6 +497,31 @@ export class ScriptDriver {
       state,
       `its lead changed the plan: ${decision.why === '' ? lastWhy(lead) : decision.why}`,
     );
+    return true;
+  }
+
+  /** Ends a run its lead stopped. */
+  private async stopped(
+    state: ScriptState,
+    why: string,
+    cause: string | undefined,
+  ): Promise<boolean> {
+    // The check is what the owner asked for: only they can let the run end without it.
+    if (cause === 'check') {
+      const lead = state.calls.filter((one) => one.call.kind === 'lead').at(-1)!;
+      await this.hold(state, `${lastWhy(lead)} (its lead: ${why})`);
+      return true;
+    }
+    const { ledger } = this.deps;
+    for (const one of state.calls.filter((call) => call.answer === null)) {
+      await ledger.scriptDrop(one.entry, 'the flow was stopped by its lead');
+    }
+    await ledger.scriptAdvance(
+      state.run.id,
+      { version: state.run.version, epoch: state.run.epoch },
+      { end: { value: `Stopped by its lead: ${why}`, why: 'stopped by its lead' } },
+    );
+    await this.tell(state, `its lead stopped it: ${why}`);
     return true;
   }
 
@@ -547,7 +604,13 @@ export class ScriptDriver {
         problem: `there's no flow "${flow}" to take ${call.text} from${near === undefined ? '' : `; did you mean "${near}"?`}`,
       };
     }
-    if (step === undefined) return { call: { ...call, kind: 'flow' } };
+    if (step === undefined) {
+      return call.in === undefined
+        ? { call: { ...call, kind: 'flow' } }
+        : {
+            problem: `${call.text}: a whole flow works in the folder, not in a copy; a step of it can`,
+          };
+    }
     if (found.form === 'script') {
       return { problem: `${flow} is a script: it is a part as a whole, part('${flow}', …)` };
     }
@@ -585,7 +648,10 @@ export class ScriptDriver {
   private async join(state: ScriptState, one: ScriptCallRow): Promise<void> {
     try {
       const turns = await Turns.read(this.deps.ledger);
-      if (turns.writerIn(state.run.project) !== undefined) {
+      if (
+        turns.writerIn(state.run.project) !== undefined ||
+        turns.usesCopy(state.run.id, one.call.copies ?? [])
+      ) {
         this.waits.push(state.run.id);
         return;
       }
@@ -598,6 +664,21 @@ export class ScriptDriver {
       if (!(error instanceof AppError)) throw error;
       await this.deps.ledger.scriptSettle(one.entry, 'error', [], error.message);
     }
+  }
+}
+
+/** The most a script gets of one output that is kept as a file: its end, which says how it went. */
+const MOST_BYTES = 1024 * 1024;
+
+/** An output kept as a file, as the text a script gets; its path when it isn't there or isn't text. */
+function textOf(output: { name: string; value: string }): string {
+  // What a command printed is text; a file an agent made is named, for another agent to open.
+  if (output.name !== PRINTED_OUTPUT) return output.value;
+  try {
+    const bytes = readFileSync(output.value);
+    return bytes.subarray(Math.max(0, bytes.length - MOST_BYTES)).toString('utf8');
+  } catch {
+    return output.value;
   }
 }
 

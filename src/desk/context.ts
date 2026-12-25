@@ -3,9 +3,10 @@
 // the abilities' short index with the cheap-work rule, the examples index, the lanes with their
 // states, tiers and pools, the space's persons (P17), and "since you last looked". `antctl here`
 // prints it for the outside session that asks (P38 point 5).
-import { CHEAP_WORK_RULE, indexEntries, indexText } from '../abilities/index.js';
+import { CHEAP_WORK_RULE, FLOWS_LINE, indexEntries, indexText } from '../abilities/index.js';
 import { loadAgents } from '../agents/load.js';
 import { readLanes } from '../lanes/lanes-file.js';
+import { partLine, partsFor } from '../flows/script/parts.js';
 import { folderWithin, projectOfFolder } from '../sync/proposals.js';
 import type { Ledger } from '../ledger/ledger.js';
 import type { Visible } from '../ledger/visible.js';
@@ -41,6 +42,7 @@ export function actsAsYou(): string {
     `You are an agent session of ${PRODUCT_NAME}, one of the sessions open in this project. You act as the user: your \`${COMMAND}\` calls are recorded as theirs (\`local\`), and you may run every command but \`report\`, which belongs to a run. Change a limit (\`${COMMAND} limit set|remove\`) only when the user asked for that in their own words, and say what you changed; it is recorded as theirs, given through this session, and needs no typed code. Never change one on your own to get past a refusal: ask the user first. \`allowed_vendors\` and \`can_create_mods\` are the exception: they still need the user's typed code in their own terminal, so ask them to run that themselves.`,
     `Turn the user's requests into persons, processes, fleets and goals with \`${COMMAND}\` commands. Read an ability's or an example's full text only when you're about to use it.`,
     `To turn a request into a flow or a whole fleet, read \`${COMMAND} guide\` first.`,
+    FLOWS_LINE,
     `Work as you normally would: do what the user asks yourself, and use your own tool's subagents or helpers whenever they help or the user asks for them. Several sessions and agents may work in this folder at once.`,
     `Hand a job to ${PRODUCT_NAME}'s fleet when the user asks for that, for one of its persons, or for another model or agent tool: \`${COMMAND} assign --bare --lane <a ready lane> --task "<what to do>" --done-when "<how to tell it's done>"\`, or \`${COMMAND} assign <person> --task "…"\`. With no \`--goal\` it gets a one-off goal in this folder's project. Use a strong model only when the user names it.`,
     `When the user wants a fleet job's answer here, follow it with \`${COMMAND} wait <task> --json\`; then say in a few plain words what it did, where its result is (each output's full path, branch or link) and how many tokens it used.`,
@@ -165,6 +167,11 @@ export async function deskContext(
   const lanes = await lanesText(input.ledger, input.home);
   const since = await sinceYouLooked(input.ledger, input.visible);
   const persons = await personsText(input);
+  const project =
+    input.space === undefined
+      ? undefined
+      : projectOfFolder(await input.ledger.projects(), input.space);
+  const ready = partsFor(input.home, project ?? null);
   const parts = [
     actsAsYou(),
     commandsText(input.commands),
@@ -172,6 +179,17 @@ export async function deskContext(
     examplesText(examplesIndex(input.examplesDir ?? EXAMPLES_DIR)),
     lanes,
     persons,
+    ...(ready.length === 0
+      ? []
+      : [
+          [
+            '## Ready ways of working',
+            '',
+            'Whether a job needs one is yours to judge.',
+            '',
+            ...ready.map(partLine),
+          ].join('\n'),
+        ]),
     sinceText(since, input.visible),
   ];
   return { text: `${parts.join('\n\n')}\n`, since };

@@ -23,7 +23,9 @@ import { buildTree, TO_YOU, type TreeData } from '../tree/build.js';
 import { RefusedError } from '../errors.js';
 import type { CommandSpec, Context } from './context.js';
 import { backlogLine } from '../goals/backlog.js';
-import { howLines, modelLines, shortSince, workLines } from './here-short.js';
+import { partsFor } from '../flows/script/parts.js';
+import { projectOfFolder } from '../sync/proposals.js';
+import { howLines, modelLines, partsLines, shortSince, workLines } from './here-short.js';
 import { shortId } from './ids.js';
 import { guardedLoader, withLedger } from './open.js';
 import { callingSession } from './session.js';
@@ -106,7 +108,7 @@ async function printContext(ctx: Context): Promise<void> {
 
 async function here(ctx: Context, full: boolean): Promise<void> {
   const short = !full && !ctx.json;
-  const { data, noted, list, limitChanges, news, models, backlog, offer } = await withLedger(
+  const { data, noted, list, limitChanges, news, models, parts, backlog, offer } = await withLedger(
     ctx,
     async (ledger) => {
       const noted = await callingSession(ctx, ledger);
@@ -122,7 +124,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
         limitChanges: await limitsThroughSessions(ledger),
         offer: ctx.json ? '' : await offerOnTop(ctx, ledger),
       };
-      if (!short) return { ...out, news: undefined, models: [], backlog: undefined };
+      if (!short) return { ...out, news: undefined, models: [], parts: [], backlog: undefined };
       const visible = await visibleFor(ledger, ctx.home.dir);
       // A pong from the daemon's pipe: walking the process list takes half a second on Windows.
       const { alive } = await daemonAlive(ctx.home.dir, ledger);
@@ -133,6 +135,10 @@ async function here(ctx: Context, full: boolean): Promise<void> {
         news: { off: since.daemonOff, lines: shortSince(since, visible) },
         backlog: await backlogLine(ledger),
         models: await modelLines(ledger, ctx.home.dir),
+        parts: partsFor(
+          ctx.home.dir,
+          projectOfFolder(await ledger.projects(), ctx.io.cwd) ?? null,
+        ),
       };
     },
     { snapshot: short },
@@ -194,6 +200,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
       '',
       ...models,
       '',
+      ...partsLines(parts),
       ...howLines(),
     );
     ctx.io.stdout(`${offer}${lines.join('\n')}\n`);

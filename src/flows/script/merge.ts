@@ -10,8 +10,9 @@ import {
   type ScriptState,
   type WorktreeRow,
 } from '../../ledger/ledger.js';
-import { copyChanged, joinCopies, type CopyToJoin } from '../../worktrees/copies.js';
-import { gitOut, type GitEnv } from '../../worktrees/git.js';
+import { joinCopies, type CopyToJoin } from '../../worktrees/copies.js';
+import { COMMAND, PRODUCT_NAME } from '../../name.js';
+import { git as gitRun, gitOut, type GitEnv } from '../../worktrees/git.js';
 import { removeWorktree, worktreeDir } from '../../worktrees/worktrees.js';
 
 interface Deps {
@@ -37,18 +38,14 @@ async function copyRow(deps: Deps, run: string, maker: string): Promise<Worktree
   return row && existsSync(worktreeDir(deps.home, row.path)) ? row : undefined;
 }
 
-/** Notes, once, which copy an agent's work is in; none when it changed nothing. */
+/** Notes, once, which copy an agent worked in. */
 export async function noteCopy(deps: Deps, state: ScriptState, one: ScriptCallRow): Promise<void> {
   const maker = makerOf(state, one);
   if (maker === undefined || one.call.kind === 'cmd') return;
   if (state.outputs.some((output) => output.entry === one.entry && output.name === 'copy')) return;
   const row = await copyRow(deps, state.run.id, maker);
-  const changed =
-    row !== undefined &&
-    row.base !== null &&
-    (await copyChanged(deps.git(), worktreeDir(deps.home, row.path), row.base));
   await deps.ledger.recordFlowOutputs(one.entry, [
-    { name: 'copy', kind: 'text', value: changed ? maker : '' },
+    { name: 'copy', kind: 'text', value: row === undefined ? '' : maker },
   ]);
 }
 
@@ -90,11 +87,13 @@ export async function mergeCopies(
     // What a command left there uncommitted goes with it.
     if ((await gitOut(git, dir, ['status', '--porcelain'])) !== '') {
       await gitOut(git, dir, ['add', '--all']);
+    }
+    if ((await gitRun(git, dir, ['diff', '--cached', '--quiet'])).code !== 0) {
       await gitOut(git, dir, [
         '-c',
-        'user.name=antctl',
+        `user.name=${PRODUCT_NAME}`,
         '-c',
-        'user.email=antctl@localhost',
+        `user.email=${COMMAND}@localhost`,
         '-c',
         'commit.gpgsign=false',
         'commit',
@@ -123,6 +122,14 @@ export async function mergeCopies(
   for (const one of done.joined) {
     const { row, head } = list.find((copy) => copy.id === one.id)!;
     if (row.task === null) continue;
+    // Joined once: what is done in it later counts from here.
+    await ledger.recordWorktree(WORKTREE_EVENTS.handover, {
+      path: row.path,
+      from: row.task,
+      to: row.task,
+      base: head,
+      why: 'joined into the folder',
+    });
     await ledger.recordHarness(
       MERGE_EVENTS.merged,
       { task: row.task, commit: head, route: 'folder', files: one.files.length },

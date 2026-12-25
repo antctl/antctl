@@ -60,6 +60,11 @@ export class Turns {
     return this.writers.get(folderOf(project));
   }
 
+  /** Whether a step works in one of these copies of a run now. */
+  usesCopy(run: string, copies: readonly string[]): boolean {
+    return copies.some((one) => this.writers.has(`copy:${run}/${one}`));
+  }
+
   private loadOf(top: string): Load {
     let load = this.loads.get(top);
     if (load === undefined) this.loads.set(top, (load = { live: 0 }));

@@ -20,7 +20,7 @@ import { needKinds, type Needs } from '../abilities/needs.js';
 import { DetectPlanSchema, SupportsSchema, type ToolLevel } from '../adapters/contract.js';
 import { runCredentials } from '../credentials/run.js';
 import { loadAgents, type AgentInfo } from '../agents/load.js';
-import { parseAgentRef, type AgentRef, type CreatorRef } from '../agents/names.js';
+import { parseAgentRef, type AgentRef } from '../agents/names.js';
 import type { RunKind } from '../cli/caller.js';
 import { itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
@@ -43,7 +43,6 @@ import { HostCallError, callChecked } from '../host/client.js';
 import type { Effort } from '../lanes/effort.js';
 import { readLanes, type Lane, type LanesFile } from '../lanes/lanes-file.js';
 import {
-  flowOfAssigner,
   WORK_EVENTS,
   type InboxItem,
   type KeptRow,

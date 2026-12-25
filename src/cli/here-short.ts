@@ -6,6 +6,8 @@ import { NOTHING_NEW, sinceLines, type Since } from '../desk/since.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import type { Visible } from '../ledger/visible.js';
+import { FLOWS_LINE } from '../abilities/index.js';
+import { partLine, type FlowPart } from '../flows/script/parts.js';
 import { COMMAND } from '../name.js';
 import type { TreeData, TreeNode } from '../tree/build.js';
 import { shortId } from './ids.js';
@@ -101,6 +103,19 @@ export async function modelLines(ledger: Ledger, home: string): Promise<string[]
   return ['ready models, by plan (`strong` ones only when the user names them):', ...lines];
 }
 
+/** The project's ready parts, one line each; none when it has none (P74). */
+export function partsLines(parts: readonly FlowPart[]): string[] {
+  if (parts.length === 0) return [];
+  return [
+    `ready ways of working in this project (whether a job needs one is yours to judge; \`${COMMAND} flow start <name> --input "…"\`):`,
+    ...parts.slice(0, SHOWN * 2).map(partLine),
+    ...(parts.length > SHOWN * 2
+      ? [`- and ${parts.length - SHOWN * 2} more: \`${COMMAND} flow parts\``]
+      : []),
+    '',
+  ];
+}
+
 /** What a session must know before it acts, and where the rest is. */
 export function howLines(): string[] {
   return [
@@ -108,6 +123,7 @@ export function howLines(): string[] {
     `Work as you normally would; give a job to ${COMMAND} when the user asks for that or names one of its persons or another model:`,
     `  ${COMMAND} assign --bare --lane <model> --task "<what to do>" --done-when "<how to tell it's done>"   (or: ${COMMAND} assign <person> --task "…")`,
     `  ${COMMAND} wait <task>   waits for its result`,
+    FLOWS_LINE,
     `More: \`${COMMAND} guide\` (persons, flows and fleets from a request), \`${COMMAND} --help all\` (every command), \`${COMMAND} here --full\` (the whole tree, abilities, examples, persons).`,
   ];
 }

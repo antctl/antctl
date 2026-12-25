@@ -54,6 +54,9 @@ function canonical(value: unknown): unknown {
   );
 }
 
+const TOOLS: readonly string[] = ['none', 'read', 'edit', 'shell', 'full'];
+const EFFORT: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 /** The options each call takes; another one is a mistake worth saying. */
 const OPTIONS: Record<string, readonly string[]> = {
   agent: ['who', 'tools', 'gives', 'effort', 'label', 'shared', 'copy', 'in', 'changes'],
@@ -98,13 +101,35 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
     }
     const allowed = OPTIONS[what]!;
     const unknown = Object.keys(given).find((key) => !allowed.includes(key));
-    return unknown === undefined
-      ? JSON.parse(JSON.stringify(given))
-      : wrong(`${what} has no option "${unknown}"; it takes ${allowed.join(', ')}`);
+    if (unknown !== undefined) {
+      wrong(`${what} has no option "${unknown}"; it takes ${allowed.join(', ')}`);
+    }
+    for (const [key, value] of Object.entries(given)) {
+      if (value === undefined) {
+        if (key === 'in') continue;
+        wrong(`${what}'s ${key} is empty`);
+      }
+      if (['shared', 'copy', 'changes'].includes(key) && typeof value !== 'boolean') {
+        wrong(`${what}'s ${key} is true or false, not ${JSON.stringify(value)}`);
+      }
+      const words = { tools: TOOLS, effort: EFFORT }[key];
+      if (words !== undefined && !words.includes(value as string)) {
+        wrong(`${what}'s ${key} is one of ${words.join(', ')}, not ${JSON.stringify(value)}`);
+      }
+      if (['label', 'does', 'after', 'then'].includes(key) && typeof value !== 'string') {
+        wrong(`${what}'s ${key} is a text, not ${JSON.stringify(value)}`);
+      }
+    }
+    // `in` is kept when it is empty, which is a mistake of its own.
+    return { ...JSON.parse(JSON.stringify(given)), ...('in' in given ? { in: given.in } : {}) };
   };
   /** `{ in: x }`: the copy an agent's answer names, or its name. */
   const copyOf = (what: string, value: unknown): string | undefined => {
-    if (value === undefined || value === null) return undefined;
+    if (value === null || value === undefined) {
+      return wrong(
+        `${what}: \`in\` is empty: the agent whose copy it names failed; look at its answer first`,
+      );
+    }
     const name =
       typeof value === 'object' ? (value as { copy?: unknown }).copy : (value as unknown);
     return typeof name === 'string' && name !== ''
@@ -112,11 +137,11 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       : wrong(`${what}: \`in\` takes what an agent with copy: true gave`);
   };
 
-  const ask = (call: Record<string, unknown>): Promise<unknown> => {
+  const ask = (call: Record<string, unknown>, after?: string): Promise<unknown> => {
     // Its heading is only for whoever watches; a label is part of what it is known by.
-    const { group: _heading, ...known } = call;
+    const known = Object.fromEntries(Object.entries(call).filter(([key]) => key !== 'group'));
     const hash = createHash('sha256')
-      .update(JSON.stringify(canonical(known)))
+      .update(JSON.stringify(canonical(after === undefined ? known : { ...known, after })))
       .digest('hex')
       .slice(0, 16);
     const time = (times.get(hash) ?? 0) + 1;
@@ -142,9 +167,10 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
     options: Record<string, unknown>,
   ): Record<string, unknown> => {
     const { in: where, ...rest } = options;
-    const copy = copyOf(what, where);
+    const copy = 'in' in options ? copyOf(what, where) : undefined;
     if (copy !== undefined && rest.copy === true) wrong(`${what}: give copy or in, not both`);
-    const shape = rest.gives === undefined ? undefined : shapeProblem(rest.gives, `${what}'s gives`);
+    const shape =
+      rest.gives === undefined ? undefined : shapeProblem(rest.gives, `${what}'s gives`);
     if (shape !== undefined) wrong(shape);
     return { ...rest, ...(copy === undefined ? {} : { in: copy }) };
   };
@@ -175,6 +201,8 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       times.set(key, time);
       let last: Promise<unknown> = Promise.resolve();
       let turn = 0;
+      /** The turn before: with another one there, this one is another call too. */
+      let before: string | undefined;
       return {
         // One turn at a time: the next one waits for the answer to the one before.
         say(text: unknown): Promise<unknown> {
@@ -186,17 +214,21 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           last = last.then(() => {
             // Another one was first before its turn came.
             if (mine.off === true) return null;
-            const asked = ask({
-              kind: 'say',
-              label: 'say',
-              ...options,
-              who: name,
-              talk: `${hash}:${time}`,
-              turn: number,
-              text: said,
-              ...said_group,
-            });
+            const asked = ask(
+              {
+                kind: 'say',
+                label: 'say',
+                ...options,
+                who: name,
+                talk: `${hash}:${time}`,
+                turn: number,
+                text: said,
+                ...said_group,
+              },
+              before,
+            );
             mine.id = callOf.get(asked)!.id!;
+            before = mine.id;
             return asked;
           });
           callOf.set(last, mine);
@@ -265,8 +297,11 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           (one) => one !== null && one !== undefined && (one as { copy?: unknown }).copy !== null,
         )
         .map((one) => copyOf('merge', one)!);
-      if (copies.length === 0)
-        return Promise.resolve(inside({ merged: [], conflicts: [], files: [] }));
+      if (copies.length === 0) {
+        const none = Promise.resolve(inside({ merged: [], conflicts: [], files: [] }));
+        callOf.set(none, {});
+        return none;
+      }
       return ask({
         kind: 'merge',
         label: 'merge',

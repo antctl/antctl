@@ -14,6 +14,9 @@ import { resolveNeeds } from './needs.js';
 /** The line every index starts with. */
 export const INDEX_RULE = "Read an ability's full text only when you're about to use it.";
 
+/** That a flow can be written on the spot (P74): what there is, not when to use it. */
+export const FLOWS_LINE = `When the steps, or how many agents, come out of the work itself: a flow written as a script, also one you write on the spot (\`${COMMAND} guide\`, "A flow written as a script"). One agent, several, or none is yours to judge from the job.`;
+
 /** What more agents cost and give (P70 point 4, P74): facts, here and in `guide`; the shape is the doer's to judge. */
 export const SHAPE_FACTS =
   'How many agents a job takes, and how they work together, is yours to judge from the job. Each one more reads the project anew; parts that need the same files wait for each other; a second look finds what the first one missed.';

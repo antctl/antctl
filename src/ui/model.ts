@@ -729,7 +729,9 @@ export function secondLine(data: TreeData, row: Row): string {
       ...(n.started === null ? [] : by()),
       ...(flow?.of == null
         ? flow?.reached
-          ? [`${flow.reached} step${flow.reached === 1 ? '' : 's'}${n.ended === null ? ' so far' : ''}`]
+          ? [
+              `${flow.reached} step${flow.reached === 1 ? '' : 's'}${n.ended === null ? ' so far' : ''}`,
+            ]
           : []
         : [`${flow.reached ?? 0} of ${flow.of} steps`]),
       shortId(n.id),

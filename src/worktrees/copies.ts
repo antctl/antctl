@@ -4,7 +4,15 @@
 // one after another, as if they had been made there: uncommitted. A file two of them changed is
 // merged line by line; where that can't be done the copy is left out, with the conflict put into it
 // for someone to solve. Only git commands every version has (no `merge-tree --write-tree`).
-import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  rmSync,
+  rmdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
@@ -118,6 +126,16 @@ async function changedFiles(
   return out;
 }
 
+/** Whether a file (or a link) is there; a folder of that name isn't one. */
+const fileAt = (root: string, name: string): boolean =>
+  lstatSync(path.join(root, name), { throwIfNoEntry: false })?.isDirectory() === false;
+
+/** The names that go, so that one that only changes its case isn't taken for a file that is there. */
+const goneNames = (changes: ReadonlyMap<string, { after: Blob | undefined }>): Set<string> =>
+  new Set(
+    [...changes].filter(([, one]) => one.after === undefined).map(([name]) => name.toLowerCase()),
+  );
+
 const same = (a: Blob | undefined, b: Blob | undefined): boolean =>
   a?.sha === b?.sha && a?.mode === b?.mode;
 
@@ -157,6 +175,7 @@ async function joinOne(
     const take = new Map<string, Blob | undefined>();
     const conflicts: string[] = [];
     const how: string[] = [];
+    const leaving = goneNames(their);
     const clash = (name: string, what: string): void => {
       conflicts.push(name);
       how.push(`${name}: ${what}`);
@@ -164,6 +183,10 @@ async function joinOne(
     for (const [name, change] of their) {
       const own = mine.get(name);
       if (own === undefined) {
+        // New in the copy, yet there on the disk: git was told to ignore it, so nobody would have it back.
+        if (change.before === undefined && !leaving.has(name.toLowerCase()) && fileAt(root, name)) {
+          clash(name, 'new in this copy, but the folder has a file of that name that git ignores');
+        }
         take.set(name, change.after);
         continue;
       }
@@ -181,7 +204,7 @@ async function joinOne(
       const plain = (one: Blob | undefined): boolean =>
         one === undefined || one.mode === '100644' || one.mode === '100755';
       if (![own.after, change.after, change.before].every(plain)) {
-        clash(name, "a link both changed; it is here as this copy has it");
+        clash(name, 'a link both changed; it is here as this copy has it');
         take.set(name, change.after);
         continue;
       }
@@ -205,13 +228,14 @@ async function joinOne(
       ]);
       // The exit is the number of conflicts; a file that isn't text can't be merged at all.
       if (merged.code === null || merged.code < 0 || merged.code >= 128) {
-        clash(name, "not a text file and both changed it; it is here as this copy has it");
+        clash(name, 'not a text file and both changed it; it is here as this copy has it');
         take.set(name, change.after);
         continue;
       }
       if (merged.code !== 0) clash(name, 'both changed the same lines; both are marked in it');
       const sha = await gitOut(loose, dir, ['hash-object', '-w', '--no-filters', '--', a]);
-      take.set(name, { mode: change.after!.mode, sha });
+      const mode = change.after.mode === change.before?.mode ? own.after.mode : change.after.mode;
+      take.set(name, { mode, sha });
     }
     const own = withIndex(deps, path.join(dir, 'index'));
     await gitOut(own, root, ['read-tree', ours]);
@@ -223,9 +247,10 @@ async function joinOne(
         return blob === undefined ? [] : ['--cacheinfo', `${blob.mode},${blob.sha},${name}`];
       });
       const gone = some.filter((name) => take.get(name) === undefined);
-      if (add.length > 0) await gitOut(own, root, ['update-index', '--add', ...add]);
-      if (gone.length > 0)
+      if (gone.length > 0) {
         await gitOut(own, root, ['update-index', '--force-remove', '--', ...gone]);
+      }
+      if (add.length > 0) await gitOut(own, root, ['update-index', '--add', '--replace', ...add]);
     }
     const tree = await gitOut(own, root, ['write-tree']);
     const commit = await commitOf(deps, root, tree, [ours, theirs], 'Joined copies');
@@ -250,19 +275,43 @@ async function writeOut(
 ): Promise<string[] | undefined> {
   const changes = await changedFiles(deps, root, from, to);
   const kept = [...changes].filter(([, one]) => one.after !== undefined).map(([name]) => name);
+  const gone = [...changes].filter(([, one]) => one.after === undefined).map(([name]) => name);
   const still = await inTemp(async (dir) => {
     const own = withIndex(deps, path.join(dir, 'index'));
     await gitOut(own, root, ['read-tree', to]);
-    if ((await commitOfNow(deps, root)) !== from) return false;
+    // The last look, only at the files to write: as they were, or not there when they are new.
+    const leaving = goneNames(changes);
+    const there = [...changes].filter(
+      ([name, one]) =>
+        fileAt(root, name) && !(one.before === undefined && leaving.has(name.toLowerCase())),
+    );
+    if (there.some(([, one]) => one.before === undefined)) return false;
+    if (there.length !== [...changes].filter(([, one]) => one.before !== undefined).length) {
+      return false;
+    }
+    const files = there.filter(([, one]) => one.before!.mode.startsWith('100'));
+    for (let at = 0; at < files.length; at += 50) {
+      const some = files.slice(at, at + 50);
+      const now = await gitOut(deps, root, ['hash-object', '--', ...some.map(([name]) => name)]);
+      if (now.split(/\r?\n/).some((sha, i) => sha !== some[i]![1].before!.sha)) return false;
+    }
+    // Removals first: a name that only changed its case, or a file that became a folder, stays right.
+    for (const name of gone) {
+      rmSync(path.join(root, name), { force: true });
+      for (let up = path.dirname(name); up !== '.'; up = path.dirname(up)) {
+        try {
+          rmdirSync(path.join(root, up));
+        } catch {
+          break;
+        }
+      }
+    }
     for (let at = 0; at < kept.length; at += 50) {
       await gitOut(own, root, ['checkout-index', '--force', '--', ...kept.slice(at, at + 50)]);
     }
     return true;
   });
   if (!still) return undefined;
-  for (const [name, one] of changes) {
-    if (one.after === undefined) rmSync(path.join(root, name), { force: true });
-  }
   return [...changes.keys()].sort();
 }
 
@@ -326,7 +375,7 @@ export async function joinCopies(
       }
     }
     // One that didn't fit may do so after another: tried again as long as any gets in.
-    for (let before = -1; left.length > 0 && left.length !== before; ) {
+    for (let before = -1; left.length > 0 && left.length !== before;) {
       before = left.length;
       const again: CopyToJoin[] = [];
       for (const copy of left) {
@@ -350,23 +399,22 @@ export async function joinCopies(
     }
     for (const copy of left) {
       const one = await joinOne(deps, root, { base: copy.base, ours: at, theirs: copy.head });
-      if (copy.dir !== undefined) {
-        await gitOut(deps, copy.dir, ['reset', '--quiet', '--hard', one.commit]);
-      }
+      // The folder is written by now: a copy that can't be prepared must not hide that.
+      const marked =
+        copy.dir === undefined ||
+        (await git(deps, copy.dir, ['reset', '--quiet', '--hard', one.commit])).code === 0;
       conflicts.push({
         id: copy.id,
         files: one.conflict?.files ?? [],
-        how: one.conflict?.how ?? [],
-        base: at,
+        how: [
+          ...(one.conflict?.how ?? []),
+          ...(marked
+            ? []
+            : ["the conflict couldn't be marked in the copy: a file there is in use"]),
+        ],
+        ...(marked ? { base: at } : {}),
       });
     }
     return { joined, conflicts, files };
   }
-}
-
-/** Whether a copy holds anything its base doesn't. */
-export async function copyChanged(deps: GitEnv, dir: string, base: string): Promise<boolean> {
-  const status = await git(deps, dir, ['status', '--porcelain']);
-  if (status.stdout.trim() !== '') return true;
-  return (await git(deps, dir, ['diff', '--quiet', base, 'HEAD'])).code !== 0;
 }
