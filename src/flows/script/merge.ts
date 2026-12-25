@@ -106,7 +106,7 @@ export async function mergeCopies(
   state: ScriptState,
   copies: readonly string[],
 ): Promise<MergeValue | undefined> {
-  const { ledger, home } = deps;
+  const { ledger } = deps;
   const project = state.run.project;
   const folder = project === null ? undefined : (await ledger.project(project))?.path;
   if (!folder) throw new AppError('the flow works in no project, so there is nothing to join into');

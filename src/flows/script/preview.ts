@@ -1,5 +1,5 @@
-// What another script would keep of a run (P74): it is run once against what is finished, nothing is
-// written, and the finished steps it no longer asks for the same way are named.
+// What another script would use of a run (P74): it is run once against what is finished, nothing is
+// written, and the finished steps it hasn't asked for by its first new step are named.
 import type { Ledger } from '../../ledger/ledger.js';
 import { OWN_KINDS, valueOf } from './calls.js';
 import { replayScript } from './replay.js';
