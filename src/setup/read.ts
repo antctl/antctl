@@ -209,9 +209,7 @@ export function setupReader(
   });
 
   /** Every flow of the colony, by name; its file is looked at before it is read. */
-  const readFlows = async (
-    seen: Seen,
-  ): Promise<FlowRead[]> => {
+  const readFlows = async (seen: Seen): Promise<FlowRead[]> => {
     const dir = path.join(home, FLOWS_FOLDER);
     look(seen, dir);
     let names: string[] = [];

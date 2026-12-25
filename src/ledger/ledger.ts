@@ -11793,7 +11793,7 @@ export class Ledger {
     const does = step.does === undefined ? '' : `: ${step.does.trim()}`;
     if (step.call !== undefined) {
       const takes = step.answers.length === 0 ? '"<your words>"' : `<${step.answers.join('|')}>`;
-      return `flow ${run.flow} asks${does}. Answer with \`${COMMAND} flow answer ${run.id} ${takes}\`.`;
+      return `flow ${run.flow} asks${does}${/[.!?]$/.test(does) ? '' : '.'} Answer with \`${COMMAND} flow answer ${run.id} ${takes}\`.`;
     }
     return `flow ${run.flow} waits for you at ${step.id}${does}. Answer with \`${COMMAND} flow answer ${run.id} <${step.answers.join('|')}>\`.`;
   }
@@ -11831,7 +11831,7 @@ export class Ledger {
     });
     if (!(closed instanceof Refusal))
       this.withdrawInside('goal', run.goal, `goal ${run.goal} is done`);
-    this.flowPartEndedInside(run, 'done');
+    this.flowPartEndedInside(run, why.startsWith('stopped') ? 'stopped' : 'done');
   }
 
   /** Holds a flow run with `why`, and asks you what to do. Inside a write. */
@@ -12120,8 +12120,7 @@ export class Ledger {
       run.project,
     );
     // A script goes on: the call it made gives it nothing (P74).
-    if (run.driver !== 'script')
-      this.flowHoldInside(run, entry, `its task was cancelled (${why})`);
+    if (run.driver !== 'script') this.flowHoldInside(run, entry, `its task was cancelled (${why})`);
   }
 
   /**
@@ -12634,7 +12633,11 @@ export class Ledger {
       run,
       { ...mod.scriptSnapshot(run.flow, run.version, steps), steps: [step] },
       again?.from,
-      { step: id, pass: again === undefined ? 1 : Number(again.from.pass), via: again ? 'retry' : 'call' },
+      {
+        step: id,
+        pass: again === undefined ? 1 : Number(again.from.pass),
+        via: again ? 'retry' : 'call',
+      },
       again?.errors ?? 0,
       {
         call: named,
@@ -12686,7 +12689,12 @@ export class Ledger {
     entry: Record<string, unknown>,
     answer: string,
     source: AnswerSource,
-    options: { raw?: string | undefined; why?: string | undefined; by?: string | undefined; implied?: boolean | undefined },
+    options: {
+      raw?: string | undefined;
+      why?: string | undefined;
+      by?: string | undefined;
+      implied?: boolean | undefined;
+    },
   ): void {
     if (!flowTakesAnswers(run)) return;
     const flow = this.flowSnapshotInside(run);
@@ -12823,7 +12831,8 @@ export class Ledger {
     move: {
       calls?: readonly ScriptCall[];
       logs?: readonly string[];
-      end?: { value: string };
+      /** `why` when it didn't get to its end: its lead stopped it. */
+      end?: { value: string; why?: string };
       hold?: string;
     },
   ): Promise<{ entered: string[]; ended: boolean; held: boolean } | undefined> {
@@ -12854,7 +12863,11 @@ export class Ledger {
       const most = flowVersionModule!.MAX_SCRIPT_ENTRIES;
       for (const call of move.calls ?? []) {
         if (made >= most) {
-          this.flowHoldInside(run, undefined, `it made ${most} calls; a script that never ends stops here`);
+          this.flowHoldInside(
+            run,
+            undefined,
+            `it made ${most} calls; a script that never ends stops here`,
+          );
           return { entered, ended: false, held: true };
         }
         const entry = this.scriptEnterInside(run, call);
@@ -12868,7 +12881,7 @@ export class Ledger {
       }
       if (move.end !== undefined) {
         this.flowOutputInside(run, '', { name: 'result', kind: 'text', value: move.end.value });
-        this.flowEndInside(run, 'done');
+        this.flowEndInside(run, move.end.why ?? 'done');
         return { entered, ended: true, held: false };
       }
       return { entered, ended: false, held: false };
@@ -12888,7 +12901,8 @@ export class Ledger {
       const entry = this.db.prepare('SELECT * FROM flow_entries WHERE id = ?').get(entryId);
       const run = entry ? this.flowRunInside(String(entry.run)) : undefined;
       if (!entry || !run || !flowTakesAnswers(run)) return;
-      if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId)) return;
+      if (this.db.prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?').get(entryId))
+        return;
       for (const output of outputs) this.flowOutputInside(run, entryId, output);
       this.flowAnswerInside(entryId, answer, answer === 'error' ? 'error' : 'report', { why });
     });

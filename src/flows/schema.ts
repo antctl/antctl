@@ -39,7 +39,8 @@ export const FLOW_KEYS: readonly KeyDef[] = [
     where: 'flow',
     type: 'string',
     default: 'none',
-    meaning: 'What the flow does, in a few words; with it or `fits` it is a part other work can take in.',
+    meaning:
+      'What the flow does, in a few words; with it or `fits` it is a part other work can take in.',
     example: '"clicks through every screen in a real browser"',
   },
   {
@@ -125,7 +126,8 @@ export const STEP_KEYS: readonly KeyDef[] = [
     where: 'step',
     type: 'string',
     default: 'none',
-    meaning: 'What the step does, in a few words; with it or `fits` it is a part other work can take in.',
+    meaning:
+      'What the step does, in a few words; with it or `fits` it is a part other work can take in.',
     example: '"clicks through every screen in a real browser"',
   },
   {

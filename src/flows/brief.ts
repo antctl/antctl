@@ -77,7 +77,10 @@ export function entryBrief(input: BriefInput): Brief {
     parts.push(
       [
         '# Your conversation so far',
-        ...input.soFar.flatMap((one) => [`You were told:\n${one.said}`, `You answered:\n${one.answer}`]),
+        ...input.soFar.flatMap((one) => [
+          `You were told:\n${one.said}`,
+          `You answered:\n${one.answer}`,
+        ]),
         '# Now',
       ].join('\n\n'),
     );
@@ -97,10 +100,9 @@ export function entryBrief(input: BriefInput): Brief {
   if (inlined.length > 0) parts.push(inlined.join('\n\n'));
   if (listed.length > 0) parts.push(['Read these files first:', ...listed].join('\n'));
   parts.push(
-    (scripted
-      ? replyLines(step.call!, { doubts: input.doubts === true })
-      : answerLines(step)
-    ).join('\n'),
+    (scripted ? replyLines(step.call!, { doubts: input.doubts === true }) : answerLines(step)).join(
+      '\n',
+    ),
   );
   return { text: parts.join('\n\n'), raisedToRead: files.length > 0, files };
 }

@@ -117,7 +117,8 @@ const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function choiceOf(ledger: Ledger, task: string): Promise<WorktreeChoice | undefined> {
   const body = (await ledger.taskCreated(task))?.body as { worktree?: unknown } | undefined;
   // The copy a step of a flow script made, whoever worked in it last (P74).
-  const copy = typeof body?.worktree === 'string' ? /^copy-of:([^/]+)\/(.+)$/.exec(body.worktree) : null;
+  const copy =
+    typeof body?.worktree === 'string' ? /^copy-of:([^/]+)\/(.+)$/.exec(body.worktree) : null;
   if (copy !== null) {
     const holder = await ledger.scriptCopyHolder(copy[1]!, copy[2]!);
     return holder === task ? 'own' : `on:${holder ?? copy[2]!}`;

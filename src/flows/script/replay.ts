@@ -60,7 +60,12 @@ export async function replayScript(input: ReplayInput): Promise<ReplayOutput> {
       try {
         resolve(JSON.parse(Buffer.concat(out).toString('utf8')) as ReplayOutput);
       } catch {
-        const said = Buffer.concat(err).toString('utf8').trim().split(/\r?\n/).slice(0, 3).join(' ');
+        const said = Buffer.concat(err)
+          .toString('utf8')
+          .trim()
+          .split(/\r?\n/)
+          .slice(0, 3)
+          .join(' ');
         resolve(failed(`the script's process ended with ${code ?? 'no code'}: ${said}`));
       }
     });

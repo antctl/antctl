@@ -299,6 +299,19 @@ export async function worktreeFor(
 const INPUTS_LINE =
   "If the files your brief names aren't in this folder, don't search elsewhere for them: hand in your report with STATUS blocked and say what is missing.";
 
+/** The same for a step of a flow script, whose whole reply is its answer. */
+const SCRIPT_INPUTS_LINE =
+  "If the files you were told of aren't in this folder, don't search elsewhere for them: say what is missing and end with the line `ANSWER: blocked`.";
+
+/** What a step of a flow script is told of the copy it works in (P74). */
+function copyLines(worktree: PreparedWorktree): string[] {
+  return [
+    `You work in ${worktree.dir}, a copy of the project's folder as it was when the copy was made. Others may work in copies of their own; what you change here is joined with theirs later.`,
+    "Change files only here, never in the project's own folder. Don't commit: what you leave here is taken as it is.",
+    SCRIPT_INPUTS_LINE,
+  ];
+}
+
 /** What a run's prompt says about its worktree. */
 function worktreeLines(worktree: PreparedWorktree, from: string | undefined): string[] {
   const { row, base } = worktree;
@@ -363,7 +376,7 @@ export async function handInWork(
 }
 
 /** What a run's prompt says about working in its project's folder itself (DESIGN A3). */
-function folderLines(project: string, place: InFolder): string[] {
+function folderLines(project: string, place: InFolder, inputs = INPUTS_LINE): string[] {
   return [
     `You work in project ${project}'s own folder, ${place.folder}${place.note ? ` (${place.note})` : ''}, alongside its owner and other agents, who may change files there at the same time.`,
     ...(place.versionControl
@@ -373,15 +386,15 @@ function folderLines(project: string, place: InFolder): string[] {
       : [
           'It has no version control: work in place. Every file you change, add or remove is recorded in file history with its earlier content, so it can be undone, and the list is added to your report; hand in the files you changed.',
         ]),
-    INPUTS_LINE,
+    inputs,
   ];
 }
 
 /** What a run of a task with no project is told: its scratch folder, and where files for you go. */
-function scratchLines(folder: string): string[] {
+function scratchLines(folder: string, inputs = INPUTS_LINE): string[] {
   return [
     `You work in ${folder}, a scratch folder of your own: this task has no project folder.`,
-    INPUTS_LINE,
+    inputs,
   ];
 }
 
@@ -895,12 +908,12 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
                     .join('\n')
                     .trim()
                 : resumeBrief({
-              step: plan.step,
-              changed: changedInputs(plan.inputs, plan.hashes, was),
-              inlineMax: INLINE_MAX_BYTES,
-              files: changeSections(deps.home, before, context, changed).join('\n').trim(),
-              reportLines: flowReportLines(used.tools, plan.step),
-            }),
+                    step: plan.step,
+                    changed: changedInputs(plan.inputs, plan.hashes, was),
+                    inlineMax: INLINE_MAX_BYTES,
+                    files: changeSections(deps.home, before, context, changed).join('\n').trim(),
+                    reportLines: flowReportLines(used.tools, plan.step),
+                  }),
           };
         }
       }
@@ -951,7 +964,9 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         'Your worktree',
         worktree && !resumed
           ? [
-              ...worktreeLines(worktree, handedFrom(await choiceOf(ledger, task.id))),
+              ...(plan?.step.call !== undefined
+                ? copyLines(worktree)
+                : worktreeLines(worktree, handedFrom(await choiceOf(ledger, task.id)))),
               ...recipeLines,
             ]
           : [],
@@ -961,9 +976,12 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         resumed
           ? []
           : inFolder && project
-            ? folderLines(project, inFolder)
+            ? folderLines(project, inFolder, plan?.step.call && SCRIPT_INPUTS_LINE)
             : !worktree && project === undefined
-              ? scratchLines(runDirs(deps.home, task.id).work)
+              ? scratchLines(
+                  runDirs(deps.home, task.id).work,
+                  plan?.step.call && SCRIPT_INPUTS_LINE,
+                )
               : [],
       ),
       ...section('The files', resumed ? [] : files),

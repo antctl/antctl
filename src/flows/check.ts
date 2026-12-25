@@ -347,8 +347,7 @@ function checkThen(
   const value = step.raw[key];
   if (!isTable(value) || typeof value['then'] !== 'string') return;
   const then = value['then'];
-  const extra: readonly string[] =
-    key === 'on_error' ? ERROR_THEN_EXTRA : [];
+  const extra: readonly string[] = key === 'on_error' ? ERROR_THEN_EXTRA : [];
   const allowed = [...c.byId.keys(), ...SPECIAL_TARGETS, ...answers, ...extra];
   if (allowed.includes(then)) return;
   const close = nearest(then, allowed);
@@ -482,7 +481,7 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
     c.warn(
       step,
       'flow',
-      'a step of a file can\'t be another flow',
+      "a step of a file can't be another flow",
       "write this flow as a script: part('<flow>', …) runs another one",
     );
   }

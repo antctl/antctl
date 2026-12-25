@@ -35,11 +35,12 @@ export function leadBrief(input: {
   open: readonly { step: string; asked: string }[];
   left: number;
 }): string {
-  const lines = (list: readonly string[]): string[] => (list.length === 0 ? ['- nothing'] : [...list]);
+  const lines = (list: readonly string[]): string[] =>
+    list.length === 0 ? ['- nothing'] : [...list];
   return [
     `You lead the flow "${input.flow}" while its owner is away. ${
       input.broken
-        ? 'Its script broke and can\'t go on as it is.'
+        ? "Its script broke and can't go on as it is."
         : 'Someone at work in it thinks its plan is wrong for the job. Decide whether that is so; a doubt alone is no reason to change a plan that works.'
     }`,
     `# What it is for\n${input.input.trim() === '' ? '(it was started with no input)' : input.input.trim().slice(0, 4000)}`,
@@ -51,7 +52,10 @@ export function leadBrief(input: {
         input.done
           .filter((one) => !OWN_KINDS.has(one.kind as never))
           .slice(-60)
-          .map((one) => `- ${one.step} (${one.kind}): ${short(one.asked, 120)} → ${short(one.gave, 200)}`),
+          .map(
+            (one) =>
+              `- ${one.step} (${one.kind}): ${short(one.asked, 120)} → ${short(one.gave, 200)}`,
+          ),
       ),
     ].join('\n'),
     [
@@ -63,7 +67,9 @@ export function leadBrief(input: {
       'End with these lines, after a script if you write one:',
       `DECISION: ${input.broken ? 'new script, or stop' : 'go on, new script, or stop'}`,
       'WHY: <one sentence for the owner>',
-      ...(input.broken ? [] : ['AT WORK: finish, or stop (what becomes of those at work, with a new script)']),
+      ...(input.broken
+        ? []
+        : ['AT WORK: finish, or stop (what becomes of those at work, with a new script)']),
       '',
       input.broken
         ? 'A new script goes in one ```js block, whole. It is run from the top: a call it makes with the same text and options as before is not made again, it gets the result it had. So change only what is broken.'
@@ -78,7 +84,8 @@ export function leadBrief(input: {
 /** Reads the lead's reply; a problem when it decides nothing or a new script is missing. */
 export function readDecision(text: string): Decision | { problem: string } {
   const field = (name: string): string | undefined =>
-    [...text.matchAll(new RegExp(`^\\W*${name}\\W*:\\s*(.+)$`, 'gim'))].at(-1)?.[1]
+    [...text.matchAll(new RegExp(`^\\W*${name}\\W*:\\s*(.+)$`, 'gim'))]
+      .at(-1)?.[1]
       ?.replace(/[*_`]+$/g, '')
       .trim();
   const said = (field('DECISION') ?? '').toLowerCase();
@@ -95,7 +102,9 @@ export function readDecision(text: string): Decision | { problem: string } {
   const why = field('WHY') ?? '';
   const open = /stop/i.test(field('AT WORK') ?? '') ? 'stop' : 'finish';
   if (what !== 'new script') return { what, why, open };
-  const script = [...text.matchAll(/```(?:js|javascript|mjs)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi)]
+  const script = [
+    ...text.matchAll(/```(?:js|javascript|mjs)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi),
+  ]
     .map((one) => one[1]!)
     .sort((a, b) => b.length - a.length)[0];
   return script === undefined

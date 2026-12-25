@@ -24,7 +24,9 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : [];
 
 /** The files of the colony's flows, by name; a script wins over nothing, two of one name can't be. */
-export function flowFiles(home: string): { name: string; file: string; form: 'steps' | 'script' }[] {
+export function flowFiles(
+  home: string,
+): { name: string; file: string; form: 'steps' | 'script' }[] {
   const folder = path.join(home, FLOWS_FOLDER);
   if (!existsSync(folder)) return [];
   return readdirSync(folder)
@@ -88,8 +90,7 @@ export function partsSection(parts: readonly FlowPart[], shell: boolean): string
   if (parts.length === 0) return [];
   // The important ones first; the rest by how little they take to read.
   const sorted = [...parts].sort(
-    (a, b) =>
-      Number(b.important) - Number(a.important) || partLine(a).length - partLine(b).length,
+    (a, b) => Number(b.important) - Number(a.important) || partLine(a).length - partLine(b).length,
   );
   const shown = sorted.slice(0, MOST);
   const important = shown.some((one) => one.important);
@@ -104,7 +105,7 @@ export function partsSection(parts: readonly FlowPart[], shell: boolean): string
       : "You can't run one with the tools you have; say in your report which one belongs.",
     ...(important
       ? [
-          'For each one marked important that you left out, add a line to your report\'s SUMMARY: `left out <name>: <why it isn\'t needed>`.',
+          "For each one marked important that you left out, add a line to your report's SUMMARY: `left out <name>: <why it isn't needed>`.",
         ]
       : []),
   ];

@@ -750,9 +750,7 @@ async function planFlows(
       listed.push({ section: flow.section, step: 'script', what: 'cmd', text: script });
       const at = `${FLOWS_FOLDER}/${flow.name}.js`;
       const now = await readOptional(path.join(env.home, ...at.split('/')));
-      const steps = await readOptional(
-        path.join(env.home, FLOWS_FOLDER, `${flow.name}.toml`),
-      );
+      const steps = await readOptional(path.join(env.home, FLOWS_FOLDER, `${flow.name}.toml`));
       if (steps !== undefined) {
         found.add(
           'error',

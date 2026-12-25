@@ -31,11 +31,7 @@ function makerOf(state: ScriptState, one: ScriptCallRow): string | undefined {
 }
 
 /** The folder of a copy now, whoever of its agents worked in it last. */
-async function copyRow(
-  deps: Deps,
-  run: string,
-  maker: string,
-): Promise<WorktreeRow | undefined> {
+async function copyRow(deps: Deps, run: string, maker: string): Promise<WorktreeRow | undefined> {
   const task = await deps.ledger.scriptCopyHolder(run, maker);
   const row = task === undefined ? undefined : await deps.ledger.worktreeOf(task);
   return row && existsSync(worktreeDir(deps.home, row.path)) ? row : undefined;

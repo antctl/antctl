@@ -139,7 +139,10 @@ const explainCommand: CommandSpec = {
     if (formOf(from.source) === 'script') {
       const { header } = headerOf(from.source);
       const findings = await checked(ctx, from);
-      if (ctx.json) ctx.io.stdout(`${JSON.stringify({ flow: from.name, script: true, ...header, findings })}\n`);
+      if (ctx.json)
+        ctx.io.stdout(
+          `${JSON.stringify({ flow: from.name, script: true, ...header, findings })}\n`,
+        );
       else write(ctx, [...scriptLines(from), ...findingLines(findings)]);
       return;
     }
@@ -156,13 +159,18 @@ function scriptLines(from: FlowSource): string[] {
   const found = (pattern: RegExp): string[] => [
     ...new Set([...code.matchAll(pattern)].map((one) => one[1]!)),
   ];
-  const who = [...found(/\bwho:\s*['"`]([^'"`$]+)['"`]/g), ...found(/\bopen\(\s*['"`]([^'"`$]+)['"`]/g)];
+  const who = [
+    ...found(/\bwho:\s*['"`]([^'"`$]+)['"`]/g),
+    ...found(/\bopen\(\s*['"`]([^'"`$]+)['"`]/g),
+  ];
   const commands = found(/\bcmd\(\s*['"`]([^\n]+?)['"`]\s*[,)]/g);
   const parts = found(/\bpart\(\s*['"`]([^'"`$]+)['"`]/g);
   return [
     `${from.name}: a script, whose steps are decided while it runs`,
     ...(header.for === undefined ? [] : [`  what it does: ${header.for}`]),
-    ...(header.fits === undefined ? [] : [`  belongs: ${header.fits}${header.important ? ' (important)' : ''}`]),
+    ...(header.fits === undefined
+      ? []
+      : [`  belongs: ${header.fits}${header.important ? ' (important)' : ''}`]),
     `  starts: ${startsText(header.starts)}`,
     `  agents it names: ${who.length === 0 ? 'none in plain sight' : [...new Set(who)].join(', ')}`,
     `  commands it runs: ${commands.length === 0 ? 'none in plain sight' : commands.join(' · ')}`,
@@ -340,8 +348,14 @@ const startCommand: CommandSpec = {
       .option('--input-file <file>', "the run's input, from a file")
       .option('--project <name>', 'the project it works in (default: as assign picks one)')
       .option('--at-once <n>', 'for a script: how many of its steps work at once, 0 for no limit')
-      .option('--check <command>', 'for a script: a command run when it is done; a failure holds the run')
-      .option('--may-change', 'for a saved script: its agents may have its plan changed while it runs')
+      .option(
+        '--check <command>',
+        'for a script: a command run when it is done; a failure holds the run',
+      )
+      .option(
+        '--may-change',
+        'for a saved script: its agents may have its plan changed while it runs',
+      )
       .option('--keep-plan', 'for one with -f: nobody changes its plan while it runs')
       .option('--lead <who>', 'who decides on such a change: a person or a model')
       .option('--force', 'start although the check finds errors')
@@ -352,7 +366,11 @@ const startCommand: CommandSpec = {
   },
   async run(ctx, args, options) {
     await guarded(ctx, async () => {
-      const from = await startSource(ctx, args[0] === undefined ? undefined : String(args[0]), options);
+      const from = await startSource(
+        ctx,
+        args[0] === undefined ? undefined : String(args[0]),
+        options,
+      );
       if (options.dryRun !== true) {
         await startRun(ctx, from, options);
         return;
@@ -527,8 +545,8 @@ async function startRun(
     scripted
       ? '  its steps come as its script asks for them'
       : entry === undefined
-      ? `  it has no first step: ${run.state}${run.why === '' ? '' : ` (${run.why})`}`
-      : `  first step: ${entry.step}`,
+        ? `  it has no first step: ${run.state}${run.why === '' ? '' : ` (${run.why})`}`
+        : `  first step: ${entry.step}`,
     `  see it:  ${SHOW_HINT(run.id)}`,
     `  wait:    ${wait}`,
   ];
@@ -768,7 +786,8 @@ async function viewOf(
     let waiting: string | null = null;
     if (entry.answer === null && task !== undefined && run.state !== 'ended') {
       if (step?.actor.kind === 'harness') {
-        waiting = step.actor.what === 'flow' ? `runs flow ${step.call?.text ?? ''}` : 'joins copies';
+        waiting =
+          step.actor.what === 'flow' ? `runs flow ${step.call?.text ?? ''}` : 'joins copies';
       } else if (step?.call !== undefined && step.actor.kind === 'you') {
         const open = (await ledger.requests({ task: task.id, state: 'open' }))[0];
         waiting = `waits for you: \`${COMMAND} answer ${open ? shortId(open.id) : '<id>'} ${step.answers.length === 0 ? '"<your words>"' : `<${step.answers.join('|')}>`}\`${step.timeout === undefined ? '' : `; by itself "${step.timeout.then}" after ${step.timeout.after}`}`;
@@ -835,7 +854,8 @@ async function viewOf(
     result:
       script === undefined
         ? null
-        : (outputs.filter((one) => one.name === 'result' && one.entry === '').at(-1)?.value ?? null),
+        : (outputs.filter((one) => one.name === 'result' && one.entry === '').at(-1)?.value ??
+          null),
   };
 }
 
@@ -1187,7 +1207,10 @@ const changeCommand: CommandSpec = {
     command
       .argument('<run>', "a flow run's id, or 6 or more of its last characters")
       .requiredOption(FILE_OPTION, 'the whole new script; - reads stdin')
-      .option('--from-here', 'start it from here, with what is done in `before`, instead of from the top')
+      .option(
+        '--from-here',
+        'start it from here, with what is done in `before`, instead of from the top',
+      )
       .option('--why <text>', 'why, kept with the change')
       .option('--dry-run', 'only say what would run again');
   },
@@ -1198,7 +1221,9 @@ const changeCommand: CommandSpec = {
       const { startHelperFor } = await import('./helper.js');
       const { changePreview } = await import('../flows/script/preview.js');
       const from = await readFlowSource(ctx, undefined, String(options.file));
-      const wrong = checkScript(from.source, `${from.name}.js`).find((one) => one.level === 'error');
+      const wrong = checkScript(from.source, `${from.name}.js`).find(
+        (one) => one.level === 'error',
+      );
       if (wrong !== undefined) {
         throw new UsageError(
           `the script can't be run${wrong.line === undefined ? '' : `, line ${wrong.line}`}: ${wrong.what}`,
@@ -1216,7 +1241,11 @@ const changeCommand: CommandSpec = {
           : `${preview.kept} finished step${preview.kept === 1 ? '' : 's'} kept, ${preview.again?.length ?? 0} no longer asked for the same way${preview.again?.length ? ` (${preview.again.join(', ')})` : ''}`;
       if (options.dryRun === true) {
         if (ctx.json) ctx.io.stdout(`${JSON.stringify({ ...preview, run: preview.run.id })}\n`);
-        else write(ctx, [kept, ...(preview.why === undefined ? [] : [`it would break: ${preview.why}`])]);
+        else
+          write(ctx, [
+            kept,
+            ...(preview.why === undefined ? [] : [`it would break: ${preview.why}`]),
+          ]);
         return;
       }
       const changed = await withLedger(
@@ -1232,7 +1261,8 @@ const changeCommand: CommandSpec = {
         { poke: true },
       );
       await startHelperFor(ctx, { running: changed.running, work: true });
-      if (ctx.json) ctx.io.stdout(`${JSON.stringify({ run: changed.run, kept: preview.kept ?? null })}\n`);
+      if (ctx.json)
+        ctx.io.stdout(`${JSON.stringify({ run: changed.run, kept: preview.kept ?? null })}\n`);
       else write(ctx, [`changed; ${kept}`, `  see it: ${SHOW_HINT(changed.run.id)}`]);
     });
   },
@@ -1445,7 +1475,8 @@ const outputCommand: CommandSpec = {
         const source = await withReadLedger(ctx, async (ledger) => {
           const run = await runOf(ledger, String(args[0]));
           const state = await ledger.scriptState(run.id);
-          if (!state) throw new UsageError(`flow run ${shortId(run.id)} goes by a file of steps, no script`);
+          if (!state)
+            throw new UsageError(`flow run ${shortId(run.id)} goes by a file of steps, no script`);
           return state.source;
         });
         ctx.io.stdout(source.endsWith('\n') ? source : `${source}\n`);

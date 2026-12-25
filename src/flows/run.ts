@@ -36,7 +36,7 @@ import { inputHashes } from './resume.js';
 import { changesBaseOf, changesSince } from './changes.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import { ANSWER_OUTPUT } from './script/calls.js';
-import { checkScript, formOf, headerOf } from './script/header.js';
+import { checkScript, codeOf, formOf, headerOf } from './script/header.js';
 import { readReply, repliesToScript } from './script/reply.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -226,10 +226,9 @@ async function startScriptRun(
       { fix: 'give its path as the input (--input "<path>"), for an agent of the flow to read' },
     );
   }
-  if (/\binput\b/.test(from.source) && header.input === undefined && (text ?? '').trim() === '') {
-    throw new UsageError(`flow ${input.name} uses its input, and there is none`, {
-      fix: 'give --input or --input-file, or a line `// input: …` at the top of the script',
-    });
+  // `{ input: … }` names something else; a script may also do with none, so this is only said.
+  if (/(?<![.\w])input\b(?!\s*:)/.test(codeOf(from.source)) && (text ?? '').trim() === '') {
+    ctx.io.stderr(`note: flow ${input.name} reads its input, and it was given none (--input)\n`);
   }
   const version = flowVersionHash(from.source);
   const { partsFor } = await import('./script/parts.js');

@@ -22,7 +22,7 @@ function shapeLines(shape: Shape): string[] {
 export function replyLines(call: ScriptCall, options: { doubts?: boolean } = {}): string[] {
   const shape = shapeOf(call);
   return [
-    'Your whole reply is your answer: it goes to the script that runs this flow, not to a person.',
+    'Your whole reply is your answer: it goes to the script that runs this flow, not to a person. No status lines, nothing about how you worked unless it matters.',
     ...(shape === undefined ? [] : shapeLines(shape)),
     "Only if you can't do it: say what is missing and end with the line `ANSWER: blocked`. Only for a choice that is hard to undo and that nothing here settles: end with the lines `ANSWER: needs-decision` and `ASK: you | <one question>`.",
     ...(options.doubts === true && call.kind !== 'lead'
@@ -49,7 +49,7 @@ export function sayText(call: ScriptCall, options: { doubts?: boolean } = {}): s
 }
 
 const LABEL =
-  /^\s*(?:[-*>]\s*|#{1,6}\s*)?(?:\*\*|__)?(ANSWER|SUMMARY|OUTPUTS|UNSURE|ASK|DOUBT)(?:\*\*|__)?\s*:(?:\*\*|__)?\s?(.*)$/i;
+  /^\s*(?:[-*>]\s*|#{1,6}\s*)?(?:\*\*|__)?(ANSWER|SUMMARY|OUTPUTS|UNSURE|ASK|DOUBT|STATUS|FILES CHANGED)(?:\*\*|__)?\s*:(?:\*\*|__)?\s?(.*)$/i;
 
 /** The lines with a label at the end of a reply, and the text above them. */
 function endOf(text: string): { body: string; fields: Record<string, string> } {
@@ -58,7 +58,8 @@ function endOf(text: string): { body: string; fields: Record<string, string> } {
   let end = lines.length;
   while (end > 0) {
     const match = LABEL.exec(lines[end - 1]!);
-    if (match !== null) fields[match[1]!.toLowerCase()] ??= match[2]!.replace(/(\*\*|__)$/, '').trim();
+    if (match !== null)
+      fields[match[1]!.toLowerCase()] ??= match[2]!.replace(/(\*\*|__)$/, '').trim();
     else if (lines[end - 1]!.trim() !== '') break;
     end -= 1;
   }
@@ -87,7 +88,10 @@ const summaryOf = (text: string): string => {
 /** Reads an agent's reply to a script's call. */
 export function readReply(text: string, call: ScriptCall): ScriptReply {
   const { body, fields } = endOf(text);
-  const said = (fields.answer ?? '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
+  const said = (fields.answer ?? '')
+    .toLowerCase()
+    .replace(/[^a-z]+/g, '-')
+    .replace(/^-|-$/g, '');
   const doubt = fields.doubt?.trim();
   const doubts =
     doubt === undefined || doubt === '' || /^(none|no|n\/a|-)\.?$/i.test(doubt)
@@ -100,7 +104,8 @@ export function readReply(text: string, call: ScriptCall): ScriptReply {
     const at = (fields.ask ?? '').indexOf('|');
     const question = at < 0 ? (fields.ask ?? '').trim() : fields.ask!.slice(at + 1).trim();
     const to = at < 0 ? 'you' : fields.ask!.slice(0, at).trim();
-    if (question === '') return { outputs: [], summary: '', problem: 'it asks nothing: ASK: you | <question>' };
+    if (question === '')
+      return { outputs: [], summary: '', problem: 'it asks nothing: ASK: you | <question>' };
     return {
       answer: 'needs-decision',
       outputs: doubts,

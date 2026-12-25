@@ -47,7 +47,9 @@ export class Turns {
   }
 
   /** The step of a task, the run it counts for, and where it works; none for a run with no script above it. */
-  private async of(task: TaskRow): Promise<
+  private async of(
+    task: TaskRow,
+  ): Promise<
     | { step: SnapStep; top: string; atOnce: number; place: Place; shared: boolean; load: Load }
     | undefined
   > {
@@ -98,7 +100,7 @@ export class Turns {
     if (writer === undefined) return undefined;
     const out =
       one.step.actor.kind === 'cmd'
-        ? "shared: true lets it run beside it"
+        ? 'shared: true lets it run beside it'
         : "tools: 'read' or copy: true lets it work beside it";
     return `waits for its turn in the ${one.place === FOLDER ? 'folder' : 'copy'}: ${writer} may write there now (${out})`;
   }

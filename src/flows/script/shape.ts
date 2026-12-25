@@ -139,7 +139,7 @@ function* jsonIn(text: string): Generator<unknown> {
     ['[', ']'],
   ] as const) {
     const end = text.lastIndexOf(close);
-    for (let start = text.indexOf(open); start >= 0 && start < end; ) {
+    for (let start = text.indexOf(open); start >= 0 && start < end;) {
       try {
         yield JSON.parse(text.slice(start, end + 1));
         break;

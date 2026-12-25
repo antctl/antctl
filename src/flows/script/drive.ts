@@ -23,13 +23,7 @@ import type { GitEnv } from '../../worktrees/git.js';
 import { isGitRepo } from '../../worktrees/git.js';
 import { nearest } from '../../files/nearest.js';
 import { parseFlow } from '../parse.js';
-import {
-  ANSWER_OUTPUT,
-  DOUBT_OUTPUT,
-  OWN_KINDS,
-  valueOf,
-  type ScriptCall,
-} from './calls.js';
+import { ANSWER_OUTPUT, DOUBT_OUTPUT, OWN_KINDS, valueOf, type ScriptCall } from './calls.js';
 import { scriptProblem } from './header.js';
 import { leadBrief, readDecision } from './lead.js';
 import { mergeCopies, noteCopy } from './merge.js';
@@ -272,14 +266,17 @@ export class ScriptDriver {
     const doubts = state.outputs.filter((one) => one.name === DOUBT_OUTPUT && one.seq > since);
     if (doubts.length === 0) return false;
     const stepOf = new Map(state.calls.map((one) => [one.entry, one.step]));
-    const why = doubts.map((one) => `${stepOf.get(one.entry) ?? 'a step'}: ${one.value}`).join('\n');
+    const why = doubts
+      .map((one) => `${stepOf.get(one.entry) ?? 'a step'}: ${one.value}`)
+      .join('\n');
     return this.wakeLead(state, why, 'doubt');
   }
 
   /** How often the plan was changed so far, by its lead. */
   private changes(state: ScriptState): number {
-    return state.edits.filter((one) => typeof one.patch.lead === 'string' && one.patch.how !== undefined)
-      .length;
+    return state.edits.filter(
+      (one) => typeof one.patch.lead === 'string' && one.patch.how !== undefined,
+    ).length;
   }
 
   /** Wakes the flow's lead; false when nobody may change the plan, or it was changed often enough. */
@@ -346,10 +343,7 @@ export class ScriptDriver {
     const text = (await ledger.flowOutputs(state.run.id))
       .filter((one) => one.entry === lead.entry && one.name === ANSWER_OUTPUT)
       .at(-1)?.value;
-    let decision =
-      text === undefined
-        ? { problem: 'it gave no answer' }
-        : readDecision(text);
+    let decision = text === undefined ? { problem: 'it gave no answer' } : readDecision(text);
     if (!('problem' in decision) && decision.what === 'new script') {
       const wrong = scriptProblem(decision.script!, `${state.run.flow}.js`);
       if (wrong !== undefined) {
@@ -365,7 +359,9 @@ export class ScriptDriver {
       const again = state.calls.filter((one) => one.call.kind === 'lead').at(-2);
       const failedBefore =
         again !== undefined &&
-        state.edits.some((one) => one.patch.lead === again.entry && one.patch.problem !== undefined);
+        state.edits.some(
+          (one) => one.patch.lead === again.entry && one.patch.problem !== undefined,
+        );
       if (text !== undefined && !failedBefore) {
         await this.own(
           state,
@@ -376,7 +372,10 @@ export class ScriptDriver {
         return true;
       }
       if (cause === 'doubt') return false;
-      await this.hold(state, `its lead couldn't repair it (${problem}); it broke: ${lastWhy(lead)}`);
+      await this.hold(
+        state,
+        `its lead couldn't repair it (${problem}); it broke: ${lastWhy(lead)}`,
+      );
       return true;
     }
     if (decision.what === 'go on') {
@@ -396,12 +395,18 @@ export class ScriptDriver {
         decision: 'stop',
         why: decision.why,
       });
-      for (const one of open) await ledger.scriptDrop(one.entry, 'the flow was stopped by its lead');
+      // The check is what the owner asked for: only they can let the run end without it.
+      if (cause === 'check') {
+        await this.hold(state, `${lastWhy(lead)} (its lead: ${decision.why})`);
+        return true;
+      }
+      for (const one of open)
+        await ledger.scriptDrop(one.entry, 'the flow was stopped by its lead');
       await this.tell(state, `its lead stopped it: ${decision.why}`);
       await ledger.scriptAdvance(
         state.run.id,
         { version: state.run.version, epoch: state.run.epoch },
-        { end: { value: `Stopped by its lead: ${decision.why}` } },
+        { end: { value: `Stopped by its lead: ${decision.why}`, why: 'stopped by its lead' } },
       );
       return true;
     }
@@ -481,7 +486,9 @@ export class ScriptDriver {
       const name = call.who.replace(/^(person|process):/, '');
       const lanes = Object.keys((await readLanes(home)).file.lanes);
       const agents = (await ledger.agents()).filter((one) => one.retiredAt === null);
-      if (call.who.includes('/') ? !lanes.includes(name) : !agents.some((one) => one.name === name)) {
+      if (
+        call.who.includes('/') ? !lanes.includes(name) : !agents.some((one) => one.name === name)
+      ) {
         const near = nearest(name, call.who.includes('/') ? lanes : agents.map((one) => one.name));
         return {
           problem: `there's no ${call.who.includes('/') ? 'model' : 'person or process'} "${call.who}"${near === undefined ? '' : `; did you mean "${near}"?`} (${call.label})`,
@@ -504,7 +511,10 @@ export class ScriptDriver {
     const files = flowFiles(this.deps.home);
     const found = files.find((one) => one.name === flow);
     if (found === undefined) {
-      const near = nearest(flow!, files.map((one) => one.name));
+      const near = nearest(
+        flow!,
+        files.map((one) => one.name),
+      );
       return {
         problem: `there's no flow "${flow}" to take ${call.text} from${near === undefined ? '' : `; did you mean "${near}"?`}`,
       };

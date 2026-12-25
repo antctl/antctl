@@ -36,6 +36,10 @@ export function formOf(source: string): FlowForm {
   return 'steps';
 }
 
+/** A script's text without its comments and plain strings, for a look at what it uses. */
+export const codeOf = (source: string): string =>
+  source.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''").replace(/^\s*\/\/.*$/gm, '');
+
 const yes = (value: string): boolean => !/^(no|false|off)$/i.test(value.trim());
 
 /** The lines of a script's header, each `// key: value`. */

@@ -135,7 +135,10 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
   };
   const heading = (): Record<string, unknown> => (group === undefined ? {} : { group });
 
-  const agentOptions = (what: string, options: Record<string, unknown>): Record<string, unknown> => {
+  const agentOptions = (
+    what: string,
+    options: Record<string, unknown>,
+  ): Record<string, unknown> => {
     const { in: where, ...rest } = options;
     const copy = copyOf(what, where);
     if (copy !== undefined && rest.copy === true) wrong(`${what}: give copy or in, not both`);
@@ -197,7 +200,11 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       const { answers, after, then } = options;
       if (
         answers !== undefined &&
-        !(Array.isArray(answers) && answers.length > 0 && answers.every((a) => typeof a === 'string'))
+        !(
+          Array.isArray(answers) &&
+          answers.length > 0 &&
+          answers.every((a) => typeof a === 'string')
+        )
       ) {
         wrong("ask's answers are a list of texts, e.g. { answers: ['yes', 'no'] }");
       }
@@ -240,13 +247,11 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       const copies = (list as unknown[])
         // One that failed or changed nothing has no copy to join.
         .filter(
-          (one) =>
-            one !== null &&
-            one !== undefined &&
-            (one as { copy?: unknown }).copy !== null,
+          (one) => one !== null && one !== undefined && (one as { copy?: unknown }).copy !== null,
         )
         .map((one) => copyOf('merge', one)!);
-      if (copies.length === 0) return Promise.resolve(inside({ merged: [], conflicts: [], files: [] }));
+      if (copies.length === 0)
+        return Promise.resolve(inside({ merged: [], conflicts: [], files: [] }));
       return ask({
         kind: 'merge',
         label: 'merge',
@@ -288,9 +293,7 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       group = name === undefined || name === null ? undefined : String(name).slice(0, 80);
     },
     log(...what: unknown[]): void {
-      logs.push(
-        what.map((one) => (typeof one === 'string' ? one : JSON.stringify(one))).join(' '),
-      );
+      logs.push(what.map((one) => (typeof one === 'string' ? one : JSON.stringify(one))).join(' '));
     },
   };
   // The functions are given one by one, so the script's world holds nothing else of ours.

@@ -66,15 +66,27 @@ export async function commitOfNow(deps: GitEnv, folder: string): Promise<string>
   return inTemp(async (dir) => {
     const index = path.join(dir, 'index');
     // Starting from your index makes git look only at what changed.
-    const yours = path.resolve(root, await gitOut(deps, root, ['rev-parse', '--git-path', 'index']));
+    const yours = path.resolve(
+      root,
+      await gitOut(deps, root, ['rev-parse', '--git-path', 'index']),
+    );
     if (existsSync(yours)) copyFileSync(yours, index);
     const own = withIndex(deps, index);
     await gitOut(own, root, ['add', '--all', '--', '.']);
     const tree = await gitOut(own, root, ['write-tree']);
-    if (parent !== undefined && tree === (await gitOut(deps, root, ['rev-parse', `${parent}^{tree}`]))) {
+    if (
+      parent !== undefined &&
+      tree === (await gitOut(deps, root, ['rev-parse', `${parent}^{tree}`]))
+    ) {
       return parent;
     }
-    return commitOf(deps, root, tree, parent === undefined ? [] : [parent], 'The folder as it is now');
+    return commitOf(
+      deps,
+      root,
+      tree,
+      parent === undefined ? [] : [parent],
+      'The folder as it is now',
+    );
   });
 }
 
@@ -157,7 +169,11 @@ async function joinOne(
         take.set(name, change.after ?? own.after);
         continue;
       }
-      const [a, o, b] = [await file(own.after), await file(change.before), await file(change.after)];
+      const [a, o, b] = [
+        await file(own.after),
+        await file(change.before),
+        await file(change.after),
+      ];
       const merged = await git(loose, dir, [
         'merge-file',
         '-q',
@@ -191,7 +207,8 @@ async function joinOne(
       });
       const gone = some.filter((name) => take.get(name) === undefined);
       if (add.length > 0) await gitOut(own, root, ['update-index', '--add', ...add]);
-      if (gone.length > 0) await gitOut(own, root, ['update-index', '--force-remove', '--', ...gone]);
+      if (gone.length > 0)
+        await gitOut(own, root, ['update-index', '--force-remove', '--', ...gone]);
     }
     const tree = await gitOut(own, root, ['write-tree']);
     const commit = await commitOf(deps, root, tree, [ours, theirs], 'Joined copies');

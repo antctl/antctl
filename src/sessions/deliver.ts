@@ -68,7 +68,12 @@ async function itemOf(
       what: `flow run ${at}${run ? ` (${run.flow})` : ''} is held`,
       question: request.question,
       answers: [],
-      commands: [`${COMMAND} flow answer ${at} <step>`, `${COMMAND} flow stop ${at}`],
+      commands: [
+        ...(run?.driver === 'script'
+          ? [`${COMMAND} flow change ${at} -f <script>`, `${COMMAND} flow answer ${at} go`]
+          : [`${COMMAND} flow answer ${at} <step>`]),
+        `${COMMAND} flow stop ${at}`,
+      ],
     };
   }
   if (purpose === FLOW_YOU_PURPOSE) {
