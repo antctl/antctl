@@ -82,11 +82,11 @@ A click selects a row. A click on an arrow or a group row folds it. Older sessio
 
 The last row of Setup, `Suggest flows`, lets antctl look at how you worked in this folder before and suggest flows, agents and jobs that fit. It first shows what it would read and about how many tokens that uses. Nothing starts before you press `[ Start ]`.
 
-- The suggestions go to the agent session you last used in this project, or to the next one you open there. Answer them in that session; nothing is made until you say yes to a suggestion.
+- The suggestions go to the agent session you last used in this project, or to the next one there that uses antctl. Answer them in that session; nothing is made until you say yes to a suggestion.
 - You can close the UI after the start. It goes on in the background.
 - `[ Not now ]` is kept for this folder: no session asks about it there again. The row stays, so you can start it later.
 
-Until you gave an answer for the folder, the work screen shows `[ Suggest flows ]` at the top when there is past work to read. `f` opens the row at any time.
+Until you gave an answer for the folder, the work screen shows `[ Suggest flows ]` at the top when there are past sessions to read and a model is ready. `f` on the work screen opens the row at any time.
 
 ## Copying text
 
@@ -95,7 +95,7 @@ Drag over text and let go: it is on your clipboard, and the bottom of the right 
 - Only the side where you started is selected, never the tree and the right side together.
 - You get the text as it was written: a sentence, path or command that was wrapped comes back as one line.
 - Drag past the top or the bottom to scroll and take more than fits.
-- While something is selected that side holds still, also when the agent goes on writing. `esc`, a click or a key lets go of it.
+- While something is selected that side holds still, also when the agent goes on writing. `esc` lets go of it. A click or another key lets go of it too, and does what it always does.
 - `ctrl+c` copies again what is selected. With nothing selected it closes the UI.
 
 Over SSH, antctl asks your terminal to copy. Most terminals do; some need it turned on in their settings. On Linux it uses `wl-copy` or `xclip` when you have one of them.
@@ -124,7 +124,7 @@ In a narrow window one side shows at a time: pick a row to see it, and `[ ← Li
 
 The UI does not take answers. A question shows as `waits for you` with the session to answer in. Answer there, or with `antctl answer <id> "<answer>"`.
 
-Your session is told once, in full. While you haven't answered, it reminds you in one line after one of your turns, at most once every 30 minutes, and never while nobody works in it. In a plain terminal, with no terminal manager, the reminder comes with the next `antctl` command the session runs. To change how often, set `remind_minutes` in `~/.antctl/colonies/main/antctl.toml`; `0` turns reminders off.
+Your session is told once, in full. While you haven't answered, it reminds you in one line, at most once every 30 minutes. In Herdr, antctl types both into the session, the reminder only after one of your turns, so never while nobody works in it. In any other terminal both come with the next `antctl` command the session runs. To change how often, set `remind_minutes` in `~/.antctl/colonies/main/antctl.toml`; `0` turns reminders off.
 
 ## Sessions
 

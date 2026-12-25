@@ -6,9 +6,9 @@ antctl is a command-line tool that runs coding agents (Claude Code, Codex, Antig
 
 In your project's folder, tell the agent session you already work in (Claude Code, Codex, Antigravity CLI or OpenCode):
 
-> Install antctl with `npm i -g antctl`, run `antctl guide`, and set it up for this project.
+> Install antctl with `npm i -g antctl`, run `antctl doctor`, then `antctl guide`, and set it up for this project.
 
-The session installs it, learns how it works, and asks you whether antctl may look at how you worked in this folder before. On yes you get a few suggestions that fit the project and the models you have. Nothing is made until you say yes to one. [What happens then](guides/set-up-from-your-past-work.md), step by step.
+The session installs it (you need Node 24 or newer), checks which of your agents are ready, learns how antctl works, and asks you whether it may look at how you worked in this folder before. It asks when there are past sessions of Claude Code, Codex or OpenCode here; those of Antigravity CLI can't be read yet. On yes you get a few suggestions that fit the project and the models you have. Nothing is made until you say yes to one. [What happens then](guides/set-up-from-your-past-work.md), step by step.
 
 The rest of this page does the same by hand.
 
