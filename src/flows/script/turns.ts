@@ -26,6 +26,8 @@ export class Turns {
   private readonly loads = new Map<string, Load>();
   /** Who writes in each place now. */
   private readonly writers = new Map<Place, string>();
+  /** Those that write beside others (`shared`): only joining copies waits for them. */
+  private readonly sharers = new Map<Place, string>();
   /** The step that joins copies into a folder now, or waits to. */
   private readonly joins = new Map<Place, string>();
   private readonly tops = new Map<string, { top: string; atOnce: number; script: boolean }>();
@@ -57,12 +59,14 @@ export class Turns {
 
   /** Which step of a flow may be writing in a project's folder now. */
   writerIn(project: string | null): string | undefined {
-    return this.writers.get(folderOf(project));
+    return this.writers.get(folderOf(project)) ?? this.sharers.get(folderOf(project));
   }
 
   /** Whether a step works in one of these copies of a run now. */
   usesCopy(run: string, copies: readonly string[]): boolean {
-    return copies.some((one) => this.writers.has(`copy:${run}/${one}`));
+    return copies
+      .map((one) => `copy:${run}/${one}`)
+      .some((place) => this.writers.has(place) || this.sharers.has(place));
   }
 
   private loadOf(top: string): Load {
@@ -123,11 +127,12 @@ export class Turns {
     if (one.atOnce > 0 && one.load.live >= one.atOnce) {
       return `${one.atOnce} of its flow work already (at once: ${one.atOnce})`;
     }
-    if (one.shared || !mayWrite(one.step, this.toolsOf(task))) return undefined;
+    if (!mayWrite(one.step, this.toolsOf(task))) return undefined;
     const joins = this.joins.get(one.place);
     if (joins !== undefined) {
       return `waits for its turn in the folder: ${joins} joins copies into it`;
     }
+    if (one.shared) return undefined;
     const writer = this.writers.get(one.place);
     if (writer === undefined) return undefined;
     const out =
@@ -142,9 +147,8 @@ export class Turns {
     const one = await this.of(task);
     if (!one) return;
     one.load.live += 1;
-    if (!one.shared && mayWrite(one.step, this.toolsOf(task))) {
-      this.writers.set(one.place, one.step.id);
-    }
+    if (!mayWrite(one.step, this.toolsOf(task))) return;
+    (one.shared ? this.sharers : this.writers).set(one.place, one.step.id);
   }
 }
 

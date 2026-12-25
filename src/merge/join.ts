@@ -6,26 +6,32 @@ import type { HostDeps, ProjectRepo } from '../host-api/requests.js';
 import { MERGE_EVENTS, WORKTREE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { joinCopies } from '../worktrees/copies.js';
-import { choiceOf } from '../worktrees/worktrees.js';
 import type { MergeResult } from './merge.js';
 
-/** The commit a task's copy was made from, when it is a copy of the folder; also after a handover. */
+interface WorktreeBody {
+  path?: string;
+  task?: string | null;
+  to?: string | null;
+  base?: string;
+  snapshot?: boolean;
+}
+
+/**
+ * The commit the changes of a task's copy count from, when it worked in a copy of the folder: also one
+ * it took over, and one joined before. Undefined for any other worktree. Read from history, since the
+ * copy itself may be gone by now.
+ */
 export async function copyBase(ledger: Ledger, task: string): Promise<string | undefined> {
-  let at = task;
-  for (let depth = 0; depth < 50; depth++) {
-    const choice = await choiceOf(ledger, at);
-    if (choice?.startsWith('on:')) {
-      at = choice.slice('on:'.length);
-      continue;
-    }
-    if (choice !== 'copy') return undefined;
-    const made = (await ledger.history({ type: WORKTREE_EVENTS.created })).filter(
-      (row) => (row.body as { task?: string }).task === at,
-    );
-    const base = (made.at(-1)?.body as { base?: string } | undefined)?.base;
-    return typeof base === 'string' ? base : undefined;
-  }
-  return undefined;
+  const rows = [
+    ...(await ledger.history({ type: WORKTREE_EVENTS.created })),
+    ...(await ledger.history({ type: WORKTREE_EVENTS.handover })),
+  ]
+    .sort((one, two) => one.seq - two.seq)
+    .map((row) => row.body as WorktreeBody);
+  const held = rows.filter((row) => row.task === task || row.to === task).at(-1)?.path;
+  const ofPath = rows.filter((row) => row.path === held && held !== undefined);
+  if (!ofPath.some((row) => row.snapshot === true)) return undefined;
+  return ofPath.filter((row) => typeof row.base === 'string').at(-1)?.base;
 }
 
 /** Joins the work of `task` into the project's folder. */

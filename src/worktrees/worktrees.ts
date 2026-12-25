@@ -303,6 +303,8 @@ async function make(
     task: input.task,
     branch: slot.branch,
     base: base.commit,
+    // Its base holds your unsaved files, so it must never be merged as a branch (P74).
+    ...(input.choice === 'copy' ? { snapshot: true } : {}),
     repo: input.repo,
   });
   return {

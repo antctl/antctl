@@ -317,7 +317,7 @@ async function writeOut(
 
 /** The files of a copy that still have the marks of an earlier conflict. */
 async function stillMarked(deps: GitEnv, root: string, copy: CopyToJoin): Promise<string[]> {
-  const names = [...(await changedFiles(deps, root, copy.base, copy.head)).keys()];
+  const names = copy.marked ?? [];
   if (names.length === 0) return [];
   const found = await git(deps, root, ['grep', '-l', '-z', '^<<<<<<< the folder', copy.head]);
   if (found.code !== 0) return [];
@@ -333,6 +333,8 @@ export interface CopyToJoin {
   base: string;
   /** Its last commit. */
   head: string;
+  /** The files an earlier conflict was marked in: with the marks still there it isn't joined. */
+  marked?: readonly string[];
 }
 
 export interface JoinResult {
@@ -341,7 +343,7 @@ export interface JoinResult {
    * Left out: the folder's present files are in the copy now, the conflict's marks in these ones. With
    * no `base` the copy is as it was: it still has marks nobody solved.
    */
-  conflicts: { id: string; files: string[]; how: string[]; base?: string }[];
+  conflicts: { id: string; files: string[]; how: string[]; base?: string; commit?: string }[];
   /** Every file the folder got. */
   files: string[];
 }
@@ -412,7 +414,7 @@ export async function joinCopies(
             ? []
             : ["the conflict couldn't be marked in the copy: a file there is in use"]),
         ],
-        ...(marked ? { base: at } : {}),
+        ...(marked ? { base: at, commit: one.commit } : {}),
       });
     }
     return { joined, conflicts, files };

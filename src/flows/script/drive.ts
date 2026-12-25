@@ -33,7 +33,7 @@ import {
 } from './calls.js';
 import { scriptProblem } from './header.js';
 import { leadBrief, readDecision } from './lead.js';
-import { mergeCopies, noteCopy } from './merge.js';
+import { leftoverRuns, mergeCopies, noteCopy } from './merge.js';
 import { flowFiles } from './parts.js';
 import { replayScript } from './replay.js';
 import { Turns } from './turns.js';
@@ -64,6 +64,7 @@ const MOST_FAULTS = 5;
 export class ScriptDriver {
   /** Where each run was when its script was last run. */
   private readonly seen = new Map<string, string>();
+  private looked = false;
   /** How often in a row moving a run failed for a reason of ours. */
   private readonly faults = new Map<string, number>();
   /** The runs it has seen at work, until they are cleaned up after. */
@@ -75,6 +76,11 @@ export class ScriptDriver {
   /** Looks at every running script; each is moved on beside the caller, one step at a time. */
   async pass(): Promise<void> {
     const { ledger } = this.deps;
+    // Those that ended while no helper ran, or with one that went down, are cleaned up after too.
+    if (!this.looked) {
+      this.looked = true;
+      for (const id of await leftoverRuns(ledger, this.deps.home)) this.live.add(id);
+    }
     // What a run kept for its next steps goes when it has ended, however it did.
     for (const id of this.live) {
       const run = await ledger.flowRun(id);
@@ -149,6 +155,9 @@ export class ScriptDriver {
     return this.waits.includes(id);
   }
 
+  /** The projects whose folder copies are joined into right now. */
+  private readonly joining = new Set<string>();
+
   /** The runs whose joining waits for a writer in the folder. */
   private waits: string[] = [];
 
@@ -221,13 +230,12 @@ export class ScriptDriver {
       }
       fresh.push(ready.call);
     }
-    // At work, but not wanted: another was first, or a repaired script no longer asks for it.
-    const wanted = new Set(asked.map((call) => call.id));
+    // At work, but not wanted: another was first, or the script is done without it. One a repaired
+    // script hasn't asked for yet goes on: it may still come to it.
     for (const one of open) {
-      if (one.epoch !== state.run.epoch || wanted.has(one.call.id)) continue;
-      const why = out.dropped.includes(one.call.id)
-        ? 'another one was first'
-        : 'the script no longer asks for it';
+      const lost = out.dropped.includes(one.call.id);
+      if (one.epoch !== state.run.epoch || (!lost && out.state !== 'done')) continue;
+      const why = lost ? 'another one was first' : 'the script ended without it';
       await ledger.scriptDrop(one.entry, why, was);
     }
     if (out.state === 'done') {
@@ -648,15 +656,26 @@ export class ScriptDriver {
   private async join(state: ScriptState, one: ScriptCallRow): Promise<void> {
     try {
       const turns = await Turns.read(this.deps.ledger);
+      const place = state.run.project ?? '';
       if (
+        this.joining.has(place) ||
         turns.writerIn(state.run.project) !== undefined ||
         turns.usesCopy(state.run.id, one.call.copies ?? [])
       ) {
         this.waits.push(state.run.id);
         return;
       }
-      const value = await mergeCopies(this.deps, state, one.call.copies ?? []);
-      if (value === undefined) return;
+      this.joining.add(place);
+      let value: Awaited<ReturnType<typeof mergeCopies>>;
+      try {
+        value = await mergeCopies(this.deps, state, one.call.copies ?? []);
+      } finally {
+        this.joining.delete(place);
+      }
+      if (value === undefined) {
+        this.waits.push(state.run.id);
+        return;
+      }
       await this.deps.ledger.scriptSettle(one.entry, 'done', [
         { name: ANSWER_OUTPUT, kind: 'text', value: JSON.stringify(value) },
       ]);
