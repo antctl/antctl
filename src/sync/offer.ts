@@ -280,7 +280,7 @@ export async function offerOnTop(
 }
 
 /** The command a call names and its `--colony`, past the global options before the name. */
-function commandOf(argv: readonly string[]): { name?: string; colony?: string } {
+export function commandOf(argv: readonly string[]): { name?: string; colony?: string } {
   let colony: string | undefined;
   let name: string | undefined;
   for (let at = 0; at < argv.length && argv[at] !== '--'; at++) {

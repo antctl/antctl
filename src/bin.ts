@@ -46,6 +46,13 @@ try {
     const thin = await tryThin(args);
     if (thin !== undefined) {
       process.exitCode = thin.code;
+      // What waits for the owner, for the session that calls: the daemon can't know which it is.
+      // Its own catch: a module missing here must not run the command again.
+      try {
+        if (thin.waits) await (await import('./cli/banner.js')).bannerAfterRead(args);
+      } catch {
+        // No banner then.
+      }
     } else {
       // Keep PID start times for 5 s within a single CLI invocation so repeated liveness checks
       // don't spawn multiple PowerShell CIM queries on Windows (P18 phase 1, R06 B1).

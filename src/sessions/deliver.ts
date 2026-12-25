@@ -19,6 +19,7 @@ import { shortId } from '../cli/ids.js';
 import { COMMAND } from '../name.js';
 import { agentProgram, pidAlive, sessionOpen } from './outside.js';
 import { sessionName } from './names.js';
+import { dueReminders, lastSaid, noteSaid, reminderMessage, ownTurn } from './remind.js';
 import { routedQuestions } from './route.js';
 import { tapMessage, tapsFor, untoldTaps } from './taps.js';
 import { programName } from '../proc/tree.js';
@@ -205,6 +206,8 @@ export interface DeliverDeps {
   client: () => Promise<HerdrClient | undefined>;
   /** `deliver_questions`. */
   enabled: boolean;
+  /** `remind_minutes`, in ms: how often at most a session is reminded of what it was told; 0 never. */
+  remindMs?: number;
   alive?: (pid: number | null) => boolean;
 }
 
@@ -216,7 +219,8 @@ const colonyOf = (ledger: Ledger): string => path.dirname(path.dirname(ledger.fi
 
 /**
  * Tells each open session the questions routed to it and the taps told to it that it hasn't been
- * told, one message each, when its terminal may be typed into (P42 point 4, P46 point 3). A refusal
+ * told, one message each, when its terminal may be typed into (P42 point 4, P46 point 3), and reminds
+ * it of what it was told and still waits (P65, see `remind.ts`). A refusal
  * (busy, a draft, the program changed, blocked, a timeout) counts as nothing told; the next pass tries again. One
  * session at a time, never two for the same one. Run beside the daemon's cycle, never in it: a
  * delivery may wait on a person's draft.
@@ -249,12 +253,21 @@ export async function deliverToSessions(
       target.id,
     );
     const items = mine.map((one) => one.item).filter((item) => !told.has(item.id));
+    const said = await lastSaid(ledger, target.id);
+    let again = dueReminders(
+      mine.flatMap(({ item }) => {
+        const at = told.get(item.id);
+        return at === undefined ? [] : [{ item, at }];
+      }),
+      said,
+      { everyMs: deps.remindMs ?? 0, withNew: items.length > 0 },
+    );
     const me = `session:${target.id}`;
     const due = (await tapsFor(ledger, me)).filter((tap) =>
       tap.told.some((one) => one.to === me && Date.now() - Date.parse(one.at) >= WAIT_FIRST_MS),
     );
     const taps = await untoldTaps(ledger, target.id, due);
-    if (items.length === 0 && taps.length === 0) continue;
+    if (items.length === 0 && taps.length === 0 && again.length === 0) continue;
     // Cheap checks first; the terminal manager is asked only for a session that could take it.
     if (!sessionTakesText(target, deps.alive).ok) continue;
     const client = await deps.client();
@@ -264,15 +277,33 @@ export async function deliverToSessions(
       const terminal = await client.get(target.terminal!);
       const takes = terminalTakesText(target, terminal);
       if (!takes.ok) continue;
+      // A new question makes a turn anyway; a reminder alone waits for one that antctl didn't cause.
+      if (items.length === 0 && again.length > 0) {
+        const own = ownTurn(terminal.turn, said.turn);
+        if (own !== 'took') again = [];
+        if (own === 'count-from-here') {
+          // As if antctl had typed one turn earlier: the session's next turn makes it due.
+          const waiting = mine.map((one) => one.item.id);
+          await noteSaid(ledger, target.id, said, { waiting, named: [], turn: terminal.turn! - 1 });
+        }
+      }
+      if (items.length === 0 && taps.length === 0 && again.length === 0) continue;
       const parts: string[] = [];
       if (items.length > 0) parts.push(deliveryMessage(items));
       if (taps.length > 0) {
         parts.push(await tapMessage(colonyOf(ledger), taps, items.length === 0));
       }
-      await client.sendWhenIdle(target.terminal!, parts.join('\n\n'), undefined, takes.when);
+      if (again.length > 0) parts.push(reminderMessage(again, parts.length > 0));
+      const text = parts.join('\n\n');
+      const { turn } = await client.sendWhenIdle(target.terminal!, text, undefined, takes.when);
       const ids = [...items.map((one) => one.id), ...taps.map((one) => one.id)];
       await ledger.recordTold(target.id, ids, 'delivered');
-      sent.push({ session: target.id, items: ids.length });
+      await noteSaid(ledger, target.id, said, {
+        waiting: mine.map((one) => one.item.id),
+        named: [...items, ...again].map((one) => one.id),
+        turn,
+      });
+      sent.push({ session: target.id, items: ids.length + again.length });
     } catch (error) {
       log(
         `not told to session ${sessionName(target)} yet: ${error instanceof Error ? error.message : String(error)}`,

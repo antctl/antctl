@@ -220,6 +220,8 @@ export const DaemonReplySchema = v.variant('type', [
     exitCode: v.pipe(v.number(), v.integer()),
     /** The call's folder may still be offered its first sync (`sync/offer.ts`). */
     offer: v.optional(v.boolean()),
+    /** A question waits for the owner, so the caller's session may have to be told (`cli/banner.ts`). */
+    waits: v.optional(v.boolean()),
   }),
   /**
    * The settled target: `result` is its task's or goal's result, `outcome` how it ended. With

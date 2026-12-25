@@ -81,6 +81,8 @@ export const TerminalSchema = v.looseObject({
   reason: v.optional(v.nullable(v.string()), null),
   created_ms: v.optional(v.number(), 0),
   status: v.optional(v.nullable(v.looseObject({ state: v.string() })), null),
+  /** How many times its program stopped working (P65); none from a Herdr that doesn't say. */
+  turn: v.optional(v.number()),
   /** What runs in it now (P42 point 4); none once it has finished. */
   foreground: v.optional(v.nullable(v.looseObject({ name: v.string() })), null),
   /** What the program set as the terminal's title, e.g. a Claude session's `Antctl flows overview` (P46 point 4). */

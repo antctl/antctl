@@ -216,6 +216,8 @@ export interface Settings {
   uiAutoOpen: boolean;
   /** Whether a session is told of the questions that went to it, typed into its terminal and as a banner (P42 point 4, P46 point 3). */
   deliverQuestions: boolean;
+  /** How often at most a session is reminded of a question it was told and that still waits (P65); 0 never. */
+  remindMs: number;
   /** Whether the daemon asks npm for a new antctl version once a day and commands tell of it (P53). */
   updateCheck: boolean;
 }
@@ -331,6 +333,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ui: { scrollback: 5_000, refreshMs: 5_000 },
   uiAutoOpen: true,
   deliverQuestions: true,
+  remindMs: 30 * 60_000,
   updateCheck: true,
 };
 
@@ -489,6 +492,7 @@ export const SettingsFileSchema = v.object({
   ),
   ui_auto_open: v.optional(v.boolean()),
   deliver_questions: v.optional(v.boolean()),
+  remind_minutes: v.optional(v.pipe(v.number(), v.minValue(0, "can't be negative"))),
   update_check: v.optional(v.boolean()),
   ui: v.optional(
     v.object({
@@ -627,6 +631,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
     },
     uiAutoOpen: file.ui_auto_open ?? defaults.uiAutoOpen,
     deliverQuestions: file.deliver_questions ?? defaults.deliverQuestions,
+    remindMs: file.remind_minutes === undefined ? defaults.remindMs : file.remind_minutes * 60_000,
     updateCheck: file.update_check ?? defaults.updateCheck,
   };
 }

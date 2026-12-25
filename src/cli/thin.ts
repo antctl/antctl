@@ -25,6 +25,8 @@ export interface Thinned {
   code: number;
   /** The daemon says the folder may still be offered its first sync (`sync/offer.ts`). */
   offer: boolean;
+  /** The daemon says a question waits for the owner: the session's banner may be due (`banner.ts`). */
+  waits: boolean;
 }
 
 /** What the thin client needs of a call. */
@@ -162,7 +164,7 @@ async function thin(argv: readonly string[]): Promise<Thinned | undefined> {
   }
   if (stdout !== '') process.stdout.write(stdout);
   if (stderr !== '') process.stderr.write(stderr);
-  return { code: exitCode, offer: result.reply.offer === true };
+  return { code: exitCode, offer: result.reply.offer === true, waits: result.reply.waits === true };
 }
 
 /**

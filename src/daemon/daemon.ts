@@ -889,7 +889,12 @@ export class Daemon {
     if (this.delivering || this.stopping || !settings.deliverQuestions) return;
     const { ledger, log } = this.deps;
     this.delivering = deliverToSessions(
-      { ledger, client: () => this.runtimes.herdrClient(), enabled: settings.deliverQuestions },
+      {
+        ledger,
+        client: () => this.runtimes.herdrClient(),
+        enabled: settings.deliverQuestions,
+        remindMs: settings.remindMs,
+      },
       this.deliveries,
       log,
     )

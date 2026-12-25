@@ -11,7 +11,7 @@
 //   reply    { v, ok: true, type: 'pong', build, pid }
 //
 //   request  { v, type: 'command', argv, cwd, env, tty: { stdout, stderr, columns? }, token?, build }
-//   reply    { v, ok: true, type: 'command', stdout, stderr, exitCode, offer? }
+//   reply    { v, ok: true, type: 'command', stdout, stderr, exitCode, offer?, waits? }
 //
 //   request  { v, type: 'wait', target, until?, timeoutMs, token?, build }
 //   reply    { v, ok: true, type: 'wait', kind: 'task' | 'goal', result, outcome, odd? }
@@ -20,7 +20,8 @@
 //
 // `argv` is what follows `antctl`. `env` holds the caller's variables a command reads. `tty.stdout`
 // is true only when the caller's stdin and stdout are both terminals. `token` is the calling run's.
-// `offer` is there when the caller's folder may still be offered its first sync.
+// `offer` is there when the caller's folder may still be offered its first sync, `waits` when a question waits
+// for the owner: the caller then prints its session's banner itself, as only it knows which session it is.
 // `build` is the caller's build id: another build than the daemon's answers `fallback`. For `wait`,
 // `timeoutMs` 0 means no limit, and `result` and `outcome` are what `wait --json` is made from.
 // A wait also ends when a helper of the caller's looks odd (`sessions/taps.ts`): `outcome` is then
@@ -259,6 +260,7 @@ export class CommandRunner {
     }
     this.deps.served?.(name);
     const offer = await this.mayOffer(call.cwd, caller);
+    const waits = await this.somethingWaits(caller);
     return {
       v: PIPE_INTERFACE,
       ok: true,
@@ -267,7 +269,19 @@ export class CommandRunner {
       stderr,
       exitCode: code,
       ...(offer ? { offer: true } : {}),
+      ...(waits ? { waits: true } : {}),
     };
+  }
+
+  /** Whether a question is open for the owner, for a caller outside every run; unknown counts as no. */
+  private async somethingWaits(caller: Caller): Promise<boolean> {
+    if (caller.kind !== 'local' || caller.desk !== undefined) return false;
+    try {
+      const open = await this.deps.ledger.requests({ addressee: 'you', state: 'open' });
+      return open.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether the caller's end-of-command offer may be due; unknown counts as no. */

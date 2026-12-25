@@ -20,6 +20,10 @@ ui_auto_open = true
 # terminal when that is safe, and printed first by any {{command}} command it runs. false: it is only listed.
 deliver_questions = true
 
+# While something it was told still waits for you, the session is reminded in one short message after one of its turns, at
+# most once in this many minutes; never while nobody works in it. 0: each question is told once and never again.
+remind_minutes = 30
+
 # true: the background helper asks npm for {{command}}'s latest version once a day, and when a newer one is out a command
 # run in a terminal says so in one line on stderr, at most once a day (never with --json, in CI or inside an agent's
 # run). false: nothing is checked or shown. Setting NO_UPDATE_NOTIFIER does the same. {{command}} never updates itself.

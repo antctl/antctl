@@ -101,6 +101,8 @@ In a narrow window one side shows at a time: pick a row to see it, and `[ ← Li
 
 The UI does not take answers. A question shows as `waits for you` with the session to answer in. Answer there, or with `antctl answer <id> "<answer>"`.
 
+Your session is told once, in full. While you haven't answered, it reminds you in one line after one of your turns, at most once every 30 minutes, and never while nobody works in it. In a plain terminal, with no terminal manager, the reminder comes with the next `antctl` command the session runs. To change how often, set `remind_minutes` in `~/.antctl/colonies/main/antctl.toml`; `0` turns reminders off.
+
 ## Sessions
 
 `antctl here` lists what runs in a folder and what waits for each open session. `antctl leave` takes the current session out of antctl without closing it; its open questions go to another session. `antctl join` brings it back.
