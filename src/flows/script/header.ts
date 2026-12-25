@@ -1,0 +1,134 @@
+// What a flow script says about itself (P74): `// key: value` lines before its first line of code.
+// `for` (what it does), `fits` (when it belongs), `important`, `projects`, `lead` (who decides when
+// its plan turns out wrong), `may change` (whether agents may change it), `at once`, `starts` (a
+// schedule) and `input`. And its check: the text is compiled, never run. Pure.
+import vm from 'node:vm';
+import type { Finding } from '../schema.js';
+
+export interface ScriptHeader {
+  for?: string;
+  fits?: string;
+  important?: boolean;
+  projects?: string[];
+  lead?: string;
+  mayChange?: boolean;
+  atOnce?: number;
+  starts?: { schedule: string; project?: string };
+  input?: string;
+}
+
+/** What a flow is written as: steps in a TOML file, or a script. */
+export type FlowForm = 'steps' | 'script';
+
+/**
+ * Whether a flow's text is a script: a TOML flow has a `[[step]]` table or starts with `key = …`,
+ * which no script does.
+ */
+export function formOf(source: string): FlowForm {
+  if (/^\s*\[\[step\]\]/m.test(source)) return 'steps';
+  for (const line of source.split(/\r?\n/)) {
+    const text = line.trim();
+    if (text === '' || text.startsWith('#')) continue;
+    if (/^[\w.-]+\s*=\s*(?!=|>)/.test(text)) return 'steps';
+    return 'script';
+  }
+  return 'steps';
+}
+
+const yes = (value: string): boolean => !/^(no|false|off)$/i.test(value.trim());
+
+/** The lines of a script's header, each `// key: value`. */
+export function headerOf(source: string): { header: ScriptHeader; findings: Finding[] } {
+  const header: ScriptHeader = {};
+  const findings: Finding[] = [];
+  const lines = source.replace(/^﻿/, '').split(/\r?\n/);
+  for (const [at, line] of lines.entries()) {
+    const text = line.trim();
+    if (text === '') continue;
+    if (!text.startsWith('//')) break;
+    const match = /^\/\/\s*([a-z][a-z _-]*?)\s*(?::\s*(.*))?$/i.exec(text);
+    if (match === null) continue;
+    const key = match[1]!.toLowerCase().replace(/[ _]+/g, '-');
+    const value = (match[2] ?? '').trim();
+    const bad = (what: string, fix: string): void => {
+      findings.push({ level: 'error', line: at + 1, key, what, fix });
+    };
+    switch (key) {
+      case 'for':
+      case 'fits':
+      case 'lead':
+      case 'input':
+        if (value !== '') header[key] = value;
+        break;
+      case 'important':
+        header.important = yes(value);
+        break;
+      case 'may-change':
+        header.mayChange = yes(value);
+        break;
+      case 'project':
+      case 'projects':
+        header.projects = value
+          .split(',')
+          .map((one) => one.trim())
+          .filter((one) => one !== '');
+        break;
+      case 'at-once': {
+        const number = Number(value);
+        if (Number.isInteger(number) && number >= 0) header.atOnce = number;
+        else bad(`at once is "${value}"`, 'give a whole number, 0 for no limit');
+        break;
+      }
+      case 'starts': {
+        // `0 7 * * 1-5` or `0 7 * * 1-5 in shop`.
+        const parts = /^(.*?)(?:\s+in\s+([\w.-]+))?$/.exec(value)!;
+        header.starts = {
+          schedule: parts[1]!.trim(),
+          ...(parts[2] === undefined ? {} : { project: parts[2] }),
+        };
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return { header, findings };
+}
+
+/** Why a script can't be run, with its line: it is compiled as the replay does, never run. */
+export function scriptProblem(source: string, file: string): Finding | undefined {
+  try {
+    new vm.Script(`(async () => {${source}\n})()`, { filename: file });
+    return undefined;
+  } catch (error) {
+    const { message, stack } = error as Error;
+    const at = new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\d+)`, 'm').exec(
+      stack ?? '',
+    );
+    const module = /^\s*(import|export)\s/m.exec(source);
+    return {
+      level: 'error',
+      ...(at === null ? {} : { line: Number(at[1]) }),
+      what: message,
+      fix:
+        module === null
+          ? 'fix the script; it is plain JavaScript, with await wherever you like'
+          : `take the ${module[1]} line out: a script has everything it can use already (agent, open, cmd, ask, part, merge, all, first)`,
+    };
+  }
+}
+
+/** The check of a script: its header, whether it compiles, and whether it asks for anything. */
+export function checkScript(source: string, file: string): Finding[] {
+  const { findings } = headerOf(source);
+  const problem = scriptProblem(source, file);
+  if (problem !== undefined) findings.push(problem);
+  else if (!/\b(agent|open|cmd|ask|part|merge)\s*\(/.test(source)) {
+    findings.push({
+      level: 'warning',
+      what: 'the script starts nothing',
+      fix: "e.g. return agent('…', { who: 'claude-code/haiku' })",
+    });
+  }
+  return findings;
+}

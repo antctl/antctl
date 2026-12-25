@@ -1,0 +1,393 @@
+// One replay of a flow script (P74), in a process of its own that ends with it. It reads the script
+// and the calls that are finished, in the order they finished, runs the script from the top, answers
+// each finished call in that order, letting the script go as far as it can between two, and writes
+// the calls nobody has answered yet, or how the script ended. Nothing here waits: a script whose
+// calls are all still at work has nothing left to do, and that is how this process ends.
+//
+// The script sees only what is given to it here: no files, network, clock or random numbers, so the
+// same finished calls always lead to the same place. That stops mistakes. It isn't a security wall.
+import { createHash } from 'node:crypto';
+import vm from 'node:vm';
+
+/** What the parent writes to stdin. */
+export interface ReplayInput {
+  /** For the errors it makes: `review.js`. */
+  file: string;
+  source: string;
+  input: string;
+  finished: { id: string; step: string; value: unknown }[];
+  /** What was done before the plan was changed (P74 phase 3). */
+  before: unknown[];
+  /** The parts of the project (P74 phase 2). */
+  parts: unknown[];
+}
+
+/** What it writes to stdout. */
+export interface ReplayOutput {
+  state: 'waiting' | 'done' | 'failed';
+  /** What the script returned, or why it failed. */
+  value?: unknown;
+  why?: string;
+  /** The calls not finished, in the order asked. */
+  calls: Record<string, unknown>[];
+  /** Calls the script no longer waits for (`first`). */
+  dropped: string[];
+  logs: string[];
+}
+
+type Open = { resolve: (value: unknown) => void; call: Record<string, unknown> };
+
+const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** Keys in a fixed order, so the order a script writes its options in never makes another call. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, one]) => one !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, one]) => [key, canonical(one)]),
+  );
+}
+
+/** The options each call takes; another one is a mistake worth saying. */
+const OPTIONS: Record<string, readonly string[]> = {
+  agent: ['who', 'tools', 'gives', 'effort', 'label', 'shared', 'copy', 'in', 'changes'],
+  open: ['tools', 'gives', 'effort', 'label', 'shared', 'copy', 'in', 'does'],
+  cmd: ['label', 'shared', 'in'],
+  ask: ['answers', 'after', 'then', 'label'],
+  part: ['label', 'shared', 'in'],
+  merge: ['label'],
+};
+
+export async function replay(data: ReplayInput): Promise<ReplayOutput> {
+  const open = new Map<string, Open>();
+  const times = new Map<string, number>();
+  /** Finished before the script asked: only after an edit, answered as soon as it asks. */
+  const early = new Map<string, unknown>();
+  const dropped = new Set<string>();
+  const logs: string[] = [];
+  /** The step each finished call was, so a copy can be named by the value its maker gave. */
+  const idOf = new WeakMap<object, string>();
+  let group: string | undefined;
+  let ended: { state: 'done' | 'failed'; value?: unknown; why?: string } | undefined;
+
+  const context = vm.createContext(Object.create(null) as object, {
+    codeGeneration: { strings: false, wasm: false },
+  });
+  /** A value made inside the script's own world, so `Array.isArray` and the like hold there. */
+  const parse = vm.runInContext('JSON.parse', context) as (text: string) => unknown;
+  const inside = (value: unknown): unknown =>
+    value === undefined || value === null ? null : parse(JSON.stringify(value));
+  const Failure = vm.runInContext('Error', context) as ErrorConstructor;
+  const wrong = (what: string): never => {
+    throw new Failure(what);
+  };
+
+  const checkText = (what: string, text: unknown): string =>
+    typeof text === 'string' && text.trim() !== '' ? text : wrong(`${what} needs a text first`);
+  const checkOptions = (what: string, given: unknown): Record<string, unknown> => {
+    if (given === undefined || given === null) return {};
+    if (typeof given !== 'object' || Array.isArray(given)) {
+      return wrong(`${what}'s options are an object, e.g. { label: 'plan' }`);
+    }
+    const allowed = OPTIONS[what]!;
+    const unknown = Object.keys(given).find((key) => !allowed.includes(key));
+    return unknown === undefined
+      ? JSON.parse(JSON.stringify(given))
+      : wrong(`${what} has no option "${unknown}"; it takes ${allowed.join(', ')}`);
+  };
+  /** `{ in: x }`: the copy an agent's answer names, or its name. */
+  const copyOf = (what: string, value: unknown): string | undefined => {
+    if (value === undefined || value === null) return undefined;
+    const name =
+      typeof value === 'object' ? (value as { copy?: unknown }).copy : (value as unknown);
+    return typeof name === 'string' && name !== ''
+      ? name
+      : wrong(`${what}: \`in\` takes what an agent with copy: true gave`);
+  };
+
+  const ask = (call: Record<string, unknown>): Promise<unknown> => {
+    // Its heading is only for whoever watches; a label is part of what it is known by.
+    const { group: _heading, ...known } = call;
+    const hash = createHash('sha256')
+      .update(JSON.stringify(canonical(known)))
+      .digest('hex')
+      .slice(0, 16);
+    const time = (times.get(hash) ?? 0) + 1;
+    times.set(hash, time);
+    const id = `${hash}:${time}`;
+    let promise: Promise<unknown>;
+    if (early.has(id)) {
+      const value = early.get(id);
+      early.delete(id);
+      promise = Promise.resolve(value);
+    } else {
+      promise = new Promise((resolve) => {
+        open.set(id, { resolve, call: { id, ...call } });
+      });
+    }
+    idOf.set(promise, id);
+    return promise;
+  };
+  const heading = (): Record<string, unknown> => (group === undefined ? {} : { group });
+
+  const agentOptions = (what: string, options: Record<string, unknown>): Record<string, unknown> => {
+    const { in: where, ...rest } = options;
+    const copy = copyOf(what, where);
+    if (copy !== undefined && rest.copy === true) wrong(`${what}: give copy or in, not both`);
+    return { ...rest, ...(copy === undefined ? {} : { in: copy }) };
+  };
+
+  const api = {
+    agent(text: unknown, given?: unknown): Promise<unknown> {
+      const job = checkText('agent', text);
+      const options = agentOptions('agent', checkOptions('agent', given));
+      if (typeof options.who !== 'string' || options.who.trim() === '') {
+        wrong("agent needs who: a person, a process or a model, e.g. { who: 'claude-code/haiku' }");
+      }
+      return ask({ kind: 'agent', label: 'agent', ...options, text: job, ...heading() });
+    },
+    open(who: unknown, given?: unknown): { say: (text: unknown) => Promise<unknown> } {
+      const name = checkText('open', who);
+      const options = agentOptions('open', checkOptions('open', given));
+      const hash = createHash('sha256')
+        .update(JSON.stringify(canonical({ name, options })))
+        .digest('hex')
+        .slice(0, 16);
+      const key = `open:${hash}`;
+      const time = (times.get(key) ?? 0) + 1;
+      times.set(key, time);
+      let last: Promise<unknown> = Promise.resolve();
+      let turn = 0;
+      return {
+        // One turn at a time: the next one waits for the answer to the one before.
+        say(text: unknown): Promise<unknown> {
+          const said = checkText('say', text);
+          const said_group = heading();
+          turn += 1;
+          const number = turn;
+          last = last.then(() =>
+            ask({
+              kind: 'say',
+              label: 'say',
+              ...options,
+              who: name,
+              talk: `${hash}:${time}`,
+              turn: number,
+              text: said,
+              ...said_group,
+            }),
+          );
+          return last;
+        },
+      };
+    },
+    cmd(command: unknown, given?: unknown): Promise<unknown> {
+      const text = checkText('cmd', command);
+      const options = agentOptions('cmd', checkOptions('cmd', given));
+      return ask({ kind: 'cmd', label: 'cmd', ...options, text, ...heading() });
+    },
+    ask(question: unknown, given?: unknown): Promise<unknown> {
+      const text = checkText('ask', question);
+      const options = checkOptions('ask', given);
+      const { answers, after, then } = options;
+      if (
+        answers !== undefined &&
+        !(Array.isArray(answers) && answers.length > 0 && answers.every((a) => typeof a === 'string'))
+      ) {
+        wrong("ask's answers are a list of texts, e.g. { answers: ['yes', 'no'] }");
+      }
+      if ((after === undefined) !== (then === undefined)) {
+        wrong('ask takes after and then together: how long to wait, and the answer to go on with');
+      }
+      if (after !== undefined && !/^\d+(\.\d+)?\s*[smhd]$/i.test(String(after))) {
+        wrong(`ask's after is a time like '30m' or '2h', not "${String(after)}"`);
+      }
+      if (then !== undefined && Array.isArray(answers) && !answers.includes(then)) {
+        wrong(`ask's then is one of its answers: ${answers.join(', ')}`);
+      }
+      return ask({ kind: 'ask', label: 'ask', ...options, text, ...heading() });
+    },
+    part(name: unknown, inputs?: unknown, given?: unknown): Promise<unknown> {
+      const text = checkText('part', name);
+      const options = agentOptions('part', checkOptions('part', given));
+      const values: Record<string, string> = {};
+      if (typeof inputs === 'string') values.input = inputs;
+      else if (typeof inputs === 'object' && inputs !== null) {
+        for (const [key, one] of Object.entries(inputs)) {
+          if (one === undefined || one === null) continue;
+          values[key] = typeof one === 'string' ? one : JSON.stringify(one, null, 2);
+        }
+      } else if (inputs !== undefined && inputs !== null) {
+        wrong("part's inputs are a text or an object, e.g. { built: summary }");
+      }
+      return ask({
+        kind: 'part',
+        label: text.split('/').at(-1),
+        ...options,
+        text,
+        inputs: values,
+        ...heading(),
+      });
+    },
+    merge(list: unknown, given?: unknown): Promise<unknown> {
+      if (!Array.isArray(list)) wrong('merge takes a list of what agents with copy: true gave');
+      const options = checkOptions('merge', given);
+      const copies = (list as unknown[])
+        // One that failed or changed nothing has no copy to join.
+        .filter(
+          (one) =>
+            one !== null &&
+            one !== undefined &&
+            (one as { copy?: unknown }).copy !== null,
+        )
+        .map((one) => copyOf('merge', one)!);
+      if (copies.length === 0) return Promise.resolve(inside({ merged: [], conflicts: [], files: [] }));
+      return ask({
+        kind: 'merge',
+        label: 'merge',
+        ...options,
+        text: `join ${copies.join(', ')}`,
+        copies,
+        ...heading(),
+      });
+    },
+    all(list: unknown): Promise<unknown> {
+      if (!Array.isArray(list)) wrong('all takes a list, e.g. all(items.map((one) => agent(…)))');
+      return Promise.all(list as unknown[]);
+    },
+    async first(list: unknown): Promise<unknown> {
+      if (!Array.isArray(list) || list.length === 0) wrong('first takes a list of calls');
+      const calls = list as unknown[];
+      const ids = calls.map((one) =>
+        typeof one === 'object' && one !== null ? idOf.get(one) : undefined,
+      );
+      if (ids.some((id) => id === undefined)) {
+        wrong('first takes the calls themselves, e.g. first([agent(…), agent(…)])');
+      }
+      // The first that gives something; `null` when none does.
+      const value = await new Promise((resolve) => {
+        let left = calls.length;
+        for (const one of calls as Promise<unknown>[]) {
+          void one.then((got) => {
+            left -= 1;
+            if (got !== null || left === 0) resolve(got);
+          });
+        }
+      });
+      for (const id of ids as string[]) {
+        if (open.delete(id)) dropped.add(id);
+      }
+      return value;
+    },
+    group(name: unknown): void {
+      group = name === undefined || name === null ? undefined : String(name).slice(0, 80);
+    },
+    log(...what: unknown[]): void {
+      logs.push(
+        what.map((one) => (typeof one === 'string' ? one : JSON.stringify(one))).join(' '),
+      );
+    },
+  };
+  // The functions are given one by one, so the script's world holds nothing else of ours.
+  const world = context as Record<string, unknown>;
+  for (const [name, fn] of Object.entries(api)) world[name] = fn;
+  world.input = data.input;
+  world.before = inside(data.before);
+  world.parts = inside(data.parts);
+  vm.runInContext(
+    `Date.now = () => { throw new Error('a flow script has no clock; use cmd') };
+     { const Real = Date; globalThis.Date = new Proxy(Real, {
+         construct(target, args) { if (args.length === 0) Real.now(); return new target(...args); },
+         apply() { return Real.now(); } }); }
+     Math.random = () => { throw new Error('a flow script has no random numbers') };`,
+    context,
+  );
+
+  const failed = (error: unknown): void => {
+    ended ??= { state: 'failed', why: reasonOf(error, data.file) };
+  };
+  process.on('unhandledRejection', failed);
+  try {
+    const run = vm.runInContext(`(async () => {${data.source}\n})()`, context, {
+      filename: data.file,
+      timeout: 5000,
+    }) as Promise<unknown>;
+    run.then((value) => {
+      ended ??= { state: 'done', value };
+    }, failed);
+  } catch (error) {
+    failed(error);
+  }
+  await tick();
+  for (const { id, value } of data.finished) {
+    if (ended !== undefined) break;
+    const one = open.get(id);
+    if (one === undefined) {
+      if (!dropped.has(id)) early.set(id, inside(value));
+    } else {
+      open.delete(id);
+      one.resolve(inside(value));
+    }
+    await tick();
+  }
+  process.off('unhandledRejection', failed);
+
+  const calls = [...open.values()].map((one) => one.call);
+  const out = { calls, dropped: [...dropped], logs };
+  const done = ended as { state: 'done' | 'failed'; value?: unknown; why?: string } | undefined;
+  if (done?.state === 'failed') return { state: 'failed', why: done.why!, ...out };
+  if (done?.state === 'done') {
+    if (calls.length > 0) {
+      const names = calls.map((one) => String(one.label)).join(', ');
+      return {
+        state: 'failed',
+        why: `the script ended while ${calls.length === 1 ? 'a call nobody waits for is' : `${calls.length} calls nobody waits for are`} still at work (${names}); await each, or all of them with all([…])`,
+        ...out,
+      };
+    }
+    return { state: 'done', value: done.value === undefined ? null : done.value, ...out };
+  }
+  if (calls.length === 0) {
+    return {
+      state: 'failed',
+      why: 'the script waits for something that never comes: no call is at work',
+      ...out,
+    };
+  }
+  return { state: 'waiting', ...out };
+}
+
+/** An error in words, with the script's line. */
+function reasonOf(error: unknown, file: string): string {
+  const { message, stack } = (error ?? {}) as { message?: unknown; stack?: unknown };
+  const what = typeof message === 'string' && message !== '' ? message : String(error);
+  const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const line = new RegExp(`${escaped}:(\\d+)`).exec(typeof stack === 'string' ? stack : '');
+  return line === null ? what : `${what} (${file}, line ${line[1]})`;
+}
+
+/** The program: one replay, from stdin to stdout. */
+async function main(): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ReplayInput;
+  const out = await replay(data);
+  let text: string;
+  try {
+    text = JSON.stringify(out);
+  } catch (error) {
+    text = JSON.stringify({
+      state: 'failed',
+      why: `what the script returned can't be written down: ${String(error)}`,
+      calls: [],
+      dropped: [],
+      logs: [],
+    } satisfies ReplayOutput);
+  }
+  process.stdout.write(text, () => process.exit(0));
+}
+
+if (process.argv[2] === 'replay') await main();

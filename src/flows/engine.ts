@@ -3,6 +3,7 @@
 // process. The ledger reads the move and writes the entry, its task and the history rows.
 
 import type { Effort } from '../lanes/effort.js';
+import type { ScriptCall } from './script/calls.js';
 
 /** Entries a flow run may make before it holds (`flow_max_entries`). */
 export const MAX_ENTRIES = 100;
@@ -26,7 +27,9 @@ export interface SnapStep {
     | { kind: 'you' }
     | { kind: 'person' | 'process' | 'lane'; name: string }
     | { kind: 'cmd'; command: string }
-    | { kind: 'session'; id: string };
+    | { kind: 'session'; id: string }
+    /** What the harness does itself for a script: another flow's run, or joining copies (P74). */
+    | { kind: 'harness'; what: 'flow' | 'merge' };
   does?: string;
   gets: string[];
   gives: string[];
@@ -52,6 +55,8 @@ export interface SnapStep {
   idempotent: boolean;
   /** A loop back resumes the step's earlier session (P27 point 5); default false. */
   resume: boolean;
+  /** A script's step: the call it was made for (P74). */
+  call?: ScriptCall;
 }
 
 /** An entry of a flow run, as the ledger holds it. */

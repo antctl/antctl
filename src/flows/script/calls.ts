@@ -1,0 +1,186 @@
+// What a flow script asks for (P74): one call is one step of the flow run, with its entry and its
+// task like any other step's. A call is known by what it asks (its text and options) and which time
+// it is asked, so a replay of the script finds what is finished and asks for nothing twice. Pure.
+import type { SnapStep } from '../engine.js';
+import type { Effort } from '../../lanes/effort.js';
+import type { Shape } from './shape.js';
+
+/** `lead` and `check` are the harness's own calls: a script never makes them. */
+export const CALL_KINDS = [
+  'agent',
+  'say',
+  'cmd',
+  'ask',
+  'part',
+  'flow',
+  'merge',
+  'lead',
+  'check',
+] as const;
+export type CallKind = (typeof CALL_KINDS)[number];
+
+/** The calls the harness adds itself; the script is not given their results. */
+export const OWN_KINDS: ReadonlySet<CallKind> = new Set(['lead', 'check']);
+
+/** One call as the worker gives it and the ledger keeps it (the entry's `call`). */
+export interface ScriptCall {
+  /** What it is known by: `<hash>:<which time>`. */
+  id: string;
+  kind: CallKind;
+  /** Its step's name before the number that makes it one of its own. */
+  label: string;
+  /** What it asks: an agent's job, a command, a question, a part's name. */
+  text: string;
+  who?: string;
+  tools?: string;
+  effort?: string;
+  gives?: Shape;
+  /** Works beside others in the folder, though it may write. */
+  shared?: boolean;
+  /** Works in a copy of its own. */
+  copy?: boolean;
+  /** Works in the copy another call made: that call's step. */
+  in?: string;
+  /** Gets what the flow run changed so far. */
+  changes?: boolean;
+  /** A `say`: the conversation it is a turn of, and what `open` told the agent. */
+  talk?: string;
+  /** Which turn of it, from 1. */
+  turn?: number;
+  does?: string;
+  /** An `ask`: the answers it takes (none: any words), and what it takes when nobody answers in time. */
+  answers?: string[];
+  after?: string;
+  then?: string;
+  /** The heading it is shown under. */
+  group?: string;
+  /** What a part or a flow is given, by name. */
+  inputs?: Record<string, string>;
+  /** A part that is one step of a flow: that step, as its flow's file has it. */
+  step?: Record<string, unknown>;
+  /** A `merge`: the steps whose copies are joined. */
+  copies?: string[];
+}
+
+/** The name of what an agent's call gives, and of what a command prints. */
+export const ANSWER_OUTPUT = 'answer';
+export const PRINTED_OUTPUT = 'printed';
+/** Why an agent thinks the flow's plan is wrong (P74 phase 3). */
+export const DOUBT_OUTPUT = 'doubt';
+
+/** Entries a script run may make before it holds: a stop for a script that never ends. */
+export const MAX_SCRIPT_ENTRIES = 1000;
+
+/** A label as part of a step's name: letters, digits, `.`, `_` and `-`, at most 40. */
+export function labelOf(text: string): string {
+  const clean = text
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\p{L}\p{N}._-]/gu, '')
+    .slice(0, 40)
+    .replace(/^[-.]+|[-.]+$/g, '');
+  return clean === '' ? 'step' : clean;
+}
+
+/** The first name for `label` no step has: `build`, then `build-2`. */
+export function stepName(label: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(label) && label !== 'end' && label !== 'escalate') return label;
+  for (let n = 2; ; n++) if (!taken.has(`${label}-${n}`)) return `${label}-${n}`;
+}
+
+const UNIT_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** `30s`, `10m`, `2h`, `1d` in milliseconds; undefined for anything else. */
+export function spanOf(text: string): number | undefined {
+  const match = /^(\d+(?:\.\d+)?)\s*([smhd])$/i.exec(text.trim());
+  return match === null ? undefined : Number(match[1]) * UNIT_MS[match[2]!.toLowerCase()]!;
+}
+
+/** Who a script's `who` names, as a flow file reads it: `you` isn't one, that is `ask`. */
+export function actorOfWho(who: string): SnapStep['actor'] {
+  if (who.startsWith('person:')) return { kind: 'person', name: who.slice('person:'.length) };
+  if (who.startsWith('process:')) return { kind: 'process', name: who.slice('process:'.length) };
+  return who.includes('/') ? { kind: 'lane', name: who } : { kind: 'person', name: who };
+}
+
+/**
+ * A call as the step the rest of antctl reads (the brief, the command step, `flow show`, the tree).
+ * `part` is the step's own reading from its flow file, for a part.
+ */
+export function stepOfCall(
+  call: ScriptCall,
+  id: string,
+  index: number,
+  part?: (raw: Record<string, unknown>) => SnapStep,
+): SnapStep {
+  const base: SnapStep = {
+    id,
+    index,
+    actor: { kind: 'you' },
+    does: call.text,
+    gets: call.changes === true ? ['changes'] : [],
+    gives: [ANSWER_OUTPUT],
+    answers: ['done'],
+    next: {},
+    // One more try, then the script gets `null`.
+    onError: { retries: 1, then: 'end' },
+    exit: {},
+    idempotent: false,
+    resume: false,
+    call,
+  };
+  switch (call.kind) {
+    case 'cmd':
+    case 'check':
+      return {
+        ...base,
+        actor: { kind: 'cmd', command: call.text },
+        gives: [PRINTED_OUTPUT],
+        answers: ['pass', 'fail'],
+        exit: { '0': 'pass', other: 'fail' },
+        onError: { retries: 0, then: 'end' },
+      };
+    case 'ask': {
+      const afterMs = call.after === undefined ? undefined : spanOf(call.after);
+      return {
+        ...base,
+        gives: [],
+        answers: call.answers ?? [],
+        ...(afterMs === undefined
+          ? {}
+          : { timeout: { after: call.after!, afterMs, then: call.then ?? '' } }),
+      };
+    }
+    case 'flow':
+    case 'merge':
+      return {
+        ...base,
+        actor: { kind: 'harness', what: call.kind },
+        onError: { retries: 0, then: 'end' },
+      };
+    case 'part': {
+      const step = part?.(call.step ?? {}) ?? base;
+      return { ...step, id, index, next: {}, resume: false, call, onError: base.onError };
+    }
+    default: {
+      const actor = actorOfWho(call.who ?? '');
+      const tools = call.tools ?? (actor.kind === 'lane' ? 'read' : undefined);
+      return {
+        ...base,
+        actor,
+        ...(tools === undefined ? {} : { tools }),
+        ...(call.effort === undefined ? {} : { effort: call.effort as Effort }),
+        // A conversation's session stays until the flow run ends.
+        resume: call.kind === 'say',
+      };
+    }
+  }
+}
+
+/** What a finished call gives the script; `null` for an agent that failed. */
+export interface CallResult {
+  id: string;
+  /** Its step's name, for `before` and what a person reads. */
+  step: string;
+  value: unknown;
+}
