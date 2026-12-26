@@ -135,10 +135,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
         news: { off: since.daemonOff, lines: shortSince(since, visible) },
         backlog: await backlogLine(ledger),
         models: await modelLines(ledger, ctx.home.dir),
-        parts: partsFor(
-          ctx.home.dir,
-          projectOfFolder(await ledger.projects(), ctx.io.cwd) ?? null,
-        ),
+        parts: partsFor(ctx.home.dir, projectOfFolder(await ledger.projects(), ctx.io.cwd) ?? null),
       };
     },
     { snapshot: short },

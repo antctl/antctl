@@ -64,4 +64,23 @@ export default tseslint.config(
       'no-restricted-syntax': ['error', ...shellSyntax],
     },
   },
+  // A flow script is given these words by antctl.
+  {
+    files: ['examples/flows/*.js'],
+    languageOptions: {
+      globals: {
+        agent: 'readonly',
+        open: 'readonly',
+        cmd: 'readonly',
+        ask: 'readonly',
+        part: 'readonly',
+        all: 'readonly',
+        first: 'readonly',
+        merge: 'readonly',
+        group: 'readonly',
+        log: 'readonly',
+        input: 'readonly',
+      },
+    },
+  },
 );
