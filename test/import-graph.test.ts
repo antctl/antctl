@@ -97,8 +97,9 @@ const BUDGETS: { name: string; args: string[]; today: number; budget: number }[]
     today: 136,
     budget: 150,
   },
-  // P58: it checks the settings files for keys nothing reads, and hand-written limits.
-  { name: 'doctor', args: ['doctor'], today: 185, budget: 196 },
+  // P58: it checks the settings files for keys nothing reads, and hand-written limits. P74: it checks
+  // flows written as scripts too.
+  { name: 'doctor', args: ['doctor'], today: 198, budget: 206 },
   // The bundle counts as one module, so the UI's whole path is small.
   { name: 'ui (entry)', args: ['ui'], today: 49, budget: 55 },
 ];

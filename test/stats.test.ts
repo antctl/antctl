@@ -261,7 +261,7 @@ describe('the cheap-work rule (FR-13.01, P10 point 0.15)', () => {
     const home = await fleet(['ana']);
     const printed = await ok(home, ['mods', '--index']);
     expect(printed).toMatch(
-      /^## Abilities\n\nGiving out work:\n- Start with one agent\. .*\n- Give each piece of work to the cheapest lane/,
+      /^## Abilities\n\nGiving out work:\n- How many agents a job takes, .* is yours to judge from the job\. .*\n- Give each piece of work to the cheapest lane/,
     );
     expect(printed.indexOf('lowest effort that does it well')).toBeLessThan(
       printed.indexOf('- channels:'),

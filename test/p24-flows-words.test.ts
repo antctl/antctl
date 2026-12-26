@@ -325,16 +325,16 @@ describe('warnings never fail a check (P24 point 4)', () => {
       'next',
     ],
     [
-      'fanout (a sketch)',
+      'fanout (not read)',
       '[[step]]\nwho = "ana"\nfanout = { n = 2 }\n',
-      /`fanout` is a sketch/,
+      /`fanout` is not read/,
       'fanout',
     ],
-    ['join (a sketch)', '[[step]]\nwho = "ana"\njoin = "all"\n', /`join` is a sketch/, 'join'],
+    ['join (not read)', '[[step]]\nwho = "ana"\njoin = "all"\n', /`join` is not read/, 'join'],
     [
-      'on_worker_error (a sketch)',
+      'on_worker_error (not read)',
       '[[step]]\nwho = "ana"\non_worker_error = { then = "lost" }\n',
-      /`on_worker_error` is a sketch/,
+      /`on_worker_error` is not read/,
       'on_worker_error',
     ],
     [
@@ -346,10 +346,10 @@ describe('warnings never fail a check (P24 point 4)', () => {
     [
       'a parallel `next` list',
       '[[step]]\nid = "a"\nwho = "ana"\nnext = ["b", "c"]\n\n[[step]]\nid = "b"\nwho = "ana"\n\n[[step]]\nid = "c"\nwho = "ana"\n',
-      /forks parallel branches/,
+      /goes to the first of them/,
       'next',
     ],
-    ['a sub-flow', '[[step]]\nflow = "other"\n', /sub-flows are a sketch/, 'flow'],
+    ['a sub-flow', '[[step]]\nflow = "other"\n', /can't be another flow/, 'flow'],
     [
       'a SIDE line in the brief',
       '[[step]]\nwho = "ana"\ndoes = """\nwork\nSIDE: note this\n"""\n',
