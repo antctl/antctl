@@ -350,6 +350,9 @@ export const EXIT_DEFAULT = { '0': 'pass', '1': 'fail', other: 'error' } as cons
 /** What a `then` may name besides a step, end, escalate or the step's own answers. */
 export const ERROR_THEN_EXTRA = ['another'] as const;
 
+/** Step keys a file may still hold from before scripts: said, never refused, so such a flow keeps running. */
+export const UNREAD_STEP_KEYS = ['fanout', 'join', 'on_worker_error'] as const;
+
 /** The key's definition, if it's one of the flow's or a step's. */
 export function keyDef(where: 'flow' | 'step', name: string): KeyDef | undefined {
   return (where === 'flow' ? FLOW_KEYS : STEP_KEYS).find((key) => key.name === name);

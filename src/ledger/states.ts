@@ -86,16 +86,7 @@ const TASK_MOVES: Record<TaskState | '', readonly TaskState[]> = {
   '': ['queued'],
   // A task left out of a new plan version before it had a run is dropped (ADR-0022 point 9).
   // `waiting-decision`: a flow's `you` step waits for `flow answer` from the start (P26 point 3).
-  // `done`, `failed`: a flow step antctl did itself, with no run (P74).
-  queued: [
-    'running',
-    'awaiting-assigner',
-    'waiting-quota',
-    'dropped',
-    'waiting-decision',
-    'done',
-    'failed',
-  ],
+  queued: ['running', 'awaiting-assigner', 'waiting-quota', 'dropped', 'waiting-decision'],
   running: [
     'done',
     'in-review',
@@ -121,6 +112,9 @@ const TASK_MOVES: Record<TaskState | '', readonly TaskState[]> = {
   cancelled: [],
 };
 
+/** A script's step antctl did itself, with no run (P74): its task ends from the queue. No other task may. */
+const SCRIPT_STEP_MOVES: readonly TaskState[] = ['done', 'failed'];
+
 const RUN_MOVES: Record<RunState | '', readonly RunState[]> = {
   '': ['running'],
   running: ['ended'],
@@ -129,9 +123,18 @@ const RUN_MOVES: Record<RunState | '', readonly RunState[]> = {
 
 export type Entity = 'task' | 'run' | 'goal';
 
-/** True when `entity` may go from `from` (`null`: it's new) to `to` (ADR-0022's table). */
-export function allowedMove(entity: Entity, from: string | null, to: string): boolean {
+/**
+ * True when `entity` may go from `from` (`null`: it's new) to `to` (ADR-0022's table).
+ * `scriptStep`: the answer of a script's step moves its own task.
+ */
+export function allowedMove(
+  entity: Entity,
+  from: string | null,
+  to: string,
+  scriptStep = false,
+): boolean {
   if (entity === 'task') {
+    if (scriptStep && from === 'queued' && SCRIPT_STEP_MOVES.includes(to as TaskState)) return true;
     // Any non-final state can go to cancelled.
     if (to === 'cancelled') return from !== null && !isFinalTask(from);
     return (TASK_MOVES[(from ?? '') as TaskState | ''] ?? []).includes(to as TaskState);

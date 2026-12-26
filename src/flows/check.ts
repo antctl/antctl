@@ -17,6 +17,7 @@ import {
   SPECIAL_TARGETS,
   STEP_KEYS,
   TOOL_LEVELS,
+  UNREAD_STEP_KEYS,
   keyDef,
   type Finding,
   type KeyDef,
@@ -128,13 +129,12 @@ const STEP_VALIDATORS: Record<string, Validator> = {
   answers: (value) =>
     isStrings(value) && value.length > 0 ? undefined : 'a non-empty list of strings',
   next: (value) => {
-    if (typeof value === 'string') return undefined;
+    // A list is warned about in `checkStep`: such a flow goes to the first of them.
+    if (typeof value === 'string' || isStrings(value)) return undefined;
     if (isTable(value) && Object.values(value).every((item) => typeof item === 'string')) {
       return undefined;
     }
-    return isStrings(value)
-      ? 'one step: a flow of steps does one at a time, and several at once are for a flow written as a script (`flow schema`)'
-      : 'a step id, or a table from answer to step id';
+    return 'a step id, or a table from answer to step id';
   },
   for: text,
   fits: text,
@@ -224,6 +224,15 @@ class Checker {
         if (problem !== undefined && def !== undefined) {
           this.error(step, key, `\`${key}\` must be ${problem}`, typeFix(def));
         }
+        continue;
+      }
+      if (where === 'step' && (UNREAD_STEP_KEYS as readonly string[]).includes(key)) {
+        this.warn(
+          step,
+          key,
+          `\`${key}\` is not read: a flow of steps does one at a time`,
+          `remove it; work side by side is for a flow written as a script (\`${COMMAND} flow schema\`)`,
+        );
         continue;
       }
       const other = keyDef(where === 'flow' ? 'step' : 'flow', key);
@@ -572,8 +581,8 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
     c.warn(
       step,
       'next',
-      'a list in `next` forks parallel branches, which is a sketch: the first engine does not run it',
-      'use a single step id for now',
+      'a list in `next`: a flow of steps does one at a time and goes to the first of them',
+      'name one step; work side by side is for a flow written as a script',
     );
   }
 

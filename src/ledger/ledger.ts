@@ -12010,13 +12010,18 @@ export class Ledger {
    * answer, `failed` for an error, `dropped` for a timeout; the nearest move the table allows, else
    * cancelled. A move from outside a run's end (`move`) left it where it was moved. Inside a write.
    */
-  private flowSettleTaskInside(task: string, source: AnswerSource, isError: boolean): void {
+  private flowSettleTaskInside(
+    task: string,
+    source: AnswerSource,
+    isError: boolean,
+    scriptStep = false,
+  ): void {
     const state = String(this.db.prepare('SELECT state FROM tasks WHERE id = ?').get(task)?.state);
     if (isFinalTask(state) || source === 'move') return;
     const target: TaskState = source === 'timeout' ? 'dropped' : isError ? 'failed' : 'done';
     for (const to of [target, 'dropped'] as const) {
-      if (!allowedMove('task', state, to)) continue;
-      const moved = this.moveInside('task', task, to, 'flow answer', { byFlow: true });
+      if (!allowedMove('task', state, to, scriptStep)) continue;
+      const moved = this.moveInside('task', task, to, 'flow answer', { byFlow: true, scriptStep });
       if (!(moved instanceof Refusal)) return;
     }
     this.moveInside('task', task, 'cancelled', 'flow answer', { byFlow: true });
@@ -12726,7 +12731,7 @@ export class Ledger {
       },
       run.project,
     );
-    this.flowSettleTaskInside(String(entry.task), source, source === 'error');
+    this.flowSettleTaskInside(String(entry.task), source, source === 'error', true);
   }
 
   /** The end of a run that is a part of another: its step's answer, with what the run gave. Inside a write. */
@@ -13469,6 +13474,8 @@ export class Ledger {
            * task: no answer is written for the move.
            */
           byFlow?: boolean;
+          /** The answer of a script's step moves its own task, which may have had no run (P74). */
+          scriptStep?: boolean;
         } = false,
   ): HistoryRow | Refusal {
     const isNew = options === true;
@@ -13477,6 +13484,7 @@ export class Ledger {
       cascade = true,
       wait,
       byFlow = false,
+      scriptStep = false,
     } = typeof options === 'object' ? options : {};
     let from: string | null;
     if (entity === 'goal') {
@@ -13492,7 +13500,7 @@ export class Ledger {
       }
       from = isNew || !current ? null : String(current.state);
     }
-    if (!allowedMove(entity, from, to)) {
+    if (!allowedMove(entity, from, to, scriptStep)) {
       const what = from === null ? `a new ${entity} can't start as ${to}` : `${from} → ${to}`;
       return new Refusal(
         { entity, id, from, to, cause },
