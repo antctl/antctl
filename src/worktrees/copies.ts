@@ -127,8 +127,15 @@ async function changedFiles(
 }
 
 /** Whether a file (or a link) is there; a folder of that name isn't one. */
-const fileAt = (root: string, name: string): boolean =>
-  lstatSync(path.join(root, name), { throwIfNoEntry: false })?.isDirectory() === false;
+const fileAt = (root: string, name: string): boolean => {
+  try {
+    return lstatSync(path.join(root, name), { throwIfNoEntry: false })?.isDirectory() === false;
+  } catch (error) {
+    // Linux and macOS say this of `a/b` while `a` is still a file.
+    if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return false;
+    throw error;
+  }
+};
 
 /** The names that go, so that one that only changes its case isn't taken for a file that is there. */
 const goneNames = (changes: ReadonlyMap<string, { after: Blob | undefined }>): Set<string> =>
