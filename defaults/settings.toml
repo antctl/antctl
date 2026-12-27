@@ -123,6 +123,12 @@ failures_to_move_up = 2
 # `true` lets runs go on for money. A `paid_use` in a project's project.toml, a person's person.toml, a process's
 # process.toml, a flow's step or `{{command}} assign --paid-use` wins over this, the nearest first.
 paid_use = false
+# How much of what you set up in your agent tools a run gets: "all" (your own session in that folder, without your
+# online accounts), "project" (only what the project set up), "skills", "none", or names; a minus leaves one out, e.g.
+# ["all", "-notes-server"]. `{{command}} setup own` lists what there is. An `own_setup` in a project's project.toml, a
+# person's person.toml, a process's process.toml, a flow's step or `{{command}} assign --own-setup` wins over this, the
+# nearest first.
+# own_setup = "all"
 # Environment variables every agent process gets from yours; names not set on this machine are skipped. A person's
 # credentials and the run's token are added to these, nothing else.
 base_environment = [
