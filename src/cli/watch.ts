@@ -17,6 +17,7 @@ import { statSync } from 'node:fs';
 import { parseAgentRef } from '../agents/names.js';
 import { AppError, UsageError } from '../errors.js';
 import type { Ledger, RunRow } from '../ledger/ledger.js';
+import { mustSee, projectOfRun, visibleFor, type Visible } from '../ledger/visible.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { durationText, readDoing } from '../runs/doing.js';
@@ -45,6 +46,8 @@ export interface WatchOptions {
   /** Ends the watch (Ctrl+C). */
   signal?: AbortSignal;
   pollMs?: number;
+  /** What the caller may see; absent for you. */
+  visible?: Visible;
 }
 
 /** A run being followed: where its log is read up to, and what's been said of it. */
@@ -117,7 +120,7 @@ export async function watchRuns(
       );
     }
     return (await ledger.runningRuns()).filter(
-      (run) => run.agent === target.agent && !followed.has(run.id),
+      (run) => run.agent === target.agent && !skip.has(run.id) && !followed.has(run.id),
     );
   };
 
@@ -169,7 +172,10 @@ export async function watchRuns(
   };
 
   while (!signal?.aborted) {
-    for (const run of await discover()) {
+    const found = await discover();
+    const seen = options.visible ? await seenRuns(ledger, options.visible, found) : found;
+    for (const run of found) if (!seen.includes(run)) skip.add(run.id);
+    for (const run of seen) {
       const one: Followed = {
         run,
         goal: undefined,
@@ -280,7 +286,24 @@ async function tailLines(
 }
 
 /** The runs `target` names now: a task's latest and its parts' latest, or a person's live ones. */
-async function runsOf(ledger: Ledger, target: WatchTarget): Promise<RunRow[]> {
+async function runsOf(
+  ledger: Ledger,
+  target: WatchTarget,
+  visible?: Visible,
+): Promise<RunRow[]> {
+  const found = await anyRunsOf(ledger, target);
+  return visible ? seenRuns(ledger, visible, found) : found;
+}
+
+/** The runs the caller may see, the others counted as hidden. */
+async function seenRuns(ledger: Ledger, visible: Visible, runs: RunRow[]): Promise<RunRow[]> {
+  if (visible.all) return runs;
+  const out: RunRow[] = [];
+  for (const run of runs) if (!(await visible.hide(await projectOfRun(ledger, run)))) out.push(run);
+  return out;
+}
+
+async function anyRunsOf(ledger: Ledger, target: WatchTarget): Promise<RunRow[]> {
   if ('agent' in target) {
     return (await ledger.runningRuns()).filter((run) => run.agent === target.agent);
   }
@@ -304,9 +327,10 @@ export async function tailRuns(
   target: WatchTarget,
   count: number,
   full: boolean,
+  visible?: Visible,
 ): Promise<{ runs: RunTail[]; lines: { line: string }[] }> {
   const runs: RunTail[] = [];
-  for (const run of await runsOf(ledger, target)) {
+  for (const run of await runsOf(ledger, target, visible)) {
     const task = run.task === null ? undefined : await ledger.task(run.task);
     const title = task?.title ?? 'woken without a task';
     const part = 'agent' in target || run.task !== target.task;
@@ -340,8 +364,9 @@ async function showRun(
   ledger: Ledger,
   target: WatchTarget,
   env: NodeJS.ProcessEnv,
+  visible: Visible,
 ): Promise<RunRow> {
-  const run = (await runsOf(ledger, target)).find(
+  const run = (await runsOf(ledger, target, visible)).find(
     (one) => one.state === 'running' && one.terminal !== null,
   );
   if (!run?.terminal) {
@@ -405,13 +430,16 @@ export const watchCommand: CommandSpec = {
         ctx,
         async (ledger) => {
           const target = await watchTarget(ledger, text);
+          const visible = await visibleFor(ledger, ctx.home.dir);
+          if ('task' in target) await mustSee(visible, (await ledger.task(target.task))?.project);
           if (options.show === true) {
-            const run = await showRun(ledger, target, ctx.io.env);
+            const run = await showRun(ledger, target, ctx.io.env, visible);
             const name = run.terminalName ? ` (${run.terminalName})` : '';
             ctx.io.stdout(`terminal ${run.terminal}${name} shows beside you in ${HC}'s sidebar\n`);
             return;
           }
-          const tail = await tailRuns(ledger, ctx.home.dir, target, count, options.full === true);
+          const full = options.full === true;
+          const tail = await tailRuns(ledger, ctx.home.dir, target, count, full, visible);
           if (ctx.json) {
             ctx.io.stdout(`${JSON.stringify(tail)}\n`);
             return;
@@ -421,6 +449,7 @@ export const watchCommand: CommandSpec = {
             const head = run ? [runLine(run)] : [];
             ctx.io.stdout(`${[...head, ...one.lines].join('\n')}\n`);
           }
+          for (const line of visible.lines()) ctx.io.stdout(`${line}\n`);
         },
         { snapshot: false },
       );
@@ -433,7 +462,10 @@ export const watchCommand: CommandSpec = {
         ctx,
         async (ledger) => {
           const target = await watchTarget(ledger, text);
+          const visible = await visibleFor(ledger, ctx.home.dir);
+          if ('task' in target) await mustSee(visible, (await ledger.task(target.task))?.project);
           await watchRuns(ledger, ctx.home.dir, target, {
+            visible,
             full: options.full === true,
             json: ctx.json,
             out: (line) => ctx.io.stdout(`${line}\n`),

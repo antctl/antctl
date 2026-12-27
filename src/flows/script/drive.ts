@@ -5,6 +5,7 @@
 //
 // Beside that it does what no agent does: starts a flow that is a part of another, joins copies, runs
 // the check a run was started with, and wakes the flow's lead when its plan turns out wrong.
+import { allowedCompanies, outsiders } from '../../limits/companies.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { AppError } from '../../errors.js';
 import { readLanes } from '../../lanes/lanes-file.js';
@@ -556,8 +557,13 @@ export class ScriptDriver {
     const facts = await readPickFacts(ledger, home);
     const session = (await ledger.flowHangs()).get(state.run.id)?.session;
     const tool = session === undefined ? undefined : (await ledger.session(session))?.tool;
+    const allowed =
+      state.run.project === null
+        ? undefined
+        : await allowedCompanies(ledger, state.run.project);
     const ready = Object.entries(facts.lanes.lanes).filter(
       ([name, lane]) =>
+        outsiders(allowed, lane).length === 0 &&
         (lane.tier === 'strong' || lane.tier === 'mid') &&
         !isCapped(facts.lanes, name) &&
         facts.states.get(name)?.state === 'ready' &&

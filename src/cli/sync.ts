@@ -27,6 +27,9 @@ import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { projectSession } from '../sessions/route.js';
+import { allowedCompanies, outsiders } from '../limits/companies.js';
+import { mustSee, visibleFor } from '../ledger/visible.js';
+import { projectOfFolder } from '../sync/proposals.js';
 import { SESSION_TEXT_MARK } from '../runs/logs.js';
 import type { Settings } from '../settings/settings.js';
 import {
@@ -121,12 +124,27 @@ function flowNames(home: string): string[] {
   }
 }
 
+/** The project of `folder` with the companies it allows, when it limits them. */
+async function limitedProject(
+  ledger: Ledger,
+  folder: string,
+): Promise<{ name: string; allowed: string[] } | undefined> {
+  const name = projectOfFolder(await ledger.projects(), folder);
+  if (name === undefined) return undefined;
+  const allowed = await allowedCompanies(ledger, name);
+  return allowed === undefined ? undefined : { name, allowed };
+}
+
 /** The lanes a flow's step may run on now, each with its vendor and tier. */
-async function readyLanes(core: Ledger, home: string): Promise<string[]> {
+async function readyLanes(
+  core: Ledger,
+  home: string,
+  allowed: readonly string[] | undefined,
+): Promise<string[]> {
   const { file } = await readLanes(home);
   const states = await core.laneStates();
   return Object.entries(file.lanes)
-    .filter(([name]) => states.get(name)?.state === 'ready')
+    .filter(([name, lane]) => states.get(name)?.state === 'ready' && !outsiders(allowed, lane).length)
     .map(([name, lane]) => `${name} (${lane.vendor}, ${lane.tier})`);
 }
 
@@ -183,7 +201,7 @@ async function briefText(
     plan.hint ? `The hint: "${plan.hint}".` : 'No hint was given.',
     `The colony has persons: ${colony.persons.join(', ') || 'none'}; processes: ${colony.processes.join(', ') || 'none'}; projects: ${colony.projects.join(', ') || 'none'}.`,
     `Its flows: ${flowNames(home).join(', ') || 'none'}.`,
-    `Ready lanes (vendor, tier): ${(await readyLanes(core, home)).join(', ') || 'none'}.`,
+    `Ready lanes (vendor, tier): ${(await readyLanes(core, home, (await limitedProject(core, plan.folder))?.allowed)).join(', ') || 'none'}.`,
     `Ready setups that fit this folder:${setups.length === 0 ? ' none.' : ''}`,
     ...setups,
     `The sources, ${sessions} session(s) in all, in batches, each with the lane to summarise it on:`,
@@ -198,6 +216,10 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
   const folder = syncFolder(ctx, options.folder);
   const startDaemon = await withSync(ctx, async (deps, ledger, host, settings) => {
     const core = deps.ledger;
+    await mustSee(
+      await visibleFor(ledger, ctx.home.dir),
+      projectOfFolder(await core.projects(), folder),
+    );
     await settleCursors(core, folder);
     const plan = await syncPlan(deps, { folder, since, hint });
     const lanes = await syncLanes(deps, folder, plan);
@@ -221,9 +243,15 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
     ctx.io.stdout(`estimate: ${estimated.text}\n`);
     if (options.list) return false;
     if (lanes.size === 0) {
-      throw new RefusedError("no lane is ready to read this folder's history on", {
-        fix: `turn a tool on with \`${COMMAND} lane resume <tool>\`, or set \`[sync] lane\``,
-      });
+      const limited = await limitedProject(core, folder);
+      throw new RefusedError(
+        limited
+          ? `no lane is ready that project ${limited.name} allows (only ${limited.allowed.join(', ')} may see it, both who makes a model and who runs it)`
+          : "no lane is ready to read this folder's history on",
+        {
+          fix: `turn a tool on with \`${COMMAND} lane resume <tool>\`, or set \`[sync] lane\``,
+        },
+      );
     }
     if (options.yes !== true) {
       if (!ctx.io.isTerminal || !ctx.io.readLine) {
@@ -255,6 +283,7 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
     const caller = ledger.verifiedCaller;
     const by = caller.kind === 'local' || caller.kind === 'owner' ? 'you' : actorOf(caller);
     const open = options.forProject ? await projectSession(core, folder) : undefined;
+    const limited = await limitedProject(core, folder);
     const noted = options.forProject
       ? open && { session: open }
       : await callingSession(ctx, ledger, { join: true });
@@ -274,6 +303,8 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
         extra,
         detail: { sync: folder },
         session: noted?.session.id,
+        // Its task is in a limited project, so every model it uses is checked against it.
+        project: limited?.name,
       },
     );
     await core.append({
@@ -317,6 +348,10 @@ async function show(
   folder: string,
 ): Promise<void> {
   const text = await withSync(ctx, async (deps, ledger) => {
+    await mustSee(
+      await visibleFor(ledger, ctx.home.dir),
+      projectOfFolder(await ledger.projects(), folder),
+    );
     const hidden = await storedValuesToSend(ctx, ledger);
     const shown = await showText({ ...deps, hidden }, { folder, source, session });
     const caller = ledger.verifiedCaller;

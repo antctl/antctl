@@ -13,7 +13,7 @@ import {
   type Recipient,
   type TaskChoice,
 } from '../ledger/ledger.js';
-import { visibleFor } from '../ledger/visible.js';
+import { projectOfItem, visibleFor } from '../ledger/visible.js';
 import { mergeStateOf } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { notSavedIn, notSavedWords, unsavedReposIn } from '../reports/saved.js';
@@ -355,11 +355,7 @@ async function list(ctx: Context): Promise<void> {
     const visible = await visibleFor(ledger, ctx.home.dir);
     const items = [];
     for (const item of await ledger.inbox(recipient)) {
-      const project = item.task
-        ? (await ledger.task(item.task))?.project
-        : item.goal
-          ? (await ledger.goal(item.goal))?.project
-          : undefined;
+      const project = visible.all ? undefined : await projectOfItem(ledger, item);
       if (!(await visible.hide(project))) items.push(item);
     }
     const shown = [];

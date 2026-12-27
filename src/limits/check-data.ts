@@ -2,6 +2,7 @@
 // ADR-0030 points 2–4, 9): the limits holding for an agent and where each is set, the creation
 // trees the tree-counted ones cover, the running tasks, and the pool's windows and usage. Every
 // limit is read from its checked rows (FR-12.14).
+import { outerProjects } from './companies.js';
 import { parseAgentRef } from '../agents/names.js';
 import { holds } from '../grants/grants.js';
 import { readLanes } from '../lanes/lanes-file.js';
@@ -37,6 +38,19 @@ export async function heldLimits(ledger: Ledger, ref: string): Promise<HeldLimit
     on: ref,
     setter: entry.setter,
   }));
+  // A project inside another is held by the outer one's companies too.
+  if (ref.startsWith('project:')) {
+    for (const outer of await outerProjects(ledger, ref.slice('project:'.length))) {
+      const limit = (await currentLimits(ledger, `project:${outer}`)).get('allowed_vendors');
+      if (!limit) continue;
+      out.push({
+        key: limit.key,
+        value: limit.value,
+        on: `project:${outer}`,
+        setter: limit.setter,
+      });
+    }
+  }
   const agent = parseAgentRef(ref);
   if (!agent) return out;
   for (const tree of await treeLimits(ledger, agent.name)) {

@@ -5,7 +5,8 @@
 // as "a goal in a restricted project", without its title. A call from outside every run is yours
 // and sees everything. Every reading command (`status`, `inbox`, `review`'s listing, the main
 // session's context and "since you last looked") filters through this one module.
-import type { Ledger } from './ledger.js';
+import { RefusedError } from '../errors.js';
+import type { InboxItem, Ledger, RunRow } from './ledger.js';
 
 /** How a hidden goal shows to a run its project leaves out. */
 export const RESTRICTED_GOAL = 'a goal in a restricted project';
@@ -21,6 +22,8 @@ export class Visible {
     readonly vendor: string | undefined,
     /** The calling run, when it's a run's call. */
     readonly run?: string,
+    /** Who runs the calling run's model, when that is known; it must be allowed too. */
+    readonly runBy?: string,
   ) {}
 
   /** True when the caller sees everything (a call from outside every run). */
@@ -33,15 +36,15 @@ export class Visible {
     if (this.vendor === undefined || project === null || project === undefined) return false;
     if (!this.allowed.has(project)) {
       // Loaded only for a run's call: yours never reaches here (P20 phase 2).
-      const { currentLimits } = await import('../limits/limits.js');
-      const limit = (await currentLimits(this.ledger, `project:${project}`)).get('allowed_vendors');
-      this.allowed.set(
-        project,
-        limit ? (limit.value as string[]).map((one) => one.toLowerCase()) : undefined,
-      );
+      const { allowedCompanies } = await import('../limits/companies.js');
+      this.allowed.set(project, await allowedCompanies(this.ledger, project));
     }
     const allowed = this.allowed.get(project);
-    return allowed !== undefined && !allowed.includes(this.vendor);
+    return (
+      allowed !== undefined &&
+      (!allowed.includes(this.vendor) ||
+        (this.runBy !== undefined && !allowed.includes(this.runBy.toLowerCase())))
+    );
   }
 
   /** Counts one hidden item of `project`. */
@@ -80,6 +83,39 @@ export class Visible {
 }
 
 /**
+ * Refuses when the caller may not see `project`, saying so: what a command that shows one thing
+ * does where a list counts it as hidden.
+ */
+export async function mustSee(visible: Visible, project: string | null | undefined): Promise<void> {
+  if (!(await visible.hide(project))) return;
+  throw new RefusedError(
+    `hidden for project ${project}: the company of your model, or the one that runs it, may not see it`,
+  );
+}
+
+/** The project an item is about: its task's, its goal's, or the one the run that wrote it works in. */
+export async function projectOfItem(ledger: Ledger, item: InboxItem): Promise<string | undefined> {
+  const task = item.task === null ? undefined : await ledger.task(item.task);
+  if (task?.project) return task.project;
+  const goal = item.goal === null ? undefined : await ledger.goal(item.goal);
+  if (goal?.project) return goal.project;
+  const run = item.byRun === null ? undefined : await ledger.run(item.byRun);
+  return run ? projectOfRun(ledger, run) : undefined;
+}
+
+/** The project a run works in: its task's, its goal's, or the one whose folder it was run in. */
+export async function projectOfRun(ledger: Ledger, run: RunRow): Promise<string | undefined> {
+  const task = run.task === null ? undefined : await ledger.task(run.task);
+  if (task?.project) return task.project;
+  const goal = (await ledger.runContext(run.id))?.goal;
+  const project = typeof goal === 'string' ? (await ledger.goal(goal))?.project : undefined;
+  if (project) return project;
+  if (run.space === null) return undefined;
+  const { projectOfFolder } = await import('../sync/proposals.js');
+  return projectOfFolder(await ledger.projects(), run.space);
+}
+
+/**
  * The filter for the ledger's caller: a run's (a `desk`'s included) by its lane's vendor, read
  * from lanes.toml; a lane no longer there counts as its tool's name, so a restricted project
  * stays hidden. A call from outside every run sees everything.
@@ -92,6 +128,7 @@ export async function visibleFor(ledger: Ledger, home: string): Promise<Visible>
   const lane = (await ledger.run(run))?.lane;
   const { readLanes } = await import('../lanes/lanes-file.js');
   const lanes = (await readLanes(home)).file.lanes;
-  const vendor = (lane === undefined ? undefined : lanes[lane]?.vendor) ?? lane?.split('/')[0];
-  return new Visible(ledger, (vendor ?? 'unknown').toLowerCase(), run);
+  const known = lane === undefined ? undefined : lanes[lane];
+  const vendor = known?.vendor ?? lane?.split('/')[0];
+  return new Visible(ledger, (vendor ?? 'unknown').toLowerCase(), run, known?.run_by);
 }

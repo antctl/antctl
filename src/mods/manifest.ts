@@ -101,6 +101,10 @@ const KIND_SECTIONS: Readonly<Record<Kind, Record<string, v.GenericSchema>>> = {
       skips_instruction_files: v.optional(v.boolean()),
       // False when the tool's own web tools can't be turned off (ADR-0017, P08 point 0.4).
       skips_web_tools: v.optional(v.boolean()),
+      // Who runs its models (a company, or "{provider}"), and providers that go by another
+      // company's name (`lanes/run-by.ts`).
+      runs_models: v.optional(v.pipe(v.string(), v.minLength(1, 'must name a company'))),
+      providers: v.optional(v.record(v.string(), v.string())),
     }),
   },
   trigger: { trigger: loose },

@@ -13,6 +13,7 @@
 // most `tool_start_rate` runs start on one agent tool in any 60 s (`start-rate.ts`). Persons'
 // pending items are intents too (`wake.ts`): a group whose collection window has passed is a wake
 // run, first within its priority, started on the person's lane after its own checks.
+import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { adapterSupports } from '../abilities/supports.js';
 import { parseAgentRef } from '../agents/names.js';
 import { effortOfTask } from '../agents/effort.js';
@@ -275,6 +276,12 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     const pool = due && facts.lanes.lanes[due.lane]?.pool;
     const state = pool === undefined ? undefined : facts.pools.get(pool)?.state;
     if (!due || pool === undefined || state === 'out' || state === 'probing') return false;
+    // A lock set since: the old model's company may not see the project now, so it writes nothing.
+    const about = kept.project;
+    if (about && outsiders(await allowedCompanies(ledger, about), facts.lanes.lanes[due.lane]!).length) {
+      await noteRenewal(ledger, kept, kept.runs.at(-1)!, due.why, '');
+      return false;
+    }
     if (rate.full(due.lane)) return false;
     try {
       const { run, done } = await wakeStart({

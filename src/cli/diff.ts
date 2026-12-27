@@ -10,6 +10,7 @@ import { parseProjectPath, readBlob } from '../history/store.js';
 import { fullCommit, handedIn } from '../host-api/handed-in.js';
 import { notSavedOf, notSavedWords } from '../reports/saved.js';
 import { projectRepo } from '../host-api/requests.js';
+import { mustSee, projectOfRun, visibleFor, type Visible } from '../ledger/visible.js';
 import type { HistoryRow, Ledger } from '../ledger/ledger.js';
 import { gitOut } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
@@ -38,9 +39,22 @@ export function parseNumstat(stdout: string): DiffFileStat[] {
   return out;
 }
 
+/** The changes the caller may see: a file of a hidden project is left out. */
+export async function seenChanges(
+  visible: Visible,
+  changes: HistoryRow[],
+): Promise<HistoryRow[]> {
+  return visible.filter(
+    changes,
+    (row) => parseProjectPath((row.body as { path?: string }).path ?? '')?.project,
+  );
+}
+
 /** The task's diff: its handed-in commit, else the file-history rows of its runs. */
 async function taskDiff(ctx: Context, ledger: Ledger, id: string) {
   const task = (await ledger.task(id))!;
+  const visible = await visibleFor(ledger, ctx.home.dir);
+  await mustSee(visible, task.project);
   const lost = await notSavedOf(ledger, id);
   if (lost) throw new AppError(`task ${shortId(id)} is ${task.state}, ${notSavedWords(lost)}`);
   const handed = await handedIn(ledger, id);
@@ -71,7 +85,7 @@ async function taskDiff(ctx: Context, ledger: Ledger, id: string) {
   const files: DiffFileStat[] = [];
   const lines: string[] = [];
   for (const run of runs) {
-    const changes = await ledger.runFileChanges(run.id);
+    const changes = await seenChanges(visible, await ledger.runFileChanges(run.id));
     for (const one of changes) {
       const body = one.body as { path?: string; added?: number; removed?: number };
       const file = body.path ?? '';
@@ -206,10 +220,13 @@ export const diffCommand: CommandSpec = {
       const run = chat
         ? await chatRunOf(ledger, ctx.io.cwd)
         : await resolveId(ledger, 'run', runArg!);
-      const changes = await ledger.runFileChanges(run);
+      const visible = await visibleFor(ledger, ctx.home.dir);
+      const row = await ledger.run(run);
+      if (row && !visible.all) await mustSee(visible, await projectOfRun(ledger, row));
+      const changes = await seenChanges(visible, await ledger.runFileChanges(run));
       if (changes.length > 0) return recordedDiff(ledger, ctx.home.dir, run, changes);
       // A worktree run records no file changes: its task's handed-in commit is its diff.
-      const task = (await ledger.run(run))?.task;
+      const task = row?.task;
       return task ? taskDiff(ctx, ledger, task) : recordedDiff(ledger, ctx.home.dir, run, []);
     });
     if (ctx.json) {

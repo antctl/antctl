@@ -13,3 +13,5 @@ tool = "Claude Code"
 # The repo instruction files Claude Code reads; --setting-sources "" turns its own loading off, and
 # antctl loads them as project content (ADR-0008 point 2).
 instruction_files = ["CLAUDE.md"]
+# Who runs its models, so who gets the text (a project's allowed_vendors).
+runs_models = "anthropic"

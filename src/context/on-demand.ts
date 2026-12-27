@@ -8,7 +8,7 @@ import path from 'node:path';
 import { parseMarkdown } from '../files/markdown.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { lessonDate, parseLesson } from '../lessons/file.js';
-import { currentLimits } from '../limits/limits.js';
+import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { COMMAND } from '../name.js';
 import {
   filesUnder,
@@ -55,14 +55,14 @@ export class FolderReader {
     private readonly ledger: Ledger,
     private readonly home: string,
     private readonly vendor: string | undefined,
+    /** Who runs the run's model, when that is known. */
+    private readonly runBy?: string,
   ) {}
 
   /** The vendors a project allows, or undefined when it doesn't limit them. */
   private async allowed(project: string): Promise<string[] | undefined> {
     if (!this.vendors.has(project)) {
-      const limits = await currentLimits(this.ledger, `project:${project}`);
-      const limit = limits.get('allowed_vendors');
-      this.vendors.set(project, limit ? (limit.value as string[]) : undefined);
+      this.vendors.set(project, await allowedCompanies(this.ledger, project));
     }
     return this.vendors.get(project);
   }
@@ -82,9 +82,10 @@ export class FolderReader {
     const project = frontMatterProject(text, file) ?? author?.project ?? tagged;
     if (project !== undefined && this.vendor !== undefined) {
       const allowed = await this.allowed(project);
-      if (allowed && !allowed.includes(this.vendor)) {
+      const out = outsiders(allowed, { vendor: this.vendor, run_by: this.runBy });
+      if (out.length > 0) {
         return {
-          why: `hidden for project ${project}, whose allowed vendors leave out ${this.vendor}`,
+          why: `hidden for project ${project}, whose allowed vendors leave out ${out.join(' and ')}`,
         };
       }
     }

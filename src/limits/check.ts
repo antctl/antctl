@@ -12,6 +12,7 @@ import {
 } from '../lanes/effort.js';
 import type { UsageRow } from '../ledger/ledger.js';
 import { isCacheRead } from '../scorecard/tokens.js';
+import { allowCommand, outsiders } from './companies.js';
 import { budgetShare, laneCovers, limitText, type LimitValue } from './keys.js';
 import { setterText, type Setter } from './rules.js';
 
@@ -70,8 +71,10 @@ function ofKey(limits: readonly HeldLimit[], key: string): HeldLimit[] {
 
 export interface LaneCheck {
   lane: string;
-  /** The lane's vendor, from lanes.toml. */
+  /** The lane's vendor, from lanes.toml: who made the model. */
   vendor: string;
+  /** Who runs the model, when that is known (the lane's `run_by`). */
+  runBy?: string | undefined;
   /** The assignee's limits; for a process running as a person, both agents' (ADR-0009 §4). */
   assignee: readonly HeldLimit[];
   /** The assigner's, when an agent assigned the task; none when you did. */
@@ -103,13 +106,20 @@ export function checkLane(input: LaneCheck): Verdict {
     }
   }
   for (const limit of ofKey(input.project ?? [], 'allowed_vendors')) {
-    if (!(limit.value as string[]).includes(input.vendor)) {
-      return refuse(
-        limit,
-        'refused',
-        `lane ${input.lane} is vendor ${input.vendor}'s, which may not see the project`,
-      );
-    }
+    const allowed = limit.value as string[];
+    const out = outsiders(allowed, { vendor: input.vendor, run_by: input.runBy });
+    if (out.length === 0) continue;
+    const who = out.includes(input.vendor.toLowerCase())
+      ? `is vendor ${input.vendor}'s`
+      : `is run by ${out[0]}`;
+    const refusal = refuse(
+      limit,
+      'refused',
+      `lane ${input.lane} ${who}, which may not see the project`,
+    );
+    const command = allowCommand(limit.on.slice('project:'.length), allowed, out);
+    refusal.why += `; to allow ${out.join(' and ')}, run \`${command}\` yourself`;
+    return refusal;
   }
   return ALLOWED;
 }

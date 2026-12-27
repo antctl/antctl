@@ -29,10 +29,11 @@ import {
 import { fullCommit, handedIn } from '../host-api/handed-in.js';
 import { projectRepo } from '../host-api/requests.js';
 import { LEASES, type HistoryRow, type Ledger } from '../ledger/ledger.js';
+import { mustSee, projectOfRun, visibleFor } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
 import { gitOut } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
-import { parseNumstat } from './diff.js';
+import { parseNumstat, seenChanges } from './diff.js';
 import { resolveId, shortId } from './ids.js';
 import { localTime } from './ledger.js';
 import { cliHostDeps } from './merge.js';
@@ -642,7 +643,10 @@ export const historyCommand: CommandSpec = {
         const run = chat
           ? await chatRunOf(ledger, ctx.io.cwd)
           : await resolveId(ledger, 'run', runArg!);
-        const changes = await ledger.runFileChanges(run);
+        const visible = await visibleFor(ledger, home);
+        const row = await ledger.run(run);
+        if (row && !visible.all) await mustSee(visible, await projectOfRun(ledger, row));
+        const changes = await seenChanges(visible, await ledger.runFileChanges(run));
         if (changes.length === 0) {
           const runRow = await ledger.run(run);
           const taskRow = runRow?.task ? await ledger.task(runRow.task) : undefined;
@@ -745,6 +749,13 @@ export const historyCommand: CommandSpec = {
         return;
       }
       const file = await historyPath(ledger, home, ctx.io.cwd, fileArg!);
+      const visible = await visibleFor(ledger, home);
+      if (!visible.all) {
+        await mustSee(
+          visible,
+          parseProjectPath(file)?.project ?? (await ledger.fileAuthor(file))?.project,
+        );
+      }
       const changes = await ledger.fileChanges(file);
       if (undoRef !== undefined) {
         if (undoRef === true) {

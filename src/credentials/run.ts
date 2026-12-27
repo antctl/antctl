@@ -9,7 +9,7 @@ import { AppError } from '../errors.js';
 import { credentialEnv, readCredentials, type CredentialEntry } from '../grants/credentials.js';
 import { holds } from '../grants/grants.js';
 import type { Ledger } from '../ledger/ledger.js';
-import { currentLimits } from '../limits/limits.js';
+import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { COMMAND, ENV_PREFIX } from '../name.js';
 import type { CredentialValues } from './values.js';
 import { knownCredentials } from './values.js';
@@ -44,6 +44,8 @@ export interface RunCredentialInput {
   project?: string | undefined;
   /** The vendor of the run's lane. */
   vendor: string;
+  /** Who runs the lane's model, when that is known; it must be allowed too. */
+  runBy?: string | undefined;
   /** A bare lane's: the names its assignment lists (FR-07.08). */
   named?: readonly string[] | undefined;
 }
@@ -101,12 +103,11 @@ export async function runCredentials(
   /** The vendors `project` allows, or undefined when it doesn't limit them (FR-07.07). */
   const allowed = async (project: string): Promise<string[] | undefined> => {
     if (!vendors.has(project)) {
-      const limit = (await currentLimits(deps.ledger, `project:${project}`)).get('allowed_vendors');
-      vendors.set(project, limit ? (limit.value as string[]) : undefined);
+      vendors.set(project, await allowedCompanies(deps.ledger, project));
     }
     return vendors.get(project);
   };
-  const vendor = input.vendor.toLowerCase();
+  const lane = { vendor: input.vendor, run_by: input.runBy };
   const given: GivenCredential[] = [];
   const files: RunCredentials['files'] = [];
   const missing: string[] = [];
@@ -127,7 +128,7 @@ export async function runCredentials(
     let kept = false;
     for (const project of projects) {
       const vendorsAllowed = await allowed(project);
-      if (vendorsAllowed && !vendorsAllowed.some((one) => one.toLowerCase() === vendor))
+      if (outsiders(vendorsAllowed, lane).length > 0)
         kept = true;
     }
     if (kept) continue;

@@ -13,3 +13,16 @@ tool = "OpenCode"
 # The repo instruction files OpenCode reads; OPENCODE_DISABLE_PROJECT_CONFIG=1 turns its own loading
 # off, and antctl loads them as project content (ADR-0008 point 2).
 instruction_files = ["AGENTS.md"]
+# Who runs a model, so who gets the text (a project's allowed_vendors): the provider it is
+# served by, the part of its id before "/". OpenCode's own models are run by "opencode".
+runs_models = "{provider}"
+
+# A provider that is another company under another name.
+[adapter.providers]
+"google-vertex" = "google"
+"google-vertex-anthropic" = "google"
+"amazon-bedrock" = "amazon"
+"azure" = "microsoft"
+"azure-cognitive-services" = "microsoft"
+"github-copilot" = "github"
+"github-models" = "github"

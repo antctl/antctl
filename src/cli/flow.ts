@@ -4,6 +4,7 @@
 // and, from P26, a real start and following a flow run: its entries, a wait on the flow tables, an
 // answer for a `you` step, a stop, the runs, and a run's outputs. With `--json` an error is
 // `{"error":{"code","what","fix"}}`.
+import { mustSee, visibleFor } from '../ledger/visible.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -308,7 +309,7 @@ async function guarded(ctx: Context, run: () => Promise<void>): Promise<void> {
 }
 
 /** The flow run `ref` names (its id, or 6 or more of its last characters), or a usage error. */
-async function runOf(ledger: Ledger, ref: string): Promise<FlowRunRow> {
+async function runOf(ctx: Context, ledger: Ledger, ref: string): Promise<FlowRunRow> {
   const end = ref.trim().toLowerCase();
   let run = await ledger.flowRun(end);
   // The id a question shows (P40 point 6): the request of a `you` step names its run.
@@ -323,6 +324,7 @@ async function runOf(ledger: Ledger, ref: string): Promise<FlowRunRow> {
       fix: `\`${COMMAND} flow runs\` lists them`,
     });
   }
+  await mustSee(await visibleFor(ledger, ctx.home.dir), run.project);
   return run;
 }
 
@@ -958,7 +960,7 @@ const showCommand: CommandSpec = {
     await guarded(ctx, async () => {
       const { daemonAlive } = await import('../daemon/alive.js');
       const view = await withReadLedger(ctx, async (ledger) => {
-        const run = await runOf(ledger, String(args[0]));
+        const run = await runOf(ctx, ledger, String(args[0]));
         const alive = (await daemonAlive(ctx.home.dir, ledger)).alive;
         return viewOf(ctx, ledger, run, alive);
       });
@@ -1087,7 +1089,7 @@ export async function waitOnRun(
       }
     }
     const done = await withReadLedger(ctx, async (ledger) => {
-      const found = await runOf(ledger, ref);
+      const found = await runOf(ctx, ledger, ref);
       const by = taps.tapCaller(ledger.verifiedCaller, me);
       for (;;) {
         const run = (await ledger.flowRun(found.id))!;
@@ -1187,7 +1189,7 @@ const answerCommand: CommandSpec = {
         ctx,
         async (ledger) => {
           installFlowLaneResolver(ctx.home.dir);
-          const run = await runOf(ledger, String(args[0]));
+          const run = await runOf(ctx, ledger, String(args[0]));
           const done = await ledger.answerFlowStep(run.id, String(args[1]), undefined, note);
           return { done, running: (await daemonAlive(ctx.home.dir, ledger)).alive };
         },
@@ -1244,7 +1246,7 @@ const changeCommand: CommandSpec = {
       }
       const how = options.fromHere === true ? 'goOn' : 'repair';
       const preview = await withReadLedger(ctx, async (ledger) => {
-        const run = await runOf(ledger, String(args[0]));
+        const run = await runOf(ctx, ledger, String(args[0]));
         return { run, ...(how === 'goOn' ? {} : await changePreview(ledger, run.id, from.source)) };
       });
       const kept =
@@ -1342,7 +1344,7 @@ const stopCommand: CommandSpec = {
       const stopped = await withLedger(
         ctx,
         async (ledger) => {
-          const run = await runOf(ledger, String(args[0]));
+          const run = await runOf(ctx, ledger, String(args[0]));
           return ledger.stopFlow(run.id);
         },
         { poke: true },
@@ -1375,10 +1377,14 @@ const runsCommand: CommandSpec = {
         throw new UsageError(`--state ${state} isn't one of ${FLOW_STATES.join(', ')}`);
       }
       const rows = await withReadLedger(ctx, async (ledger) => {
-        const runs = await ledger.flowRuns({
-          ...(state === undefined ? {} : { state: state as FlowState }),
-          ...(typeof options.flow === 'string' ? { flow: options.flow } : {}),
-        });
+        const visible = await visibleFor(ledger, ctx.home.dir);
+        const runs = await visible.filter(
+          await ledger.flowRuns({
+            ...(state === undefined ? {} : { state: state as FlowState }),
+            ...(typeof options.flow === 'string' ? { flow: options.flow } : {}),
+          }),
+          (run) => run.project,
+        );
         const out = [];
         for (const run of runs) {
           const cost = await ledger.flowCost(run.id);
@@ -1427,7 +1433,7 @@ const runsCommand: CommandSpec = {
  */
 async function rawOutput(ctx: Context, runArg: string, step: string): Promise<void> {
   const found = await withReadLedger(ctx, async (ledger) => {
-    const run = await runOf(ledger, runArg);
+    const run = await runOf(ctx, ledger, runArg);
     const entries = (await ledger.flowEntries(run.id)).filter((one) => one.step === step);
     if (entries.length === 0) {
       const steps = [...new Set((await ledger.flowEntries(run.id)).map((one) => one.step))];
@@ -1497,7 +1503,7 @@ const outputCommand: CommandSpec = {
     await guarded(ctx, async () => {
       if (options.script === true) {
         const source = await withReadLedger(ctx, async (ledger) => {
-          const run = await runOf(ledger, String(args[0]));
+          const run = await runOf(ctx, ledger, String(args[0]));
           const state = await ledger.scriptState(run.id);
           if (!state)
             throw new UsageError(`flow run ${shortId(run.id)} goes by a file of steps, no script`);
@@ -1519,7 +1525,7 @@ const outputCommand: CommandSpec = {
         });
       }
       const found = await withReadLedger(ctx, async (ledger) => {
-        const run = await runOf(ledger, String(args[0]));
+        const run = await runOf(ctx, ledger, String(args[0]));
         const outputs = await ledger.flowOutputs(run.id, { name: String(args[1]), latest: true });
         if (outputs.length === 0) {
           const names = [...new Set((await ledger.flowOutputs(run.id)).map((one) => one.name))];

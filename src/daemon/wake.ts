@@ -18,7 +18,7 @@ import type { AgentInfo } from '../agents/load.js';
 import { howToAnswer, itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
 import type { Effort } from '../lanes/effort.js';
-import { pickLane, type PickFacts, type Picked } from '../lanes/pick.js';
+import { fallbackOrder, pickLane, type PickFacts, type Picked } from '../lanes/pick.js';
 import {
   KEPT_EVENTS,
   type GoalRow,
@@ -29,7 +29,9 @@ import {
 import { keptWait } from '../runs/kept.js';
 import { restingTask } from '../runs/rest.js';
 import { PRIORITIES, isFinalTask, type Priority } from '../ledger/states.js';
-import { checkBudget, checkParallel } from '../limits/check.js';
+import { checkBudget, checkParallel, type HeldLimit } from '../limits/check.js';
+import { allowedCompanies, outsiders } from '../limits/companies.js';
+import { projectOfItem } from '../ledger/visible.js';
 import { budgetInput, heldLimits, parallelInput } from '../limits/check-data.js';
 import type { PartsLoader } from '../mods/loader.js';
 import { COMMAND } from '../name.js';
@@ -275,6 +277,37 @@ export async function wakeLane(
   const effort: Effort = effortFor(undefined, info, deps.settings.runs.effort);
   const project = wake.goal?.project ?? wake.kept?.project ?? undefined;
   const abilities = info.person.abilities;
+  // Whoever is woken must be allowed to see the projects of what it is given, goal or no goal.
+  const projects = new Set(project ? [project] : []);
+  const order = [
+    info.person.default_lane,
+    ...fallbackOrder(facts, {
+      lane: info.person.default_lane,
+      fallbacks: info.person.fallback_lanes,
+      anyVendor: info.person.fallback_any_vendor ?? deps.settings.runs.fallbackAnyVendor,
+    }),
+  ];
+  for (const item of [...wake.items]) {
+    const about = await projectOfItem(ledger, item);
+    const allowed = about === undefined ? undefined : await allowedCompanies(ledger, about);
+    if (about === undefined || allowed === undefined) continue;
+    const lanes = order.flatMap((name) => facts.lanes.lanes[name] ?? []);
+    if (lanes.some((lane) => outsiders(allowed, lane).length === 0)) {
+      projects.add(about);
+      continue;
+    }
+    // None of its models may ever see it: the item fails, and the rest go on.
+    await ledger.failItem(
+      item,
+      `item ${shortId(item.id)} for ${ref} is about project ${about}, which only ${allowed.join(', ')} may see, and none of its models is made and run by them`,
+    );
+    wake.items.splice(wake.items.indexOf(item), 1);
+  }
+  if (wake.items.length === 0) return { held: 'nothing it may see is left to handle' };
+  const projectLimits: HeldLimit[] = [];
+  for (const one of projects) {
+    projectLimits.push(...(await heldLimits(ledger, `project:${one}`)));
+  }
   const picked: Picked = pickLane(facts, {
     lane: info.person.default_lane,
     effort,
@@ -283,7 +316,7 @@ export async function wakeLane(
     anyVendor: info.person.fallback_any_vendor ?? deps.settings.runs.fallbackAnyVendor,
     assignee: await heldLimits(ledger, ref),
     assigner: [],
-    project: project ? await heldLimits(ledger, `project:${project}`) : [],
+    project: projectLimits,
     abilities,
     abilityParts:
       abilities.length > 0 ? await deps.loader.effective('ability', project) : new Map(),

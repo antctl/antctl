@@ -11,6 +11,8 @@
 // run one at a time (the dispatcher), and a schedule adds no firing while one of its own still
 // waits. Retired, invalid and finished processes don't fire, and nothing fires under a
 // `stop --all` hold: `resume` fires a missed schedule once.
+import { allowedCompanies } from '../limits/companies.js';
+import { projectOfItem } from '../ledger/visible.js';
 import { isCapped } from '../lanes/caps.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -258,6 +260,8 @@ interface Firing {
   extra?: string;
   /** The main session that asked for it: its task's questions are routed there. */
   session?: string;
+  /** The project of what it was given, when that project limits who may see it. */
+  project?: string | undefined;
 }
 
 /** Fires the processes whose time, event or message has come (ADR-0026). */
@@ -377,6 +381,7 @@ export async function fireNow(
     extra: string;
     detail?: Record<string, unknown>;
     session?: string | undefined;
+    project?: string | undefined;
   },
   /** The task whose run fired it, so views hang the firing's task under it. */
   fromTask?: string,
@@ -406,6 +411,7 @@ export async function fireNow(
       items: [],
       ...(input ? { extra: input.extra } : {}),
       ...(input?.session === undefined ? {} : { session: input.session }),
+      ...(input?.project === undefined ? {} : { project: input.project }),
     },
     [],
     facts,
@@ -517,6 +523,14 @@ async function fireOne(
   }
   const lane = processLane(info, facts);
   if (!lane) throw new Error(`process ${info.name} has no lane: lanes.toml names none`);
+  // A process of no project that is given something of a limited one works for it there, so the
+  // project's companies hold for every model that reads it.
+  let project = scope ?? firing.project ?? null;
+  for (const item of items) {
+    if (project !== null) break;
+    const about = await projectOfItem(ledger, item);
+    if (about !== undefined && (await allowedCompanies(ledger, about))) project = about;
+  }
   const inputs = [
     `Fired by ${firing.text}.`,
     ...(firing.extra === undefined ? [] : [firing.extra]),
@@ -561,7 +575,7 @@ async function fireOne(
       owner: info.ref,
       lane: lane.lane,
       effort: effortFor(undefined, info, deps.settings.runs.effort),
-      ...(scope === null ? {} : { project: scope }),
+      ...(project === null ? {} : { project }),
       detail: { lane_why: lane.why },
       brief,
       ...(firing.session === undefined ? {} : { session: firing.session }),

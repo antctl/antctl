@@ -34,6 +34,8 @@ import {
 } from '../tool-history/history.js';
 import { estimateTokens, windowStart } from '../tool-history/window.js';
 import type { SessionMessage } from '../adapters/contract.js';
+import { allowedCompanies, outsiders } from '../limits/companies.js';
+import { projectOfFolder } from './proposals.js';
 
 /** The rows a sync writes (ADR-0034 points 4 and 8). */
 export const SYNC_EVENTS = {
@@ -164,12 +166,30 @@ export async function syncLanes(
   folder: string,
   plan?: SyncPlan,
 ): Promise<Map<string, string>> {
-  const cheap = await cheapLanes(deps.ledger, deps.home);
-  if (deps.perVendor) return cheap;
+  // The folder's project's companies hold for who reads its sessions (`allowed_vendors`).
+  const project = projectOfFolder(await deps.ledger.projects(), folder);
+  const allowed =
+    project === undefined ? undefined : await allowedCompanies(deps.ledger, project);
+  const cheap = await cheapLanes(deps.ledger, deps.home, allowed);
   const { file } = await readLanes(deps.home);
+  if (deps.perVendor) {
+    // Sessions of a company that may not see the project are read by one that may.
+    const [other] = cheap.values();
+    if (allowed !== undefined && other !== undefined) {
+      for (const lane of Object.values(file.lanes)) {
+        if (!cheap.has(lane.vendor)) cheap.set(lane.vendor, other);
+      }
+    }
+    return cheap;
+  }
   const states = await deps.ledger.laneStates();
+  const named = deps.lane === undefined ? undefined : file.lanes[deps.lane];
   let one =
-    deps.lane !== undefined && states.get(deps.lane)?.state === 'ready' ? deps.lane : undefined;
+    deps.lane !== undefined &&
+    states.get(deps.lane)?.state === 'ready' &&
+    (named === undefined || outsiders(allowed, named).length === 0)
+      ? deps.lane
+      : undefined;
   const pick = (vendor: string | undefined): string | undefined =>
     vendor !== undefined ? cheap.get(vendor) : undefined;
   if (one === undefined) {
@@ -205,7 +225,12 @@ export async function syncLanes(
 }
 
 /** The cheapest ready lane of each vendor (ADR-0034 point 5). */
-export async function cheapLanes(ledger: Ledger, home: string): Promise<Map<string, string>> {
+export async function cheapLanes(
+  ledger: Ledger,
+  home: string,
+  /** The companies the folder's project allows; no limit when absent. */
+  allowed?: readonly string[],
+): Promise<Map<string, string>> {
   const { file } = await readLanes(home);
   const states = await ledger.laneStates();
   const rank = (tier: string): number => {
@@ -214,7 +239,7 @@ export async function cheapLanes(ledger: Ledger, home: string): Promise<Map<stri
   };
   const out = new Map<string, { lane: string; rank: number; weight: number }>();
   for (const [name, lane] of Object.entries(file.lanes)) {
-    if (states.get(name)?.state !== 'ready') continue;
+    if (states.get(name)?.state !== 'ready' || outsiders(allowed, lane).length > 0) continue;
     const mine = { lane: name, rank: rank(lane.tier), weight: lane.weight };
     const best = out.get(lane.vendor);
     if (!best || mine.rank < best.rank || (mine.rank === best.rank && mine.weight < best.weight)) {

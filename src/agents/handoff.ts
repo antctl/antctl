@@ -96,7 +96,7 @@ export async function handOff(deps: HandoffDeps, input: HandoffInput): Promise<H
   const own = await heldLimits(ledger, self);
   const problems: string[] = [];
   const verdicts = [
-    checkLane({ lane: input.lane, vendor: lane!.vendor, assignee: own }),
+    checkLane({ lane: input.lane, vendor: lane!.vendor, runBy: lane!.run_by, assignee: own }),
     checkEffort({
       lane: input.lane,
       asked: effortFor(undefined, info, deps.effort),
@@ -123,6 +123,7 @@ export async function handOff(deps: HandoffDeps, input: HandoffInput): Promise<H
       const verdict = checkLane({
         lane: input.lane,
         vendor: lane!.vendor,
+        runBy: lane!.run_by,
         assignee: own,
         assigner:
           task.assigner === 'you' || flowOfAssigner(task.assigner) !== undefined

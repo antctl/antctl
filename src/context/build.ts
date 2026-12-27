@@ -48,7 +48,7 @@ export interface ContextRequest {
    * The run's lane, and its vendor, for the project filter (FR-02.09); without one nothing is
    * hidden. A run always passes it.
    */
-  lane?: { name: string; vendor: string };
+  lane?: { name: string; vendor: string; run_by?: string | undefined };
   /** Where the run's repo files are (`repo.ts`). */
   repo?: RepoPlace;
   /**
@@ -220,7 +220,7 @@ export async function buildContext(
   const files: LoadedFile[] = [];
   const leftOut: LeftOut[] = [];
   const sections: string[] = [];
-  const reader = new FolderReader(ledger, home, request.lane?.vendor);
+  const reader = new FolderReader(ledger, home, request.lane?.vendor, request.lane?.run_by);
 
   /** Loads the files `paths` (from your colony) into `layer`, filtered by their project tag. */
   const loadFolderFiles = async (

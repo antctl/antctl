@@ -27,7 +27,7 @@ async function placesOf(
   ctx: Context,
   ledger: Ledger,
   asked: { person?: string; project?: string },
-): Promise<{ places: NotesOf[]; vendor?: string | undefined }> {
+): Promise<{ places: NotesOf[]; vendor?: string | undefined; runBy?: string | undefined }> {
   const run = ledger.callerRun();
   if (run === undefined) {
     if (asked.project !== undefined) await assertProject(ledger, asked.project);
@@ -70,7 +70,8 @@ async function placesOf(
     (typeof goal === 'string' ? (await ledger.goal(goal))?.project : undefined) ??
     undefined;
   const lanes = (await readLanes(ctx.home.dir)).file;
-  return { places: [{ person, project }], vendor: lanes.lanes[row?.lane ?? '']?.vendor };
+  const lane = lanes.lanes[row?.lane ?? ''];
+  return { places: [{ person, project }], vendor: lane?.vendor, runBy: lane?.run_by };
 }
 
 const findCommand: CommandSpec = {
@@ -88,11 +89,11 @@ const findCommand: CommandSpec = {
   async run(ctx, args, options) {
     const words = (args[0] as string[]).join(' ').split(/\s+/).filter(Boolean);
     const found = await withReadLedger(ctx, async (ledger) => {
-      const { places, vendor } = await placesOf(ctx, ledger, {
+      const { places, vendor, runBy } = await placesOf(ctx, ledger, {
         ...(typeof options.person === 'string' ? { person: options.person } : {}),
         ...(typeof options.project === 'string' ? { project: options.project } : {}),
       });
-      const reader = new FolderReader(ledger, ctx.home.dir, vendor);
+      const reader = new FolderReader(ledger, ctx.home.dir, vendor, runBy);
       const notes = new Map<string, Awaited<ReturnType<typeof readNotes>>['notes'][number]>();
       const texts = new Map<string, string>();
       for (const place of places) {

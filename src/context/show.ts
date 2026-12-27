@@ -75,7 +75,7 @@ export async function fixedLane(
 ): Promise<ContextRequest['lane']> {
   if (name === undefined) return undefined;
   const lane = (await readLanes(home)).file.lanes[name];
-  return lane ? { name, vendor: lane.vendor } : undefined;
+  return lane ? { name, vendor: lane.vendor, run_by: lane.run_by } : undefined;
 }
 
 /** The rules that reach a run of `agent`, in `project` and on `lane` when given. Writes nothing. */

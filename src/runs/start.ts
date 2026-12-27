@@ -9,6 +9,7 @@
 // other file that changed, the repo's included, passed in; otherwise it starts fresh with a summary
 // of the earlier runs, built from the ledger. Answers to the task's requests and messages for it go
 // in too, and a message that comes while the run is live is its next turn.
+import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -45,11 +46,12 @@ import { readLanes, type Lane, type LanesFile } from '../lanes/lanes-file.js';
 import {
   WORK_EVENTS,
   type InboxItem,
+  type Ledger,
   type KeptRow,
   type RunRow,
   type TaskRow,
 } from '../ledger/ledger.js';
-import { Visible } from '../ledger/visible.js';
+import { projectOfItem, Visible } from '../ledger/visible.js';
 import { writeGoalDigest } from '../goals/digest.js';
 import { isFinalTask, type EndReason } from '../ledger/states.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
@@ -534,6 +536,30 @@ async function answerLines(deps: StartDeps, task: string): Promise<string[]> {
   );
 }
 
+/**
+ * The items a run on `lane` may be handed. One about a project whose companies leave the lane out
+ * fails, and its sender hears why; its text goes nowhere.
+ */
+async function allowedItems(
+  ledger: Ledger,
+  lane: { name: string; vendor: string; run_by?: string | undefined },
+  items: readonly InboxItem[],
+): Promise<InboxItem[]> {
+  const out: InboxItem[] = [];
+  for (const item of items) {
+    const project = await projectOfItem(ledger, item);
+    const not = project ? outsiders(await allowedCompanies(ledger, project), lane) : [];
+    if (not.length === 0) out.push(item);
+    else {
+      await ledger.failItem(
+        item,
+        `item ${shortId(item.id)} for ${item.recipient} is about project ${project}, which ${not.join(' and ')} may not see (model ${lane.name})`,
+      );
+    }
+  }
+  return out;
+}
+
 /** Items for the run as prompt lines, each with its sender. */
 async function itemLines(deps: StartDeps, items: readonly InboxItem[]): Promise<string[]> {
   const lines: string[] = [];
@@ -752,6 +778,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       agent,
       project,
       vendor: lane!.vendor,
+      runBy: lane!.run_by,
       ...(agent === 'bare' ? { named: credentials ?? [] } : {}),
     },
   );
@@ -801,7 +828,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     agent: contextAgent(agent),
     ...(project === undefined ? {} : { project }),
     brief,
-    lane: { name: laneName, vendor: lane!.vendor },
+    lane: { name: laneName, vendor: lane!.vendor, run_by: lane!.run_by },
     ...(repo ? { repo } : {}),
     instructionFiles: await declaredInstructionFiles(deps.loader),
     abilities: { parts: await deps.loader.effective('ability', project), own: runAbilities },
@@ -818,10 +845,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   // A person that is on takes the task in its kept conversation (P57), as that session's next turn.
   const kept = await keptOfTask(ledger, task);
   /** What came for the task, and for the conversation it goes on in. */
-  const waiting = async (): Promise<InboxItem[]> => [
-    ...(await ledger.itemsForTask(task.id)),
-    ...(kept ? await keptItems(ledger, kept) : []),
-  ];
+  const waiting = async (): Promise<InboxItem[]> =>
+    allowedItems(ledger, { ...lane!, name: laneName }, [
+      ...(await ledger.itemsForTask(task.id)),
+      ...(kept ? await keptItems(ledger, kept) : []),
+    ]);
   const items = await waiting();
   const answers = await answerLines(deps, task.id);
   const messages = await itemLines(deps, items);
@@ -1327,7 +1355,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       nextMessage: async () => {
         if (!started) return undefined;
         // The task's own items and those sent to this run (P33 point 3).
-        const more = [...(await waiting()), ...(await ledger.itemsForRun(started.id))];
+        const sent = await ledger.itemsForRun(started.id);
+        const more = [
+          ...(await waiting()),
+          ...(await allowedItems(ledger, { ...lane!, name: laneName }, sent)),
+        ];
         if (more.length === 0) return undefined;
         await ledger.deliverItems(
           started.id,
@@ -1597,7 +1629,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
   await deps.credentials?.refresh();
   const given = await runCredentials(
     { ledger, home: deps.home, values: deps.credentials },
-    { agent: info.ref, project, vendor: lane.vendor },
+    { agent: info.ref, project, vendor: lane.vendor, runBy: lane.run_by },
   );
   if ('refused' in given) throw new AppError(`${input.person} can't be woken: ${given.refused}`);
   // A goal's events come with the goal's digest, filtered by the lane's vendor (ADR-0008 point 9).
@@ -1607,7 +1639,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
           ledger,
           deps.home,
           goal,
-          new Visible(ledger, lane.vendor.toLowerCase()),
+          new Visible(ledger, lane.vendor.toLowerCase(), undefined, lane.run_by),
         )
       : undefined;
   const asked = digest ? `${input.prompt.trimEnd()}\n\n${digest}` : input.prompt;
@@ -1618,7 +1650,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
     ...(folder === undefined ? {} : { repo: repoOfFolder(folder) }),
     ...(project === undefined ? {} : { project }),
     brief: asked,
-    lane: { name: laneName, vendor: lane.vendor },
+    lane: { name: laneName, vendor: lane.vendor, run_by: lane.run_by },
     instructionFiles: await declaredInstructionFiles(deps.loader),
     abilities: {
       parts: await deps.loader.effective('ability', project),
@@ -1716,10 +1748,10 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       // hands in no report, so it is told to handle them, not to carry on a task.
       nextMessage: async () => {
         if (!started || input.handover) return undefined;
-        const more = [
+        const more = await allowedItems(ledger, { ...lane, name: laneName }, [
           ...(await ledger.itemsForRun(started.id)),
           ...(kept ? await keptItems(ledger, kept) : []),
-        ];
+        ]);
         if (more.length === 0) return undefined;
         await ledger.deliverItems(
           started.id,

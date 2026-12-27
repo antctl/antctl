@@ -18,3 +18,6 @@ skips_instruction_files = false
 # they stay on: doctor says so, and every run on its lanes counts as having read outside content
 # (ADR-0017, ADR-0018).
 skips_web_tools = false
+# Who runs its models, the Claude and GPT ones too: Google gets the text, so a project's
+# allowed_vendors must allow google besides the model's maker.
+runs_models = "google"

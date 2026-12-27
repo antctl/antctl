@@ -9,6 +9,7 @@ import { readTextFile } from '../files/text.js';
 import { parseToml, validateToml } from '../files/toml.js';
 import { formatTomlValue } from '../files/toml-edit.js';
 import { EFFORTS } from './effort.js';
+import { runByReader } from './run-by.js';
 
 export const LANES_FILE = 'lanes.toml';
 
@@ -38,6 +39,8 @@ const LaneSchema = v.object({
   tool: text,
   model: text,
   vendor: text,
+  /** Who runs it, when your adapter's manifest doesn't say it right; see `run-by.ts`. */
+  run_by: v.optional(text),
   pool: text,
   tier: v.picklist(TIERS, `must be one of ${TIERS.join(', ')}`),
   /** The effort levels the model offers; with none, a run's effort is ignored (FR-08.24). */
@@ -126,7 +129,13 @@ export async function readLanes(home: string): Promise<{ file: LanesFile; text: 
   const file = lanesPath(home);
   if (!existsSync(file)) return { file: { lanes: {}, pools: {} }, text: '' };
   const content = await readTextFile(file);
-  return { file: parseLanes(content, file), text: content };
+  const parsed = parseLanes(content, file);
+  const runBy = runByReader(home);
+  for (const lane of Object.values(parsed.lanes)) {
+    const runner = lane.run_by ?? runBy(lane.tool, lane.model);
+    if (runner !== undefined) lane.run_by = runner;
+  }
+  return { file: parsed, text: content };
 }
 
 /** A lane's `[lanes."<name>"]` table as TOML lines. */

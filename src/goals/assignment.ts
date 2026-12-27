@@ -148,6 +148,7 @@ export async function assignmentProblems(
     checkLane({
       lane: assignment.lane,
       vendor: lane.vendor,
+      runBy: lane.run_by,
       assignee,
       assigner,
       assignerPicked: bare || assignment.laneByAssigner !== false,

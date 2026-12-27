@@ -40,6 +40,8 @@ import { checkedOf, checkedWords } from '../reports/checked.js';
 import { notSavedIn, notSavedWords } from '../reports/saved.js';
 import { sessionName } from '../sessions/names.js';
 import { folderWithin, sessionAlive, sessionOpen } from '../sessions/outside.js';
+import { visibleFor, type Visible } from '../ledger/visible.js';
+import { projectOfFolder } from '../sync/proposals.js';
 import { routedQuestions } from '../sessions/route.js';
 import { keptNodes, type TreeKept } from './kept-rows.js';
 import {
@@ -276,6 +278,8 @@ export interface TreeData {
   questions: TreeQuestion[];
   toDecide: TreeDecide[];
   history: TreeHistory[];
+  /** What was left out for the calling run: "N items hidden for project X"; only when something was. */
+  hidden?: string[];
 }
 
 /** The state groups under a root (P41 point 2), in the order shown. */
@@ -543,7 +547,14 @@ export async function buildTree(
   const now = deps.now ?? new Date();
   const allSessions = await ledger.sessions();
   const sessionById = new Map(allSessions.map((one) => [one.id, one]));
-  const sessions = allSessions.filter((one) => related(one.folder, folder));
+  const projects = await ledger.projects();
+  // A run of another company's model sees nothing of a project it may not see; a session's
+  // title says what it works on, so it goes too.
+  const visible = await visibleFor(ledger, deps.home);
+  const sessions = await visible.filter(
+    allSessions.filter((one) => related(one.folder, folder)),
+    (one) => projectOfFolder(projects, one.folder),
+  );
   const mine = new Set(sessions.map((one) => one.id));
   // The session the UI was opened from (P46 point 4); none for a UI opened by hand from a plain shell.
   const shown =
@@ -553,16 +564,17 @@ export async function buildTree(
       (one) => [one.request.id, one.to?.id ?? null] as const,
     ),
   );
-  const projects = await ledger.projects();
   const names = new Set(
     projects.filter((one) => one.path !== null && related(one.path, folder)).map((one) => one.name),
   );
+  for (const name of names) if (await visible.hides(name)) names.delete(name);
   const projectPath = new Map(projects.map((one) => [one.name, one.path] as const));
-  const facts = await readFlowFacts(ledger, names, mine);
+  const facts = await visibleFacts(visible, await readFlowFacts(ledger, names, mine));
   const runById = new Map(facts.runs.map((one) => [one.id, one]));
   const allTasks = await ledger.tasks();
   const byTask = new Map(allTasks.map((task) => [task.id, task]));
-  const tasks = folderTasks(allTasks, names, mine, new Set(facts.entryOfTask.keys())).reverse();
+  const found = folderTasks(allTasks, names, mine, new Set(facts.entryOfTask.keys())).reverse();
+  const tasks = await visible.filter(found, (task) => task.project);
   const ids = new Set(tasks.map((task) => task.id));
   const firedFrom = await ledger.firedFrom();
   const sessionPath = shown?.folder ?? folder;
@@ -1143,6 +1155,21 @@ export async function buildTree(
     questions,
     toDecide,
     history: historyOf(rows, tasks, ordered, sessions, facts),
+    ...(visible.hidden.size > 0 ? { hidden: visible.lines() } : {}),
+  };
+}
+
+/** The flow runs the caller may see, with their steps. */
+async function visibleFacts(visible: Visible, facts: FlowFacts): Promise<FlowFacts> {
+  if (visible.all) return facts;
+  const runs = await visible.filter(facts.runs, (run) => run.project);
+  const ids = new Set(runs.map((run) => run.id));
+  return {
+    ...facts,
+    runs,
+    entries: new Map([...facts.entries].filter(([run]) => ids.has(run))),
+    entryOfTask: new Map([...facts.entryOfTask].filter(([, entry]) => ids.has(entry.run))),
+    outputs: new Map([...facts.outputs].filter(([run]) => ids.has(run))),
   };
 }
 

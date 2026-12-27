@@ -263,6 +263,7 @@ export function unusable(
   const allowed = checkLane({
     lane: name,
     vendor: lane.vendor,
+    runBy: lane.run_by,
     assignee: request.assignee,
     assigner: request.assigner,
     project: request.project,

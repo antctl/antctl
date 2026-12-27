@@ -75,5 +75,6 @@ export function treeText(data: TreeData, tokens: (n: number) => string): string[
     lines.push(`question ${q.id.slice(-8)} from ${from} ${to}: ${first(q.text)}`);
   }
   for (const d of data.toDecide) lines.push(`to decide: ${d.text}`);
+  lines.push(...(data.hidden ?? []));
   return lines;
 }
