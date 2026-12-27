@@ -45,6 +45,76 @@ const shellSyntax = [
   },
 ];
 
+// What can lose work is written only in the files listed here: deleting files, `git add --all`,
+// `git merge` and `git reset`, and `git worktree remove`. A new one elsewhere fails the check; see
+// that it keeps what isn't antctl's own, then list the file.
+const forbid = (message, selectors) => ({
+  meta: { schema: [] },
+  create: (context) =>
+    Object.fromEntries(
+      selectors.map((selector) => [selector, (node) => context.report({ node, message })]),
+    ),
+});
+const DELETE = '/^(rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync)$/';
+const GIT_CALL = 'CallExpression[callee.name=/^(git|gitOut|gitRun)$/]';
+const keepWork = {
+  rules: {
+    delete: forbid('Deletes files: list this file in eslint.config.js if that loses no work.', [
+      `ImportDeclaration[source.value=/^(node:)?fs(.promises)?$/] > ImportSpecifier[imported.name=${DELETE}]`,
+      `CallExpression > MemberExpression.callee[property.name=${DELETE}]`,
+    ]),
+    'add-all': forbid('`git add --all` goes through src/worktrees/save.ts (addAll).', [
+      "ArrayExpression:has(> Literal[value='add']):has(> Literal[value=/^(--all|-A)$/])",
+    ]),
+    'merge-reset': forbid('`git merge` and `git reset` can write over work.', [
+      `${GIT_CALL} Literal[value=/^(merge|reset)$/]`,
+      'ArrayExpression:has(> Literal[value=/^(merge|reset)$/]):has(> Literal[value=/^--/])',
+    ]),
+    'worktree-remove': forbid('A copy goes through removeWorktree, which keeps unsaved work.', [
+      "ArrayExpression:has(> Literal[value='worktree']):has(> Literal[value='remove'])",
+    ]),
+  },
+};
+const DELETES = [
+  'src/agents/person-projects.ts',
+  'src/browser/copies.ts',
+  'src/browser/driver.ts',
+  'src/cli/create.ts',
+  'src/cli/history.ts',
+  'src/cli/review.ts',
+  'src/daemon/daemon-file.ts',
+  'src/daemon/kept-checks.ts',
+  'src/disk/cleanup.ts',
+  'src/doctor/doctor.ts',
+  'src/files/write.ts',
+  'src/fleets/apply.ts',
+  'src/flows/cmd.ts',
+  'src/history/store.ts',
+  'src/ledger/backups.ts',
+  'src/ledger/ledger.ts',
+  'src/lessons/add.ts',
+  'src/lessons/propose.ts',
+  'src/lessons/review.ts',
+  'src/merge/merge.ts',
+  'src/pipe/server.ts',
+  'src/quota/check-turn.ts',
+  'src/runs/bare.ts',
+  'src/runs/command.ts',
+  'src/runs/doing.ts',
+  'src/runs/folder.ts',
+  'src/runs/prune.ts',
+  'src/runs/session-files.ts',
+  'src/runs/start.ts',
+  'src/runtime/herdr/runtime.ts',
+  'src/ui/hidden.ts',
+  'src/ui/presence.ts',
+  'src/worktrees/aside.ts',
+  'src/worktrees/copies.ts',
+  'src/worktrees/deps.ts',
+  'src/worktrees/worktrees.ts',
+];
+const MERGES = ['src/merge/merge.ts', 'src/worktrees/aside.ts', 'src/worktrees/copies.ts'];
+
 export default tseslint.config(
   { ignores: ['dist/', 'node_modules/', 'trials/'] },
   js.configs.recommended,
@@ -56,6 +126,23 @@ export default tseslint.config(
       'no-restricted-syntax': ['error', ...sqliteSyntax, ...shellSyntax],
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
+  },
+  {
+    files: ['src/**'],
+    plugins: { 'keep-work': keepWork },
+    rules: {
+      'keep-work/delete': 'error',
+      'keep-work/add-all': 'error',
+      'keep-work/merge-reset': 'error',
+      'keep-work/worktree-remove': 'error',
+    },
+  },
+  { files: DELETES, rules: { 'keep-work/delete': 'off' } },
+  { files: ['src/worktrees/save.ts'], rules: { 'keep-work/add-all': 'off' } },
+  { files: MERGES, rules: { 'keep-work/merge-reset': 'off' } },
+  {
+    files: ['src/worktrees/worktrees.ts', 'src/merge/merge.ts'],
+    rules: { 'keep-work/worktree-remove': 'off' },
   },
   {
     files: ['src/ledger/**'],

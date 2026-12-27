@@ -147,6 +147,8 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `leave`    | Take this session out of antctl without closing it.                      |
 | `join`     | Bring this session back.                                                 |
 
+`antctl history --undo` leaves a file you edited after the job as it is and names it; `--over-my-edits` undoes it too, and your version stays in the history.
+
 In a folder that was never set up and has past agent sessions, `guide`, `here` and the end of other commands ask your agent session to ask you about `sync`.
 
 ## Your team
@@ -174,11 +176,14 @@ Rules load whole at each start. Everything else an agent knows (knowledge, lesso
 | --------- | ------------------------------------------------------------------ |
 | `diff`    | Show what a task or run changed.                                   |
 | `merge`   | Merge the commit a task handed in. `--undo` reverts a local merge. |
+| `worktree` | List the copies kept for unsaved work. `worktree remove` removes one. |
 | `project` | Add, change, remove, list or show projects.                        |
 | `helpers` | List the helpers (subagents) of every agent session in the folder. |
 | `browser` | antctl's browser profile: log in once, or finish a step by hand.   |
 
 A job that needs its own copy of the project works in a git worktree: `--worktree fresh` starts from the main branch, `--worktree copy` from your folder as it is now, changes you have not committed included. `antctl merge` puts the work of such a `copy` into your folder, not on a branch. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
+
+Nothing of yours or of an agent's is deleted or written over by itself. A merge leaves your files that git ignores (such as `.env`) as they are and names what it left out. A copy with unsaved work is kept: `antctl status` names it, and `antctl worktree remove <folder>` removes it when you say so. If a finished job's work can't be committed, it is tried once more, and then the job says `done, not saved`, why, and which folder holds the work. A git repository an agent made inside its copy has its files saved as normal files.
 
 ## Setup and limits
 
