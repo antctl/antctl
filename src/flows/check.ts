@@ -4,6 +4,7 @@ import { scheduleProblem } from '../agents/schedule.js';
 import { EFFORTS, isEffort } from '../lanes/effort.js';
 import { nearest } from '../files/nearest.js';
 import { COMMAND } from '../name.js';
+import { splitCommand, type Split } from '../runs/script-lines.js';
 import { flowSchedule } from './when.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
 import {
@@ -453,7 +454,46 @@ export function checkFlow(parsed: ParsedFlow, known: Known): Finding[] {
     if (step.index === 0) checkInput(c, step);
   }
   checkReach(c, ids);
+  checkLines(c, parsed.steps);
   return c.findings;
+}
+
+/** Said once for a flow: steps whose command has several lines, which now all have to work (P78). */
+function checkLines(c: Checker, steps: readonly ParsedStep[]): void {
+  const windows = process.platform === 'win32';
+  const several: { step: ParsedStep; split: Split }[] = [];
+  for (const step of steps) {
+    const cmd = step.raw['cmd'];
+    if (typeof cmd !== 'string') continue;
+    const split = splitCommand(cmd, windows);
+    if (split.kind !== 'one') several.push({ step, split });
+  }
+  const first = several[0];
+  if (first === undefined) return;
+  const names = (of: typeof several): string => of.map((one) => `\`${one.step.id}\``).join(', ');
+  const notes = [
+    `commands of several lines (${names(several)}): each line has to work now, not only the last one`,
+  ];
+  const blocks = several.filter(
+    (one) => one.split.kind === 'units' && one.split.units.some((unit) => unit.first < unit.last),
+  );
+  if (blocks.length > 0) {
+    notes.push(`a block counts as one line, by how it ends (${names(blocks)})`);
+  }
+  // sh stops at a failing line whatever the shape; only Windows runs such a command as before.
+  for (const one of several) {
+    if (windows && one.split.kind === 'whole') {
+      notes.push(
+        `\`${one.step.id}\` runs as before, only its last line counting: ${one.split.why}`,
+      );
+    }
+  }
+  c.warn(
+    first.step,
+    'cmd',
+    notes.join('; '),
+    'see that no line fails when all is well, e.g. end a line that may fail with `|| ver >nul` (Windows) or `|| true` (sh)',
+  );
 }
 
 function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {

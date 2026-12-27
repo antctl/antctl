@@ -629,6 +629,8 @@ interface EntryView {
   answer: string | null;
   source: string | null;
   late: number;
+  /** A command of several lines that failed: the line, in words. */
+  failedLine?: string;
   /** True when a one-answer step's reply named no answer and its only answer was taken (P27 point 4). */
   implied: boolean;
   /** What its runs cost, split (P27 point 1). */
@@ -723,6 +725,13 @@ async function errorOf(
   return { why: ending?.why ?? failed.endReason ?? 'unknown', run: failed.id };
 }
 
+/** The line a command of several lines failed at, as its latest run recorded it. */
+async function failedLineOf(ledger: Ledger, runs: readonly RunRow[]): Promise<string | undefined> {
+  const last = runs.at(-1);
+  const why = last === undefined ? undefined : (await ledger.runEnding(last.id))?.why;
+  return why != null && /^lines? \d/.test(why) ? why : undefined;
+}
+
 /** The whole picture of a flow run, for `show` and `wait`. */
 interface RunView {
   run: FlowRunRow;
@@ -810,7 +819,9 @@ async function viewOf(
       }
     }
     const { spend, runs } = await spendOf(ledger, entry.task, entry);
+    const failedLine = step?.actor.kind === 'cmd' ? await failedLineOf(ledger, runs) : undefined;
     views.push({
+      ...(failedLine === undefined ? {} : { failedLine }),
       entry: entry.id,
       step: entry.step,
       asks: step?.call === undefined ? null : asksOf(step.call),
@@ -882,10 +893,11 @@ function showLines(view: RunView): string[] {
       entry.outputs.length === 0
         ? ''
         : `; gave ${entry.outputs.map((one) => `${one.name} (${one.kind}, ${one.bytes} B)`).join(', ')}`;
+    const failed = entry.failedLine === undefined ? '' : `, ${entry.failedLine}`;
     lines.push(
       entry.asks === null
-        ? `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}; ${spendText(entry)}${outputs}`
-        : `  ${group === null ? '' : '  '}${entry.step}${entry.n > 1 ? ` (try ${entry.n})` : ''}: ${entry.asks}: ${state === 'answered done' ? 'done' : state}; ${spendText(entry)}`,
+        ? `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}${failed}; ${spendText(entry)}${outputs}`
+        : `  ${group === null ? '' : '  '}${entry.step}${entry.n > 1 ? ` (try ${entry.n})` : ''}: ${entry.asks}: ${state === 'answered done' ? 'done' : state}${failed}; ${spendText(entry)}`,
     );
     if (entry.error !== null) {
       lines.push(

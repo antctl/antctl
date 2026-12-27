@@ -3,11 +3,12 @@
 // program and an argument array, never a shell option); its output is kept, and a stop or the time
 // limit ends it with everything it started.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { COMMAND } from '../name.js';
 import { killTree } from '../proc/kill.js';
+import { splitCommand } from './script-lines.js';
 
 /** Output kept in memory from the command, in bytes: the tail past this is what failures show. */
 const KEEP_BYTES = 256 * 1024;
@@ -24,9 +25,93 @@ function shellCommand(script: string, env: NodeJS.ProcessEnv): { program: string
     : { program: '/bin/sh', args: [script] };
 }
 
-/** The text a script file holds: the step's command, as the platform's shell reads it. */
-export function scriptText(command: string): string {
+/** The text a script file holds: the command, as the platform's shell reads it. */
+function scriptText(command: string): string {
   return process.platform === 'win32' ? `@echo off\r\n${command}\r\n` : `${command}\n`;
+}
+
+/** A command written to be run. */
+export interface Script {
+  file: string;
+  /** Why only the last line's exit counts, as before, when the lines couldn't be told apart. */
+  asWritten?: string;
+  /** After a run: the line it failed at, in words; none when that isn't known. */
+  failedLine: () => string | undefined;
+}
+
+/**
+ * Writes `command` into the folder `dir` as a script that stops at the first line that fails (P78
+ * R5). On Windows each line is a batch file of its own, so a tool that is one itself (`npm`, `pnpm`)
+ * comes back to the next line, and nothing in a line is read twice as `call` would.
+ */
+export function writeScript(dir: string, name: string, command: string): Script {
+  const windows = process.platform === 'win32';
+  const eol = windows ? '\r\n' : '\n';
+  const file = path.join(dir, `${name}.${windows ? 'cmd' : 'sh'}`);
+  const marker = path.join(dir, `${name}.failed`);
+  const split = splitCommand(command, windows);
+  if (split.kind !== 'units') {
+    const whole = split.kind === 'whole';
+    writeFileSync(file, scriptText(whole && !windows ? `set -e\n${command}` : command), 'utf8');
+    return {
+      file,
+      ...(whole && windows ? { asWritten: split.why } : {}),
+      failedLine: () => undefined,
+    };
+  }
+  const { units, total } = split;
+  const out = windows ? ['@echo off'] : ['set -e', '_line='];
+  if (!windows) {
+    // Written by the shell as it leaves: which command it was at. `$0` is the script, a full path.
+    out.push(
+      `trap 's=$?; [ "$s" -eq 0 ] || [ -z "$_line" ] || echo "$_line $s" >"\${0%/*}/${name}.failed"' EXIT`,
+    );
+  }
+  for (const [at, unit] of units.entries()) {
+    if (!windows) {
+      out.push(`_line=${at}`, unit.text);
+      if (unit.check === 'any' && at + 1 < units.length) {
+        out.push('_s=$?; [ "$_s" -eq 0 ] || exit "$_s"');
+      }
+      continue;
+    }
+    // A last line nothing is read from stays in the script itself: its exit is the script's, as ever.
+    if (unit.check === 'none' && at + 1 === units.length) {
+      out.push(unit.text.replaceAll('\n', eol));
+      continue;
+    }
+    const part = `${name}-${at + 1}.cmd`;
+    writeFileSync(path.join(dir, part), scriptText(unit.text.replaceAll('\n', eol)), 'utf8');
+    out.push(`call "%~dp0${part}"`);
+    if (unit.check !== 'none') {
+      const failed = unit.check === 'any' ? 'not "%errorlevel%"=="0"' : 'not errorlevel 0';
+      out.push(
+        `if ${failed} (>"%~dp0${name}.failed" echo ${at} %errorlevel%& exit /b %errorlevel%)`,
+      );
+    }
+    if (unit.clear) out.push('(call )');
+  }
+  writeFileSync(file, `${out.join(eol)}${eol}`, 'utf8');
+  return {
+    file,
+    failedLine: () => {
+      let found: RegExpExecArray | null;
+      try {
+        found = /^(\d+) (-?\d+)/.exec(readFileSync(marker, 'utf8'));
+      } catch {
+        return undefined;
+      }
+      if (!found) return undefined;
+      let at = Number(found[1]);
+      // A line that only passes on a failure (`if errorlevel 1 exit /b 1`): the one before failed.
+      if (at > 0 && units[at - 1]!.check === 'negative' && /^\s*if\b/i.test(units[at]!.text)) at--;
+      const unit = units[at]!;
+      const where =
+        unit.first === unit.last ? `line ${unit.first}` : `lines ${unit.first}-${unit.last}`;
+      const text = unit.text.split('\n')[0]!.trim();
+      return `${where} of ${total} failed (exit ${found[2]!}): ${text}`;
+    },
+  };
 }
 
 /** What running the command gave. */
@@ -141,6 +226,8 @@ export function runScript(
 export interface CheckRan extends Ran {
   /** It ran past its time limit and was stopped. */
   timedOut: boolean;
+  /** The line it failed at, in words, when it has several. */
+  failedLine?: string;
 }
 
 /** Runs `command` in `cwd` until it exits, `signal` aborts or `timeoutMs` is over. */
@@ -158,14 +245,18 @@ export async function runCheckCommand(
   const temp = mkdtempSync(path.join(tmpdir(), `${COMMAND}-check-`));
   const limit = AbortSignal.timeout(options.timeoutMs);
   try {
-    const script = path.join(temp, process.platform === 'win32' ? 'check.cmd' : 'check.sh');
-    writeFileSync(script, scriptText(command), 'utf8');
+    const script = writeScript(temp, 'check', command);
     const signal = AbortSignal.any([options.signal, limit]);
-    const ran = await runScript(script, options.cwd, options.env, signal, () => {}, {
+    const ran = await runScript(script.file, options.cwd, options.env, signal, () => {}, {
       leave: true,
       ...(options.onStart ? { onStart: options.onStart } : {}),
     });
-    return { ...ran, timedOut: limit.aborted && !options.signal.aborted };
+    const failedLine = ran.code === 0 ? undefined : script.failedLine();
+    return {
+      ...ran,
+      timedOut: limit.aborted && !options.signal.aborted,
+      ...(failedLine === undefined ? {} : { failedLine }),
+    };
   } finally {
     try {
       rmSync(temp, { recursive: true, force: true });

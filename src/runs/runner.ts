@@ -483,9 +483,10 @@ export function checkPrompt(
   code: number,
   tail: string,
   level: ToolLevel = 'full',
+  failedLine?: string,
 ): string {
   return [
-    `Your report says done, but this job's check failed: \`${command}\` ended with exit code ${code}. The end of its output:`,
+    `Your report says done, but this job's check failed: \`${command}\` ended with exit code ${code}.${failedLine === undefined ? '' : ` Its ${failedLine}.`} The end of its output:`,
     '',
     tail.trim() === '' ? '(it printed nothing)' : tail.trim(),
     '',
@@ -815,7 +816,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       ? 'it ran past its time limit and was stopped'
       : ran.code === undefined
         ? (ran.error ?? 'it ended without an exit code')
-        : `exit code ${ran.code}`;
+        : (ran.failedLine ?? `exit code ${ran.code}`);
     launcher?.show([`── check ${passed ? 'passed' : `failed: ${why}`}`]);
     const tail = redactText(ran.output, [
       ...credentialPatterns(ledger.hiddenValues()),
@@ -824,7 +825,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     if (!passed && again && !sentBack.check && !ran.timedOut && ran.code !== undefined) {
       sentBack.check = true;
       delete found.missing;
-      return checkPrompt(command, ran.code, tail, spec.tools);
+      return checkPrompt(command, ran.code, tail, spec.tools, ran.failedLine);
     }
     found.checked = passed ? 'passed' : 'failed';
     found.check = command;

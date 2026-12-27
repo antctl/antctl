@@ -26,7 +26,7 @@ import { allowedEnvironment } from '../proc/env.js';
 import { ownStartTime, type ProcessId } from '../proc/start-time.js';
 import { SECRET_PATTERNS, credentialPatterns, type HiddenValue } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
-import { runScript, scriptText } from '../runs/command.js';
+import { runScript, writeScript } from '../runs/command.js';
 import { RunStop, endTask } from '../runs/end.js';
 import {
   cleanFlowKept,
@@ -203,8 +203,7 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
       if (one.kind === 'file' && existsSync(one.value)) copyFileSync(one.value, file);
       else writeFileSync(file, one.kind === 'file' ? '' : one.value, 'utf8');
     }
-    const script = path.join(temp, process.platform === 'win32' ? 'step.cmd' : 'step.sh');
-    writeFileSync(script, scriptText(actor.command), 'utf8');
+    const script = writeScript(temp, 'step', actor.command);
     const env = {
       ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
       ...LONG_PATHS_ENV,
@@ -212,8 +211,14 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     };
 
     removeLive();
-    const ran = await runScript(script, cwd, env, deps.signal, writeLive);
-    const redacted = redactText(ran.output, patterns()).value;
+    const ran = await runScript(script.file, cwd, env, deps.signal, writeLive);
+    const failedLine = ran.code === 0 ? undefined : script.failedLine();
+    // The failing line ends what it printed, for whoever reads it next.
+    const printed =
+      failedLine === undefined
+        ? ran.output
+        : `${ran.output}${ran.output === '' || ran.output.endsWith('\n') ? '' : '\n'}${failedLine}\n`;
+    const redacted = redactText(printed, patterns()).value;
     const tail = redacted.slice(-TAIL_CHARS);
     const stopped = deps.signal?.aborted ? deps.signal.reason : undefined;
     // A stopped step gives nothing, and one without `gives` has no output to name: what it printed
@@ -253,7 +258,13 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
       const why = ran.error ?? 'the command ended without an exit code';
       return { run: await end('finished', { why }, { tail: tail === '' ? why : tail }) };
     }
-    return { run: await end('finished', { why: `exit ${ran.code}` }, { exit: ran.code, tail }) };
+    const asWritten =
+      script.asWritten === undefined ? '' : ` (only its last line counts: ${script.asWritten})`;
+    const why =
+      failedLine === undefined
+        ? `exit ${ran.code}${asWritten}`
+        : redactText(failedLine, patterns()).value;
+    return { run: await end('finished', { why }, { exit: ran.code, tail }) };
   } finally {
     for (const lease of leases) await ledger.releaseLease(lease, { holder }).catch(() => undefined);
     rmSync(temp, { recursive: true, force: true });
