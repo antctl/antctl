@@ -25,13 +25,14 @@ const BRIEF = ['--task', 'Review the notes', '--done-when', 'a verdict per commi
 const SHA = '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432';
 
 /** A fleet: ana writes on claude-code/haiku, rev reviews with other-vendor-review; all lanes ready. */
-async function reviewFleet(options: { project?: boolean } = {}) {
+async function reviewFleet(options: { project?: boolean; unequal?: boolean } = {}) {
   const home = await fleet(['ana']);
   appendFileSync(path.join(home, 'lanes.toml'), SONNET);
-  // Sonnet as an equal of haiku here: what takes over is of the same level only.
+  // Sonnet as an equal of haiku, except where a test says otherwise.
+  const equal = options.unequal === true ? '' : ', "claude-code/sonnet"';
   appendFileSync(
     path.join(home, 'antctl.toml'),
-    '\n[similar]\ncheap = ["claude-code/haiku", "codex/luna", "claude-code/sonnet"]\n',
+    `\n[similar]\ncheap = ["claude-code/haiku", "codex/luna"${equal}]\n`,
   );
   await ok(home, [
     'create',
@@ -121,6 +122,34 @@ describe('the lane list of a review (ADR-0015 points 3–4, FR-06.15)', () => {
     ]);
     expect(without.code).toBe(2);
     expect(without.stderr).toContain("ana doesn't have the other-vendor-review ability");
+  });
+
+  it('with one company allowed and no equal model of it, offers its nearest other model', async () => {
+    const f = await reviewFleet({ project: true, unequal: true });
+    await ok(f.home, ['limit', 'set', 'shop', 'allowed_vendors', 'anthropic']);
+    const review = ['assign', 'rev', '--goal', f.goal, ...BRIEF, '--reviews', f.authored];
+    expect(await ok(f.home, review)).toContain(
+      'picked: claude-code/sonnet, same company as the writer',
+    );
+    // Something named is never broken: a list of its own isn't widened.
+    const named = await cli(f.home, [...review, '--fallback', 'codex/luna']);
+    expect(named.code).toBe(3);
+    expect(named.stderr).toContain('no lane can review task');
+  });
+
+  it('takes the model named for the review, whatever its level', async () => {
+    const f = await reviewFleet({ unequal: true });
+    appendFileSync(
+      path.join(f.home, 'lanes.toml'),
+      '\n[lanes."codex/sol"]\ntool = "codex"\nmodel = "sol"\nvendor = "openai"\npool = "chatgpt-plan"\ntier = "strong"\n',
+    );
+    await withCore(f.home, (ledger) =>
+      ledger.setLaneStates([{ lane: 'codex/sol', installed: true }]),
+    );
+    const review = ['assign', 'rev', '--goal', f.goal, ...BRIEF, '--reviews', f.authored];
+    expect(await ok(f.home, [...review, '--lane', 'codex/sol'])).toContain('picked: codex/sol');
+    // Nothing named: the equal one, not the stronger.
+    expect(await ok(f.home, review)).toContain('picked: codex/luna');
   });
 
   it('with allowed_vendors = ["anthropic"] goes to another model of it and records same_vendor', async () => {

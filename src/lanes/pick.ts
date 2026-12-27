@@ -199,7 +199,7 @@ export function fallbackOrder(
 }
 
 /** Nothing was named for it, so equal models take over. */
-const byItself = (request: Pick<PickRequest, 'fallbacks' | 'group' | 'none'>): boolean =>
+export const byItself = (request: Pick<PickRequest, 'fallbacks' | 'group' | 'none'>): boolean =>
   request.fallbacks.length === 0 && request.group === undefined && request.none !== true;
 
 /**

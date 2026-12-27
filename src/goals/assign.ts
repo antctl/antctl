@@ -253,6 +253,7 @@ async function chooseReviewLane(
       abilityParts: parts,
     },
     author,
+    input.given ?? undefined,
   );
   const id = reviewed.id.slice(-8);
   const lane = input.given ?? list.offered[0];

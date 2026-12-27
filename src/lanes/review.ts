@@ -4,10 +4,19 @@
 // ones) and keeps the lanes the review can use: ready, within both
 // sides' `allowed_lanes` and the project's `allowed_vendors`, with the reviewer's abilities, within
 // `max_effort`. Of these, the lanes of a vendor that isn't the author's are offered; when there are
-// none, a different model of the author's vendor (`same_vendor`). A lane of the author's own model
-// is never offered.
-import { fallbackOrder, reviewProblem, TIER_RANK, unusable, type PickFacts } from './pick.js';
+// none, a different model of the author's vendor (`same_vendor`), of the nearest level when nothing
+// is named and no equal one can. A model named for this review is looked at whatever its level. A
+// lane of the author's own model is never offered.
+import {
+  byItself,
+  fallbackOrder,
+  reviewProblem,
+  TIER_RANK,
+  unusable,
+  type PickFacts,
+} from './pick.js';
 import type { PickRequest } from './pick.js';
+import type { Tier } from './lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { reviewVerdict } from '../reports/types.js';
 
@@ -25,27 +34,35 @@ export interface ReviewLanes {
 
 /**
  * The lanes a review of work written on `author`'s vendors and models may use, for the review task
- * `request` describes (its lane the reviewer's default lane, its fallbacks the reviewer's).
+ * `request` describes (its lane the reviewer's default lane, its fallbacks the reviewer's); `given`
+ * is the lane named for this review.
  */
 export function reviewLanes(
   facts: PickFacts,
   request: Omit<PickRequest, 'review'>,
   author: { vendors: readonly string[]; models: readonly string[] },
+  given?: string,
 ): ReviewLanes {
   const own = facts.lanes.lanes[request.lane];
   const tierCap = request.low && own ? TIER_RANK[own.tier] : undefined;
   const usable: string[] = [];
   const left: { lane: string; why: string }[] = [];
   const seen = new Set<string>();
-  const first = request.lane === '' ? [] : [request.lane];
-  for (const name of [...first, ...fallbackOrder(facts, request)]) {
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const why = unusable(facts, request, name, tierCap);
-    // A probing pool's gate is busy only for now: the review waits for it like any task.
-    if (why && !why.busy) left.push({ lane: name, why: why.why });
-    else usable.push(name);
-  }
+  const look = (names: readonly string[]): void => {
+    for (const name of names) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const why = unusable(facts, request, name, tierCap);
+      // A probing pool's gate is busy only for now: the review waits for it like any task.
+      if (why && !why.busy) left.push({ lane: name, why: why.why });
+      else usable.push(name);
+    }
+  };
+  look([
+    ...(request.lane === '' ? [] : [request.lane]),
+    ...fallbackOrder(facts, request),
+    ...(given !== undefined && facts.lanes.lanes[given] ? [given] : []),
+  ]);
   const pass = (sameVendor: boolean): string[] =>
     usable.filter(
       (name) =>
@@ -53,6 +70,9 @@ export function reviewLanes(
     );
   const other = pass(false);
   const sameVendor = other.length === 0;
+  if (sameVendor && pass(true).length === 0 && byItself(request)) {
+    look(nearestOf(facts, author.vendors, own?.tier));
+  }
   const offered = sameVendor ? pass(true) : other;
   for (const name of usable) {
     if (offered.includes(name)) continue;
@@ -65,6 +85,16 @@ export function reviewLanes(
     });
   }
   return { offered, sameVendor, left, vendors: author.vendors, models: author.models };
+}
+
+/** The lanes of `vendors`, those nearest to `tier` first, the stronger of two as near. */
+function nearestOf(facts: PickFacts, vendors: readonly string[], tier: Tier | undefined): string[] {
+  const from = tier === undefined ? 0 : TIER_RANK[tier];
+  const far = (lane: { tier: Tier }): number => Math.abs(TIER_RANK[lane.tier] - from);
+  return Object.entries(facts.lanes.lanes)
+    .filter(([, lane]) => vendors.includes(lane.vendor))
+    .sort(([, a], [, b]) => far(a) - far(b) || TIER_RANK[b.tier] - TIER_RANK[a.tier])
+    .map(([name]) => name);
 }
 
 /** The list as `assign --reviews` prints it. */
