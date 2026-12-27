@@ -31,6 +31,7 @@ import { runProgram } from '../proc/run.js';
 import { WORK_DIR } from './worktrees.js';
 import type { Dep, Recipe } from './recipe.js';
 import { commandLine, recipePath } from './recipe.js';
+import { forgetCopied, noteCopied } from './copied.js';
 
 /** The folder of shared stores and folders of a project: `work/<project>/_deps/`. */
 export function depsDir(home: string, project: string): string {
@@ -168,6 +169,12 @@ function copyFiles(input: DepsInput): string[] {
         continue;
       }
       mkdirSync(path.dirname(to), { recursive: true });
+      // Noted before it is there: no commit antctl makes takes it.
+      noteCopied(
+        input.worktree,
+        copy.to,
+        existsSync(to) && readFileSync(to).equals(readFileSync(source)),
+      );
       copyFileSync(source, to);
       lines.push(
         `${copy.to} is a copy of a local file you were given (${copy.credential}); never commit it.`,
@@ -176,7 +183,10 @@ function copyFiles(input: DepsInput): string[] {
     }
     // Not given: a copy an earlier run left here goes.
     if (source !== undefined && existsSync(to) && existsSync(source)) {
-      if (readFileSync(to).equals(readFileSync(source))) rmSync(to, { force: true });
+      if (readFileSync(to).equals(readFileSync(source))) {
+        rmSync(to, { force: true });
+        forgetCopied(input.worktree, copy.to);
+      }
     }
   }
   return lines;

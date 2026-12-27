@@ -1,6 +1,7 @@
 // A job whose work couldn't be saved as a commit (P77 has it said wherever the job is): its copy
 // holds the work, and everything that names the job names that too.
 import type { Ledger } from '../ledger/ledger.js';
+import { COMMAND } from '../name.js';
 
 export interface NotSaved {
   why: string;
@@ -27,12 +28,20 @@ export const notSavedWords = (one: NotSaved): string =>
 export const unsavedRepoWords = (name: string, dir: string): string =>
   `${name}/ is a git repository of its own and couldn't be saved with the rest; it is in ${dir}`;
 
-/** What a run's end row says of inner repositories that couldn't be saved, one line each. */
+export const leftOutWords = (name: string): string =>
+  `${name} was copied in by ${COMMAND} itself, so it isn't committed`;
+
+/**
+ * What a run's end row says is not in its commit, one line each: inner repositories that couldn't
+ * be saved, and files antctl copied in itself.
+ */
 export function unsavedReposIn(end: Readonly<Record<string, unknown>> | undefined): string[] {
-  const names = end?.unsaved_repos;
-  if (!Array.isArray(names)) return [];
+  const names = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
   const dir = typeof end?.saved_in === 'string' ? end.saved_in : 'its copy';
-  return names.map((name) => unsavedRepoWords(String(name), dir));
+  return [
+    ...names(end?.unsaved_repos).map((name) => unsavedRepoWords(name, dir)),
+    ...names(end?.left_out).map(leftOutWords),
+  ];
 }
 
 /** Of the last run of `task` that reported: a later run that saved it clears an earlier failure. */

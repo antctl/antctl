@@ -93,7 +93,7 @@ import {
 } from './slim.js';
 import { partsFor, partsSection } from '../flows/script/parts.js';
 import type { Settings } from '../settings/settings.js';
-import { notSavedWords, unsavedRepoWords } from '../reports/saved.js';
+import { leftOutWords, notSavedWords, unsavedRepoWords } from '../reports/saved.js';
 import { LONG_PATHS_ENV, git as gitRun, gitEnvOf, gitOut, isGitRepo } from '../worktrees/git.js';
 import { saveWork } from '../worktrees/save.js';
 import { diskUse } from '../disk/measure.js';
@@ -361,7 +361,11 @@ export async function handInWork(
   const inner = {
     ...(saved.inner.length > 0 ? { inner_repos: saved.inner } : {}),
     ...(saved.unsaved.length > 0 ? { unsaved_repos: saved.unsaved, saved_in: dir } : {}),
+    ...(saved.left.length > 0 ? { left_out: saved.left } : {}),
   };
+  for (const name of saved.left) {
+    deps.notice?.(`note: task ${shortId(task.id)}: ${leftOutWords(name)}`);
+  }
   for (const name of saved.unsaved) {
     deps.notice?.(`note: task ${shortId(task.id)}: ${unsavedRepoWords(name, dir)}`);
   }

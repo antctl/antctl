@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { COMMAND } from '../name.js';
+import { heldBack } from './copied.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
 
 /** How long reading an inner repository's files may take: it can be large. */
@@ -138,19 +139,59 @@ export interface Added {
   inner: string[];
   /** Those that couldn't be: a pointer is all that is saved of them. */
   unsaved: string[];
+  /** The changed files antctl copied in itself, left out. */
+  left: string[];
+}
+
+/** Takes out of the index again what antctl copied in itself; those that would have gone in. */
+async function leaveCopied(deps: GitEnv, root: string): Promise<string[]> {
+  const left: string[] = [];
+  for (const name of await heldBack(deps, root)) {
+    const one = ['--', name];
+    const staged = await git(deps, root, [
+      '--literal-pathspecs',
+      'diff',
+      '--cached',
+      '--quiet',
+      ...one,
+    ]);
+    if (staged.code === 0) continue;
+    // The index gets back what the last commit has there; the file itself is not touched.
+    const last = await git(deps, root, ['--literal-pathspecs', 'ls-tree', 'HEAD', ...one]);
+    const [mode, , sha] = last.stdout.split(/\s+/);
+    await gitOut(
+      deps,
+      root,
+      last.code === 0 && sha
+        ? ['update-index', '--add', '--cacheinfo', `${mode},${sha},${name}`]
+        : ['update-index', '--force-remove', ...one],
+    );
+    left.push(name);
+  }
+  return left;
 }
 
 /**
  * `git add --all` that saves an inner repository's files as normal files rather than a pointer to
  * it. One that can't be read (too large, a file held open) stays a pointer; the rest is saved.
+ * The files antctl copied in itself are left out.
  */
 export async function addAll(deps: GitEnv, root: string, base: string | undefined): Promise<Added> {
+  const added = await addEvery(deps, root, base);
+  return { ...added, left: await leaveCopied(deps, root) };
+}
+
+async function addEvery(
+  deps: GitEnv,
+  root: string,
+  base: string | undefined,
+): Promise<Omit<Added, 'left'>> {
   const into: Into = {
     gitDir: await gitOut(deps, root, ['rev-parse', '--absolute-git-dir']),
     common: path.resolve(root, await gitOut(deps, root, ['rev-parse', '--git-common-dir'])),
   };
   const empty = await addAllBut(deps, root);
-  const out: Added = { inner: [], unsaved: [] };
+  const out: Omit<Added, 'left'> = { inner: [], unsaved: [] };
   for (const name of [...(await newPointers(deps, root, base)), ...empty]) {
     if (!ownRepository(root, into.common, name)) continue;
     try {
@@ -209,7 +250,7 @@ export async function saveWork(
     const files = status === '' ? 0 : status.split(/\r?\n/).length;
     const base = options.base ?? undefined;
     if (files === 0 && (await newPointers(deps, dir, base)).length === 0) {
-      return { files, inner: [], unsaved: [] };
+      return { files, inner: [], unsaved: [], left: [] };
     }
     const added = await addAll(deps, dir, base);
     if ((await git(deps, dir, ['diff', '--cached', '--quiet'])).code === 0) {
@@ -226,7 +267,7 @@ export async function saveWork(
       options.message,
     ]);
     const sha = await gitOut(deps, dir, ['rev-parse', 'HEAD']);
-    return { sha, files: Math.max(files, added.inner.length), ...added };
+    return { sha, ...added, files: Math.max(files - added.left.length, added.inner.length) };
   };
   try {
     return await attempt();

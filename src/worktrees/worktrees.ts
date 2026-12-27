@@ -21,6 +21,7 @@ import { BRANCH_PREFIX } from '../name.js';
 import type { RunResult } from '../proc/run.js';
 import { restoreAside } from './aside.js';
 import { unlinkShared } from './deps.js';
+import { heldBack } from './copied.js';
 import { commitOfNow } from './copies.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
 
@@ -519,12 +520,16 @@ export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | u
   // Without it git doesn't take the folder for a copy, and `worktree remove` refuses it.
   if (!existsSync(path.join(dir, '.git'))) return undefined;
   try {
+    // What antctl copied in itself is no work: it goes with the copy.
+    const copied = new Set(await heldBack(deps, dir));
     const status = await gitOut(deps, dir, [
       '--no-optional-locks',
       'status',
       '--porcelain',
       '-z',
       '--no-renames',
+      // Each file by name, so one of those isn't hidden in its folder's line.
+      ...(copied.size > 0 ? ['--untracked-files=all'] : []),
     ]);
     // A link isn't work: the shared dependency folders are links, taken away before the copy goes.
     const changed = status
@@ -532,6 +537,7 @@ export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | u
       // The first line's leading blank is trimmed away with the output's.
       .map((line) => line.replace(/^\s*\S{1,2} /, '').replace(/\/$/, ''))
       .filter(Boolean)
+      .filter((name) => !copied.has(name))
       .filter(
         (name) => !lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink(),
       );
