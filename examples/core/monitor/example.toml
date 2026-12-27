@@ -9,5 +9,4 @@ description = "Looks at something on a schedule and raises only what changed or 
 
 [suggests]
 tier = "cheap"
-fallback_tiers = ["mid"]
 abilities = []

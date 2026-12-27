@@ -95,7 +95,8 @@ removed. Nothing is made until the owner answers. Each session is read only on t
      you leave it out). A person belongs to its projects; the brief lists each with where it works. When the colony
      has one that does the same job for another project, propose hiring it into this one instead of a second
      person: `person add-project <name> <the folder's project>` (kind `person`). One that works in every project, or
-     in this one already, is never proposed again;
+     in this one already, is never proposed again. Name no `--fallback` unless the owner asked for one: an equal
+     model takes over by itself when a plan is used up;
    - processes for jobs that repeat: `create process …`;
    - settings (e.g. how much agents may do without asking), as the `{{command}}` command that sets them or a diff to
      the file.

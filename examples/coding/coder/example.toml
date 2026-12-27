@@ -1,5 +1,5 @@
 # B7, B3: a sample coder. Copy it with:
-#   {{command}} create person coder --lane <a mid lane> --fallback <a cheap lane> --ability worktrees
+#   {{command}} create person coder --lane <a mid lane> --ability worktrees
 #     --ability tests-and-checks --ability setup-recipe --ability dependency-stores --files <this folder>/files
 # It doesn't get `pull-requests`, so it can't merge: merging is the reviewer's (`coding/merging`).
 schema = 1
@@ -11,5 +11,4 @@ description = "Writes code in its task's worktree, tests it, and hands the commi
 
 [suggests]
 tier = "mid"
-fallback_tiers = ["cheap", "strong"]
 abilities = ["worktrees", "tests-and-checks", "setup-recipe", "dependency-stores"]

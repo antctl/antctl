@@ -10,5 +10,4 @@ description = "Runs a change's tests and checks, and reports what failed with ho
 
 [suggests]
 tier = "cheap"
-fallback_tiers = ["mid"]
 abilities = ["tests-and-checks", "worktrees"]

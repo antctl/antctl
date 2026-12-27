@@ -1,5 +1,5 @@
 # B8, B3: a computer user on strong lanes. Copy it with:
-#   {{command}} create person computer-user --lane <a strong lane> --fallback <another strong lane>
+#   {{command}} create person computer-user --lane <a strong lane>
 #     --ability browser --ability computer-use --site <each site it may use logged in> --files <this folder>/files
 # Log in to each site once yourself first, with `{{command}} browser open <site>`.
 schema = 1
@@ -11,5 +11,4 @@ description = "Works websites like a person, free in the browser, stopping at pa
 
 [suggests]
 tier = "strong"
-fallback_tiers = ["strong"]
 abilities = ["browser", "computer-use"]

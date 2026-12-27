@@ -9,5 +9,4 @@ description = "Finds and compares options, and writes a short doc with a source 
 
 [suggests]
 tier = "mid"
-fallback_tiers = ["strong"]
 abilities = ["web-search"]

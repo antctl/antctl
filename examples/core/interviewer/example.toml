@@ -9,5 +9,4 @@ description = "Shapes an idea one short question at a time, and challenges a big
 
 [suggests]
 tier = "mid"
-fallback_tiers = ["strong"]
 abilities = []
