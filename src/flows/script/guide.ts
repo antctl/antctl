@@ -2,6 +2,8 @@
 // that has to write one. Facts only: when to use a flow, and which shape it has, is for whoever does
 // the job to judge.
 
+import { PRODUCT_NAME } from '../../name.js';
+
 export const API_TEXT = `A flow script is plain JavaScript with await. It has only these:
 agent(text, { who, tools, gives, effort, fallback, own_setup, label, shared, copy, in, changes, review })
   gives a job to an agent and gives back its answer, or null when it failed after one more try.
@@ -9,7 +11,7 @@ agent(text, { who, tools, gives, effort, fallback, own_setup, label, shared, cop
   tools: 'none', 'read' (a model's own when not said), 'edit', 'shell', 'full'.
   gives: the shape of the answer: 'text', 'number', 'yes/no' (true or false), 'a|b', ['text'], { name: 'text', 'maybe?': 'number' }, { '*': 'text' }.
   changes: true gives it what the flow changed so far.
-  review: 'built-in' has who's tool review that change with its own reviewer (antctl's review text on a tool with none); it only reads, and gives { pass, findings: [{ file, line, what }] }. text says what else to look at.
+  review: 'built-in' has who's tool review that change with its own reviewer (${PRODUCT_NAME}'s review text on a tool with none); it only reads, and gives { pass, findings: [{ file, line, what }] }. text says what else to look at.
   own_setup: only when the owner asked: 'all' (their setup, the default), 'project', 'skills', 'none' or names
   fallback: only when the owner asked for one: a list of models, a group, or 'none' (it waits). Else an equal model takes over by itself.
 open(who, { does, tools, gives, label, ... }) gives an agent that keeps its conversation: await a.say(text), again and again.

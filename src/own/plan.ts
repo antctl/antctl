@@ -2,6 +2,7 @@
 // Skills are listed by antctl to every tool, unless the run's own tool loads them by itself. Every
 // other kind belongs to the tool it is set up for. What a run goes without is said, never dropped in
 // silence.
+import { PRODUCT_NAME } from '../name.js';
 import { readFileSync } from 'node:fs';
 import type { OwnPlaces, OwnRun, ToolLevel } from '../adapters/contract.js';
 import { repoInstructionFiles } from '../context/build.js';
@@ -357,7 +358,7 @@ export function planOwn(input: OwnInput): OwnPlan {
       for (const one of copied) {
         if (places.moved === true && holdsSecret(one.config ?? {})) {
           plan.without.push(
-            `${one.name}: its settings hold values antctl won't copy into the job's folder, so this job goes without it`,
+            `${one.name}: its settings hold values ${PRODUCT_NAME} won't copy into the job's folder, so this job goes without it`,
           );
           continue;
         }
@@ -401,7 +402,7 @@ export function planOwn(input: OwnInput): OwnPlan {
             : `the accounts ${namedAccounts.map(accountName).join(', ')}`,
         ]
       : []),
-    ...(plan.skills.length > 0 ? [`antctl lists ${counted(plan.skills)}`] : []),
+    ...(plan.skills.length > 0 ? [`${PRODUCT_NAME} lists ${counted(plan.skills)}`] : []),
   ];
   plan.line = `own setup ${ownSetupSaying(setting)}: ${got.length > 0 ? got.join('; ') : 'nothing found'}`;
   return plan;

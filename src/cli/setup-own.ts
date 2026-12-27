@@ -1,6 +1,7 @@
 // `antctl setup own`: what you and this folder's project have set up in your agent tools, for which
 // tool, and what an agent working here gets of it. Reads only; a tool server's settings are never
 // printed.
+import { PRODUCT_NAME } from '../name.js';
 import path from 'node:path';
 import { declaredInstructionFiles } from '../context/build.js';
 import { repoOfFolder } from '../context/repo.js';
@@ -130,7 +131,7 @@ async function runOwn(ctx: Context, typed: string[] | undefined): Promise<void> 
           : tool.places?.loads.all.includes(one.kind) === true
             ? 'left out by this setting'
             : tool.places?.moved === true || tool.places?.loads.project.includes(one.kind) !== true
-              ? `left out: antctl can't hand it to ${tool.title}`
+              ? `left out: ${PRODUCT_NAME} can't hand it to ${tool.title}`
               : 'left out by this setting';
       lines.push(`  ${KIND[one.kind]} ${one.name} (${whose(one)}): ${state}`);
     }
@@ -163,7 +164,7 @@ const ownCommand: CommandSpec = {
 
 export const setupCommand: CommandSpec = {
   name: 'setup',
-  summary: 'your own setup of your agent tools, as antctl sees it',
+  summary: `your own setup of your agent tools, as ${PRODUCT_NAME} sees it`,
   needsHome: true,
   subcommands: [ownCommand],
   async run(ctx) {

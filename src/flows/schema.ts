@@ -1,5 +1,6 @@
 // The flow file's key table (core-design section 3): the one list `flow schema` prints and the parser
 // and the checker read, so they can't drift apart.
+import { PRODUCT_NAME } from '../name.js';
 import { BASES, TOOL_LEVELS } from '../adapters/contract.js';
 import { EFFORTS } from '../lanes/effort.js';
 import { API_TEXT } from './script/guide.js';
@@ -308,8 +309,7 @@ export const STEP_KEYS: readonly KeyDef[] = [
     where: 'step',
     type: '"built-in" | "words"',
     default: '"words"',
-    meaning:
-      "Who reviews the change: `built-in` is the own reviewer of the step's tool (antctl's review text on a tool with none); it gives pass or fail with file and line, only reads, and needs no `does`, `tools` or `gets`. `words`: the step's agent does what `does` says.",
+    meaning: `Who reviews the change: \`built-in\` is the own reviewer of the step's tool (${PRODUCT_NAME}'s review text on a tool with none); it gives pass or fail with file and line, only reads, and needs no \`does\`, \`tools\` or \`gets\`. \`words\`: the step's agent does what \`does\` says.`,
     example: '"built-in"',
   },
   {
