@@ -1497,6 +1497,10 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         usage = await call('parseUsage', [output, after, previousTotals], UsageSchema);
       } catch (error) {
         if (!(error instanceof HostCallError)) throw error;
+        // Said, not dropped: what the adapter asked to read, or what it made of it, was refused.
+        const line = `what the tool kept of the turn couldn't be read, so its usage is estimated: ${error.message}`;
+        log.line(turn, 'err', `${COMMAND}: ${line}`);
+        deps.notice?.(`note: run ${run.id.slice(-8)}: ${line}`);
       }
       const counted = usage ?? estimate(command.stdin, output);
       // The running totals move on with every turn, so the next turn's difference counts only

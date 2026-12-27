@@ -23,7 +23,7 @@ import { PipeServer } from '../src/pipe/server.js';
 import { agentOfOwner, startTask, type StartDeps, type StartOutcome } from '../src/runs/start.js';
 import { DEFAULT_SETTINGS, parseSettingsText, type Settings } from '../src/settings/settings.js';
 import { noStore } from './fake-store.js';
-import { addFakeTool } from './fake-adapter.js';
+import { addFakeTool, type FakeOptions } from './fake-adapter.js';
 import { addGoal, assign, core, liveRun, longTaskId, ok } from './goal-helpers.js';
 import { tempDir } from './helpers.js';
 import { cli, folder, type CliResult } from './work-helpers.js';
@@ -58,9 +58,9 @@ interface Fleet {
  * A folder with the fake tool; project `notes`, a plain folder with `a.txt`, `b.txt`, a big file
  * and a `node_modules/`; ana with `worktrees`, cy without.
  */
-async function fleet(settings: Settings = SETTINGS): Promise<Fleet> {
+async function fleet(settings: Settings = SETTINGS, tool: FakeOptions = {}): Promise<Fleet> {
   const home = await folder();
-  const { sessions } = addFakeTool(home);
+  const { sessions } = addFakeTool(home, tool);
   const notes = tempDir();
   writeFileSync(path.join(notes, 'a.txt'), 'first a\n');
   writeFileSync(path.join(notes, 'b.txt'), 'first b\n');
@@ -281,6 +281,29 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     expect(read(f, 'a.txt')).toMatch(/^written by /);
   });
 
+  it('leaves a file you edited since the run, and undoes it with --over-my-edits', async () => {
+    const f = await fleet();
+    const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:rm=b.txt');
+    const result = await run(f, id);
+    expect(result.outcome?.reason, result.refused).toBe('report');
+    const runId = result.run.id.slice(-8);
+    writeFileSync(path.join(f.notes, 'a.txt'), 'my later edit\n');
+    const all = await cli(f.home, ['history', '--run', runId, '--undo']);
+    expect(all.stderr + all.stdout).toContain(
+      "project:notes/a.txt was edited since the job, so it's left as it is",
+    );
+    expect(all.stderr + all.stdout).toContain('--over-my-edits');
+    expect(read(f, 'b.txt')).toBe('first b\n');
+    expect(read(f, 'a.txt')).toBe('my later edit\n');
+    const over = await ok(f.home, ['history', '--run', runId, '--undo', '--over-my-edits']);
+    expect(over).toContain('project:notes/a.txt is back to its content from before');
+    expect(read(f, 'a.txt')).toBe('first a\n');
+    // Your version is in the history, to go back to.
+    const last = (await f.ledger.fileChanges(projectFilePath('notes', 'a.txt'))).at(-1)!;
+    await ok(f.home, ['history', 'project:notes/a.txt', '--undo', String(last.seq)]);
+    expect(read(f, 'a.txt')).toBe('my later edit\n');
+  });
+
   it("lists a file over the size cap but can't undo it", async () => {
     const f = await fleet();
     const id = await give(f, 'go fake:status=done fake:rm=big.bin');
@@ -313,6 +336,17 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     // You're told.
     const inbox = await ok(f.home, ['inbox']);
     expect(inbox).toContain('over the disk budget');
+  });
+
+  it('says so when what the adapter asks to read after a turn is refused', async () => {
+    const f = await fleet(SETTINGS, { badSteps: true });
+    const notices: string[] = [];
+    f.deps.notice = (line) => notices.push(line);
+    const result = await run(f, await give(f, 'go fake:status=done'));
+    expect(result.outcome?.reason, result.refused).toBe('report');
+    expect(notices.join('\n')).toContain(
+      "what the tool kept of the turn couldn't be read, so its usage is estimated",
+    );
   });
 
   it("leaves out the setup recipe's folders when it names some, instead of the usual names", async () => {

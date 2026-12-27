@@ -110,7 +110,7 @@ export function parseReport(output) {
   const final = events(output.stdout).filter((e) => e.type === 'final').at(-1);
   return { text: final ? final.text : null };
 }
-export function afterTurn() { return {}; }
+export function afterTurn() { return ${options.badSteps ? "{ files: [{ dir: 'x', newest: 12 }] }" : '{}'}; }
 export function parseUsage(output, after, previous) {
   const usage = events(output.stdout).find((e) => e.type === 'usage');
   if (usage && usage.totals) {
@@ -163,6 +163,8 @@ export interface FakeOptions {
   takeOver?: boolean;
   browser?: boolean;
   firstTurn?: boolean;
+  /** What it asks to read after a turn is more than the contract allows. */
+  badSteps?: boolean;
   /** Its name and its lanes' tool, `fake` by default; a built-in adapter's name overrides that one. */
   tool?: string;
 }

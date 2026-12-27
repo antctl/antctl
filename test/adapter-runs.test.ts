@@ -15,7 +15,6 @@ import {
   ReportTextSchema,
   InteractiveCommandSchema,
   TestModelSchema,
-  ToolStepsSchema,
   TurnCommandSchema,
   UsageSchema,
   UserFilesSchema,
@@ -25,6 +24,7 @@ import {
   type RunSpec,
   type SessionRecordInput,
   type TurnOutput,
+  ToolStepsSchema,
 } from '../src/adapters/contract.js';
 import { callChecked, ModHost } from '../src/host/client.js';
 import { EFFORTS } from '../src/lanes/effort.js';
@@ -107,6 +107,11 @@ describe('every built-in adapter starts and resumes within the contract (FR-08.1
     );
     expect(start.args).not.toContain('--system-prompt-snapshot');
     expect(claude.resumeCommand(RUN, RUN.uuid, 'm').args.slice(-2)).toEqual(['--resume', RUN.uuid]);
+  });
+
+  it('Codex: the session files a review asks to read are what the contract accepts', () => {
+    const review = { ...RUN, session: 'thread-1', review: true } as unknown as typeof RUN;
+    expect(v.safeParse(ToolStepsSchema, codex.afterTurn(review)).success).toBe(true);
   });
 
   it('Codex: none of your config, rules or skills; the context ahead of the prompt; resume by thread', () => {
@@ -402,6 +407,14 @@ describe('usage per turn (ADR-0030 point 1)', () => {
 });
 
 describe('"limit reached" (ADR-0030 point 5)', () => {
+  it('Claude Code says when a turn went on for money, the plan used up', () => {
+    const over = JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'allowed', isUsingOverage: true },
+    });
+    expect(claude.isLimitError(out(over))).toEqual({ limited: false, paid: true });
+  });
+
   it('is recognised for each tool, with the reset time when it gives one', () => {
     const check = (limit: unknown) => v.parse(LimitSchema, limit);
     expect(check(claude.isLimitError(out(fixture('claude-code-limit.jsonl'))))).toMatchObject({
