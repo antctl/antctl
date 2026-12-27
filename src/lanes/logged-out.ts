@@ -3,7 +3,6 @@
 // work, and you're told once how to log in. They're checked again with no model call, and are ready
 // again by themselves once the check sees the login. A check can't see every expired login, so one
 // that fails again soon after doubles the wait to the next check, up to an hour.
-import { detectTool } from '../adapters/detect.js';
 import type { ModHost } from '../host/client.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
@@ -111,6 +110,8 @@ export async function recheckLogins(deps: RecheckDeps): Promise<string[]> {
   const now = deps.clock?.() ?? Date.now();
   const due = Object.entries(all).filter(([, one]) => one.out && now - one.checkedAt >= one.waitMs);
   if (due.length === 0) return [];
+  // Loaded only when a check is due: the picker reads this module for every look at the lanes.
+  const { detectTool } = await import('../adapters/detect.js');
   const adapters = await deps.loader.effective('adapter');
   const states = await ledger.laneStates();
   const back: string[] = [];

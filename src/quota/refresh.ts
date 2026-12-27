@@ -201,9 +201,6 @@ export async function refreshLimits(
       triedAt: unasked ? undefined : triedAt,
     };
     const turnEvery = { now, reportedAt, triedAt: turnTriedAt };
-    const poolWindows = new Map<string, readonly LimitWindow[]>(
-      pools.map((pool) => [pool, file.pools[pool]?.windows ?? []]),
-    );
     const record = async (
       via: 'report' | 'turn',
       windows: readonly ReportedWindow[],
