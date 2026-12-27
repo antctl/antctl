@@ -129,15 +129,15 @@ export class CredentialValues {
     private readonly env: NodeJS.ProcessEnv,
   ) {}
 
-  /** Reads every known name's value again, in one store call. */
-  async load(): Promise<void> {
+  /** Reads every known name's value again, in one store call; `strict` as the store's `read`. */
+  async load(strict?: boolean): Promise<void> {
     const requests = await knownCredentials(this.ledger, this.home);
     const key = await this.keyOf(requests);
     if (requests.length === 0) {
       this.values = new Map();
     } else {
       this.store ??= typeof this.source === 'function' ? await this.source() : this.source;
-      this.values = await readCredentials(this.store, requests, this.env);
+      this.values = await readCredentials(this.store, requests, this.env, strict);
     }
     this.files = await this.readFiles();
     this.ledger.hideValues(this.hidden());

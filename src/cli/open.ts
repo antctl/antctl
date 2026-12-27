@@ -33,12 +33,8 @@ export interface OpenOptions {
   secrets?: boolean;
 }
 
-/** The ledgers that have every stored value already, so one command reads the store once. */
-const withStored = new WeakSet<Ledger>();
-
 /** Reads every stored value from the store, as the helper does, and hides it from here on. */
-async function loadStoredValues(ctx: Context, ledger: Ledger): Promise<void> {
-  if (withStored.has(ledger)) return;
+async function loadStoredValues(ctx: Context, ledger: Ledger, strict?: boolean): Promise<void> {
   const own = ledger.hiddenValues();
   const { openCredentialStore } = await import('../credentials/store.js');
   const { CredentialValues } = await import('../credentials/values.js');
@@ -48,9 +44,8 @@ async function loadStoredValues(ctx: Context, ledger: Ledger): Promise<void> {
     ctx.home.dir,
     ctx.io.env,
   );
-  await values.load();
+  await values.load(strict);
   ledger.hideValues([...own, ...values.hidden()]);
-  withStored.add(ledger);
 }
 
 /**
@@ -62,7 +57,7 @@ export async function storedValuesToSend(
   ledger: Ledger,
 ): Promise<readonly HiddenValue[]> {
   try {
-    await loadStoredValues(ctx, ledger);
+    await loadStoredValues(ctx, ledger, true);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     throw new RefusedError(

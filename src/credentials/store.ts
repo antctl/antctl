@@ -40,7 +40,11 @@ export interface CredentialStore {
   /** What `doctor` and `credential set` call it. */
   readonly label: string;
   /** Every name's value in one call (on Windows, one PowerShell); names it doesn't hold are left out. */
-  read(requests: readonly CredentialRequest[]): Promise<Map<string, string>>;
+  /**
+   * With `strict`, a store that answers but can't be read (locked, refused) throws, where it says
+   * so differently from a name it doesn't hold; without, that name is left out.
+   */
+  read(requests: readonly CredentialRequest[], strict?: boolean): Promise<Map<string, string>>;
   write(name: string, value: string, encoding: Encoding): Promise<void>;
   remove(name: string): Promise<void>;
 }
@@ -316,7 +320,10 @@ export class MacStore implements CredentialStore {
   readonly label = 'the macOS Keychain';
   constructor(private readonly env: NodeJS.ProcessEnv) {}
 
-  async read(requests: readonly CredentialRequest[]): Promise<Map<string, string>> {
+  async read(
+    requests: readonly CredentialRequest[],
+    strict?: boolean,
+  ): Promise<Map<string, string>> {
     const values = new Map<string, string>();
     for (const request of requests) {
       const result = await call(
@@ -325,6 +332,8 @@ export class MacStore implements CredentialStore {
         this.env,
       );
       if (result.code === 0) values.set(request.name, result.stdout.replace(/\n$/, ''));
+      // 44: the Keychain has no such item.
+      else if (strict && result.code !== 44) throw failed('the macOS Keychain', result);
     }
     return values;
   }
@@ -350,7 +359,10 @@ export class LibsecretStore implements CredentialStore {
   readonly label = 'libsecret (the Secret Service)';
   constructor(private readonly env: NodeJS.ProcessEnv) {}
 
-  async read(requests: readonly CredentialRequest[]): Promise<Map<string, string>> {
+  async read(
+    requests: readonly CredentialRequest[],
+    strict?: boolean,
+  ): Promise<Map<string, string>> {
     const values = new Map<string, string>();
     for (const request of requests) {
       const result = await call(
@@ -359,6 +371,10 @@ export class LibsecretStore implements CredentialStore {
         this.env,
       );
       if (result.code === 0) values.set(request.name, result.stdout);
+      // A name it doesn't hold ends non-zero with nothing said.
+      else if (strict && (result.code === null || result.stderr.trim() !== '')) {
+        throw failed('libsecret', result);
+      }
     }
     return values;
   }
@@ -474,9 +490,10 @@ export async function readCredentials(
   store: CredentialStore,
   requests: readonly CredentialRequest[],
   env: NodeJS.ProcessEnv,
+  strict?: boolean,
 ): Promise<Map<string, CredentialValue>> {
   const values = new Map<string, CredentialValue>();
-  const stored = await store.read(requests);
+  const stored = await store.read(requests, strict);
   for (const request of requests) {
     const value = stored.get(request.name);
     if (value !== undefined && store.kind !== 'environment') {
