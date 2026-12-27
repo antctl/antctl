@@ -50,7 +50,7 @@ To have a job checked, give the command with it:
 antctl assign "make total multiply each price by its count" --check "npm test"
 ```
 
-When the agent says done, antctl runs the command where the work was done. A failure goes back to the agent once, with the end of the output. If it fails again, the job waits for you: `antctl task <id> accept`, `retry` or `drop`. Jobs that wait for this one wait for the check too. `later` takes `--check` as well.
+When the agent says done, antctl runs the command where the work was done. A command of several lines passes only when every line does, and names the first that fails. A failure goes back to the agent once, with the end of the output. If it fails again, the job waits for you: `antctl task <id> accept`, `retry` or `drop`. Jobs that wait for this one wait for the check too. `later` takes `--check` as well.
 
 A passed check isn't proof: the agent can edit what the command runs, its tests included. When a mistake is expensive, have [another model review the work](guides/review-with-another-model.md). `antctl stats` counts how much of your finished work was checked.
 
@@ -234,7 +234,7 @@ antctl fleet save my-team --share                        # writes a file you can
 antctl fleet apply -f https://…/my-team.toml --dry-run   # shows one from a link
 ```
 
-`--share` leaves out your settings, your projects and their folders, and models only your computer has. It hides known secrets and lists the lines to read before you post the file. antctl sends nothing anywhere.
+`--share` leaves out your settings, your projects and their folders, and models only your computer has. A stored password shows as `[hidden: <name>]` (if your password store can't be read, no file is written), other known secrets are hidden too, and it lists the lines to read before you post the file. antctl sends nothing anywhere.
 
 A fleet from a link is shown first, starting with what can do harm: the commands it runs, agents that can do anything, what starts by itself, and the credentials and sites it asks for. Then comes everything its agents are told. The preview ends with the command that applies exactly that file. If the file changed since, antctl refuses it. Links must be https, and a file is at most 256 KB.
 

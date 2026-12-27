@@ -93,7 +93,7 @@ It reads:
 - the instruction files of the folder and your tools' memory for it;
 - the folder's commits.
 
-Secrets are removed from what it reads. You can also run `antctl sync` yourself at any time. `antctl sync --list` shows what it would read and starts nothing. In the UI, `Suggest flows` does the same with a button; see [The UI](the-ui.md#suggest-flows).
+Your stored passwords are hidden in what it reads (they show as `[hidden: <name>]`), and other known secrets are removed. You can also run `antctl sync` yourself at any time. `antctl sync --list` shows what it would read and starts nothing. In the UI, `Suggest flows` does the same with a button; see [The UI](the-ui.md#suggest-flows).
 
 [Get flows that fit how you already work](guides/set-up-from-your-past-work.md) shows one from start to end.
 

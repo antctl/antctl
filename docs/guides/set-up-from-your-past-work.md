@@ -29,7 +29,7 @@ antctl sync          # the same, then it asks you and starts
 - The folder's instruction files, such as `AGENTS.md`, and your tools' memory for it.
 - The folder's commits.
 
-Secrets are removed before anything is sent to a model. A small model sums the sessions up, a stronger one makes the suggestions. By default one vendor's model reads the sessions of all your tools. To keep each tool's sessions with its own vendor, set `per_vendor = true` under `[sync]` in `~/.antctl/colonies/main/antctl.toml`.
+Your stored passwords are hidden (they show as `[hidden: <name>]`) and other known kinds of secret are removed before anything is sent to a model. If your password store can't be read, nothing is sent. A small model sums the sessions up, a stronger one makes the suggestions. By default one vendor's model reads the sessions of all your tools. To keep each tool's sessions with its own vendor, set `per_vendor = true` under `[sync]` in `~/.antctl/colonies/main/antctl.toml`.
 
 ## What you get
 

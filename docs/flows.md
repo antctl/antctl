@@ -49,12 +49,14 @@ does = "The change is built, tested and reviewed. Keep it?"
 answers = ["yes", "no"]
 ```
 
+A command of several lines stops at the first line that fails and names it: `line 2 of 3 failed (exit 1): npm run lint`. On Windows a block (an `if` or a `for` over several lines) counts as one line, by how it ends; a command with a label, `goto`, `setlocal` or an early `exit /b` runs as written, only its last line counting. A line that may fail when all is well needs `|| true` (`|| ver >nul` on Windows). `antctl flow check` names the steps with several lines.
+
 What the lines mean:
 
 | Line               | What it says                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
 | `who`              | The model that does the step, or `you`. `antctl status --lanes` lists the models on your machine.  |
-| `cmd`              | A command instead of a model. It passes when it ends with exit code 0 and fails with 1.            |
+| `cmd`              | A command instead of a model. It passes when it ends with exit code 0 and fails with 1. With several lines, each one has to work (see below). |
 | `does`             | The job, in your words.                                                                            |
 | `gets`, `gives`    | What the step reads and what it hands on. `input` is your request, `changes` is the diff so far.   |
 | `tools`            | What the agent may do: `none`, `read`, `edit`, `shell` or `full`, as far as its tool allows.       |
