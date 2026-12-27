@@ -77,7 +77,7 @@ export function reviewLaneLines(task: string, list: ReviewLanes, picked?: string
   );
   for (const one of list.left) lines.push(`  left out: ${one.lane} (${one.why})`);
   if (picked !== undefined) {
-    lines.push(`  picked: ${picked}${list.sameVendor ? ', same vendor' : ''}`);
+    lines.push(`  picked: ${picked}${list.sameVendor ? ', same company as the writer' : ''}`);
   }
   return lines;
 }
