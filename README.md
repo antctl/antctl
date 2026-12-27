@@ -90,6 +90,8 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 - **The ledger.** antctl writes everything that happens to a local ledger, so you can look at it later: `antctl history`, `antctl ledger`, `antctl stats`.
 - **Limits.** `antctl lane` pauses a model or a whole tool. `antctl limit` sets a limit on a person, a process or a project. Nothing is limited until you ask.
 
+The skills, subagents, commands, tool servers, hooks and plug-ins you already set up in your agent tools work in antctl too, and a skill made for one tool works with all of them: [your own setup](docs/your-own-setup.md).
+
 ## Status
 
 This is an early release. Expect rough edges.

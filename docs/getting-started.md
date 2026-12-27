@@ -28,7 +28,9 @@ antctl runs your jobs on agent tools you install and log in to yourself. It supp
 
 antctl is not a sandbox. The agents run as you, so they can read and change what you can. You can give a job fewer tools (`--tools read`, for example), and antctl applies that as far as the agent tool allows.
 
-**Don't rely on your agent tools' own settings here.** antctl starts every agent without your or the project's settings, hooks and deny rules for that tool, as far as the tool allows. So a hook that protects a file in your own Claude Code session doesn't protect it from an agent antctl runs. For a rule every agent should follow, use `antctl rule add everyone "<rule>"`, or `antctl rule add project:<name> "<rule>"` for one project. A rule is an instruction the agent reads, not a lock.
+**Your own setup comes with you.** An agent gets what your own session in that folder gets, on the tool it runs on: skills, subagents, commands, tool servers, hooks, plug-ins and your personal instructions. To give it less, see [Your own setup](your-own-setup.md).
+
+**Still, don't rely on your agent tools' own settings to limit an agent.** It acts as you without asking, not every tool can take every part, and `own_setup` can leave them out. For a rule every agent should follow, use `antctl rule add everyone "<rule>"`, or `antctl rule add project:<name> "<rule>"` for one project. A rule is an instruction the agent reads, not a lock.
 
 A project's own `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` reaches every agent that works there. One in a folder above the project doesn't: the first job in the project names it and prints the command that makes it a rule. See [Security](../SECURITY.md).
 

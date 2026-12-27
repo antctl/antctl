@@ -1,0 +1,81 @@
+# Your own setup
+
+What you set up in your agent tools works in antctl too. When you say nothing, an agent gets what your own session in that folder gets: the project's setup and your personal one.
+
+```sh
+antctl setup own
+```
+
+lists what was found in the folder you are in and in your home folder, for which tool, what an agent here gets and why the rest is left out. It never prints a tool server's settings.
+
+## Saying less
+
+| `own_setup` | What the agent gets |
+|---|---|
+| `"all"` (the default) | the project's and your personal setup |
+| `"project"` | only what the project has set up |
+| `"skills"` | only the skills, on every tool |
+| `"none"` | nothing: the cheapest, and every run the same |
+| names, e.g. `["my-review", "db-server"]` | exactly these skills, subagents, commands, tool servers or plug-ins |
+
+The nearest saying wins:
+
+| For | How |
+|---|---|
+| a job | `antctl assign … --own-setup skills` |
+| a flow's step | `own_setup = "none"`, or `agent(…, { own_setup: 'none' })` in a script |
+| a person or process | `antctl person set <name> --own-setup <what>` |
+| a project | `antctl project set <name> --own-setup <what>` |
+| everything | `own_setup = …` under `[runs]` in `antctl.toml` |
+
+`--own-setup default` on `set` takes a saying out. An agent that gives out work may say `skills` or `none`; anything that adds to what a run gets is yours to say.
+
+A name the job's tool can't use is said before the job starts, and on its page (`antctl task <id>`), which also shows in one line what was loaded.
+
+## Skills work with every tool
+
+A skill is a folder with a `SKILL.md`. antctl finds the project's skills and yours, wherever any of the four tools keeps them (`.claude/skills`, `.agents/skills`, `.opencode/skills` and the matching folders of your home, and the skills of your plug-ins). A tool that opens a skill by itself does so; every other agent gets a list with each skill's name, description and path, and opens one when its job needs it. Skills that your Claude account syncs load in Claude Code only.
+
+## What each tool can take
+
+| | Claude Code | Codex | Antigravity | OpenCode |
+|---|---|---|---|---|
+| Skills | yes | yes | listed by antctl | yes |
+| Subagents | yes | no | no | yes |
+| Commands | yes | no | no | yes |
+| Tool servers | yes | yes | the project's always; yours unless their settings hold values | yes |
+| Hooks | yes | yours that you trusted | the project's own | through plug-ins |
+| Plug-ins | yes | yes | their skills | yes |
+| Personal instructions | yes | yes | yes | yes |
+
+- **Project setup only** (`"project"`): Claude Code takes all of the project's parts, Codex its tool servers, and OpenCode what its project folders hold. Codex still reads your personal `AGENTS.md`.
+- **By name:** Claude Code takes subagents, commands, tool servers and plug-ins by name; Codex and Antigravity tool servers; OpenCode skills only.
+- **Below the `full` tool level** (`--tools read`, `edit`, `shell`) your tool servers and hooks are left out, so that nothing of yours widens what the job may do. On OpenCode the job then gets your skills only. Antigravity reads a project's own tool servers and hooks at every level, with any setting.
+- **Instruction files** of the project (`AGENTS.md`, `CLAUDE.md`) are loaded once: antctl loads them and tells the tool not to, except OpenCode, which reads `AGENTS.md` itself when it gets the project's setup.
+
+## Online accounts are left out
+
+The accounts connected to your Claude account (mail, calendar, files and the like) and Codex's apps are not part of `all`, since agents don't ask before they use a tool. Name one to give it, or `accounts` for all of them:
+
+```sh
+antctl assign ana --task "sum up this week's mail" --own-setup all,Gmail
+```
+
+## Nobody is there to answer
+
+A job runs with nobody watching. The job's own rules win over a personal instruction that doesn't fit (such as "ask me before you commit"), and the agent is told so. A tool server that doesn't start is noted in the job's actions and the job goes on; one tool call of a server is cut off after ten minutes on Claude Code; a hook has its tool's own time limit, and every turn has antctl's.
+
+Your hooks run in agents' sessions too. A hook that does something when a session starts, stops or reaches a limit does it for them as well.
+
+## What it costs
+
+Every part is read again in every turn. Tokens of a first turn that only answers "ok", measured on one computer with a handful of skills, subagents, plug-ins and tool servers:
+
+| `own_setup` | Claude Code | Codex |
+|---|---|---|
+| `none` | 31,975 | 14,672 |
+| `skills` | 32,323 | 14,910 |
+| `project` | 32,287 | 14,227 |
+| `all` | 39,013 | 16,849 |
+
+Yours will differ. Each job also starts its own tool servers, which takes memory when several jobs run at once.

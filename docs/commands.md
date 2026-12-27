@@ -224,6 +224,10 @@ To have it otherwise, name what takes over: models in order, a group, or `"none"
 
 Limits stand above all of these. `antctl lane other-companies off` keeps all work with its own company's models. A second look by another company goes to a third company first; when none has room, the writer's own company looks, and the result says so.
 
+### Your own setup
+
+`antctl setup own` lists what you and the project set up in your agent tools and what an agent gets of it. `--own-setup all|project|skills|none|<names>` on `assign`, `person set`, `process set` and `project set` says how much; see [Your own setup](your-own-setup.md).
+
 ### A plan that is used up, and paid use
 
 A plan that is used up counts as empty, also when its company would go on for money (Claude's extra usage). The run stops as soon as Claude says it is on extra usage, the files it changed stay, and the job goes on with another model where it may, or waits. To let work go on for money, say `paid_use = true`; the nearest saying wins:
