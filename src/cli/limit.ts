@@ -97,7 +97,7 @@ const setCommand: CommandSpec = {
         '<key>',
         'agent keys: allowed_lanes, max_effort, can_assign, budget, max_depth, max_parallel, can_create_persons, can_create_mods, disk_budget, allowed_sites, proposals_to; project keys: allowed_vendors, budget',
       )
-      .argument('<value>', 'its value, e.g. low, 50 (budget %), or a list: claude,openai');
+      .argument('<value>', 'its value, e.g. low, 50 (budget %), or a list: anthropic,openai');
   },
   async run(ctx, args) {
     const value = String(args[2]);

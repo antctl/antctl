@@ -50,4 +50,4 @@ antctl stats --tokens      # tokens per model
 - **It isn't always cheaper.** Several agents on one request use more tokens than one prompt. You save when a cheap model does work a strong one did before, or when quota would have expired.
 - **A cheap model needs a clear job.** Name the files and say what done means (`--done-when`). For work that needs judgement, name a strong model.
 - **The computer has to be awake** for jobs that wait. `keep_awake = true` under `[later]` in `~/.antctl/colonies/main/antctl.toml` keeps it awake while such a job can run, on mains power.
-- antctl uses each tool with your own login, within that plan's limits. It doesn't raise them.
+- antctl uses each tool with your own login, within that plan's limits. It doesn't raise them, and doesn't go on for money once a plan is used up unless you [allow it](../commands.md#a-plan-that-is-used-up-and-paid-use).

@@ -4,6 +4,7 @@
 import { readLanes } from '../lanes/lanes-file.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { allowCommand, allowedCompanies, outsiders } from './companies.js';
+import { currentLimits } from './limits.js';
 
 const CURSOR = 'companies-told';
 
@@ -13,8 +14,9 @@ export async function tellNewlyShut(ledger: Ledger, home: string): Promise<strin
   const { lanes } = (await readLanes(home)).file;
   const told: string[] = [];
   for (const { name: project } of await ledger.projects()) {
-    const allowed = await allowedCompanies(ledger, project);
-    if (!allowed) continue;
+    // A limit of its own: one it only inherits is told for the project that sets it.
+    if (!(await currentLimits(ledger, `project:${project}`)).has('allowed_vendors')) continue;
+    const allowed = (await allowedCompanies(ledger, project))!;
     // By who runs them, the models whose maker the limit lets through.
     const shut = new Map<string, string[]>();
     for (const [name, lane] of Object.entries(lanes)) {

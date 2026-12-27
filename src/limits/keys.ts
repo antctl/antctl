@@ -262,7 +262,11 @@ const RULES: Readonly<Record<string, KeyRule>> = {
     both: (_a, b) => b,
     notSelf: true,
   },
-  allowed_vendors: listRule('project', "which vendors' models may see the project", lowerName),
+  allowed_vendors: listRule(
+    'project',
+    'which companies may see the project: who makes a model and who runs it',
+    lowerName,
+  ),
 };
 
 /** Every built-in limit key of a person or process. */

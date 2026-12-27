@@ -200,6 +200,30 @@ Nothing of yours or of an agent's is deleted or written over by itself. A merge 
 
 A stored password that turns up in text antctl is about to send to a model (a job's text, a diff to review, a message) is sent as `[hidden: <name>]`, and the job says how many were hidden. When the password store can't be read, nothing is sent: the job waits and is tried again by itself. This covers what antctl sends, not what an agent reads by itself, and passwords under 6 characters are not looked for.
 
+### Who may see a project
+
+`antctl limit set <project> allowed_vendors anthropic` lets only that company's models see the project. A company here is both the one that made a model and the one that runs it, so gets your text: Claude inside Antigravity needs `anthropic` and `google`, and a model through OpenCode needs whoever serves it there (OpenCode's own models: `opencode`). A refusal names the company and the command that allows it. A project inside another one's folder is held by both. An adapter you added says who runs its models with `runs_models` in its `adapter.toml`, or a model's entry in `lanes.toml` with `run_by`; with neither, only the maker is checked.
+
+The limit covers what antctl hands to a model. It doesn't stop an agent with a shell from reading any folder you can, and it doesn't cover sessions you open yourself or jobs outside every project.
+
+### A plan that is used up, and paid use
+
+A plan that is used up counts as empty, also when its company would go on for money (Claude's extra usage). The run stops as soon as Claude says it is on extra usage, the files it changed stay, and the job goes on with another model where it may, or waits. To let work go on for money, say `paid_use = true`; the nearest saying wins:
+
+| Where               | How                                                        |
+| ------------------- | ---------------------------------------------------------- |
+| a job               | `antctl assign … --paid-use` (`--no-paid-use` to forbid) |
+| a flow's step       | `paid_use = true` in the step                              |
+| a person or process | `antctl person set <name> --paid-use`, or its file         |
+| a project           | `antctl project set <name> --paid-use`                     |
+| everything          | `paid_use = true` under `[runs]` in `antctl.toml`          |
+
+Only you can allow it, not an agent. It is off by default. antctl reads this from Claude Code only: Codex, Antigravity CLI and OpenCode don't say in what antctl reads whether a turn cost extra, so for them set what they may spend on the company's own pages. A model OpenCode runs with your API key is paid for by use.
+
+### A tool that is logged out
+
+When a run fails because its tool isn't logged in, the tool's models get no work and you are told once how to log in. antctl checks again by itself and uses them once it sees the login; `antctl doctor` checks at once.
+
 ## Running
 
 | Command       | What it does                                                     |
