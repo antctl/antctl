@@ -264,6 +264,10 @@ async function effortChange(
   return { value: wanted, change: `effort ${now ?? '(default)'} -> ${wanted ?? '(default)'}` };
 }
 
+/** A `fallback` as a change says it. */
+const said = (value: string | readonly string[] | null | undefined): string =>
+  value === null || value === undefined ? '(nothing)' : [value].flat().join(', ');
+
 function personSpec(p: FleetPerson): PersonSpec {
   return {
     name: p.name,
@@ -408,7 +412,7 @@ async function planPerson(
   const fallbackChange = p.fallback !== undefined && JSON.stringify(p.fallback) !== before;
   if (fallbackChange) {
     if (p.fallback !== null) edits.push([['fallback'], p.fallback!]);
-    changes.push(`fallback ${before} -> ${JSON.stringify(p.fallback)}`);
+    changes.push(`fallback ${said(settings.fallback)} -> ${said(p.fallback)}`);
   }
   if (p.abilities !== undefined && !sameSet(p.abilities, settings.abilities)) {
     edits.push([['abilities'], p.abilities]);
@@ -583,7 +587,7 @@ async function planProcess(
   const fallbackChange = p.fallback !== undefined && JSON.stringify(p.fallback) !== before;
   if (fallbackChange) {
     if (p.fallback !== null) edits.push([['fallback'], p.fallback!]);
-    changes.push(`fallback ${before} -> ${JSON.stringify(p.fallback)}`);
+    changes.push(`fallback ${said(settings.fallback)} -> ${said(p.fallback)}`);
   }
   if (p.abilities !== undefined && !sameSet(p.abilities, settings.abilities)) {
     set(

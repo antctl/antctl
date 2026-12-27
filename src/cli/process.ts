@@ -59,6 +59,7 @@ const showCommand: CommandSpec = {
     ];
     const lines = [
       `process ${name}`,
+      ...(p.fallback ? [`  fallback: ${[p.fallback].flat().join(', ')}`] : []),
       `  reports to: ${p.reportTo}`,
       `  mode: ${p.mode ?? 'once'}`,
       `  runs on: ${when.join(', ') || 'nothing yet'}`,

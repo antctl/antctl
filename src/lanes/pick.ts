@@ -25,6 +25,7 @@ import { heldLimits } from '../limits/check-data.js';
 import type { PartsLoader, Resolution } from '../mods/loader.js';
 import { readPoolViews, type PoolView } from '../quota/windows.js';
 import type { Effort } from './effort.js';
+import { COMMAND } from '../name.js';
 import { capAllows, capOf, capWhy } from './caps.js';
 import {
   agentFallback,
@@ -368,6 +369,10 @@ export function pickLane(facts: PickFacts, request: PickRequest): Picked {
       ? 'no lane to try'
       : `no lane it can use now: ${skipped.map((one) => `${one.lane} (${one.why})`).join('; ')}`;
   if (request.none === true) why += '; its fallback is "none", so it waits for its own plan';
+  const { group } = request;
+  if (group !== undefined && !similarGroups(facts.lanes, facts.similar).has(group)) {
+    why += `; there's no group "${group}" (\`${COMMAND} lane similar\`)`;
+  }
   if (
     request.anyVendor === false &&
     byItself(request) &&

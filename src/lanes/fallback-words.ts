@@ -41,6 +41,8 @@ export function takers(facts: PickFacts, asked: Asked, limits: readonly HeldLimi
   for (const name of fallbackOrder(facts, asked)) {
     const lane = facts.lanes.lanes[name];
     if (!lane || name === asked.lane) continue;
+    // A model on the same plan is empty when it is.
+    if (named && lane.pool === own?.pool) continue;
     if (!named) {
       const row = facts.states.get(name);
       if (plans.has(lane.pool) || row?.installed === false || (row?.pauses.length ?? 0) > 0) {
@@ -73,9 +75,17 @@ export function takersText(facts: PickFacts, asked: Asked, limits: readonly Held
   if (list.length > 0) return list.join(', then ');
   if (asked.group !== undefined)
     return `it waits (no model of the group "${asked.group}" can take over)`;
+  const samePlan = asked.fallbacks.every(
+    (name) => facts.lanes.lanes[name]?.pool === facts.lanes.lanes[asked.lane]?.pool,
+  );
+  if (asked.fallbacks.length > 0 && samePlan) {
+    return 'it waits (the models named for it are all on its own plan)';
+  }
   return asked.fallbacks.length > 0
     ? 'it waits (none of the named models can take over)'
-    : 'it waits (no equal model on another plan)';
+    : asked.anyVendor === false
+      ? 'it waits (other companies are off, and its own has no equal model on another plan)'
+      : 'it waits (no equal model on another plan)';
 }
 
 /** `Gemini 4 Neon; when its plan is empty: Opus (Claude plan), then Opus 5.5 (Antigravity)`. */
