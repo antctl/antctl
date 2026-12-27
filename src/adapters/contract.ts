@@ -344,6 +344,11 @@ export const ReportedWindowSchema = v.object({
   /** Share used, 0 to 1. */
   used: v.pipe(v.number(), v.minValue(0)),
   resetsAt: v.optional(v.string()),
+  /**
+   * The pool it belongs to, named as in `parseDetect`'s pools: a tool with more than one pool says
+   * it, so a window never counts on another's.
+   */
+  pool: v.optional(text),
 });
 
 /** What `parseUsage(output, after, previous)` returns; null when the output shows none. */

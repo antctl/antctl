@@ -16,6 +16,7 @@ import { QUOTA_EVENTS } from '../ledger/ledger.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
 import type { ResolvedProgram } from '../proc/resolve.js';
 import { quotaCheck, type PoolDeps } from './pools.js';
+import { repairWindows } from './own-windows.js';
 import { checkThresholds } from './windows.js';
 
 const MINUTE = 60_000;
@@ -77,32 +78,37 @@ export function checkDue(input: {
 }
 
 /**
- * Splits a tool's reported windows over its pools: a pool whose windows lanes.toml names takes the
- * reported windows of those names; the rest go to the pools that name none (so one tool with two
- * pools, each naming its own windows, gets each its own, as after a run).
+ * Splits a tool's reported windows over its pools, each window to one: the pool its adapter gives
+ * it, when that pool is in use (one not asked about now takes none); else the first pool whose
+ * windows lanes.toml names it; the rest go to the pools that name none (so one tool with two pools,
+ * each naming its own windows, gets each its own, as after a run).
  */
 export function windowsByPool(
   windows: readonly ReportedWindow[],
   pools: ReadonlyMap<string, readonly LimitWindow[]>,
+  /** The pools lanes use; those of `pools` when not given. */
+  used: ReadonlySet<string> = new Set(pools.keys()),
 ): Map<string, ReportedWindow[]> {
   const out = new Map<string, ReportedWindow[]>();
   const claimed = new Set<ReportedWindow>();
+  const owned = (window: ReportedWindow): boolean =>
+    window.pool !== undefined && used.has(window.pool);
+  for (const window of windows) if (owned(window)) claimed.add(window);
   const unnamed: string[] = [];
   for (const [pool, configured] of pools) {
     const names = new Set(configured.map((one) => one.name).filter((name) => name !== undefined));
+    const given = windows.filter((window) => owned(window) && window.pool === pool);
     if (names.size === 0) {
       unnamed.push(pool);
+      out.set(pool, given);
       continue;
     }
-    const own = windows.filter((window) => names.has(window.name));
+    const own = windows.filter((window) => names.has(window.name) && !claimed.has(window));
     own.forEach((window) => claimed.add(window));
-    out.set(pool, own);
+    out.set(pool, [...given, ...own]);
   }
   for (const pool of unnamed)
-    out.set(
-      pool,
-      windows.filter((window) => !claimed.has(window)),
-    );
+    out.set(pool, [...out.get(pool)!, ...windows.filter((window) => !claimed.has(window))]);
   return out;
 }
 
@@ -170,8 +176,18 @@ export async function refreshLimits(
     if (reportedAt === -Infinity) reportedAt = undefined;
     // A turn check found that the tool tells no windows in a turn, and none ever came: no more.
     const mute = told === false && silent;
+    // A tool with several pools is asked once whatever its last report's age, so a window on the
+    // wrong pool is put right at the update.
+    const ownedCursor = `windows-owned:${tool}`;
+    const several =
+      new Set(
+        Object.values(file.lanes)
+          .filter((lane) => lane.tool === tool)
+          .map((lane) => lane.pool),
+      ).size > 1;
+    const unasked = several && (await ledger.cursor(ownedCursor)) === undefined;
     if (options.dueOnly) {
-      if (checkDue({ now, reportedAt, triedAt, everyMs: refreshMs })) {
+      if (unasked || checkDue({ now, reportedAt, triedAt, everyMs: refreshMs })) {
         done.push({ tool, via: 'report', pools, windows: 0 });
       }
       continue;
@@ -179,7 +195,7 @@ export async function refreshLimits(
     const { toolOf } = await import('../runs/start.js');
     const found = await toolOf({ ...deps }, lanes[0]![1]);
     if (typeof found === 'string') continue;
-    const every = { now, reportedAt, triedAt };
+    const every = { now, reportedAt: unasked ? undefined : reportedAt, triedAt: unasked ? undefined : triedAt };
     const turnEvery = { now, reportedAt, triedAt: turnTriedAt };
     const poolWindows = new Map<string, readonly LimitWindow[]>(
       pools.map((pool) => [pool, file.pools[pool]?.windows ?? []]),
@@ -190,7 +206,15 @@ export async function refreshLimits(
       failed?: string,
       told?: boolean,
     ): Promise<void> => {
-      const split = windowsByPool(windows, poolWindows);
+      await repairWindows(deps, tool, windows);
+      const lanesNow = (await readLanes(deps.home)).file;
+      const split = windowsByPool(
+        windows,
+        new Map(pools.map((pool) => [pool, lanesNow.pools[pool]?.windows ?? []])),
+        new Set(Object.values(lanesNow.lanes).map((lane) => lane.pool)),
+      );
+      // A tool with several pools has been asked whose each window is.
+      if (several) await ledger.setCursor(ownedCursor, 'yes');
       for (const pool of pools) {
         await ledger.reportWindows({
           pool,

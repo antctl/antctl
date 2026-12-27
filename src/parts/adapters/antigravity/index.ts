@@ -156,6 +156,16 @@ const PERIODS: Record<string, PoolInfo['windows'][number]['period']> = {
   monthly: 'monthly',
 };
 
+/** The pool a quota group of `usage --json` is, by its name. */
+function poolOfGroup(name: unknown): string {
+  const slug = (typeof name === 'string' ? name : 'plan')
+    .toLowerCase()
+    .replace(/\bmodels?\b/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return slug ? `antigravity-${slug}` : DEFAULT_POOL;
+}
+
 /** The quota groups in `usage --json`; undefined when it isn't a successful answer. */
 export function groupsFrom(stdout: string): Group[] | undefined {
   let parsed: {
@@ -171,12 +181,6 @@ export function groupsFrom(stdout: string): Group[] | undefined {
   const groups = Array.isArray(parsed.command?.data?.groups) ? parsed.command.data.groups : [];
   return groups.map((raw) => {
     const group = raw as { name?: unknown; description?: unknown; buckets?: unknown };
-    const name = typeof group.name === 'string' ? group.name : 'plan';
-    const slug = name
-      .toLowerCase()
-      .replace(/\bmodels?\b/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
     const description = typeof group.description === 'string' ? group.description : '';
     const holds = (/:\s*(.+)$/.exec(description)?.[1] ?? '')
       .split(',')
@@ -193,7 +197,7 @@ export function groupsFrom(stdout: string): Group[] | undefined {
         periods.push({ name, period, source: 'reported' });
       }
     }
-    return { pool: slug ? `antigravity-${slug}` : DEFAULT_POOL, holds, periods };
+    return { pool: poolOfGroup(group.name), holds, periods };
   });
 }
 
@@ -752,7 +756,7 @@ function windowsFrom(stdout: string): ReportedWindow[] {
     return [];
   }
   const windows: ReportedWindow[] = [];
-  for (const group of groups as { buckets?: unknown }[]) {
+  for (const group of groups as { name?: unknown; buckets?: unknown }[]) {
     for (const raw of Array.isArray(group.buckets) ? group.buckets : []) {
       const bucket = raw as {
         id?: unknown;
@@ -764,6 +768,7 @@ function windowsFrom(stdout: string): ReportedWindow[] {
       const window: ReportedWindow = {
         name: typeof bucket.id === 'string' ? bucket.id : 'quota',
         used: Math.max(0, 1 - bucket.remaining_fraction),
+        pool: poolOfGroup(group.name),
       };
       const period = PERIODS[String(bucket.window)];
       if (period) window.period = period;

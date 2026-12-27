@@ -13,7 +13,7 @@ import {
 } from '../adapters/contract.js';
 import { AppError } from '../errors.js';
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
-import { readLanes, type LimitWindow, type Period } from '../lanes/lanes-file.js';
+import { readLanes, type LanesFile, type LimitWindow, type Period } from '../lanes/lanes-file.js';
 import {
   QUOTA_EVENTS,
   type Ledger,
@@ -28,6 +28,7 @@ import type { ResolvedProgram } from '../proc/resolve.js';
 import { runProgram } from '../proc/run.js';
 import type { Settings } from '../settings/settings.js';
 import { learnFromLimit, learnFromReports } from './observe.js';
+import { ownWindows } from './own-windows.js';
 import { checkThresholds } from './windows.js';
 
 const MINUTE = 60_000;
@@ -127,11 +128,13 @@ export interface PoolLane {
 async function poolOf(
   home: string,
   lane: PoolLane,
-): Promise<{ lanes: string[]; windows: LimitWindow[] }> {
+): Promise<{ lanes: string[]; windows: LimitWindow[]; file?: LanesFile }> {
   let lanes: string[] = [];
   let windows: LimitWindow[] = [];
+  let found: LanesFile | undefined;
   try {
     const { file } = await readLanes(home);
+    found = file;
     lanes = Object.entries(file.lanes)
       .filter(([, entry]) => entry.pool === lane.pool)
       .map(([name]) => name);
@@ -141,7 +144,7 @@ async function poolOf(
     if (!(error instanceof AppError)) throw error;
   }
   if (lane.name !== '' && !lanes.includes(lane.name)) lanes.push(lane.name);
-  return { lanes, windows };
+  return { lanes, windows, ...(found ? { file: found } : {}) };
 }
 
 /** Whether a run may start on its lane's pool, and whether it's the pool's probe. */
@@ -190,8 +193,9 @@ export async function checkReset(
 ): Promise<{ state: 'probing' | 'out'; until?: string }> {
   const { ledger } = deps;
   const now = deps.clock?.() ?? Date.now();
-  const reported = tool ? await quotaReport(deps, tool.part, tool.program) : [];
-  const { lanes, windows } = await poolOf(deps.home, lane);
+  const all = tool ? await quotaReport(deps, tool.part, tool.program) : [];
+  const { lanes, windows, file } = await poolOf(deps.home, lane);
+  const reported = file ? ownWindows(file, lane.pool, all) : all;
   // Past the reset, or the tool says quota is back: the pool is `probing`, and its next run is
   // its one run (FR-13.18, R02 B6).
   if (reported.length === 0 || !reported.some(usedUp)) {

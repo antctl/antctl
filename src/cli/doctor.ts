@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { detectTools, type ToolReport } from '../adapters/detect.js';
 import { coreCaller } from './caller.js';
+import { repairWindows } from '../quota/own-windows.js';
 import { runDoctor, findingLine, type Finding } from '../doctor/doctor.js';
 import { checkClashes, checkExamples } from '../doctor/examples.js';
 import { checkCredentials, type CredentialCheckDeps } from '../doctor/credentials.js';
@@ -269,6 +270,20 @@ async function laneFindings(
     }
     const upkeep = await upkeepLanes(ledger, ctx.home.dir, reports);
     for (const line of redactionNotices(upkeep.recorded)) ctx.io.stderr(`${line}\n`);
+    // A window the adapter gives another pool than lanes.toml has it under is put right.
+    if (ledger.verifiedCaller.kind === 'core') {
+      for (const report of reports) {
+        const windows = report.pools.flatMap((pool) =>
+          pool.windows.map((window) => ({ name: window.name, pool: pool.name })),
+        );
+        if (report.pools.length < 2) continue;
+        for (const one of await repairWindows({ ledger, home: ctx.home.dir }, report.tool, windows)) {
+          ctx.io.stderr(
+            `took ${one.windows.join(', ')} out of pool ${one.pool}: they are another plan's\n`,
+          );
+        }
+      }
+    }
     if (upkeep.error) {
       return [
         {

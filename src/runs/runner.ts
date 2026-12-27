@@ -71,6 +71,8 @@ import { allowedEnvironment } from '../proc/env.js';
 import type { ResolvedProgram } from '../proc/resolve.js';
 import type { ProcessId } from '../proc/start-time.js';
 import { runProgram } from '../proc/run.js';
+import { readLanes } from '../lanes/lanes-file.js';
+import { ownWindows, repairWindows } from '../quota/own-windows.js';
 import { afterPoolRun, openPool } from '../quota/pools.js';
 import {
   REPORT_USAGE,
@@ -844,6 +846,17 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     return undefined;
   };
 
+  /** The windows of `all` that are the run's pool's, one on the wrong pool put right first. */
+  const runWindows = async (all: ReportedWindow[]): Promise<ReportedWindow[]> => {
+    try {
+      await repairWindows({ ledger, home: deps.home }, lane.tool, all);
+      return ownWindows((await readLanes(deps.home)).file, lane.pool, all);
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return all;
+    }
+  };
+
   /** Ends the run with `reason`, records its usage, and returns the outcome. */
   const end = async (
     reason: EndReason,
@@ -890,7 +903,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           unit: usage?.unit ?? 'runs',
           source: usage?.source ?? 'estimated',
           amounts: usage?.amounts ?? { runs: 1 },
-          ...(usage?.windows ? { windows: usage.windows } : {}),
+          ...(usage?.windows ? { windows: await runWindows(usage.windows) } : {}),
           ...(usage?.totals ? { totals: usage.totals } : {}),
           ...(usage?.context === undefined ? {} : { context: usage.context }),
         },
@@ -982,7 +995,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       run: run.id,
       reason,
       limit: outcome.limit,
-      windows: usage?.windows,
+      windows: usage?.windows ? await runWindows(usage.windows) : undefined,
       probe: gate.probe,
     });
     // Healing (FR-08.19): a failure pointing at the adapter pauses the lane until a test passes.

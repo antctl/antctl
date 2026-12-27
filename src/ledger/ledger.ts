@@ -917,6 +917,8 @@ export const QUOTA_EVENTS = {
   learned: 'quota.learned',
   /** A check of a tool's limits on its own, with the window shares it reported, if any (P32). */
   report: 'quota.report',
+  /** Windows that are another pool's, taken out of this one: their numbers stop counting. */
+  disowned: 'quota.disowned',
 } as const;
 
 /** A pool's quota state (ADR-0030): `out` until its reset, or `ready`. */
@@ -1722,6 +1724,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   ],
   [QUOTA_EVENTS.learned]: ['pool', 'lane', 'window', 'key', 'value', 'previous', 'observations'],
   [QUOTA_EVENTS.report]: ['pool', 'tool', 'via', 'windows', 'failed', 'told'],
+  [QUOTA_EVENTS.disowned]: ['pool', 'windows'],
   [LANE_CAP]: ['tool', 'cap', 'previous'],
   [LANE_STATE]: [
     'lane',
@@ -4212,6 +4215,18 @@ export class Ledger {
       const row = this.insertRow(prepared);
       this.replayQuota(row);
       return row;
+    });
+  }
+
+  /** Takes windows that are another pool's out of `pool`'s numbers, as the harness. */
+  async disownWindows(pool: string, windows: readonly string[]): Promise<void> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness disowns windows');
+    const prepared = this.prepareEvent(
+      { type: QUOTA_EVENTS.disowned, body: { pool, windows: [...windows] } },
+      false,
+    );
+    this.db.write(`disown windows of pool ${pool}`, () => {
+      this.replayQuota(this.insertRow(prepared));
     });
   }
 
@@ -14156,6 +14171,14 @@ export class Ledger {
     // A limit check of its own moves the pool's windows and nothing else (P32).
     if (row.type === QUOTA_EVENTS.report) {
       this.windowsInside(pool, row, body);
+      return;
+    }
+    if (row.type === QUOTA_EVENTS.disowned) {
+      const names = Array.isArray(body.windows) ? (body.windows as unknown[]) : [];
+      for (const name of names) {
+        if (typeof name !== 'string') continue;
+        this.db.prepare('DELETE FROM pool_windows WHERE pool = ? AND name = ?').run(pool, name);
+      }
       return;
     }
     if (row.type === QUOTA_EVENTS.usage) {
