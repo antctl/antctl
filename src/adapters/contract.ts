@@ -371,6 +371,8 @@ export const LimitSchema = v.object({
   limited: v.boolean(),
   /** The reset time the tool gave (ISO-8601). */
   resetAt: v.optional(v.string()),
+  /** The plan is used up and the turn went on for money; `limited` or not. */
+  paid: v.optional(v.boolean()),
   message: v.optional(v.string()),
 });
 

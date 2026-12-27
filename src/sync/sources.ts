@@ -168,8 +168,7 @@ export async function syncLanes(
 ): Promise<Map<string, string>> {
   // The folder's project's companies hold for who reads its sessions (`allowed_vendors`).
   const project = projectOfFolder(await deps.ledger.projects(), folder);
-  const allowed =
-    project === undefined ? undefined : await allowedCompanies(deps.ledger, project);
+  const allowed = project === undefined ? undefined : await allowedCompanies(deps.ledger, project);
   const cheap = await cheapLanes(deps.ledger, deps.home, allowed);
   const { file } = await readLanes(deps.home);
   if (deps.perVendor) {

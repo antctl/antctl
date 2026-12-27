@@ -48,6 +48,8 @@ export interface ExplainedStep {
   lane?: string;
   /** The effort the step names; none when its actor's own, or the default, is used. */
   effort?: string;
+  /** The step's `paid_use`, when it names one. */
+  paidUse?: boolean;
   cwd?: string;
   /** For a model step a loop can come back to: whether it resumes its earlier session (P27 point 5). */
   resume?: Valued<boolean>;
@@ -187,6 +189,7 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
   if (lane !== undefined) explained.lane = lane;
   const effort = str(raw['effort']);
   if (effort !== undefined) explained.effort = effort;
+  if (typeof raw['paid_use'] === 'boolean') explained.paidUse = raw['paid_use'];
   const cwd = str(raw['cwd']);
   if (cwd !== undefined) explained.cwd = cwd;
   return explained;
@@ -290,7 +293,7 @@ export function explainLines(explained: Explained): string[] {
   explained.steps.forEach((step, index) => {
     lines.push('');
     lines.push(
-      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}`,
+      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}${step.paidUse === true ? ', may use paid use' : ''}`,
     );
     if (step.brief !== undefined) lines.push(`   brief: ${step.brief}`);
     const io: string[] = [];

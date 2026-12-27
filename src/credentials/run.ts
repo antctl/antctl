@@ -128,8 +128,7 @@ export async function runCredentials(
     let kept = false;
     for (const project of projects) {
       const vendorsAllowed = await allowed(project);
-      if (outsiders(vendorsAllowed, lane).length > 0)
-        kept = true;
+      if (outsiders(vendorsAllowed, lane).length > 0) kept = true;
     }
     if (kept) continue;
     if (entry?.kind === 'file') {

@@ -144,7 +144,9 @@ async function readyLanes(
   const { file } = await readLanes(home);
   const states = await core.laneStates();
   return Object.entries(file.lanes)
-    .filter(([name, lane]) => states.get(name)?.state === 'ready' && !outsiders(allowed, lane).length)
+    .filter(
+      ([name, lane]) => states.get(name)?.state === 'ready' && !outsiders(allowed, lane).length,
+    )
     .map(([name, lane]) => `${name} (${lane.vendor}, ${lane.tier})`);
 }
 

@@ -53,6 +53,7 @@ import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import { effortUsed, type Effort } from '../lanes/effort.js';
 import { pauseForAdapter } from '../lanes/healing.js';
 import {
+  DAEMON_EVENTS,
   LIMIT_CHECK_WHY,
   QUOTA_EVENTS,
   WORK_EVENTS,
@@ -74,7 +75,7 @@ import { runProgram } from '../proc/run.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { markLoggedOut } from '../lanes/logged-out.js';
 import { ownWindows, repairWindows } from '../quota/own-windows.js';
-import { afterPoolRun, openPool } from '../quota/pools.js';
+import { afterPoolRun, emptyForPaidUse, openPool } from '../quota/pools.js';
 import {
   REPORT_USAGE,
   STATUSES,
@@ -335,6 +336,8 @@ export interface RunRequest {
   afterReport?: (deliver: (message: string) => Promise<TurnRecord>) => Promise<void>;
   /** The output types its report is read against (FR-10.10); the built-in ones when none. */
   outputTypes?: OutputTypes;
+  /** It may go on for money once its plan is used up (`paid_use`); false when absent. */
+  paidUse?: boolean | undefined;
   /** Its abilities' needs (P08 point 0.4), turned on through the adapter; none is no abilities. */
   needs?: PreparedNeeds;
   /** The credentials it was given (P08 point 0.7), in its environment every turn; none is none. */
@@ -576,6 +579,24 @@ function moveTotals(
   return moved;
 }
 
+/** The expression of an adapter's `paid_marker`; none when it says none or a broken one. */
+function markerOf(source: string | undefined): RegExp | undefined {
+  if (source === undefined) return undefined;
+  try {
+    return new RegExp(source);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a run on paid use cost, as far as its tool says. */
+function paidCost(usage: NonNullable<Usage> | undefined): string {
+  const cost = usage?.source === 'reported' ? usage.amounts.cost_usd : undefined;
+  return cost === undefined
+    ? "the tool didn't say what it cost"
+    : `the tool puts the whole run at $${cost.toFixed(2)}, and not which part of it was paid`;
+}
+
 /** An estimate from the turn's own input and output sizes (ADR-0030 point 1): ~4 characters a token. */
 function estimate(stdin: string, output: TurnOutput): NonNullable<Usage> {
   return {
@@ -604,7 +625,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   // A run's folder is its task's; a run without a task gets one of its own.
   const colonyKey = request.folder ?? task?.id ?? randomUUID();
   // No run starts on a pool before its reset; after it, this run may be the pool's probe.
-  const gate = await openPool(deps, lane, part, program);
+  const gate = await openPool(deps, lane, part, program, request.paidUse);
   if (!gate.open) {
     throw new RefusedError(`lane ${lane.name} can't run: ${gate.why}`, {
       fix: 'wait for the reset, or use a lane in another pool',
@@ -786,6 +807,17 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   let flowOutputs: ReadOutput[] = [];
   /** The helpers it waits for with its turn over (P57). */
   let rests: string[] = [];
+  /** The plan was used up and it went on for money, allowed or not. */
+  let onPaid: { resetAt?: string | undefined } | undefined;
+  /** It was stopped in a turn because it may not spend. */
+  const paidStop = new AbortController();
+  /** A line that says the turn is on paid use, when this run may not spend and the tool says so. */
+  const paidMarker =
+    request.paidUse === true
+      ? undefined
+      : markerOf(
+          (part.manifest.sections.adapter as { paid_marker?: string } | undefined)?.paid_marker,
+        );
 
   /** What the look at a report that says done found (P71), kept with the run's end. */
   const found: {
@@ -1003,7 +1035,21 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
     }
     const taskState = after ?? null;
+    // Its plan counts as empty from here, also after a report: the next turn would cost money.
+    if (onPaid) {
+      const empty = await emptyForPaidUse(deps, lane, onPaid, run.id);
+      if (request.paidUse !== true && !empty.again) {
+        await ledger.recordDaemon(
+          DAEMON_EVENTS.alert,
+          {
+            why: `${lane.name}'s plan is used up and the company would go on for money, which nobody allowed (paid_use): pool ${lane.pool} counts as empty until ${empty.until}. Run ${run.id.slice(-8)} was on paid use: ${paidCost(outcome.usage)}`,
+          },
+          'alert',
+        );
+      }
+    }
     await afterPoolRun(deps, lane, {
+      paid: onPaid,
       run: run.id,
       reason,
       limit: outcome.limit,
@@ -1296,7 +1342,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           Math.min(AWAKE_TICK_MS, deps.requestStopMs ?? REQUEST_STOP_MS),
         );
       });
-      const turnSignal = AbortSignal.any([signal, afterRequest.signal]);
+      const turnSignal = AbortSignal.any([signal, afterRequest.signal, paidStop.signal]);
       let output: TurnOutput;
       let pidInfo: { pid?: number; startedAt?: number; ms: number };
       let recording: Promise<unknown> | undefined;
@@ -1313,6 +1359,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           onLine: (stream, line) => {
             log.line(turn, stream, line);
             deps.watch?.line(run.id, line);
+            if (stream === 'out' && paidMarker?.test(line)) paidStop.abort('paid use');
             if (stream === 'out') {
               const live = liveLineOf(line);
               if (live) under.show([live], 'working');
@@ -1594,9 +1641,25 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         startFresh(result.turn);
         continue;
       }
+      // A limit error, and whether the turn went on for money (R18): the plan is empty then.
+      let limit: Limit = { limited: false };
+      try {
+        limit = await callChecked(host, part, 'isLimitError', [output], LimitSchema);
+      } catch (error) {
+        if (!(error instanceof HostCallError)) throw error;
+      }
+      if (limit.paid || paidStop.signal.aborted) onPaid = { resetAt: limit.resetAt };
+      /** It may not take another turn: that one would cost money. */
+      const spent = onPaid !== undefined && request.paidUse !== true;
+      const outOfPlan = (): Promise<RunOutcome> => {
+        outcome.limit = { ...limit, limited: true };
+        outcome.why = `its plan is used up and it would go on for money, which isn't allowed for it (paid_use); ${paidCost(outcome.usage)}`;
+        return end('out-of-quota');
+      };
       // 1. A report handed in with the command ends the run, whatever came after it.
       const handedIn = receiver.received(run.id);
       const again =
+        !spent &&
         !signal.aborted &&
         output.error === undefined &&
         !output.timedOut &&
@@ -1669,13 +1732,9 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         outcome.why = `the turn ran past its time limit (${Math.round(limitMs / 1000)} s) and was stopped with everything it started`;
         return end('stuck', { stuck: 'time-limit' });
       }
+      // Stopped in its turn because it may not spend; the files it changed stay.
+      if (paidStop.signal.aborted) return outOfPlan();
       // 3. A limit error puts the run out of quota (ADR-0030 point 5).
-      let limit: Limit = { limited: false };
-      try {
-        limit = await callChecked(host, part, 'isLimitError', [output], LimitSchema);
-      } catch (error) {
-        if (!(error instanceof HostCallError)) throw error;
-      }
       if (limit.limited) {
         outcome.limit = limit;
         outcome.why = limit.message ?? 'the tool hit its limit';
@@ -1699,7 +1758,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           outcome.why = parsed.failure.message;
           return end('interrupted');
         }
-        const next = await request.nextMessage?.();
+        const next = spent ? undefined : await request.nextMessage?.();
         if (next !== undefined) {
           message = next;
           continue;
@@ -1746,7 +1805,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         return end('interrupted');
       }
       // A message for the run that came meanwhile is its next turn (FR-10.15).
-      const next = await request.nextMessage?.();
+      const next = spent ? undefined : await request.nextMessage?.();
       if (next !== undefined) {
         message = next;
         continue;
@@ -1801,6 +1860,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         }
       }
       // 7. Still none: asked once more (`report_redos`), then stuck with the raw output kept.
+      if (spent) return outOfPlan();
       if (redos > 0) {
         redos--;
         message = flow

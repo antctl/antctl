@@ -153,7 +153,8 @@ export async function endTask(
   }
   let interruptedBefore = 0;
   // No try is counted against the task for a tool that is logged out: its lanes are off now.
-  if (reason === 'interrupted' && options.loggedOut === true && run.kind === 'task') return 'queued';
+  if (reason === 'interrupted' && options.loggedOut === true && run.kind === 'task')
+    return 'queued';
   if (reason === 'interrupted') {
     const before = (await ledger.runs(run.task)).filter((other) => other.id !== run.id);
     for (const other of before.reverse()) {

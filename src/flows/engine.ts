@@ -38,6 +38,8 @@ export interface SnapStep {
   lane?: string;
   /** The effort the step names (P69); its actor's own or the settings' when none. */
   effort?: Effort;
+  /** Its `paid_use`: whether it may go on for money; the nearer saying when none. */
+  paidUse?: boolean;
   cwd?: string;
   /** Defaults applied: `["done"]`, `["pass","fail"]` for a cmd step. */
   answers: string[];

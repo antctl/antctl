@@ -136,6 +136,10 @@ export async function startFlowRun(
       { fix: `give --input or --input-file, or set \`input\` in the flow` },
     );
   }
+  // Spending money is yours to allow: a flow an agent writes for the job can't allow it.
+  if (input.source !== undefined && /^[^#\n]*\bpaid_use\s*=\s*true\b/m.test(from.source)) {
+    ledger.onlyYou('flow start with paid_use');
+  }
   const version = flowVersionHash(from.source);
   await ledger.recordFlowVersion(input.name, version, from.source, counts.errors === 0);
   const changesBase = await folderNow(ctx, ledger, project);

@@ -16,4 +16,7 @@ instruction_files = ["CLAUDE.md"]
 # Who runs its models, so who gets the text (a project's allowed_vendors).
 # How to log in, said when a run finds it logged out.
 login = "log in with `claude auth login` (or start `claude` and use /login)"
+# A line of its output that says the run is on paid extra usage: a run that may not spend is
+# stopped as soon as one comes.
+paid_marker = '"type":"rate_limit_event".*"isUsingOverage":true'
 runs_models = "anthropic"

@@ -278,7 +278,10 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     if (!due || pool === undefined || state === 'out' || state === 'probing') return false;
     // A lock set since: the old model's company may not see the project now, so it writes nothing.
     const about = kept.project;
-    if (about && outsiders(await allowedCompanies(ledger, about), facts.lanes.lanes[due.lane]!).length) {
+    if (
+      about &&
+      outsiders(await allowedCompanies(ledger, about), facts.lanes.lanes[due.lane]!).length
+    ) {
       await noteRenewal(ledger, kept, kept.runs.at(-1)!, due.why, '');
       return false;
     }
@@ -478,7 +481,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     }
     // 4. A lane that can take the run: the task's, or a fallback.
     const request = await pickRequestFor(
-      { ...deps, anyVendor: settings.runs.fallbackAnyVendor },
+      { ...deps, anyVendor: settings.runs.fallbackAnyVendor, paidUse: settings.runs.paidUse },
       task,
       { effort, low: next.priority === 'low' },
     );
@@ -859,7 +862,11 @@ async function askForLane(
     .filter(([, lane]) => lane.tier !== 'unconfirmed' && own && TIER[lane.tier] < TIER[own.tier])
     .map(([name]) => name);
   const request = await pickRequestFor(
-    { ...deps, anyVendor: deps.settings.runs.fallbackAnyVendor },
+    {
+      ...deps,
+      anyVendor: deps.settings.runs.fallbackAnyVendor,
+      paidUse: deps.settings.runs.paidUse,
+    },
     task,
     { effort, low: false },
   );
@@ -875,5 +882,6 @@ export function endPicker(deps: StartDeps): StartDeps['pickLane'] {
     ...deps,
     effort: deps.settings.runs.effort,
     anyVendor: deps.settings.runs.fallbackAnyVendor,
+    paidUse: deps.settings.runs.paidUse,
   });
 }

@@ -109,9 +109,7 @@ export async function recheckLogins(deps: RecheckDeps): Promise<string[]> {
   const { ledger } = deps;
   const all = await entries(ledger);
   const now = deps.clock?.() ?? Date.now();
-  const due = Object.entries(all).filter(
-    ([, one]) => one.out && now - one.checkedAt >= one.waitMs,
-  );
+  const due = Object.entries(all).filter(([, one]) => one.out && now - one.checkedAt >= one.waitMs);
   if (due.length === 0) return [];
   const adapters = await deps.loader.effective('adapter');
   const states = await ledger.laneStates();

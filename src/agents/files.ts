@@ -102,6 +102,8 @@ const PersonSchema = v.object({
   fallback_lanes: v.optional(v.array(laneName), []),
   /** Its tasks may move to another vendor's lanes on their own (FR-13.20); antctl.toml's when left out. */
   fallback_any_vendor: v.optional(v.boolean()),
+  /** Its runs may go on for money once a plan is used up; the project's or antctl.toml's when left out. */
+  paid_use: v.optional(v.boolean()),
   abilities: v.optional(nameList, []),
   /** The tool level of its runs (P22); antctl.toml's `[runs] tools` when left out. */
   tools: v.optional(v.picklist(TOOL_LEVELS, `must be one of ${TOOL_LEVELS.join(', ')}`)),
@@ -128,6 +130,8 @@ const ProcessSchema = v.object({
   lane: v.optional(laneName),
   tier: v.optional(v.string()),
   effort,
+  /** Its runs may go on for money once a plan is used up (`paid_use`). */
+  paid_use: v.optional(v.boolean()),
   abilities: v.optional(nameList, []),
   scope: v.optional(v.pipe(v.string(), v.minLength(1, "can't be empty")), GLOBAL_SCOPE),
   skip_if: v.optional(SkipIfSchema),

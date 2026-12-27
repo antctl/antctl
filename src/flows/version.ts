@@ -106,6 +106,7 @@ function stepOf(step: ParsedStep, ids: string[]): SnapStep {
     if (value !== undefined) out[key] = value;
   }
   if (isEffort(raw['effort'])) out.effort = raw['effort'];
+  if (typeof raw['paid_use'] === 'boolean') out.paidUse = raw['paid_use'];
   const loop = raw['loop'];
   if (isTable(loop)) {
     out.loop = {

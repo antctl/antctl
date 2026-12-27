@@ -31,6 +31,7 @@ import type { Effort } from './effort.js';
 import { capAllows, capOf, capWhy } from './caps.js';
 import { ANY_VENDOR_HINT, anyVendorOf } from './fallback.js';
 import { loggedOutLanes } from './logged-out.js';
+import { paidPools, paidUseOf } from '../quota/paid.js';
 import { DEFAULT_SPARE_THRESHOLD, readLanes, type LanesFile, type Tier } from './lanes-file.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -50,6 +51,8 @@ export interface PickFacts {
   percents?: ReadonlyMap<string, number> | undefined;
   /** Whether each pool has spare quota now, and when what is left of it expires (P55). */
   spare?: ReadonlyMap<string, Pick<PoolView, 'spare' | 'expiring'>> | undefined;
+  /** The pools that are out only for runs that may not spend money. */
+  paidPools?: ReadonlySet<string> | undefined;
   /** Why each lane whose tool is logged out gets no work. */
   loggedOut?: ReadonlyMap<string, string> | undefined;
 }
@@ -71,6 +74,7 @@ export async function readPickFacts(
     percents: new Map([...views].map(([pool, view]) => [pool, view.percent])),
     spare: views,
     loggedOut: await loggedOutLanes(ledger),
+    paidPools: await paidPools(ledger, await ledger.poolStates()),
   };
 }
 
@@ -80,6 +84,8 @@ export interface PickRequest {
   /** The lane its last run ran on, for `low` work's tier; the task's lane when none ran. */
   ranOn?: string | undefined;
   effort: Effort;
+  /** It may go on for money once a plan is used up (`paid_use`). */
+  paidUse?: boolean | undefined;
   /** `low` work (the goal's priority): spare quota only, never a higher tier (FR-09.16). */
   low: boolean;
   /** A backlog job with no model named (P55): any cheap or mid lane, the emptiest plan first. */
@@ -260,9 +266,12 @@ export function unusable(
   const state = facts.states.get(name)?.state;
   const login = state === 'disabled' ? facts.loggedOut?.get(name) : undefined;
   if (login !== undefined) return { why: login };
-  if (state !== 'ready') return { why: `it is ${state ?? 'unchecked'}` };
+  const paid = request.paidUse === true && facts.paidPools?.has(lane.pool) === true;
+  if (state !== 'ready' && !(paid && state === 'out-of-quota')) {
+    return { why: `it is ${state ?? 'unchecked'}` };
+  }
   const pool = facts.pools.get(lane.pool);
-  if (pool?.state === 'out') return { why: `pool ${lane.pool} is out of quota` };
+  if (pool?.state === 'out' && !paid) return { why: `pool ${lane.pool} is out of quota` };
   if (pool?.state === 'probing' && pool.probeRun !== null) {
     return { why: `pool ${lane.pool} is probing and its one run is going`, busy: true };
   }
@@ -408,7 +417,14 @@ async function personSettings(
  * settings' `fallback_any_vendor`, under the task's `--fallback` and its person's (FR-13.20).
  */
 export async function pickRequestFor(
-  deps: { ledger: Ledger; home: string; loader: PartsLoader; anyVendor?: boolean | undefined },
+  deps: {
+    ledger: Ledger;
+    home: string;
+    loader: PartsLoader;
+    anyVendor?: boolean | undefined;
+    /** `[runs] paid_use` of antctl.toml. */
+    paidUse?: boolean | undefined;
+  },
   task: TaskRow,
   options: { effort: Effort; low: boolean; skip?: readonly string[] },
 ): Promise<PickRequest> {
@@ -443,6 +459,12 @@ export async function pickRequestFor(
     ...(runs.length > 0 ? { ranOn: runs.at(-1)!.lane } : {}),
     effort: options.effort,
     low: options.low,
+    paidUse: await paidUseOf(deps, {
+      task: task.id,
+      agent: owner,
+      project: task.project,
+      everywhere: deps.paidUse === true,
+    }),
     ...(created.backlog === 'any' ? { emptiest: true } : {}),
     fallbacks,
     anyVendor,
@@ -531,6 +553,7 @@ export function taskLanePicker(deps: {
   loader: PartsLoader;
   effort: Effort;
   anyVendor?: boolean | undefined;
+  paidUse?: boolean | undefined;
 }): (task: TaskRow, run: { lane: string }, reason: EndReason) => Promise<string | undefined> {
   return async (task, run, reason) => {
     const facts = await readPickFacts(deps.ledger, deps.home);

@@ -32,6 +32,7 @@ import { PRIORITIES, isFinalTask, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel, type HeldLimit } from '../limits/check.js';
 import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { projectOfItem } from '../ledger/visible.js';
+import { paidUseOf } from '../quota/paid.js';
 import { budgetInput, heldLimits, parallelInput } from '../limits/check-data.js';
 import type { PartsLoader } from '../mods/loader.js';
 import { COMMAND } from '../name.js';
@@ -318,6 +319,10 @@ export async function wakeLane(
     assigner: [],
     project: projectLimits,
     abilities,
+    paidUse: await paidUseOf(
+      { ledger, home: deps.home },
+      { agent: ref, project, everywhere: deps.settings.runs.paidUse },
+    ),
     abilityParts:
       abilities.length > 0 ? await deps.loader.effective('ability', project) : new Map(),
   });

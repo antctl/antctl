@@ -157,6 +157,7 @@ const STEP_VALIDATORS: Record<string, Validator> = {
   },
   idempotent: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
   resume: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
+  paid_use: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
   was: nonEmpty,
 };
 

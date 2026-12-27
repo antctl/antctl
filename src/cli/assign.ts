@@ -89,6 +89,7 @@ export interface AssignOptions {
   stay?: boolean;
   reviews?: string;
   fallback?: boolean;
+  paidUse?: boolean;
   tools?: string;
   base?: string;
 }
@@ -586,6 +587,8 @@ export async function assignWith(
   const result = await withLedger(
     ctx,
     async (ledger): Promise<AssignResult> => {
+      // Spending money is yours to allow, never an agent's.
+      if (options.paidUse === true) ledger.onlyYou('assign --paid-use');
       const assign = await assignDeps(ctx, ledger);
       const found =
         options.bare || person === undefined ? undefined : processNamed(assign.agents, person);
@@ -700,6 +703,7 @@ export async function assignWith(
           options.reviews !== undefined ||
           options.project !== undefined ||
           options.fallback === true ||
+          options.paidUse !== undefined ||
           options.tools !== undefined ||
           options.base !== undefined ||
           quietMinutes !== undefined ||
@@ -774,6 +778,7 @@ export async function assignWith(
         expectMinutes,
         check,
         ...(options.fallback === true ? { anyVendor: true } : {}),
+        ...(options.paidUse === undefined ? {} : { paidUse: options.paidUse }),
         ...(asked.tools === undefined ? {} : { tools: asked.tools }),
         ...(asked.base === undefined ? {} : { base: asked.base }),
         ...(asked.baseFile === undefined ? {} : { baseFile: asked.baseFile }),
@@ -1001,6 +1006,8 @@ export function configureAssign(command: Command): void {
       "its base prompt: slim (the default below full), full (the tool's own) or a text file that replaces the slim one",
     )
     .option('--fallback', "let it move to another company's models when its own run out")
+    .option('--paid-use', 'let it go on for money once its plan is used up (only you)')
+    .option('--no-paid-use', 'never go on for money, whatever its agent or project says')
     .option('--kind <label>', 'a short label for the task')
     .option('--waits-for <task>', 'a task it waits for (repeatable)', collect, [])
     .option('--quiet-minutes <n>', 'minutes without action before its assigner is told')

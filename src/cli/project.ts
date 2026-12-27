@@ -4,7 +4,7 @@
 // `--json` (ADR-0033 point 2): a project's path and whether its folder is there, merge rules (as last
 // read into its `project.toml`), setup recipe and worktrees, each worktree with whether it's there
 // and its size from the last disk measurement.
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   addProject,
@@ -19,7 +19,11 @@ import { LedgerGuard } from '../mods/guard.js';
 import { PartsLoader } from '../mods/loader.js';
 import { ruleAboveLines } from '../agents/reach.js';
 import { rulesAbove } from '../runs/guard.js';
-import { projectDir } from '../agents/files.js';
+import { PROJECT_FILE, projectDir, projectSettingsPath } from '../agents/files.js';
+import { projectFiles } from '../agents/project.js';
+import { editTomlFile } from '../files/toml-edit.js';
+import { writeTextFile } from '../files/write.js';
+import { writeRecorded } from '../history/recorder.js';
 import { keptUse, sizeText } from '../disk/measure.js';
 import { nestDir } from '../home/home.js';
 import { folderWithin } from '../sync/proposals.js';
@@ -94,6 +98,30 @@ const addCommand: CommandSpec = {
   },
 };
 
+/** `project set --paid-use`: yours only, written into its project.toml. */
+async function changePaidUse(ctx: Context, name: string, paidUse: boolean): Promise<void> {
+  const recorded = await withLedger(ctx, async (ledger) => {
+    ledger.onlyYou('project set --paid-use');
+    const project = await ledger.project(name);
+    if (!project) {
+      throw new AppError(`there's no project "${name}"`, {
+        fix: `see the projects with \`${COMMAND} project list\``,
+      });
+    }
+    return writeRecorded(ledger, ctx.home.dir, async () => {
+      const file = path.join(projectDir(ctx.home.dir, name), PROJECT_FILE);
+      if (!existsSync(file)) {
+        mkdirSync(path.dirname(file), { recursive: true });
+        await writeTextFile(file, projectFiles(name, project.path ?? '')[PROJECT_FILE]!);
+      }
+      await editTomlFile(file, [{ path: ['paid_use'], value: paidUse }]);
+      return [projectSettingsPath(name)];
+    });
+  });
+  ctx.io.stdout(`project ${name}: paid use ${paidUse ? 'allowed' : 'not allowed'}\n`);
+  for (const line of redactionNotices(recorded)) ctx.io.stderr(`${line}\n`);
+}
+
 /** `project set --worktrees`: where the project's new worktrees go. */
 async function changeWorktrees(ctx: Context, name: string, folder: string): Promise<void> {
   const { cwd, homedir } = ctx.io;
@@ -125,6 +153,8 @@ const setCommand: CommandSpec = {
         '--worktrees <folder>',
         `the folder its new worktrees go in, or "${OWN_WORKTREES}" for ${COMMAND}'s own`,
       )
+      .option('--paid-use', 'its jobs may go on for money once a plan is used up (only you)')
+      .option('--no-paid-use', 'its jobs never go on for money')
       .addHelpText(
         'after',
         `\nExamples:\n  ${COMMAND} project set acme --path ../acme\n  ${COMMAND} project set acme --worktrees D:/worktrees`,
@@ -132,9 +162,11 @@ const setCommand: CommandSpec = {
   },
   async run(ctx, args, options) {
     const name = String(args[0]);
+    const paid = typeof options.paidUse === 'boolean';
+    if (paid) await changePaidUse(ctx, name, options.paidUse as boolean);
     if (typeof options.worktrees === 'string') await changeWorktrees(ctx, name, options.worktrees);
     if (typeof options.path !== 'string') {
-      if (typeof options.worktrees === 'string') return;
+      if (paid || typeof options.worktrees === 'string') return;
       throw new UsageError('say what to change', { fix: 'give --path or --worktrees' });
     }
     const folder = options.path;

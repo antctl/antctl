@@ -29,6 +29,7 @@ import { runProgram } from '../proc/run.js';
 import type { Settings } from '../settings/settings.js';
 import { learnFromLimit, learnFromReports } from './observe.js';
 import { ownWindows } from './own-windows.js';
+import { paidCursor, paidPools } from './paid.js';
 import { checkThresholds } from './windows.js';
 
 const MINUTE = 60_000;
@@ -159,6 +160,8 @@ export async function openPool(
   lane: PoolLane,
   part: LoadedPart,
   program: ResolvedProgram,
+  /** The run may go on for money (`paid_use`). */
+  paidUse = false,
 ): Promise<PoolGate> {
   const { ledger } = deps;
   // Without the daemon, the run's start works the pool's percentage out (ADR-0030 point 7).
@@ -167,6 +170,10 @@ export async function openPool(
   if (!state || state.state === 'ready') return { open: true, probe: false };
   // Its one run takes the gate with its start, or is refused there (FR-13.18).
   if (state.state === 'probing') return { open: true, probe: true };
+  // Out only because the plan would go on for money, which this run may.
+  if (paidUse && (await paidPools(ledger, new Map([[lane.pool, state]]))).size > 0) {
+    return { open: true, probe: false };
+  }
   const now = deps.clock?.() ?? Date.now();
   const shut = (until: string): PoolGate => ({
     open: false,
@@ -246,6 +253,49 @@ export interface PoolRunEnd {
   windows?: readonly ReportedWindow[] | undefined;
   /** The run was the pool's probe (`openPool`). */
   probe: boolean;
+  /** The plan was used up and the run went, or would have gone, on for money. */
+  paid?: { resetAt?: string | undefined } | undefined;
+}
+
+/**
+ * Counts the pool as empty when its plan is used up and the company would go on for money. A run
+ * that may spend still uses it (`paidPools`). Returns until when, and whether it was so already.
+ */
+export async function emptyForPaidUse(
+  deps: PoolDeps,
+  lane: PoolLane,
+  paid: { resetAt?: string | undefined },
+  run: string,
+): Promise<{ until: string; again: boolean }> {
+  const { ledger } = deps;
+  const state = (await ledger.poolStates()).get(lane.pool);
+  const again = (await paidPools(ledger, new Map(state ? [[lane.pool, state]] : []))).size > 0;
+  const { lanes, windows } = await poolOf(deps.home, lane);
+  const reset = resetTime({
+    limit: { limited: true, resetAt: paid.resetAt },
+    reported: [],
+    windows,
+    attempts: 0,
+    steps: deps.settings.quota.resetCheckMinutes,
+    now: deps.clock?.() ?? Date.now(),
+  });
+  await ledger.setPool({
+    pool: lane.pool,
+    event: QUOTA_EVENTS.threshold,
+    state: 'out',
+    lanes,
+    until: reset.until,
+    attempts: 0,
+    detail: {
+      reached: 'limit',
+      reason: 'paid',
+      run,
+      lane: lane.name,
+      reset_from: reset.from,
+    },
+  });
+  await ledger.setCursor(paidCursor(lane.pool), reset.until);
+  return { until: reset.until, again };
 }
 
 /**
@@ -255,7 +305,13 @@ export interface PoolRunEnd {
  */
 export async function afterPoolRun(deps: PoolDeps, lane: PoolLane, end: PoolRunEnd): Promise<void> {
   const { ledger } = deps;
+  if (end.paid) {
+    await checkThresholds(deps, [lane.pool]);
+    return;
+  }
   if (end.reason === 'out-of-quota') {
+    // A real limit holds for every run, those that may spend money too.
+    await ledger.setCursor(paidCursor(lane.pool), '');
     const state = (await ledger.poolStates()).get(lane.pool);
     const attempts = state?.state === 'out' || state?.state === 'probing' ? state.attempts + 1 : 0;
     const { lanes, windows } = await poolOf(deps.home, lane);

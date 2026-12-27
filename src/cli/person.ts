@@ -2,7 +2,11 @@
 // on|off` (DESIGN A2 "A person belongs to its project", A9; P17): which projects a person works in.
 // `antctl person show|set <name>` (FR-14.22, P39): a person read back, or changed by command.
 // With `--project`, `show` also lists what a run there loads and what it opens on demand.
+import path from 'node:path';
 import { currentPart } from '../agents/change-part.js';
+import { agentDir, settingsPath, SETTINGS_FILES } from '../agents/files.js';
+import { editTomlFile } from '../files/toml-edit.js';
+import { writeRecorded } from '../history/recorder.js';
 import {
   addPersonProject,
   removePersonProject,
@@ -17,6 +21,7 @@ import { holds } from '../grants/grants.js';
 import { EFFORTS } from '../lanes/effort.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { paidUseSaid } from '../quota/paid.js';
 import type { CommandSpec, Context } from './context.js';
 import { collect, effortOption } from './create.js';
 import { guardedLoader, redactionNotices, withLedger } from './open.js';
@@ -156,6 +161,9 @@ const showCommand: CommandSpec = {
       );
       return { part: found, grants: own, shown: rules };
     });
+    const paidUse = await paidUseSaid(
+      path.join(agentDir(ctx.home.dir, 'person', name), SETTINGS_FILES.person),
+    );
     const p = part.value;
     const rules = ruleItems(p.rules ?? '');
     const plain = plainRules(p.rules ?? '');
@@ -163,7 +171,7 @@ const showCommand: CommandSpec = {
       const held = grants.map((one) => ({ kind: one.kind, name: one.name }));
       const more = shown ? { context: shown } : {};
       ctx.io.stdout(
-        `${JSON.stringify({ ...p, ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
+        `${JSON.stringify({ ...p, ...(paidUse === undefined ? {} : { paid_use: paidUse }), ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
       );
       return;
     }
@@ -176,6 +184,7 @@ const showCommand: CommandSpec = {
       `  fallbacks: ${(p.fallbacks ?? []).join(', ') || 'none'}`,
       `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
       `  tools: ${p.tools ?? '(the default)'}`,
+      `  paid use: ${paidUse === undefined ? '(the default)' : paidUse ? 'allowed' : 'not allowed'}`,
       `  works in: ${where}`,
       `  limits: ${limitsText(p.limits)}`,
       `  grants: ${grants.map((one) => `${one.kind} ${one.name}`).join(', ') || 'none'}`,
@@ -193,6 +202,21 @@ const showCommand: CommandSpec = {
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
   },
 };
+
+/** `person set --paid-use`: yours only, written into its person.toml. */
+async function changePaidUse(ctx: Context, name: string, paidUse: boolean): Promise<void> {
+  const recorded = await withLedger(ctx, async (ledger) => {
+    ledger.onlyYou('person set --paid-use');
+    await currentPart(ctx.home.dir, ledger, 'person', name);
+    return writeRecorded(ledger, ctx.home.dir, async () => {
+      const file = path.join(agentDir(ctx.home.dir, 'person', name), SETTINGS_FILES.person);
+      await editTomlFile(file, [{ path: ['paid_use'], value: paidUse }]);
+      return [settingsPath('person', name)];
+    });
+  });
+  ctx.io.stdout(`${name}: paid use ${paidUse ? 'allowed' : 'not allowed'}\n`);
+  for (const line of redactionNotices(recorded)) ctx.io.stderr(`${line}\n`);
+}
 
 const setCommand: CommandSpec = {
   name: 'set',
@@ -216,6 +240,8 @@ const setCommand: CommandSpec = {
       .option('--ability <name>', 'an ability it has (repeatable; replaces the list)', collect)
       .option('--no-abilities', 'no abilities')
       .option('--tools <level>', 'the tool level of its runs: none, read, edit, shell or full')
+      .option('--paid-use', 'its runs may go on for money once a plan is used up (only you)')
+      .option('--no-paid-use', 'its runs never go on for money')
       .option('--about <text>', 'what it is and does, its whole person.md; - reads stdin')
       .option(
         '--rules <text>',
@@ -236,11 +262,25 @@ const setCommand: CommandSpec = {
       abilities !== undefined ||
       options.abilities === false ||
       typeof options.tools === 'string' ||
+      typeof options.paidUse === 'boolean' ||
       Object.keys(texts).length > 0;
     if (!asked) {
       throw new UsageError('say what to change', {
         fix: `e.g. \`${COMMAND} person set ${name} --lane claude-code/haiku\`; \`${COMMAND} person set --help\` lists the options`,
       });
+    }
+    if (typeof options.paidUse === 'boolean') {
+      await changePaidUse(ctx, name, options.paidUse);
+      const others =
+        typeof options.lane === 'string' ||
+        effort !== undefined ||
+        fallbacks !== undefined ||
+        options.fallbacks === false ||
+        abilities !== undefined ||
+        options.abilities === false ||
+        typeof options.tools === 'string' ||
+        Object.keys(texts).length > 0;
+      if (!others) return;
     }
     await runPartChange(ctx, 'person', name, `person set ${name}`, (p) => {
       if (typeof options.lane === 'string') p.lane = options.lane;

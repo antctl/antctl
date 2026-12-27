@@ -457,6 +457,7 @@ interface Event {
   usage?: Record<string, number>;
   rate_limit_info?: {
     status?: string;
+    isUsingOverage?: boolean;
     resetsAt?: number;
     unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number }>;
   };
@@ -762,8 +763,18 @@ export function isLimitError(output: TurnOutput): Limit {
   const errored = all.find((e) => e.error === 'rate_limit' || e.apiError === 'usage_limit_reached');
   const result = all.findLast((e) => e.type === 'result');
   const text = result?.is_error ? (result.result ?? '') : '';
-  if (!rejected && !errored && !LIMIT_TEXT.test(text)) return { limited: false };
-  const limit: Limit = { limited: true };
+  // On extra usage it says so (`isUsingOverage`), the plan's own window used up.
+  const over = all.findLast(
+    (e) => e.type === 'rate_limit_event' && e.rate_limit_info?.isUsingOverage === true,
+  );
+  const paid: Pick<Limit, 'paid' | 'resetAt'> = {};
+  if (over) {
+    paid.paid = true;
+    const until = iso(over.rate_limit_info?.resetsAt);
+    if (until) paid.resetAt = until;
+  }
+  if (!rejected && !errored && !LIMIT_TEXT.test(text)) return { limited: false, ...paid };
+  const limit: Limit = { limited: true, ...paid };
   const resets = iso(rejected?.rate_limit_info?.resetsAt);
   if (resets) limit.resetAt = resets;
   if (text) limit.message = clip(text);

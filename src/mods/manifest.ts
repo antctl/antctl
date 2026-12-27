@@ -107,6 +107,8 @@ const KIND_SECTIONS: Readonly<Record<Kind, Record<string, v.GenericSchema>>> = {
       providers: v.optional(v.record(v.string(), v.string())),
       // How to log the tool in, in words, said when a run finds it logged out.
       login: v.optional(v.string()),
+      // A regular expression a line of a turn's output matches when the run is on paid use.
+      paid_marker: v.optional(v.string()),
     }),
   },
   trigger: { trigger: loose },

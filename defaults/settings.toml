@@ -116,6 +116,10 @@ failures_to_move_up = 2
 # quota instead. A person's `fallback_any_vendor` in its person.toml, and `{{command}} assign --fallback` for one
 # task, win over this. A lane named in a person's `fallback_lanes` counts as allowed anyway.
 fallback_any_vendor = false
+# A plan that is used up counts as empty, also when its company would go on for money (Claude's extra usage).
+# `true` lets runs go on for money. A `paid_use` in a project's project.toml, a person's person.toml, a process's
+# process.toml, a flow's step or `{{command}} assign --paid-use` wins over this, the nearest first.
+paid_use = false
 # Environment variables every agent process gets from yours; names not set on this machine are skipped. A person's
 # credentials and the run's token are added to these, nothing else.
 base_environment = [

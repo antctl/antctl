@@ -1407,6 +1407,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'reviews',
     'same_vendor',
     'fallback_any_vendor',
+    'paid_use',
     // The tool level and base the task asked for (P22); the base file's path stays text.
     'tools',
     'base',
@@ -11660,6 +11661,7 @@ export class Ledger {
       waits_for: [],
       flow_entry: entry,
       ...(step.effort === undefined ? {} : { effort: step.effort }),
+      ...(step.paidUse === undefined ? {} : { paid_use: step.paidUse }),
       ...(step.tools === undefined ? {} : { tools: step.tools }),
       ...(step.base === undefined ? {} : { base: step.base }),
       // One branch per flow run: the entry takes over the worktree the run's latest entry left.

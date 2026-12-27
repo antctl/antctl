@@ -40,10 +40,7 @@ export function parseNumstat(stdout: string): DiffFileStat[] {
 }
 
 /** The changes the caller may see: a file of a hidden project is left out. */
-export async function seenChanges(
-  visible: Visible,
-  changes: HistoryRow[],
-): Promise<HistoryRow[]> {
+export async function seenChanges(visible: Visible, changes: HistoryRow[]): Promise<HistoryRow[]> {
   return visible.filter(
     changes,
     (row) => parseProjectPath((row.body as { path?: string }).path ?? '')?.project,

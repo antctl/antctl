@@ -278,6 +278,14 @@ export const STEP_KEYS: readonly KeyDef[] = [
     example: '"high"',
   },
   {
+    name: 'paid_use',
+    where: 'step',
+    type: 'boolean',
+    default: "the actor's own, else the project's, else `[runs] paid_use` (false)",
+    meaning: 'Whether the step may go on for money once its plan is used up.',
+    example: 'true',
+  },
+  {
     name: 'cwd',
     where: 'step',
     type: 'string',

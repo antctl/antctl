@@ -195,7 +195,11 @@ export async function refreshLimits(
     const { toolOf } = await import('../runs/start.js');
     const found = await toolOf({ ...deps }, lanes[0]![1]);
     if (typeof found === 'string') continue;
-    const every = { now, reportedAt: unasked ? undefined : reportedAt, triedAt: unasked ? undefined : triedAt };
+    const every = {
+      now,
+      reportedAt: unasked ? undefined : reportedAt,
+      triedAt: unasked ? undefined : triedAt,
+    };
     const turnEvery = { now, reportedAt, triedAt: turnTriedAt };
     const poolWindows = new Map<string, readonly LimitWindow[]>(
       pools.map((pool) => [pool, file.pools[pool]?.windows ?? []]),

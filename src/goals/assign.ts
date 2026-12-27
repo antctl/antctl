@@ -57,6 +57,8 @@ export interface NewAssignment {
   oneOff?: { project: string | null };
   /** It may move to another vendor's lanes when its own run out (FR-13.20, `--fallback`). */
   anyVendor?: boolean | undefined;
+  /** The job's own `paid_use`; only you give it. */
+  paidUse?: boolean | undefined;
   /** Required for a bare lane; a person's `default_lane` otherwise. */
   lane?: string | undefined;
   effort?: Effort | undefined;
@@ -532,6 +534,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ),
           ...(input.why === undefined ? {} : { why: input.why }),
           ...(input.anyVendor === true ? { fallback_any_vendor: true } : {}),
+          ...(input.paidUse === undefined ? {} : { paid_use: input.paidUse }),
           // Whether its assigner picked the lane: when it did, the assigner's `allowed_lanes`
           // hold at dispatch and on fallbacks (P44 point 4).
           lane_picked: lanePicked,

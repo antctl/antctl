@@ -74,6 +74,8 @@ export interface Settings {
      * (FR-13.20); a person's `person.toml` and `assign --fallback` win over it.
      */
     fallbackAnyVendor: boolean;
+    /** A run may go on for money once a plan is used up; the nearest `paid_use` wins. */
+    paidUse: boolean;
   };
   daemon: {
     /** The daemon's interval when nothing wakes it sooner (ADR-0026). */
@@ -299,6 +301,7 @@ export const DEFAULT_SETTINGS: Settings = {
     interruptionsInARow: 2,
     failuresToMoveUp: 2,
     fallbackAnyVendor: false,
+    paidUse: false,
   },
   daemon: {
     cycleMs: 15_000,
@@ -407,6 +410,7 @@ export const SettingsFileSchema = v.object({
       interruptions_in_a_row: v.optional(count),
       failures_to_move_up: v.optional(count),
       fallback_any_vendor: v.optional(v.boolean()),
+      paid_use: v.optional(v.boolean()),
     }),
   ),
   daemon: v.optional(
@@ -565,6 +569,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       interruptionsInARow: file.runs?.interruptions_in_a_row ?? defaults.runs.interruptionsInARow,
       failuresToMoveUp: file.runs?.failures_to_move_up ?? defaults.runs.failuresToMoveUp,
       fallbackAnyVendor: file.runs?.fallback_any_vendor ?? defaults.runs.fallbackAnyVendor,
+      paidUse: file.runs?.paid_use ?? defaults.runs.paidUse,
     },
     daemon: {
       cycleMs: seconds(file.daemon?.cycle_seconds, defaults.daemon.cycleMs),

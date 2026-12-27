@@ -52,6 +52,7 @@ import {
   type TaskRow,
 } from '../ledger/ledger.js';
 import { projectOfItem, Visible } from '../ledger/visible.js';
+import { paidUseOf } from '../quota/paid.js';
 import { writeGoalDigest } from '../goals/digest.js';
 import { isFinalTask, type EndReason } from '../ledger/states.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
@@ -1208,6 +1209,12 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   try {
     await noteStartHead();
     outcome = await runTask(deps, {
+      paidUse: await paidUseOf(deps, {
+        task: task.id,
+        agent: task.owner,
+        project,
+        everywhere: settings.runs.paidUse,
+      }),
       task,
       kind,
       agent,
@@ -1701,6 +1708,11 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
   let started: RunRow | undefined;
   try {
     const outcome = await runTask(deps, {
+      paidUse: await paidUseOf(deps, {
+        agent: info.ref,
+        project,
+        everywhere: settings.runs.paidUse,
+      }),
       task: null,
       kind: 'wake',
       agent: info.ref,

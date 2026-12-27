@@ -74,7 +74,8 @@ export async function repairWindows(
     const used = poolsUsed(read.file);
     const owners = new Map<string, Set<string>>();
     for (const window of windows) {
-      if (window.name === undefined || window.pool === undefined || !used.has(window.pool)) continue;
+      if (window.name === undefined || window.pool === undefined || !used.has(window.pool))
+        continue;
       owners.set(window.name, (owners.get(window.name) ?? new Set()).add(window.pool));
     }
     const pools = new Set(

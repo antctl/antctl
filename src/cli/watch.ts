@@ -286,11 +286,7 @@ async function tailLines(
 }
 
 /** The runs `target` names now: a task's latest and its parts' latest, or a person's live ones. */
-async function runsOf(
-  ledger: Ledger,
-  target: WatchTarget,
-  visible?: Visible,
-): Promise<RunRow[]> {
+async function runsOf(ledger: Ledger, target: WatchTarget, visible?: Visible): Promise<RunRow[]> {
   const found = await anyRunsOf(ledger, target);
   return visible ? seenRuns(ledger, visible, found) : found;
 }

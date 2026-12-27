@@ -277,7 +277,11 @@ async function laneFindings(
           pool.windows.map((window) => ({ name: window.name, pool: pool.name })),
         );
         if (report.pools.length < 2) continue;
-        for (const one of await repairWindows({ ledger, home: ctx.home.dir }, report.tool, windows)) {
+        for (const one of await repairWindows(
+          { ledger, home: ctx.home.dir },
+          report.tool,
+          windows,
+        )) {
           ctx.io.stderr(
             `took ${one.windows.join(', ')} out of pool ${one.pool}: they are another plan's\n`,
           );

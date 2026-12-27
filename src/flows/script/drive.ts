@@ -558,9 +558,7 @@ export class ScriptDriver {
     const session = (await ledger.flowHangs()).get(state.run.id)?.session;
     const tool = session === undefined ? undefined : (await ledger.session(session))?.tool;
     const allowed =
-      state.run.project === null
-        ? undefined
-        : await allowedCompanies(ledger, state.run.project);
+      state.run.project === null ? undefined : await allowedCompanies(ledger, state.run.project);
     const ready = Object.entries(facts.lanes.lanes).filter(
       ([name, lane]) =>
         outsiders(allowed, lane).length === 0 &&
