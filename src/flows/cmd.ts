@@ -40,7 +40,7 @@ import { flowRunLive, removeWorktree } from '../worktrees/worktrees.js';
 import type { RunRow, TaskRow } from '../ledger/ledger.js';
 import type { EndReason } from '../ledger/states.js';
 import { keptOutputFile, liveOutputFile } from './live-output.js';
-import { cmdStepOf, stepInputs } from './run.js';
+import { cmdStepOf, flowChanges, stepInputs } from './run.js';
 import type { SnapStep } from './engine.js';
 
 /** The lane every `cmd` step's run is on; a lane can't be configured with this prefix. */
@@ -199,7 +199,10 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     // Its `gets`, one file per name, in the folder `ANTCTL_GETS_DIR` names.
     const gets = path.join(temp, 'gets');
     mkdirSync(gets, { recursive: true });
-    for (const one of await stepInputs(ledger, flowRun, step)) {
+    const changes = step.gets.includes('changes')
+      ? { changes: await flowChanges(ledger, deps.home, gitEnvOf(deps), task) }
+      : {};
+    for (const one of await stepInputs(ledger, flowRun, step, changes)) {
       const file = path.join(gets, one.name.replace(/[^\w.@-]/g, '_'));
       if (one.kind === 'file' && existsSync(one.value)) copyFileSync(one.value, file);
       else writeFileSync(file, one.kind === 'file' ? '' : one.value, 'utf8');

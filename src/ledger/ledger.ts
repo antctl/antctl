@@ -1411,6 +1411,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'lane_named',
     'paid_use',
     'own_setup',
+    'review',
     // The tool level and base the task asked for (P22); the base file's path stays text.
     'tools',
     'base',

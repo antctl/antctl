@@ -96,7 +96,7 @@ function setupLines(colony: string): string[] {
     'Make every change with a command:',
     `  a new person: \`${COMMAND} create person <name> --lane <lane> --about "<what it does>" --rules "<its rules>"\``,
     `  name a fallback (\`--fallback\`) only when the owner asked for one: with none named, an equal model on another plan takes over by itself when a plan is used up (\`${COMMAND} lane similar\`); what is named is never broken, so the work waits`,
-    `  an agent gets what the owner set up in its tool, in the project and personally (skills, subagents, commands, tool servers, hooks, plug-ins); only when the owner asks for less, say \`--own-setup project|skills|none\` or names (\`${COMMAND} setup own\` lists what there is)`,
+    `  an agent gets what the owner set up in its tool, in the project and personally (skills, subagents, commands, tool servers, hooks, plug-ins); only when the owner asks for less, say \`--own-setup project|skills|none\` or names (\`${COMMAND} setup own\` lists what there is); "everything but this" is a name with a minus, e.g. \`--own-setup -notes-server\` or \`-hooks\``,
     `  one more rule: \`${COMMAND} rule add <person> "<rule>"\`; see them: \`${COMMAND} rule list <person>\`; remove one: \`${COMMAND} rule rm <person> <n>\``,
     `  a rule for every agent: \`${COMMAND} rule add everyone "<rule>"\`; for everyone in a project: \`${COMMAND} rule add project:<name> "<rule>"\`; only the owner can change those`,
     `  a person's lane, effort, fallbacks, abilities, tools, person.md or whole rules: \`${COMMAND} person set <name> …\`; see it: \`${COMMAND} person show <name>\``,
@@ -130,6 +130,18 @@ function laterLines(): string[] {
   ];
 }
 
+/** Who can review a change: the four ways, with facts only, so the choice stays the owner's. */
+function reviewerLines(): string[] {
+  return [
+    'Use the reviewer the owner names. When they name none, pick the one that fits and name it to them before you start. All four give a pass or a fail and findings with file and line, so a flow can send the work back.',
+    `  the tool's own reviewer (Claude Code's /code-review, \`codex exec review\`): \`review = "built-in"\` in a flow step or a script's agent, \`${COMMAND} assign <person> --review built-in\` for one job. It only reads, and looks at the change. A tool with no reviewer of its own gets ${COMMAND}'s review text, and the result says so.`,
+    '  the owner\'s own review skill: a step or person with `own_setup = ["<skill>"]` whose words say to use it.',
+    '  an agent with the owner\'s words, on any model: a step that says what to look at, with `gets = ["changes"]` and `answers = ["pass", "fail"]`.',
+    '  a command: a `cmd` step; exit 0 is a pass, 1 a fail, and what it prints are the findings.',
+    "Before the owner's change goes to another company's model than the one that wrote it, name that company to them.",
+  ];
+}
+
 /** When to keep a person on, and when to start fresh (P57): advice, no rule in the code. */
 function keepLines(): string[] {
   return [
@@ -152,6 +164,7 @@ function sections(
     { id: 'follow', title: 'After you start work', lines: followLines() },
     { id: 'later', title: 'Work that can wait', lines: laterLines() },
     { id: 'keep', title: 'Keep an agent on, or start fresh', lines: keepLines() },
+    { id: 'review', title: 'Who reviews', lines: reviewerLines() },
     {
       id: 'how-many',
       title: 'How many agents, and checking the work',

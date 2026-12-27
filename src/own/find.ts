@@ -22,6 +22,8 @@ export interface Found {
   description?: string;
   /** A tool server's settings, secrets included: never printed. */
   config?: Record<string, unknown>;
+  /** A plug-in's full name as its settings have it, e.g. `notes@market`. */
+  id?: string;
   /** A plug-in's own folder. */
   dir?: string;
   /** A project's file the run's worktree lacks, found in the project's own folder. */
@@ -228,7 +230,14 @@ function entries(table: OwnTable, file: string, where: Where, base: Base): Found
       if (entry === false || (isTable(entry) && entry.enabled === false)) return [];
       const dir = installed(table, name, where);
       return [
-        { ...base, kind: 'plugin', name: name.split('@')[0]!, path: file, ...(dir ? { dir } : {}) },
+        {
+          ...base,
+          kind: 'plugin',
+          name: name.split('@')[0]!,
+          id: name,
+          path: file,
+          ...(dir ? { dir } : {}),
+        },
       ];
     }
     if (!isTable(entry) || entry.enabled === false || entry.disabled === true) return [];

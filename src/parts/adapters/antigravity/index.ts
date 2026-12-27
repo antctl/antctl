@@ -366,6 +366,7 @@ export function ownSetup(): OwnPlaces {
     named: ['server'],
     belowFull: ['instructions'],
     moved: true,
+    leaves: ['server'],
   };
 }
 

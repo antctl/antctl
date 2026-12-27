@@ -282,6 +282,8 @@ export interface EntryPlan {
   hashes: Record<string, string>;
   /** Whether a script's agents may say that the flow's plan is wrong (P74). */
   doubts: boolean;
+  /** For a built-in review: true when there was no change to look at. */
+  emptyChange?: boolean;
 }
 
 /** What a step's brief calls the note you gave with your answer. */
@@ -313,7 +315,15 @@ export async function entryPlan(
   ledger: Ledger,
   home: string,
   task: TaskRow,
-  options: { git?: GitEnv } = {},
+  options: {
+    git?: GitEnv;
+    /** For a built-in review step: what the reviewer is told of the change in `file`. */
+    review?: (
+      step: SnapStep,
+      file: string,
+      empty: boolean,
+    ) => Promise<{ ask: string; reads: boolean }>;
+  } = {},
 ): Promise<EntryPlan | undefined> {
   if (task.flowEntry === null) return undefined;
   const entry = await ledger.flowEntry(task.flowEntry);
@@ -327,7 +337,19 @@ export async function entryPlan(
     step.gets.includes('changes') && options.git !== undefined
       ? await flowChanges(ledger, home, options.git, task)
       : NO_CHANGES;
-  const inputs = await stepInputs(ledger, run, step, { changes });
+  let inputs = await stepInputs(ledger, run, step, { changes });
+  const dir = path.join(home, 'runs', 'flows', run.id, entry.id.slice(-8));
+  // A built-in reviewer is given the change as a file of its own, not among the inputs.
+  let review: { ask: string; reads: boolean } | undefined;
+  const emptyChange = changes === NO_CHANGES;
+  if (step.review !== undefined && options.review !== undefined) {
+    const given = inputs.find((one) => one.name === 'changes')?.value ?? changes;
+    const file = path.join(dir, 'changes.diff');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, `${given}\n`, 'utf8');
+    inputs = inputs.filter((one) => one.name !== 'changes');
+    review = await options.review(step, file, given === NO_CHANGES);
+  }
   // What you said with your answer, for the step it led to, whether its `gets` names it or not.
   const note = await ledger.flowNote(entry, flow);
   if (note !== undefined) {
@@ -337,7 +359,6 @@ export async function entryPlan(
   const hashes = inputHashes(inputs);
   // A text input that won't be inlined is given as a file the step reads.
   const flags = inlineFlags(inputs, INLINE_MAX_BYTES);
-  const dir = path.join(home, 'runs', 'flows', run.id, entry.id.slice(-8));
   inputs.forEach((one, at) => {
     if (flags[at] || one.kind === 'file') return;
     mkdirSync(dir, { recursive: true });
@@ -354,8 +375,19 @@ export async function entryPlan(
     soFar: await saidSoFar(ledger, run, flow, step),
     doubts: script?.mayChange === true,
     sameCompany: await fromWriters(ledger, run, step),
+    ...(review === undefined ? {} : { review }),
   });
-  return { entry, run, flow, step, brief, inputs, hashes, doubts: script?.mayChange === true };
+  return {
+    entry,
+    run,
+    flow,
+    step,
+    brief,
+    inputs,
+    hashes,
+    doubts: script?.mayChange === true,
+    ...(step.review === undefined ? {} : { emptyChange }),
+  };
 }
 
 /** The step's inputs that a look gave on the writer's own company. */

@@ -23,6 +23,7 @@ import type {
   ParsedTurn,
   ReportedWindow,
   ReportText,
+  Reviewer,
   RunNeeds,
   RunSpec,
   SessionRecordInput,
@@ -328,6 +329,19 @@ export function ownSetup(): OwnPlaces {
     belowFull: ['subagent', 'command', 'instructions'],
     skillsNeedFull: true,
     accounts: true,
+    leaves: ['skill', 'command', 'subagent', 'server', 'plugin', 'hook'],
+  };
+}
+
+/**
+ * Its own reviewer: the `code-review` skill, run by the agent with the change's file as its target,
+ * so it needs no git and no shell (2.1.354).
+ */
+export function reviewer(): Reviewer {
+  return {
+    name: '/code-review',
+    skill: 'code-review',
+    ask: 'Review with your built-in code review: call the Skill tool with skill "code-review" and args "{effort} {change}", and follow what it says. That file is a unified diff and is the whole change: review it and no other diff. If the skill can\'t be opened or gives no result, answer blocked.',
   };
 }
 
@@ -381,7 +395,9 @@ const TOOLS: Record<Exclude<ToolLevel, 'full'>, string> = {
 /** `--tools` for the run's level (P22); nothing at `full` or when no level is set. */
 function toolArgs(run: RunSpec): string[] {
   const level = run.tools ?? 'full';
-  return level === 'full' ? [] : ['--tools', TOOLS[level]];
+  if (level === 'full') return [];
+  // A built-in review also needs the tool that opens skills; it opens no file for writing.
+  return ['--tools', run.review ? `${TOOLS[level]},Skill` : TOOLS[level]];
 }
 
 /**
@@ -434,7 +450,11 @@ function abilityArgs(run: RunSpec): string[] {
   const args = abilityConfig(needs).args.filter(
     (one, i, all) => one !== '--disallowed-tools' && all[i - 1] !== '--disallowed-tools',
   );
-  const deny = [...(needs.web ? [] : WEB_TOOLS), ...(run.own?.off ?? []).map(denied)];
+  const deny = [
+    ...(needs.web ? [] : WEB_TOOLS),
+    ...(run.own?.off ?? []).map(denied),
+    ...(run.own?.out?.subagents ?? []).map((one) => `Agent(${one})`),
+  ];
   return [...args, ...(deny.length > 0 ? ['--disallowed-tools', deny.join(',')] : [])];
 }
 
@@ -519,8 +539,15 @@ function ownSettings(
   const settings = {
     ...(JSON.parse(file.content) as object),
     claudeMdExcludes: own.hide.map((one) => one.replace(/\\/g, '/')),
-    ...(own.full ? {} : { disableAllHooks: true }),
+    ...(own.full && !own.out?.hooks ? {} : { disableAllHooks: true }),
     ...(own.accounts ? {} : { disableClaudeAiConnectors: true }),
+    // What `own_setup` leaves out: a skill or command turned off isn't listed at all (2.1.354).
+    ...(own.out?.skills.length
+      ? { skillOverrides: Object.fromEntries(own.out.skills.map((name) => [name, 'off'])) }
+      : {}),
+    ...(own.out?.plugins.length
+      ? { enabledPlugins: Object.fromEntries(own.out.plugins.map((name) => [name, false])) }
+      : {}),
   };
   return { path: file.path, content: `${JSON.stringify(settings)}\n` };
 }
@@ -1190,6 +1217,7 @@ export function trustFolder(input: TrustInput): TrustEdit[] {
 // The module checked against the contract.
 export default {
   ownSetup,
+  reviewer,
   detect,
   parseDetect,
   supports,

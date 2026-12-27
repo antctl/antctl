@@ -22,6 +22,8 @@ import type {
   ParsedTurn,
   ReportedWindow,
   ReportText,
+  Reviewer,
+  ReviewResult,
   RunNeeds,
   RunSpec,
   SessionRecordInput,
@@ -270,7 +272,14 @@ export function ownSetup(): OwnPlaces {
     named: ['server'],
     belowFull: ['skill', 'instructions'],
     accounts: true,
+    leaves: ['skill', 'server', 'hook'],
+    leavesByListing: true,
   };
+}
+
+/** Its own reviewer, `codex exec review`, whose findings antctl reads (0.172.0). */
+export function reviewer(): Reviewer {
+  return { name: 'codex exec review', reads: true };
 }
 
 /** A project's folders as ones Codex trusts, for this run only: nothing is written to your config. */
@@ -292,17 +301,26 @@ function setupArgs(run: RunSpec): string[] {
   const trust = own.folders.length > 0 && (own.full || own.level !== 'project');
   return [
     ...(own.level === 'project' ? ['--ignore-user-config'] : []),
-    ...(own.level === 'all' ? [] : ['--ignore-rules', '-c', 'skills.include_instructions=false']),
+    ...(own.level === 'all' ? [] : ['--ignore-rules']),
+    ...(own.level === 'all' && !own.out?.allSkills
+      ? []
+      : ['-c', 'skills.include_instructions=false']),
     // What antctl needs, whatever your config says.
     ...SETUP.slice(SETUP.indexOf('project_doc_max_bytes=0') - 1),
     '-c',
     `model_provider=${toml('openai')}`,
     ...(trust ? ['-c', trusted(own.folders)] : []),
     ...(own.accounts ? [] : off('apps')),
-    ...(own.full && own.level === 'all' ? [] : [...off('hooks'), ...off('plugins')]),
-    ...(own.level === 'project'
-      ? []
-      : own.off.flatMap((name) => ['-c', `mcp_servers.${tomlKey(name)}.enabled=false`])),
+    ...(own.full && own.level === 'all'
+      ? own.out?.hooks
+        ? off('hooks')
+        : []
+      : [...off('hooks'), ...off('plugins')]),
+    // At `project` your servers aren't read at all, so only what is left out needs saying.
+    ...(own.level === 'project' ? (own.out?.servers ?? []) : own.off).flatMap((name) => [
+      '-c',
+      `mcp_servers.${tomlKey(name)}.enabled=false`,
+    ]),
   ];
 }
 
@@ -436,7 +454,32 @@ function base(run: RunSpec): { args: string[]; files: NonNullable<TurnCommand['f
   };
 }
 
+/**
+ * A turn of `codex exec review`, with what to look at as its instructions: it can't take them
+ * together with `--uncommitted`, `--base` or `--commit`. It takes no `-C`, and its sandbox as `-c`;
+ * `review_model` keeps your config from moving it to another model.
+ */
+function reviewCommand(run: RunSpec): TurnCommand {
+  return {
+    args: [
+      'exec',
+      'review',
+      '--json',
+      ...permissions(run, true),
+      ...setupArgs(run),
+      ...abilities(run),
+      '-c',
+      `review_model=${toml(run.model)}`,
+      ...model(run),
+      '-',
+    ],
+    stdin: `${run.contextText.trimEnd()}\n\n${run.prompt}`,
+    ...shells(run),
+  };
+}
+
 export function startCommand(run: RunSpec): TurnCommand {
+  if (run.review) return reviewCommand(run);
   const { args, files } = base(run);
   return {
     args: [
@@ -738,7 +781,74 @@ const SESSIONS = ['${USERPROFILE}/.codex/sessions', '${HOME}/.codex/sessions'];
 
 export function afterTurn(run: RunSpec): ToolSteps {
   if (!run.session) return {};
-  return { files: SESSIONS.map((dir) => ({ dir, depth: 4 })) };
+  // A review runs in a session of its own, under another id: among the newest files.
+  return {
+    files: SESSIONS.map((dir) => ({ dir, depth: 4, ...(run.review ? { newest: 12 } : {}) })),
+  };
+}
+
+/** The session file of the review that the thread `thread` started. */
+function reviewFile(after: AfterTurnInput, thread: string | undefined): string | undefined {
+  if (thread === undefined) return undefined;
+  return after.files.find((file) => {
+    const first = file.content.slice(0, file.content.indexOf('\n'));
+    return first.includes(`"parent_thread_id":"${thread}"`);
+  })?.content;
+}
+
+const threadOf = (output: TurnOutput): string | undefined =>
+  events(output.stdout).find((e) => e.type === 'thread.started')?.thread_id;
+
+interface ReviewFinding {
+  title?: string;
+  body?: string;
+  code_location?: { absolute_file_path?: string; line_range?: { start?: number } };
+}
+
+/** The findings in the review's own last message, which is JSON; undefined when it isn't. */
+function findingsIn(content: string): ReviewFinding[] | undefined {
+  const line = content.split('\n').findLast((one) => one.includes('"task_complete"'));
+  if (line === undefined) return undefined;
+  try {
+    const event = JSON.parse(line) as { payload?: { last_agent_message?: unknown } };
+    const said = JSON.parse(String(event.payload?.last_agent_message)) as { findings?: unknown };
+    return Array.isArray(said.findings) ? (said.findings as ReviewFinding[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What the review found. Its own session holds the findings as data. Without that file, only the
+ * printed list of findings counts: text with no list can't be told from an answer it couldn't
+ * read, so it is no result, never a pass.
+ */
+export function reviewResult(output: TurnOutput, after: AfterTurnInput): ReviewResult {
+  const content = reviewFile(after, threadOf(output));
+  const found = content === undefined ? undefined : findingsIn(content);
+  if (found !== undefined) {
+    return {
+      findings: found.map((one) => {
+        const line = one.code_location?.line_range?.start;
+        const title = (one.title ?? '').replace(/^\[P\d\]\s*/, '');
+        return {
+          file: one.code_location?.absolute_file_path ?? '',
+          ...(line === undefined ? {} : { line }),
+          what: [title, one.body ?? ''].filter((part) => part !== '').join(': '),
+        };
+      }),
+    };
+  }
+  const said = parseReport(output).text ?? '';
+  const printed = [...said.matchAll(/^- (.+) — (.+):(\d+)-\d+\r?\n((?: {2}.*(?:\r?\n|$))*)/gm)];
+  if (printed.length === 0) return null;
+  return {
+    findings: printed.map(([, title, file, line, body]) => ({
+      file: file!,
+      line: Number(line),
+      what: `${title!.replace(/^\[P\d\]\s*/, '')}: ${body!.replace(/^ {2}/gm, '').trim()}`,
+    })),
+  };
 }
 
 const PERIODS_BY_MINUTES: Record<number, ReportedWindow['period']> = {
@@ -815,14 +925,18 @@ export function parseUsage(
   previous: Record<string, number> | null,
 ): Usage {
   const completed = events(output.stdout).findLast((e) => e.type === 'turn.completed');
-  const file = after.files.at(-1);
+  // A review's tokens are in its own session; the thread that started it reports none.
+  const review = reviewFile(after, threadOf(output));
+  const file = review === undefined ? after.files.at(-1) : { content: review };
   const windows = file ? windowsFrom(file.content) : [];
-  if (!completed?.usage) return null;
+  const spent =
+    review === undefined ? completed?.usage : lastTotal([{ path: '', content: review }]);
+  if (!spent) return null;
   // `turn.completed.usage` is the session's running total (P02 T8): the turn is the difference.
   const totals: Record<string, number> = {};
   const amounts: Record<string, number> = {};
   for (const [name, key] of Object.entries(TOTALS)) {
-    totals[name] = completed.usage[key] ?? 0;
+    totals[name] = spent[key] ?? 0;
     amounts[name] = Math.max(0, totals[name]! - (previous?.[name] ?? 0));
   }
   takeCachedOff(amounts);
@@ -1121,6 +1235,8 @@ export default {
   permissionFlags,
   askFlags,
   parseTurn,
+  reviewer,
+  reviewResult,
   parseReport,
   afterTurn,
   parseUsage,

@@ -17,6 +17,8 @@ export interface BriefInput {
   doubts?: boolean;
   /** The inputs that were to come from another company than the writer's and didn't. */
   sameCompany?: string[];
+  /** A built-in review: what the reviewer is told, and whether it writes an answer of its own. */
+  review?: { ask: string; reads: boolean };
 }
 
 export interface Brief {
@@ -87,7 +89,13 @@ export function entryBrief(input: BriefInput): Brief {
       ].join('\n\n'),
     );
   }
-  parts.push(step.does ?? `Do the step "${step.id}" of the flow "${input.flow.name}".`);
+  if (input.review === undefined) {
+    parts.push(step.does ?? `Do the step "${step.id}" of the flow "${input.flow.name}".`);
+  } else {
+    // A script's words are its `text`, which is the step's `does`.
+    if (step.does !== undefined) parts.push(step.does);
+    parts.push(input.review.ask);
+  }
   const files: string[] = [];
   const inlined: string[] = [];
   const listed: string[] = [];
@@ -106,11 +114,14 @@ export function entryBrief(input: BriefInput): Brief {
       `Note: ${input.sameCompany.join(', ')} came from a model of the same company as the writer, as no other company had room.`,
     );
   }
-  parts.push(
-    (scripted ? replyLines(step.call!, { doubts: input.doubts === true }) : answerLines(step)).join(
-      '\n',
-    ),
-  );
+  if (input.review?.reads !== true) {
+    parts.push(
+      (scripted
+        ? replyLines(step.call!, { doubts: input.doubts === true })
+        : answerLines(step)
+      ).join('\n'),
+    );
+  }
   return { text: parts.join('\n\n'), raisedToRead: files.length > 0, files };
 }
 

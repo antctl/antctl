@@ -42,6 +42,8 @@ export interface SnapStep {
   fallback?: string | string[];
   /** Its `paid_use`: whether it may go on for money; the nearer saying when none. */
   paidUse?: boolean;
+  /** Its tool's own reviewer looks at the change (`review = "built-in"`). */
+  review?: 'built-in';
   /** Its `own_setup`: how much of the owner's setup it gets; the nearer saying when none. */
   ownSetup?: string | string[];
   cwd?: string;

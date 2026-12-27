@@ -304,6 +304,15 @@ export const STEP_KEYS: readonly KeyDef[] = [
     example: '"skills"',
   },
   {
+    name: 'review',
+    where: 'step',
+    type: '"built-in" | "words"',
+    default: '"words"',
+    meaning:
+      "Who reviews the change: `built-in` is the own reviewer of the step's tool (antctl's review text on a tool with none); it gives pass or fail with file and line, only reads, and needs no `does`, `tools` or `gets`. `words`: the step's agent does what `does` says.",
+    example: '"built-in"',
+  },
+  {
     name: 'cwd',
     where: 'step',
     type: 'string',

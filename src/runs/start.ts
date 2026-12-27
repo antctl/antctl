@@ -54,7 +54,9 @@ import {
 import { projectOfItem, Visible } from '../ledger/visible.js';
 import { ownForRun } from '../own/for-run.js';
 import { ownNote, skillsSection } from '../own/plan.js';
-import { ownSetupOf } from '../own/setting.js';
+import { ownSetupOf, type OwnSetup } from '../own/setting.js';
+import type { OwnPlan } from '../own/plan.js';
+import type { Reviewer } from '../adapters/contract.js';
 import { paidUseOf } from '../quota/paid.js';
 import { writeGoalDigest } from '../goals/digest.js';
 import { isFinalTask, type EndReason } from '../ledger/states.js';
@@ -85,7 +87,10 @@ import { removeRunDir, runDirs } from './folder.js';
 import { runTask, type RunOutcome, type RunRequest, type RunnerDeps } from './runner.js';
 import { entryPlan, flowReportLines, flowSlimPrompt, raisedToRead } from '../flows/run.js';
 import { changedInputs, resumeBrief, resumedEntry } from '../flows/resume.js';
-import { sayText } from '../flows/script/reply.js';
+import { repliesToScript, sayText } from '../flows/script/reply.js';
+import { BUILT_IN, reviewAsk, reviewLine, type Look } from '../review/builtin.js';
+import { jobChange } from '../review/change.js';
+import { reviewerOf } from '../review/reviewer.js';
 import { INLINE_MAX_BYTES } from '../flows/schema.js';
 import {
   askedOf,
@@ -667,11 +672,9 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   };
   const abilities = named('abilities');
   const credentials = named('credentials');
-  // A flow's entry task: its step's brief, its inputs and its answer block (P26 point 3).
-  const plan = await entryPlan(ledger, deps.home, task, { git: gitEnvOf(deps) });
   // The tool level and base (P22): the task's own, else its person's, else the settings'; then
   // what the lane's tool can trim. `used` is what the run gets, `honoured` whether it was honoured.
-  const wanted = wantedOf(
+  let wanted = wantedOf(
     askedOf(created),
     agents.find((one) => one.ref === agent)?.person?.tools,
     settings.runs.tools,
@@ -697,7 +700,66 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   const tool = await toolOf(deps, lane!);
   if (typeof tool === 'string') return refuse(`lane ${laneName} can't run: ${tool}`);
   const trim = await trimOf(deps.host, tool.part);
+  const toolTitle =
+    (tool.part.manifest.sections.adapter as { tool?: string } | undefined)?.tool ?? lane!.tool;
+  // A built-in review (`review = "built-in"`): the tool's own reviewer, asked for only when one is.
+  let reviewer: Reviewer | undefined;
+  const reviewerHere = async (): Promise<Reviewer> => (reviewer ??= await reviewerOf(deps, tool));
+  // A flow's entry task: its step's brief, its inputs and its answer block (P26 point 3).
+  const plan = await entryPlan(ledger, deps.home, task, {
+    git: gitEnvOf(deps),
+    review: async (step, file, empty) => {
+      const found = await reviewerHere();
+      const form = repliesToScript(step) ? 'script' : 'flow';
+      return {
+        ask: reviewAsk({ reviewer: found, file, empty, effort, form }),
+        reads: found?.reads === true,
+      };
+    },
+  });
+  const builtIn = plan ? plan.step.review !== undefined : created.review === BUILT_IN;
+  /** What the review run is, and a job's own part of the brief. */
+  let look: Look | undefined;
+  let jobAsk = '';
+  if (builtIn) {
+    const found = await reviewerHere();
+    let empty = plan?.emptyChange === true;
+    let shas: string[] = [];
+    const form = !plan ? 'job' : repliesToScript(plan.step) ? 'script' : 'flow';
+    if (!plan) {
+      const change = await jobChange({ ledger, home: deps.home, git: gitEnvOf(deps) }, task);
+      const dir = runDirs(deps.home, task.id).dir;
+      const file = path.join(dir, 'changes.diff');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, `${change.diff}\n`, 'utf8');
+      empty = change.diff === '';
+      shas = change.shas;
+      jobAsk = reviewAsk({ reviewer: found, file, empty, effort, form });
+    }
+    look = {
+      line: reviewLine(toolTitle, found),
+      form,
+      reads: found?.reads === true,
+      empty,
+      shas,
+    };
+    // It only reads, whatever the step or person may do; said, so nobody is surprised.
+    if (wanted.tools !== 'read') {
+      deps.notice?.(
+        wanted.tools === 'none'
+          ? 'note: a built-in review has to read, so its tools are raised from none to read'
+          : `note: a built-in review changes no file, so its tools are read, not ${wanted.tools}`,
+      );
+    }
+    wanted = { ...wanted, tools: 'read', ...(found?.reads ? { base: 'full' as const } : {}) };
+    deps.notice?.(`note: ${look.line}`);
+  }
   let used = usedOf(wanted, trim);
+  if (look && used.tools !== 'read') {
+    deps.notice?.(
+      `note: ${toolTitle} can't limit its tools, so nothing stops this reviewer from changing files`,
+    );
+  }
   // A step given its inputs as files must be able to read them: raised to read (P26 point 4).
   if (plan?.brief.raisedToRead === true && raisedToRead(used.tools) !== used.tools) {
     used = { ...used, tools: raisedToRead(used.tools) };
@@ -722,7 +784,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     }
   }
 
-  const brief = plan ? plan.brief.text : ((await ledger.brief(task.id))?.text ?? task.title);
+  const taskBrief = plan ? plan.brief.text : ((await ledger.brief(task.id))?.text ?? task.title);
+  const brief = jobAsk === '' ? taskBrief : `${taskBrief.trimEnd()}\n\n${jobAsk}`;
   const briefHash = sha256(brief);
   const runAbilities =
     agent === 'bare'
@@ -829,25 +892,40 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       : undefined;
   // What it gets of your own setup (`own_setup`): the job's, the agent's, the project's, everyone's.
   const reach = used.tools === 'none' ? 'none' : hasShell(used.tools) ? 'commands' : 'files';
-  const own = await ownForRun({
-    host: deps.host,
-    loader: deps.loader,
-    ledger,
-    setting: await ownSetupOf(deps, {
+  const ownOf = async (setting: OwnSetup): Promise<OwnPlan> =>
+    ownForRun({
+      host: deps.host,
+      loader: deps.loader,
+      ledger,
+      setting,
+      adapter: lane!.tool,
+      level: used.tools,
+      homedir: deps.homedir,
+      env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+      repo,
+      project,
+      lane: lane!,
+    });
+  let own = await ownOf(
+    await ownSetupOf(deps, {
       task: task.id,
       agent: task.owner,
       project,
       everywhere: settings.runs.ownSetup,
     }),
-    adapter: lane!.tool,
-    level: used.tools,
-    homedir: deps.homedir,
-    env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
-    repo,
-    project,
-    lane: lane!,
-  });
-  for (const line of own.without) deps.notice?.(`note: ${line}`);
+  );
+  // A skill of yours with the built-in reviewer's name would stand in for it.
+  const reviewSkill = look ? reviewer?.skill : undefined;
+  if (
+    reviewSkill !== undefined &&
+    [...own.skills, ...own.native].some((one) => one.name.toLowerCase() === reviewSkill)
+  ) {
+    deps.notice?.(
+      `note: you have a ${reviewSkill} of your own, which would stand in for the built-in one, so this review runs without your setup`,
+    );
+    own = await ownOf('none');
+  }
+  for (const line of [...own.without, ...own.stays]) deps.notice?.(`note: ${line}`);
   const context = await buildContext(ledger, {
     home: deps.home,
     agent: contextAgent(agent),
@@ -866,14 +944,16 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     listLines: settings.context.listLines,
   });
 
-  // Resume or fresh (FR-09.09, P06 point 0.22).
-  const previous = (await ledger.runs(task.id)).filter((run) => run.state === 'ended').at(-1);
+  // Resume or fresh (FR-09.09, P06 point 0.22). A review always looks afresh.
+  const previous = look
+    ? undefined
+    : (await ledger.runs(task.id)).filter((run) => run.state === 'ended').at(-1);
   let resume: RunRequest['resume'];
   let resumedFrom: string | undefined;
   /** The folder a flow entry's resumed session lives in, when it isn't the task's own (P27 point 5). */
   let resumeFolder: string | undefined;
   // A person that is on takes the task in its kept conversation (P57), as that session's next turn.
-  const kept = await keptOfTask(ledger, task);
+  const kept = look ? undefined : await keptOfTask(ledger, task);
   /** What came for the task, and for the conversation it goes on in. */
   const waiting = async (): Promise<InboxItem[]> =>
     allowedItems(ledger, { ...lane!, name: laneName }, [
@@ -926,7 +1006,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   // A loop back into a flow step resumes the step's earlier session, in that run's kept folder
   // (P27 point 5); when it can't, the step starts fresh with its full brief, and says so.
   let freshWhy: string | undefined;
-  if (!resume && plan) {
+  if (!resume && plan && !look) {
     const entries = await ledger.flowEntries(plan.run.id);
     // A turn of a script's conversation goes on in the session of the turn before (P74).
     const saying = plan.step.call?.kind === 'say' ? plan.step.call : undefined;
@@ -1049,7 +1129,12 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       // How to end, on every first prompt at every level and base (P22).
       ...section(
         'How to report',
-        plan ? flowReportLines(used.tools, plan.step) : reportLines(used.tools, builtInSlim),
+        // antctl reads this reviewer's answer itself: there is nothing for it to hand in.
+        look?.reads
+          ? []
+          : plan
+            ? flowReportLines(used.tools, plan.step)
+            : reportLines(used.tools, builtInSlim),
       ),
     ]
       .join('\n')
@@ -1267,6 +1352,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       credentials: given.credentials,
       own: own.run,
       ownOutside: own.outside,
+      ...(look ? { look, review: reviewer !== null && reviewer !== undefined } : {}),
       tools: used.tools,
       base: used.base,
       ...(baseBody === undefined ? {} : { baseBody }),

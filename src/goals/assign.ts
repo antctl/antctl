@@ -82,6 +82,8 @@ export interface NewAssignment {
   credentials?: readonly string[];
   /** Its worktree (FR-06.01): `fresh`, `own`, `mine` or `on:<task id>`; checked here. */
   worktree?: string | undefined;
+  /** The tool's own reviewer looks: at the reviewed task's work, else the folder's changes. */
+  review?: 'built-in' | undefined;
   /** The task it reviews (ADR-0015 point 3): its lane is picked from the review's list. */
   reviews?: string | undefined;
   /** Gets the review's lane list as `assign` prints it. */
@@ -559,6 +561,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ...(review && input.lane !== undefined ? { lane_named: true } : {}),
           ...(input.paidUse === undefined ? {} : { paid_use: input.paidUse }),
           ...(input.ownSetup === undefined ? {} : { own_setup: input.ownSetup }),
+          ...(input.review === undefined ? {} : { review: input.review }),
           // Whether its assigner picked the lane: when it did, the assigner's `allowed_lanes`
           // hold at dispatch and on fallbacks (P44 point 4).
           lane_picked: lanePicked,

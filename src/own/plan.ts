@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import type { OwnPlaces, OwnRun, ToolLevel } from '../adapters/contract.js';
 import { repoInstructionFiles } from '../context/build.js';
 import { findOwn, isAccount, type Found, type Kind, type Where } from './find.js';
-import { ACCOUNTS, ownSetupSaying, type OwnSetup } from './setting.js';
+import { ACCOUNTS, isMinus, ownSetupSaying, type OwnSetup } from './setting.js';
 
 /** Whether `all` brings your online accounts; else only naming `accounts`, or one, does. */
 export const ACCOUNTS_IN_ALL = false;
@@ -45,6 +45,8 @@ export interface OwnPlan {
   line: string;
   /** What was asked for and it goes without, a sentence each. */
   without: string[];
+  /** What was to be left out and loads anyway, since the tool can't leave it out. */
+  stays: string[];
   /** What the run's tool loads by itself. */
   native: Found[];
   /** The tool loads something of yours by itself. */
@@ -122,6 +124,7 @@ export function planOwn(input: OwnInput): OwnPlan {
     toolReads: [],
     line: `own setup ${ownSetupSaying(setting)}`,
     without: [],
+    stays: [],
     native: [],
     loaded: false,
     outside: false,
@@ -135,19 +138,52 @@ export function planOwn(input: OwnInput): OwnPlan {
   if (input.projectHidden !== undefined) plan.without.push(input.projectHidden);
 
   const listed = Array.isArray(setting) ? setting : [];
+  const minus = listed.filter(isMinus).map((one) => one.slice(1));
+  const kept = listed.filter((one) => !isMinus(one));
   const level: 'all' | 'project' | 'skills' | 'named' = !Array.isArray(setting)
     ? (setting as 'all' | 'project' | 'skills')
-    : listed.includes('all')
+    : kept.includes('all')
       ? 'all'
-      : listed.includes('project')
+      : kept.includes('project')
         ? 'project'
-        : 'named';
-  const names = listed.filter((one) => one !== 'all' && one !== 'project');
+        : minus.length === 0
+          ? 'named'
+          : kept.length === 0
+            ? 'all'
+            : kept.includes('skills')
+              ? 'skills'
+              : 'named';
+  const names = kept.filter(
+    (one) => one !== 'all' && one !== 'project' && !(level === 'skills' && one === 'skills'),
+  );
+
+  // What is to be left out. A plug-in's skills go with it.
+  const called = (one: Found, name: string): boolean =>
+    same(isAccount(one) ? accountName(one.name) : one.name, accountName(name));
+  const outPlugins = all.filter(
+    (one) => one.kind === 'plugin' && minus.some((name) => called(one, name)),
+  );
+  const inPlugin = (one: Found, plugin: Found): boolean =>
+    plugin.dir !== undefined && one.path.startsWith(plugin.dir);
+  const isOut = (one: Found): boolean =>
+    one.kind === 'hook'
+      ? minus.some((name) => same(name, 'hooks'))
+      : one.kind !== 'instructions' &&
+        (minus.some((name) => called(one, name)) ||
+          outPlugins.some((plugin) => inPlugin(one, plugin)));
+  for (const name of minus) {
+    if (same(name, 'hooks') || same(name, ACCOUNTS)) continue;
+    if (!all.some((one) => one.kind !== 'hook' && called(one, name))) {
+      plan.without.push(
+        `-${name}: nothing is set up by that name, so there is nothing to leave out`,
+      );
+    }
+  }
   const inLevel = (one: Found): boolean =>
     level === 'all' || level === 'skills' || (level === 'project' && one.scope === 'project');
   const full = input.level === 'full';
 
-  const skills = all.filter((one) => one.kind === 'skill' && inLevel(one));
+  const skills = all.filter((one) => one.kind === 'skill' && inLevel(one) && !isOut(one));
   const picked: Found[] = [];
   let accounts = ACCOUNTS_IN_ALL && level === 'all';
   const namedAccounts: string[] = [];
@@ -207,9 +243,10 @@ export function planOwn(input: OwnInput): OwnPlan {
           (kind) => full || places.belowFull.includes(kind),
         )
       : [];
+  if (minus.some((name) => same(name, ACCOUNTS))) accounts = false;
   const ofTool = all.filter((one) => one.tool === input.adapter);
   const anyAccount = accounts || namedAccounts.length > 0;
-  const native = ofTool.filter((one) => {
+  let native = ofTool.filter((one) => {
     if (level === 'named') return picked.includes(one);
     if (!inLevel(one) || !kinds.includes(one.kind) || isAccount(one)) return false;
     if (one.kind === 'skill') {
@@ -220,6 +257,25 @@ export function planOwn(input: OwnInput): OwnPlan {
     }
     return true;
   });
+  // What of the tool's own is left out: it can leave a kind out, or it loads and that is said.
+  const leaves = places?.leaves ?? [];
+  const inAPlugin = (one: Found): boolean =>
+    one.kind === 'skill' &&
+    native.some((plugin) => plugin.kind === 'plugin' && !isOut(plugin) && inPlugin(one, plugin));
+  const asked = native.filter(isOut);
+  const stays = asked.filter((one) => !leaves.includes(one.kind) || inAPlugin(one));
+  for (const one of stays) {
+    plan.stays.push(
+      one.kind === 'hook'
+        ? `hooks: ${title} can't leave them out, so they load anyway`
+        : `${one.name}: ${title} can't leave one of its ${PLURAL[one.kind]} out, so it loads anyway`,
+    );
+  }
+  native = native.filter((one) => !isOut(one) || stays.includes(one));
+  // A tool that can't turn one skill off loads none, and antctl lists the others itself.
+  const listsSkills = places?.leavesByListing === true && asked.some((one) => one.kind === 'skill');
+  if (listsSkills) native = native.filter((one) => one.kind !== 'skill');
+
   const loadedSkills = new Set(
     level === 'named'
       ? []
@@ -230,13 +286,33 @@ export function planOwn(input: OwnInput): OwnPlan {
   if (loads && places && (level !== 'named' || picked.length > 0 || anyAccount)) {
     const env: Record<string, string> = {};
     const servers = ofTool.filter((one) => one.kind === 'server' && !isAccount(one));
+    const outOf = (kind: Kind): string[] =>
+      leaves.includes(kind)
+        ? [...new Set(ofTool.filter((one) => one.kind === kind && isOut(one)).map((o) => o.name))]
+        : [];
     const run: OwnRun = {
       level: level as 'all' | 'project' | 'named',
       full,
       accounts: full && anyAccount,
       off: servers
-        .filter((one) => !full || (level === 'named' && !picked.includes(one)))
+        .filter((one) => !full || (level === 'named' && !picked.includes(one)) || isOut(one))
         .map((one) => one.name),
+      ...(minus.length === 0
+        ? {}
+        : {
+            out: {
+              skills: listsSkills ? [] : [...outOf('skill'), ...outOf('command')],
+              subagents: outOf('subagent'),
+              servers: outOf('server'),
+              plugins: leaves.includes('plugin')
+                ? outPlugins.flatMap((one) =>
+                    one.tool === input.adapter && one.id ? [one.id] : [],
+                  )
+                : [],
+              hooks: leaves.includes('hook') && minus.some((name) => same(name, 'hooks')),
+              allSkills: listsSkills,
+            },
+          }),
       folders: where.repo
         ? [...new Set([where.repo.work, where.repo.root, where.repo.fallbackRoot])].filter(
             (one) => one !== undefined,
@@ -257,9 +333,11 @@ export function planOwn(input: OwnInput): OwnPlan {
           ? [...new Set(native.filter((one) => one.kind === 'server').map((one) => one.path))]
           : [],
       servers: [],
-      plugins: picked.flatMap((one) => (one.kind === 'plugin' && one.dir ? [one.dir] : [])),
+      plugins: picked.flatMap((one) =>
+        one.kind === 'plugin' && one.dir && !isOut(one) ? [one.dir] : [],
+      ),
       files: picked
-        .filter((one) => one.kind === 'subagent' || one.kind === 'command')
+        .filter((one) => (one.kind === 'subagent' || one.kind === 'command') && !isOut(one))
         .map((one) => ({
           path: `own/${one.kind === 'subagent' ? 'agents' : 'commands'}/${one.name.replace(/[^\w.-]/g, '-')}.md`,
           content: readFileSync(one.path, 'utf8'),
@@ -271,7 +349,7 @@ export function planOwn(input: OwnInput): OwnPlan {
       // Named servers are copied for a tool that takes them as a file; a moved home takes its own.
       const copied =
         level === 'named'
-          ? picked.filter((one) => one.kind === 'server')
+          ? picked.filter((one) => one.kind === 'server' && !isOut(one))
           : places.moved === true
             ? // The project's own it reads from the folder it works in.
               native.filter((one) => one.kind === 'server' && one.scope === 'personal')
@@ -285,10 +363,13 @@ export function planOwn(input: OwnInput): OwnPlan {
         }
         run.servers.push({ name: one.name, config: hidden(one.config ?? {}, env) });
       }
-      if (anyAccount && !accounts) {
+      if (anyAccount) {
         run.off.push(
           ...ofTool
-            .filter((one) => isAccount(one) && !namedAccounts.includes(one.name))
+            .filter(
+              (one) =>
+                isAccount(one) && (isOut(one) || (!accounts && !namedAccounts.includes(one.name))),
+            )
             .map((one) => one.name),
         );
       }
@@ -329,6 +410,7 @@ export function planOwn(input: OwnInput): OwnPlan {
 /** What the agent is told about the setup it got; empty when there is nothing to say. */
 export function ownNote(plan: OwnPlan): string {
   const lines = [
+    ...plan.stays.map((one) => `Couldn't be left out: ${one}.`),
     ...(plan.loaded
       ? [
           "Your owner's own setup of your tool is loaded too. Where a personal instruction doesn't fit this job, the job's own rules win: nobody is there to answer, so never ask and wait.",

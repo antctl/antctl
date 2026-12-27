@@ -52,6 +52,8 @@ export interface ExplainedStep {
   fallback?: string | string[];
   /** The step's `paid_use`, when it names one. */
   paidUse?: boolean;
+  /** Who reviews, when the step's tool's own reviewer does. */
+  review?: 'built-in';
   /** The step's `own_setup`, when it names one. */
   ownSetup?: string | string[];
   cwd?: string;
@@ -202,6 +204,12 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
   if (ownSetup !== undefined) explained.ownSetup = ownSetup;
   const cwd = str(raw['cwd']);
   if (cwd !== undefined) explained.cwd = cwd;
+  if (raw['review'] === 'built-in') {
+    explained.review = 'built-in';
+    if (!explained.gets.includes('changes')) explained.gets = [...explained.gets, 'changes'];
+    if (explained.gives.length === 0) explained.gives = ['review'];
+    explained.tools = { value: 'read', default: toolsText !== 'read' };
+  }
   return explained;
 }
 
@@ -307,7 +315,7 @@ export function explainLines(
   explained.steps.forEach((step, index) => {
     lines.push('');
     lines.push(
-      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}${step.paidUse === true ? ', may use paid use' : ''}${step.ownSetup === undefined ? '' : `, own setup ${[step.ownSetup].flat().join(', ')}`}`,
+      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}${step.paidUse === true ? ', may use paid use' : ''}${step.review === undefined ? '' : ", reviews with its tool's built-in reviewer"}${step.ownSetup === undefined ? '' : `, own setup ${[step.ownSetup].flat().join(', ')}`}`,
     );
     if (step.brief !== undefined) lines.push(`   brief: ${step.brief}`);
     const runsOn = models.get(step.id);

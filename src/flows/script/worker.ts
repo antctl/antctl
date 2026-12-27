@@ -8,6 +8,7 @@
 // same finished calls always lead to the same place. That stops mistakes. It isn't a security wall.
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { BUILT_IN, REVIEW_SHAPE } from '../../review/builtin.js';
 import { shapeProblem } from './shape.js';
 
 /** What the parent writes to stdin. */
@@ -71,6 +72,7 @@ const OPTIONS: Record<string, readonly string[]> = {
     'copy',
     'in',
     'changes',
+    'review',
   ],
   open: [
     'tools',
@@ -157,6 +159,9 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           `${what}'s own_setup is 'all', 'project', 'skills', 'none' or a list of names, not ${JSON.stringify(value)}`,
         );
       }
+      if (key === 'review' && value !== BUILT_IN) {
+        wrong(`${what}'s review is '${BUILT_IN}', not ${JSON.stringify(value)}`);
+      }
       if (['label', 'does', 'after', 'then'].includes(key) && typeof value !== 'string') {
         wrong(`${what}'s ${key} is a text, not ${JSON.stringify(value)}`);
       }
@@ -228,7 +233,22 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       if (typeof options.who !== 'string' || options.who.trim() === '') {
         wrong("agent needs who: a person, a process or a model, e.g. { who: 'claude-code/haiku' }");
       }
-      return ask({ kind: 'agent', label: 'agent', ...options, text: job + conflict, ...heading() });
+      // A built-in review reads the flow's change and gives pass or fail with its findings.
+      if (options.review !== undefined && options.gives !== undefined) {
+        wrong("agent with review: 'built-in' gives { pass, findings } by itself: leave gives out");
+      }
+      const review =
+        options.review === undefined
+          ? {}
+          : { gives: REVIEW_SHAPE, changes: true, tools: 'read', label: options.label ?? 'review' };
+      return ask({
+        kind: 'agent',
+        label: 'agent',
+        ...options,
+        ...review,
+        text: job + conflict,
+        ...heading(),
+      });
     },
     open(who: unknown, given?: unknown): { say: (text: unknown) => Promise<unknown> } {
       const name = checkText('open', who);

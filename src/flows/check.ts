@@ -163,6 +163,8 @@ const STEP_VALIDATORS: Record<string, Validator> = {
     typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'))
       ? undefined
       : 'a list of models, a group or "none"',
+  review: (value) =>
+    value === 'built-in' || value === 'words' ? undefined : '"built-in" or "words"',
   own_setup: (value) =>
     ownSetupValue(value) === undefined
       ? '"all", "project", "skills", "none" or a list of names'
@@ -322,6 +324,7 @@ export function answersOf(raw: Table): string[] {
   const exit = raw['exit'];
   const given = raw['answers'];
   if (isStrings(given)) return given;
+  if (raw['review'] === 'built-in') return ['pass', 'fail'];
   if (typeof raw['cmd'] === 'string') {
     const extra = isTable(exit)
       ? Object.values(exit).filter((item): item is string => typeof item === 'string')
@@ -589,6 +592,28 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
       'effort',
       '`effort` only applies to a step run by a lane, person or process',
       'remove `effort`',
+    );
+  }
+  if (
+    raw['review'] === 'built-in' &&
+    (isCmd ||
+      typeof raw['flow'] === 'string' ||
+      who === 'you' ||
+      (typeof who === 'string' && who.startsWith('session:')))
+  ) {
+    c.error(
+      step,
+      'review',
+      '`review = "built-in"` needs a model to review with',
+      'set `who` to a model, a person or a process',
+    );
+  }
+  if (raw['review'] === 'built-in' && raw['tools'] !== undefined && raw['tools'] !== 'read') {
+    c.warn(
+      step,
+      'tools',
+      'a built-in review only reads and changes no file, so it runs with `tools = "read"`',
+      'remove `tools`',
     );
   }
   // `cmd` steps and `tools = "full"` aren't findings: `--dry-run` and `fleet apply` list them.

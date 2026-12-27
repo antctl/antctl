@@ -20,6 +20,7 @@ import {
   ParsedTurnSchema,
   PermissionFlagsSchema,
   ReportTextSchema,
+  ReviewResultSchema,
   SessionCheckSchema,
   ToolStepsSchema,
   TurnCommandSchema,
@@ -31,6 +32,7 @@ import {
   type Limit,
   type ParsedTurn,
   type ReportedWindow,
+  type ReviewResult,
   type OwnRun,
   type RunSpec,
   type ToolLevel,
@@ -111,7 +113,8 @@ import { hashFiles, noteToolFiles } from './guard.js';
 import { launcherFiles, markRunnable } from './launcher.js';
 import type { DoingTracker } from './doing.js';
 import { RunLog } from './logs.js';
-import { findSessionFiles, readSessionFiles } from './session-files.js';
+import { findNewestFiles, findSessionFiles, readSessionFiles } from './session-files.js';
+import { reviewReply, saying, type Look } from '../review/builtin.js';
 import { tokenForTurn } from './token.js';
 
 /**
@@ -342,6 +345,10 @@ export interface RunRequest {
   paidUse?: boolean | undefined;
   /** What of your setup it gets (`own_setup`), for the adapter; none of it when absent. */
   own?: OwnRun | undefined;
+  /** A built-in review: who looks, and how its answer is read. */
+  look?: Look | undefined;
+  /** The tool's own reviewer looks (not antctl's review text). */
+  review?: boolean | undefined;
   /** It can reach things outside the machine through your servers or accounts. */
   ownOutside?: boolean | undefined;
   /** Its abilities' needs (P08 point 0.4), turned on through the adapter; none is no abilities. */
@@ -714,6 +721,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       ? { baseText: `${request.baseBody}\n\n${request.context}` }
       : {}),
     ...(request.own ? { own: request.own } : {}),
+    ...(request.review ? { review: true } : {}),
     // Its abilities' tool servers, placeholders filled now its folder is known (P08 point 0.4).
     ...(request.needs
       ? {
@@ -1508,13 +1516,35 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     };
 
     /** The reply's text as the adapter reads it, or none. */
-    const textOf = async (output: TurnOutput): Promise<string | null> => {
+    const replyOf = async (output: TurnOutput): Promise<string | null> => {
       try {
         return (await callChecked(host, part, 'parseReport', [output], ReportTextSchema)).text;
       } catch (error) {
         if (!(error instanceof HostCallError)) throw error;
         return null;
       }
+    };
+
+    /** The answer of a reviewer antctl reads itself, from what the tool kept of the turn. */
+    const reviewOf = async (output: TurnOutput, look: Look): Promise<string> => {
+      let found: ReviewResult = null;
+      try {
+        const steps = await callChecked(host, part, 'afterTurn', [spec], ToolStepsSchema);
+        const env = { ...yours, ...outcome.toolEnv };
+        const after = await readToolSteps(steps, spec, env, program);
+        found = await callChecked(host, part, 'reviewResult', [output, after], ReviewResultSchema);
+      } catch (error) {
+        if (!(error instanceof HostCallError)) throw error;
+      }
+      return reviewReply(found, look, workDir);
+    };
+
+    /** The reply as the rest of the run reads it: a built-in review's says who looked. */
+    const textOf = async (output: TurnOutput): Promise<string | null> => {
+      const look = request.look;
+      if (look === undefined) return replyOf(output);
+      const text = look.reads ? await reviewOf(output, look) : await replyOf(output);
+      return text === null || text.trim() === '' ? text : saying(text, look);
     };
 
     /**
@@ -1917,7 +1947,13 @@ export async function readToolSteps(
       timeoutMs: Math.round((command.timeoutSeconds ?? 30) * 1000),
     });
   }
-  const files = await readSessionFiles(findSessionFiles(steps.files ?? [], spec.session, env));
+  const specs = steps.files ?? [];
+  const found = findSessionFiles(specs, spec.session, env);
+  // Files that don't carry the session's id in their names: the newest, where the adapter asks.
+  const rest = findNewestFiles(specs, env).filter(
+    (one) => !found.some((other) => other.file === one.file),
+  );
+  const files = await readSessionFiles([...found, ...rest]);
   return { outputs, files };
 }
 

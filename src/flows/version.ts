@@ -144,6 +144,12 @@ function stepOf(step: ParsedStep, ids: string[]): SnapStep {
       }
     }
   }
+  if (raw['review'] === 'built-in' && !isCmd) {
+    out.review = 'built-in';
+    if (!out.gets.includes('changes')) out.gets = [...out.gets, 'changes'];
+    if (out.gives.length === 0) out.gives = ['review'];
+    out.tools = 'read';
+  }
   return out;
 }
 

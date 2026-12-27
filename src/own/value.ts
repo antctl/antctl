@@ -5,7 +5,10 @@ import { UsageError } from '../errors.js';
 
 export const OWN_LEVELS = ['all', 'project', 'skills', 'none'] as const;
 export type OwnLevel = (typeof OWN_LEVELS)[number];
-/** A level, or names; `all` and `project` among the names add to that level. */
+/**
+ * A level, or names; `all` and `project` among the names add to that level. Names with a minus
+ * are left out: `["-todoist"]` is all but that.
+ */
 export type OwnSetup = OwnLevel | string[];
 export const DEFAULT_OWN_SETUP: OwnSetup = 'all';
 
@@ -38,8 +41,14 @@ export function ownSetupOption(typed: readonly string[]): OwnSetup {
   return words.length === 1 && isLevel(words[0]!) ? words[0] : words;
 }
 
+/** A name with a minus is left out of what the rest says, or of everything: `-todoist`, `-hooks`. */
+export const isMinus = (word: string): boolean => word.startsWith('-') && word.length > 1;
+
 export const ownSetupSaying = (value: OwnSetup): string =>
   typeof value === 'string' ? value : value.join(', ');
 
 /** True when it can only take away from what a run gets, so anybody who assigns may say it. */
-export const onlyNarrows = (value: OwnSetup): boolean => value === 'skills' || value === 'none';
+export const onlyNarrows = (value: OwnSetup): boolean =>
+  typeof value === 'string'
+    ? value === 'skills' || value === 'none'
+    : value.includes('skills') && value.every((one) => one === 'skills' || isMinus(one));

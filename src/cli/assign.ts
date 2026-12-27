@@ -17,6 +17,8 @@
 import { repoOfFolder } from '../context/repo.js';
 import { ownForRun } from '../own/for-run.js';
 import { onlyNarrows, ownSetupOf, ownSetupOption } from '../own/setting.js';
+import { BUILT_IN, reviewLine } from '../review/builtin.js';
+import { reviewerOf } from '../review/reviewer.js';
 import { allowedEnvironment } from '../proc/env.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { fallbackOption, fallbackValue } from '../lanes/fallback-option.js';
@@ -94,6 +96,7 @@ export interface AssignOptions {
   fresh?: boolean;
   stay?: boolean;
   reviews?: string;
+  review?: string;
   /** `true` for a bare `--fallback`: another company's models may take over. */
   fallback?: boolean | string[];
   paidUse?: boolean;
@@ -620,6 +623,11 @@ export async function assignWith(
       const ownSetup =
         options.ownSetup === undefined ? undefined : ownSetupOption(options.ownSetup);
       if (ownSetup !== undefined && !onlyNarrows(ownSetup)) ledger.onlyYou('assign --own-setup');
+      if (options.review !== undefined && options.review !== BUILT_IN) {
+        throw new UsageError(`--review ${options.review} isn't a reviewer`, {
+          fix: `give --review ${BUILT_IN}; a reviewer of your own is a person, a skill named with --own-setup, or a flow's cmd step`,
+        });
+      }
       const assign = await assignDeps(ctx, ledger);
       const found =
         options.bare || person === undefined ? undefined : processNamed(assign.agents, person);
@@ -736,6 +744,7 @@ export async function assignWith(
           options.fallback !== undefined ||
           options.paidUse !== undefined ||
           options.ownSetup !== undefined ||
+          options.review !== undefined ||
           options.tools !== undefined ||
           options.base !== undefined ||
           quietMinutes !== undefined ||
@@ -817,6 +826,7 @@ export async function assignWith(
           : {}),
         ...(options.paidUse === undefined ? {} : { paidUse: options.paidUse }),
         ...(ownSetup === undefined ? {} : { ownSetup }),
+        ...(options.review === undefined ? {} : { review: BUILT_IN }),
         ...(asked.tools === undefined ? {} : { tools: asked.tools }),
         ...(asked.base === undefined ? {} : { base: asked.base }),
         ...(asked.baseFile === undefined ? {} : { baseFile: asked.baseFile }),
@@ -845,6 +855,7 @@ export async function assignWith(
       const trimmed = await trimWarnings(ctx, assign, task, asked);
       notes.push(...trimmed.notes);
       notes.push(...(await ownWarnings(ctx, ledger, assign, task)));
+      if (options.review !== undefined) notes.push(...(await reviewerNotes(ctx, assign, task)));
       // The first job in a folder says what agents can reach, once, naming its tool (P30 point 5): the
       // project's folder, else the folder you gave it from (each job without a project has its own
       // scratch folder, which would say it every time).
@@ -942,6 +953,21 @@ export async function assignWith(
   ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
 }
 
+/** Who reviews a `--review built-in` job, said before it starts. */
+async function reviewerNotes(
+  ctx: Context,
+  assign: Parameters<typeof assignTask>[0],
+  task: TaskRow,
+): Promise<string[]> {
+  const lane = assign.lanes.lanes[task.lane ?? ''];
+  const part = lane && (await assign.loader.effective('adapter')).get(lane.tool)?.part;
+  if (!part) return [];
+  const title = (part.manifest.sections.adapter as { tool?: string } | undefined)?.tool;
+  const { withHost } = await import('./host.js');
+  const found = await withHost(ctx, (host) => reviewerOf({ host }, { part }));
+  return [`${reviewLine(title ?? lane.tool, found)} It only reads and changes no file.`];
+}
+
 /**
  * What a job given names goes without on the tool of its lane, said before it starts; nothing for
  * a job that asks for no names, since it gets what there is.
@@ -981,7 +1007,7 @@ async function ownWarnings(
       lane,
     }),
   );
-  return plan.without;
+  return [...plan.without, ...plan.stays];
 }
 
 /**
@@ -1132,6 +1158,10 @@ export function configureAssign(command: Command): void {
     .option(
       '--reviews <task>',
       "the task it reviews: its model is picked from the review's list (another company's first)",
+    )
+    .option(
+      '--review <who>',
+      `${BUILT_IN}: the tool's own reviewer looks, only reading, at the work of the task --reviews names, else at what isn't committed in the folder`,
     )
     .option(
       '--credential <name>',

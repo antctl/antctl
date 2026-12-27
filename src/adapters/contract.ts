@@ -196,6 +196,10 @@ export const OwnPlacesSchema = v.object({
   loads: v.object({ project: ownKinds, all: ownKinds }),
   /** The kinds, besides skills, a run can be given by name. */
   named: ownKinds,
+  /** The kinds it can leave out of what it loads by itself; none when not said. */
+  leaves: v.optional(ownKinds),
+  /** It can't turn one skill off: to leave one out it loads none, and antctl lists the others. */
+  leavesByListing: v.optional(v.boolean()),
   /** The kinds that still load below the `full` tool level, where nothing may widen it. */
   belowFull: ownKinds,
   /** At `project` it loads only the skills under these folders, when not all of the project's. */
@@ -225,6 +229,18 @@ export interface OwnRun {
   full: boolean;
   /** Your online accounts may load. */
   accounts: boolean;
+  /** What of the tool's own is to be left out, by the names it knows them by. */
+  out?: {
+    skills: string[];
+    subagents: string[];
+    servers: string[];
+    /** Full names, e.g. `notes@market`. */
+    plugins: string[];
+    /** All hooks: they have no names. */
+    hooks: boolean;
+    /** Load no skills at all; antctl lists the ones that stay. */
+    allSkills: boolean;
+  };
   /** Tool servers not to start: not named, or the run's level is below `full`. */
   off: string[];
   /** The project's folders, for a tool that reads a project's setup only once it trusts it. */
@@ -284,6 +300,8 @@ export interface RunSpec {
   needs?: RunNeeds;
   /** What of your setup it gets (`own_setup`). */
   own?: OwnRun;
+  /** A review by the tool's own reviewer (`reviewer()`), which changes no file. */
+  review?: boolean;
   /**
    * The run's tool level (P22), as far as this tool's `trim()` allows: the harness hands `full`
    * to a tool whose `trim().tools` is `none`. Absent is `full`.
@@ -298,6 +316,34 @@ export interface RunSpec {
   /** With `base: 'slim'`: antctl's slim prompt (or a `--base` file's text), then the start-up context. */
   baseText?: string;
 }
+
+/**
+ * What `reviewer()` returns: the tool's own reviewer, or null when it has none, and then antctl's
+ * review text is used. An adapter without the function has none.
+ */
+export const ReviewerSchema = v.nullable(
+  v.object({
+    /** What it is called, e.g. `/code-review`. */
+    name: text,
+    /** The tool's skill of this name is what runs, so one of yours mustn't stand in for it. */
+    skill: v.optional(text),
+    /** Told to the agent before the change; `{change}` is its file, `{effort}` the run's effort. */
+    ask: v.optional(text),
+    /** The answer isn't the agent's to write: `reviewResult` reads it from what the tool kept. */
+    reads: v.optional(v.boolean()),
+  }),
+);
+export type Reviewer = v.InferOutput<typeof ReviewerSchema>;
+
+/** What `reviewResult(output, after)` returns: what the reviewer found; null when unreadable. */
+export const ReviewResultSchema = v.nullable(
+  v.object({
+    findings: v.array(
+      v.object({ file: v.string(), line: v.optional(v.number()), what: v.string() }),
+    ),
+  }),
+);
+export type ReviewResult = v.InferOutput<typeof ReviewResultSchema>;
 
 /** What `startCommand` and `resumeCommand` return: one turn, which the harness starts. */
 export const TurnCommandSchema = v.object({
@@ -768,6 +814,10 @@ export interface AdapterModule {
   interactiveCommand?(run: RunSpec, options: InteractiveOptions): InteractiveCommand;
   /** Optional: without it a run gets only your skills, listed by antctl. */
   ownSetup?(): OwnPlaces;
+  /** Optional: without it a built-in review is antctl's review text. */
+  reviewer?(): Reviewer;
+  /** With `reviewer().reads`: the findings of a review turn, from its output and session files. */
+  reviewResult?(output: TurnOutput, after: AfterTurnInput): ReviewResult;
   abilityConfig(needs: RunNeeds): AbilityConfig;
   permissionFlags(): string[];
   /**
