@@ -17,7 +17,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
+import { ignoredInTheWay } from './aside.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
+import { addAll } from './save.js';
 
 /** A git environment whose index is a file of its own. */
 const withIndex = (deps: GitEnv, index: string): GitEnv => ({
@@ -80,7 +82,7 @@ export async function commitOfNow(deps: GitEnv, folder: string): Promise<string>
     );
     if (existsSync(yours)) copyFileSync(yours, index);
     const own = withIndex(deps, index);
-    await gitOut(own, root, ['add', '--all', '--', '.']);
+    await addAll(own, root, parent, true);
     const tree = await gitOut(own, root, ['write-tree']);
     if (
       parent !== undefined &&
@@ -157,6 +159,8 @@ interface Joined {
   /** The commit with both; with a conflict, the copy's side with the conflict's marks in its files. */
   commit: string;
   files: string[];
+  /** What of yours git ignores was in the way, so the copy's version was left out. */
+  kept: string[];
   conflict?: JoinConflict;
 }
 
@@ -182,6 +186,7 @@ async function joinOne(
     const take = new Map<string, Blob | undefined>();
     const conflicts: string[] = [];
     const how: string[] = [];
+    const kept = new Set<string>();
     const leaving = goneNames(their);
     const clash = (name: string, what: string): void => {
       conflicts.push(name);
@@ -190,9 +195,16 @@ async function joinOne(
     for (const [name, change] of their) {
       const own = mine.get(name);
       if (own === undefined) {
-        // New in the copy, yet there on the disk: git was told to ignore it, so nobody would have it back.
-        if (change.before === undefined && !leaving.has(name.toLowerCase()) && fileAt(root, name)) {
-          clash(name, 'new in this copy, but the folder has a file of that name that git ignores');
+        if (change.before === undefined && !leaving.has(name.toLowerCase())) {
+          // Git ignores what is there, so nobody would have it back: yours stays.
+          const yours = await ignoredInTheWay(deps, root, name);
+          if (yours !== undefined) {
+            kept.add(yours.folder ? `${yours.at}/` : yours.at);
+            continue;
+          }
+          if (fileAt(root, name)) {
+            clash(name, 'new in this copy, but the folder has a file of that name it did not give');
+          }
         }
         take.set(name, change.after);
         continue;
@@ -264,6 +276,7 @@ async function joinOne(
     return {
       commit,
       files: names,
+      kept: [...kept],
       ...(conflicts.length === 0 ? {} : { conflict: { files: conflicts, how } }),
     };
   });
@@ -353,6 +366,8 @@ export interface JoinResult {
   conflicts: { id: string; files: string[]; how: string[]; base?: string; commit?: string }[];
   /** Every file the folder got. */
   files: string[];
+  /** Ignored files and folders of yours that stayed, the joined copies' versions left out. */
+  kept: string[];
 }
 
 /**
@@ -371,6 +386,7 @@ export async function joinCopies(
     let at = now;
     const joined: JoinResult['joined'] = [];
     const conflicts: JoinResult['conflicts'] = [];
+    const kept = new Set<string>();
     let left: CopyToJoin[] = [];
     for (const copy of copies) {
       const marked = await stillMarked(deps, root, copy);
@@ -394,6 +410,7 @@ export async function joinCopies(
           continue;
         }
         at = one.commit;
+        for (const name of one.kept) kept.add(name);
         joined.push({ id: copy.id, files: one.files });
       }
       left = again;
@@ -424,6 +441,6 @@ export async function joinCopies(
         ...(marked ? { base: at, commit: one.commit } : {}),
       });
     }
-    return { joined, conflicts, files };
+    return { joined, conflicts, files, kept: [...kept].sort() };
   }
 }

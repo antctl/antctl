@@ -34,6 +34,8 @@ import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { git, gitOut, gitWhy } from '../worktrees/git.js';
 import { WORK_DIR } from '../worktrees/worktrees.js';
 import { copyBase, joinTask } from './join.js';
+import { notSavedOf, notSavedWords } from '../reports/saved.js';
+import { fastForward, keptWords } from '../worktrees/aside.js';
 import { keptRules, readRules, type MergeRules } from './rules.js';
 import { undoToReapply } from './state.js';
 import { projectFolder } from '../history/project.js';
@@ -170,6 +172,15 @@ export async function mergeTask(deps: HostDeps, input: MergeInput): Promise<Merg
     }
   }
   const work = await handedIn(ledger, task.id);
+  // What an earlier run handed in isn't the job's work when the last one's couldn't be saved.
+  const lost = work?.type === 'pr' ? undefined : await notSavedOf(ledger, task.id);
+  if (lost)
+    return refused(
+      ledger,
+      task,
+      input.by,
+      `task ${shortId(task.id)} is ${task.state}, ${notSavedWords(lost)}`,
+    );
   if (!work)
     return refused(
       ledger,
@@ -246,7 +257,10 @@ export async function mergeTask(deps: HostDeps, input: MergeInput): Promise<Merg
   }
   try {
     // One that worked in a copy of the folder as it was is joined into the folder (P74).
-    const base = work.type === 'commit' ? await copyBase(ledger, task.id) : undefined;
+    const base =
+      work.type === 'commit'
+        ? await copyBase(ledger, task.id, { git: deps.git, repo: repo.path, commit })
+        : undefined;
     if (base !== undefined) {
       return await joinTask(deps, { task, repo, commit, base, by: input.by });
     }
@@ -509,6 +523,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
   }
   // Moving the main branch: where is it checked out? (Read at the start, with the other lookups.)
   const holders = holdersNow ?? (await checkedOut(deps, repo.path, main));
+  let left = '';
   if (holders.length === 0) {
     const moved = await git(deps.git, repo.path, ['update-ref', `refs/heads/${main}`, made, old]);
     if (moved.code !== 0)
@@ -530,15 +545,20 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
         `Task ${shortId(task.id)}'s commit ${commit.slice(0, 12)} is ready to merge into ${main} of ${repo.name} (as ${made.slice(0, 12)}), but your checkout is on ${main} with unsaved edits in ${blocked.join(', ')}, which the merge changes. Save or put them aside, then run \`${COMMAND} merge ${shortId(task.id)}\` again, or merge it yourself.`,
       );
     }
-    const ff = await git(deps.git, repo.path, ['merge', '--ff-only', '--quiet', made]);
+    const { ff, kept, said } = await fastForward(deps.git, repo.path, old, made);
+    const stuck = said.map((line) => `; ${line}`).join('');
     if (ff.code !== 0) {
       return handed(
         ledger,
         task,
-        `the fast-forward in your checkout failed: ${gitWhy(ff)}`,
-        `Task ${shortId(task.id)}'s merge into ${main} of ${repo.name} (as ${made.slice(0, 12)}) couldn't fast-forward your checkout: ${gitWhy(ff)}. Run \`${COMMAND} merge ${shortId(task.id)}\` again once it's clear, or merge it yourself.`,
+        `the fast-forward in your checkout failed: ${gitWhy(ff)}${stuck}`,
+        `Task ${shortId(task.id)}'s merge into ${main} of ${repo.name} (as ${made.slice(0, 12)}) couldn't fast-forward your checkout: ${gitWhy(ff)}${stuck}. Run \`${COMMAND} merge ${shortId(task.id)}\` again once it's clear, or merge it yourself.`,
       );
     }
+    if (kept.length > 0) {
+      left = `; ${keptWords(kept)} (see them: ${COMMAND} diff ${shortId(task.id)})`;
+    }
+    left += stuck;
   } else {
     return handed(
       ledger,
@@ -567,9 +587,11 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
     task: task.id,
     commit,
     mergedAs: made,
-    text: reapply
-      ? `merged ${commit.slice(0, 12)} into ${main} again, by undoing the undo, as ${made.slice(0, 12)}`
-      : `merged ${commit.slice(0, 12)} into ${main} as ${made.slice(0, 12)}`,
+    text: `${
+      reapply
+        ? `merged ${commit.slice(0, 12)} into ${main} again, by undoing the undo, as ${made.slice(0, 12)}`
+        : `merged ${commit.slice(0, 12)} into ${main} as ${made.slice(0, 12)}`
+    }${left}`,
   };
 }
 
@@ -665,6 +687,7 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
     await removeTemp(deps, repo.path, temp);
   }
   const holders = holdersNow ?? (await checkedOut(deps, repo.path, main));
+  let left = '';
   if (holders.length === 0) {
     const moved = await git(deps.git, repo.path, [
       'update-ref',
@@ -689,10 +712,13 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
         { fix: 'save or put them aside, then run again' },
       );
     }
-    const ff = await git(deps.git, repo.path, ['merge', '--ff-only', '--quiet', reverted]);
+    const { ff, kept, said } = await fastForward(deps.git, repo.path, old, reverted);
+    const stuck = said.map((line) => `; ${line}`).join('');
     if (ff.code !== 0) {
-      throw new AppError(`couldn't update your checkout of ${repo.name}: ${gitWhy(ff)}`);
+      throw new AppError(`couldn't update your checkout of ${repo.name}: ${gitWhy(ff)}${stuck}`);
     }
+    if (kept.length > 0) left = `; ${keptWords(kept).replace("the job's", "the undo's")}`;
+    left += stuck;
   } else {
     throw new AppError(`${main} is checked out in ${holders.join(', ')}`);
   }
@@ -708,6 +734,6 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
     commit: mergedAs,
     revertedAs: reverted,
     main,
-    text: `undid merge ${mergedAs.slice(0, 12)} on ${main} as ${reverted.slice(0, 12)}`,
+    text: `undid merge ${mergedAs.slice(0, 12)} on ${main} as ${reverted.slice(0, 12)}${left}`,
   };
 }

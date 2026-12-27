@@ -206,7 +206,9 @@ const passWorktrees: RetireStep = {
         lines.push(
           removal.removed
             ? `its worktree ${row.path} is removed`
-            : `its worktree ${row.path} goes to the cleanup job: ${removal.why ?? 'it could not be removed'}`,
+            : 'kept' in removal && removal.kept === true
+              ? `its worktree ${row.path} is kept: ${removal.why}`
+              : `its worktree ${row.path} goes to the cleanup job: ${removal.why ?? 'it could not be removed'}`,
         );
       }
       return lines;

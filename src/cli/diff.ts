@@ -8,6 +8,7 @@ import { chatRunOf } from '../history/project.js';
 import { asText } from '../history/recorder.js';
 import { parseProjectPath, readBlob } from '../history/store.js';
 import { fullCommit, handedIn } from '../host-api/handed-in.js';
+import { notSavedOf, notSavedWords } from '../reports/saved.js';
 import { projectRepo } from '../host-api/requests.js';
 import type { HistoryRow, Ledger } from '../ledger/ledger.js';
 import { gitOut } from '../worktrees/git.js';
@@ -40,6 +41,8 @@ export function parseNumstat(stdout: string): DiffFileStat[] {
 /** The task's diff: its handed-in commit, else the file-history rows of its runs. */
 async function taskDiff(ctx: Context, ledger: Ledger, id: string) {
   const task = (await ledger.task(id))!;
+  const lost = await notSavedOf(ledger, id);
+  if (lost) throw new AppError(`task ${shortId(id)} is ${task.state}, ${notSavedWords(lost)}`);
   const handed = await handedIn(ledger, id);
   if (task.project && handed?.sha) {
     const deps = await cliHostDeps(ctx, ledger);

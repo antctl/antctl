@@ -37,6 +37,7 @@ import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { usageTokens } from '../scorecard/tokens.js';
 import { checkedOf, checkedWords } from '../reports/checked.js';
+import { notSavedIn, notSavedWords } from '../reports/saved.js';
 import { sessionName } from '../sessions/names.js';
 import { folderWithin, sessionAlive, sessionOpen } from '../sessions/outside.js';
 import { routedQuestions } from '../sessions/route.js';
@@ -714,8 +715,12 @@ export async function buildTree(
       flow: null,
     };
     const checked = checkedOf(run === undefined ? undefined : runEnds.get(run.id), undefined);
-    if (over && checked.state !== 'none') {
-      node.check = { state: checked.state, words: checkedWords(checked) };
+    const lost = notSavedIn(run === undefined ? undefined : runEnds.get(run.id));
+    if (over && (checked.state !== 'none' || lost)) {
+      node.check = {
+        state: lost === undefined && checked.state === 'passed' ? 'passed' : 'failed',
+        words: lost ? notSavedWords(lost) : checkedWords(checked),
+      };
     }
     const plan = live === undefined ? '' : planOf(live.lane);
     if (plan !== '') node.plan = plan;

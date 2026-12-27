@@ -16,6 +16,7 @@ import {
 } from '../ledger/ledger.js';
 import { SYNC_PROPOSALS } from '../sync/proposals.js';
 import { handedIn } from '../host-api/handed-in.js';
+import { notSavedOf, notSavedWords, type NotSaved } from '../reports/saved.js';
 import { isFinalTask } from '../ledger/states.js';
 import { mergeStateOf } from '../merge/state.js';
 import type { Visible } from '../ledger/visible.js';
@@ -106,6 +107,10 @@ export interface TaskResult {
   report: ReportResult | null;
   /** What was checked of work that says it's done (P71); null before that, and for a flow's step. */
   checked: Checked | null;
+  /** Why its work isn't saved as a commit and where it is; left out when it is saved. */
+  notSaved?: NotSaved;
+  /** Folders with a repository of their own whose files were saved as normal files. */
+  innerRepos?: string[];
   outputs: ListedOutput[];
   where: Where[];
   cost: Cost;
@@ -449,7 +454,8 @@ async function checkedOfTask(
 }
 
 /** A task's state in words: `done, check passed: npm test`, `done, not checked` (P71 point 4). */
-export function stateWords(result: Pick<TaskResult, 'state' | 'checked'>): string {
+export function stateWords(result: Pick<TaskResult, 'state' | 'checked' | 'notSaved'>): string {
+  if (result.notSaved) return `${result.state}, ${notSavedWords(result.notSaved)}`;
   return result.state === 'done' && result.checked !== null
     ? `done, ${checkedWords(result.checked)}`
     : result.state;
@@ -503,13 +509,21 @@ export async function taskResult(
   const merge = await mergeStateOf(ledger, task.id);
   const repo = task.project ? ((await ledger.project(task.project))?.path ?? null) : null;
   const short = shortId(task.id);
+  const notSaved = await notSavedOf(ledger, task.id);
+  const inner = new Set<string>();
+  for (const run of runs) {
+    const named = (await ledger.runEndBody(run.id))?.inner_repos;
+    if (Array.isArray(named)) for (const one of named) inner.add(String(one));
+  }
   return {
+    ...(notSaved ? { notSaved } : {}),
+    ...(inner.size > 0 ? { innerRepos: [...inner] } : {}),
     merge,
     spend: await spendLine(ledger, runs, usage),
     canDo: await canDoOf(deps, task, runs),
     commit: handed?.type === 'commit' ? { branch: handed.branch, sha: handed.sha, repo } : null,
     next:
-      task.state === 'done' && merge !== 'merged' && handed
+      task.state === 'done' && merge !== 'merged' && handed && !notSaved
         ? `${COMMAND} diff ${short} · ${COMMAND} merge ${short}`
         : '',
     task: task.id,
@@ -637,6 +651,12 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
   const lines: string[] = [];
   if (result.workDir) lines.push(`${indent}works in: ${result.workDir}`);
   if (result.canDo) lines.push(`${indent}the agent ${result.canDo}`);
+  if (result.innerRepos) {
+    const names = result.innerRepos.map((one) => `${one}/`).join(', ');
+    lines.push(
+      `${indent}${names} had a git repository of its own: the files are saved as normal files, and the copy with that history is kept`,
+    );
+  }
   // An agent waiting on work it gave out reads that the decision is its own, not "needs-you".
   const label =
     result.outcome === 'needs-you' && result.why?.includes('you gave it out')

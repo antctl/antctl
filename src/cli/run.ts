@@ -183,7 +183,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
       'rate',
     ],
   ],
-  ['Code and projects', ['diff', 'merge', 'project', 'helpers', 'browser']],
+  ['Code and projects', ['diff', 'merge', 'worktree', 'project', 'helpers', 'browser']],
   [
     'Setup and limits',
     ['init', 'doctor', 'check', 'lane', 'limit', 'grant', 'revoke', 'credential', 'mods', 'sync'],

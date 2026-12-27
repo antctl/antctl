@@ -5,7 +5,9 @@ import { shortId } from '../cli/ids.js';
 import type { HostDeps, ProjectRepo } from '../host-api/requests.js';
 import { MERGE_EVENTS, WORKTREE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { keptWords } from '../worktrees/aside.js';
 import { joinCopies } from '../worktrees/copies.js';
+import { git, type GitEnv } from '../worktrees/git.js';
 import type { MergeResult } from './merge.js';
 
 interface WorktreeBody {
@@ -18,10 +20,15 @@ interface WorktreeBody {
 
 /**
  * The commit the changes of a task's copy count from, when it worked in a copy of the folder: also one
- * it took over, and one joined before. Undefined for any other worktree. Read from history, since the
- * copy itself may be gone by now.
+ * it took over, and one joined before. It is the newest recorded one that `commit` grew from: a later
+ * one (the copy brought up to date over a conflict) would count the others' work as taken out again.
+ * Undefined for any other worktree. Read from history, since the copy itself may be gone by now.
  */
-export async function copyBase(ledger: Ledger, task: string): Promise<string | undefined> {
+export async function copyBase(
+  ledger: Ledger,
+  task: string,
+  at: { git: GitEnv; repo: string; commit: string },
+): Promise<string | undefined> {
   const rows = [
     ...(await ledger.history({ type: WORKTREE_EVENTS.created })),
     ...(await ledger.history({ type: WORKTREE_EVENTS.handover })),
@@ -31,7 +38,13 @@ export async function copyBase(ledger: Ledger, task: string): Promise<string | u
   const held = rows.filter((row) => row.task === task || row.to === task).at(-1)?.path;
   const ofPath = rows.filter((row) => row.path === held && held !== undefined);
   if (!ofPath.some((row) => row.snapshot === true)) return undefined;
-  return ofPath.filter((row) => typeof row.base === 'string').at(-1)?.base;
+  const bases = ofPath.flatMap((row) => (typeof row.base === 'string' ? [row.base] : []));
+  for (const base of [...bases].reverse()) {
+    const args = ['merge-base', '--is-ancestor', base, at.commit];
+    if ((await git(at.git, at.repo, args)).code === 0) return base;
+  }
+  // None it grew from (its history was rewritten): the one the copy was made from.
+  return bases[0];
 }
 
 /** Joins the work of `task` into the project's folder. */
@@ -61,10 +74,12 @@ export async function joinTask(
     { task: task.id, by, route: 'folder', commit, files: done.files.length },
     { project: task.project },
   );
+  const left =
+    done.kept.length === 0 ? '' : `; ${keptWords(done.kept)} (see them: ${COMMAND} diff ${id})`;
   return {
     status: 'merged',
     task: task.id,
     commit,
-    text: `joined task ${id} into ${repo.path}, uncommitted: ${done.files.length === 0 ? 'nothing new in it' : done.files.join(', ')}`,
+    text: `joined task ${id} into ${repo.path}, uncommitted: ${done.files.length === 0 ? 'nothing new in it' : done.files.join(', ')}${left}`,
   };
 }

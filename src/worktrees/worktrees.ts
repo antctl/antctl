@@ -8,7 +8,7 @@
 // changes that weren't handed over refuses the start. A task's own worktree is removed when the
 // task is final, trying a few times before leaving it to the cleanup job; a person's stays.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
@@ -19,6 +19,7 @@ import { WORKTREE_EVENTS, type Ledger, type WorktreeRow } from '../ledger/ledger
 import { isFinalTask } from '../ledger/states.js';
 import { BRANCH_PREFIX } from '../name.js';
 import type { RunResult } from '../proc/run.js';
+import { restoreAside } from './aside.js';
 import { unlinkShared } from './deps.js';
 import { commitOfNow } from './copies.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
@@ -482,20 +483,109 @@ export interface Removal {
   tries: number;
   /** Why the last try failed, when it did. */
   why?: string;
+  /** True when it wasn't tried, because the copy holds work that would be lost. */
+  kept?: boolean;
+}
+
+/** Where why a copy is kept is noted, for `status`; empty once it may go. */
+export const keptCursor = (rel: string): string => `worktree:kept:${rel}`;
+
+/** The folders of files git tracks in `dir` that have a repository of their own, pointers too. */
+async function innerRepos(deps: GitEnv, dir: string): Promise<string[]> {
+  const staged = await gitOut(deps, dir, ['ls-files', '-s', '-z']);
+  const folders = new Set<string>();
+  for (const line of staged.split('\0').filter(Boolean)) {
+    const name = line.slice(line.indexOf('\t') + 1);
+    // A submodule git knows of is the project's, not work done here.
+    if (line.startsWith('160000 ')) continue;
+    for (let up = path.posix.dirname(name); up !== '.'; up = path.posix.dirname(up)) {
+      folders.add(up);
+    }
+  }
+  const modules = await git(deps, dir, ['config', '-f', '.gitmodules', '--get-regexp', '\\.path$']);
+  const named = new Set(modules.stdout.split(/\r?\n/).map((line) => line.replace(/^\S+ /, '')));
+  for (const line of staged.split('\0')) {
+    const name = line.slice(line.indexOf('\t') + 1);
+    if (line.startsWith('160000 ') && !named.has(name)) folders.add(name);
+  }
+  return [...folders].filter((folder) => existsSync(path.join(dir, folder, '.git'))).sort();
+}
+
+/**
+ * What of the copy `dir` would be lost with it, in words; undefined when nothing would. When git
+ * can't look, it counts as holding work.
+ */
+export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | undefined> {
+  // Without it git doesn't take the folder for a copy, and `worktree remove` refuses it.
+  if (!existsSync(path.join(dir, '.git'))) return undefined;
+  try {
+    const status = await gitOut(deps, dir, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain',
+      '-z',
+      '--no-renames',
+    ]);
+    // A link isn't work: the shared dependency folders are links, taken away before the copy goes.
+    const changed = status
+      .split('\0')
+      // The first line's leading blank is trimmed away with the output's.
+      .map((line) => line.replace(/^\s*\S{1,2} /, '').replace(/\/$/, ''))
+      .filter(Boolean)
+      .filter(
+        (name) => !lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink(),
+      );
+    if (changed.length > 0) {
+      const more = changed.length > 3 ? ` and ${changed.length - 3} more` : '';
+      return `it has unsaved changes in ${changed.slice(0, 3).join(', ')}${more}`;
+    }
+    const inner = await innerRepos(deps, dir);
+    if (inner.length > 0) {
+      return `${inner.map((name) => `${name}/`).join(', ')} has a git repository of its own, with its history`;
+    }
+    const onBranch = await git(deps, dir, ['symbolic-ref', '--quiet', 'HEAD']);
+    if (onBranch.code !== 0) {
+      const holds = await gitOut(deps, dir, ['for-each-ref', '--contains', 'HEAD', '--count=1']);
+      if (holds === '') return 'it has commits no branch holds';
+    }
+    return undefined;
+  } catch (error) {
+    return `git couldn't look for unsaved work in it: ${(error as Error).message.split(/\r?\n/)[0]}`;
+  }
+}
+
+/** The live copies that stay because they hold unsaved work, each with why. */
+export async function keptCopies(
+  ledger: Ledger,
+  home: string,
+): Promise<{ path: string; dir: string; why: string }[]> {
+  const kept = [];
+  for (const row of await ledger.worktrees()) {
+    if (row.removedAt !== null) continue;
+    const why = await ledger.cursor(keptCursor(row.path));
+    const dir = worktreeDir(home, row.path);
+    if (why && existsSync(dir)) kept.push({ path: row.path, dir, why });
+  }
+  return kept;
 }
 
 /**
  * Removes a worktree (ADR-0013 §8): `git worktree remove --force`, retried with a growing wait on a
  * failure (a file held open, e.g. `EBUSY`), at most `tries` times; then `git worktree prune`. Its
  * branch stays: the branches are the only traces in the repo (FR-06.04). A removal that fails is
- * left to the cleanup job.
+ * left to the cleanup job. A copy with unsaved work isn't tried at all, unless `evenIfUnsaved`.
  */
 export async function removeWorktree(
   deps: WorktreeDeps,
   row: WorktreeRow,
-  options: { tries?: number; why: string },
+  options: { tries?: number; why: string; evenIfUnsaved?: boolean },
 ): Promise<Removal> {
   const dir = worktreeDir(deps.home, row.path);
+  const held = options.evenIfUnsaved === true ? undefined : await unsavedWork(deps.git, dir);
+  if (held !== undefined || (await deps.ledger.cursor(keptCursor(row.path)))) {
+    await deps.ledger.setCursor(keptCursor(row.path), held ?? '');
+  }
+  if (held !== undefined) return { removed: false, tries: 0, why: held, kept: true };
   const tries = Math.max(1, options.tries ?? REMOVE_TRIES);
   const remove =
     deps.remove ??
@@ -562,11 +652,16 @@ export async function removableWorktrees(ledger: Ledger): Promise<WorktreeRow[]>
   return out;
 }
 
-/** `git worktree prune` in every project's repository (ADR-0013: after a crash). */
+/**
+ * `git worktree prune` in every project's repository (ADR-0013: after a crash), after putting back
+ * what a process that died had put aside there.
+ */
 export async function pruneWorktrees(deps: WorktreeDeps): Promise<string[]> {
   const pruned: string[] = [];
   for (const project of await deps.ledger.projects()) {
     if (project.path === null || !existsSync(project.path)) continue;
+    // A folder with no version control has nothing aside; git says so below.
+    await restoreAside(deps.git, project.path).catch(() => []);
     const result = await git(deps.git, project.path, ['worktree', 'prune']);
     if (result.code === 0) pruned.push(project.name);
   }

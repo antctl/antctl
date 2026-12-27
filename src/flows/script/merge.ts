@@ -14,7 +14,9 @@ import {
 } from '../../ledger/ledger.js';
 import { joinCopies, type CopyToJoin } from '../../worktrees/copies.js';
 import { COMMAND, PRODUCT_NAME } from '../../name.js';
-import { git as gitRun, gitOut, type GitEnv } from '../../worktrees/git.js';
+import { notSavedWords } from '../../reports/saved.js';
+import { gitOut, type GitEnv } from '../../worktrees/git.js';
+import { saveWork } from '../../worktrees/save.js';
 import { removeWorktree, worktreeDir } from '../../worktrees/worktrees.js';
 
 interface Deps {
@@ -66,6 +68,8 @@ export interface MergeValue {
   /** `how`: one line for each file, for whoever solves it. */
   conflicts: { copy: string; files: string[]; how: string[] }[];
   files: string[];
+  /** Ignored files of yours that stayed, the copies' versions left out. */
+  kept?: string[];
 }
 
 /** The conflict last marked in a copy: its commit, its files, and when. */
@@ -137,23 +141,23 @@ async function joinAll(
     }
     const dir = worktreeDir(home, row.path);
     // What a command left there uncommitted goes with it.
-    if ((await gitOut(git, dir, ['status', '--porcelain'])) !== '') {
-      await gitOut(git, dir, ['add', '--all']);
-    }
-    if ((await gitRun(git, dir, ['diff', '--cached', '--quiet'])).code !== 0) {
-      await gitOut(git, dir, [
-        '-c',
-        `user.name=${PRODUCT_NAME}`,
-        '-c',
-        `user.email=${COMMAND}@localhost`,
-        '-c',
-        'commit.gpgsign=false',
-        'commit',
-        '--quiet',
-        '--no-verify',
-        '-m',
-        `What was left in the copy of ${id}`,
-      ]);
+    try {
+      await saveWork(git, dir, {
+        message: `What was left in the copy of ${id}`,
+        base: row.base,
+        identity: () =>
+          Promise.resolve([
+            '-c',
+            `user.name=${PRODUCT_NAME}`,
+            '-c',
+            `user.email=${COMMAND}@localhost`,
+          ]),
+      });
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      throw new AppError(
+        `the copy of ${id} is ${notSavedWords({ why: error.message.split(/\r?\n/)[0]!, dir })}`,
+      );
     }
     const head = await gitOut(git, dir, ['rev-parse', 'HEAD']);
     const conflict = await conflictIn(ledger, row.path);
@@ -210,5 +214,6 @@ async function joinAll(
       ...done.conflicts.map((one) => ({ copy: one.id, files: one.files, how: one.how })),
     ],
     files: done.files,
+    ...(done.kept.length > 0 ? { kept: done.kept } : {}),
   };
 }

@@ -15,6 +15,7 @@ import type { CommandSpec, Context } from './context.js';
 import type { TaskFilters } from './goals-status.js';
 import { resolveId, shortId } from './ids.js';
 import { inboxCounts } from './inbox.js';
+import { keptCopies } from '../worktrees/worktrees.js';
 import { withReadLedger } from './read-ledger.js';
 
 import { fromText, holdText, parentTask, treeRows } from './task-tree.js';
@@ -770,6 +771,7 @@ export const statusCommand: CommandSpec = {
       limitChanges,
       backlog,
       budgetGaps,
+      keptCopies: kept,
     } = await withReadLedger(ctx, async (ledger) => {
       const visible = await visibleFor(ledger, ctx.home.dir);
       const daemon = await daemonStatus(ctx.home.dir, ledger);
@@ -942,6 +944,7 @@ export const statusCommand: CommandSpec = {
         live,
         spaces,
         disk: await diskStatus(ledger, settings.disk.budgetBytes),
+        keptCopies: await keptCopies(ledger, ctx.home.dir),
         hidden: visible.lines(),
         // Your inbox's open items, for the line that says something needs you (R05 m6).
         counts: ledger.callerRef() === 'you' ? await inboxCounts(ledger) : null,
@@ -992,7 +995,7 @@ export const statusCommand: CommandSpec = {
     if (ctx.json) {
       // The full object (P19 point 12): `--full`; the lane catalogue's `canTrim` only with `--lanes`.
       ctx.io.stdout(
-        `${JSON.stringify({ daemon, runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges }, null, 2)}\n`,
+        `${JSON.stringify({ daemon, runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
       );
       return;
     }
@@ -1003,6 +1006,7 @@ export const statusCommand: CommandSpec = {
       const out: string[] = [daemonText(daemon, true)];
       const diskLine = diskText(disk, sizeText, true);
       if (diskLine) out.push(diskLine);
+      for (const one of kept) out.push(`copy kept: ${one.dir} (${one.why})`);
       out.push(...laneTableLines(lanes));
       out.push(...poolLines(pools));
       out.push(...agentLines(agents, table, minute, true));
@@ -1038,6 +1042,10 @@ export const statusCommand: CommandSpec = {
     }
     const diskLine = diskText(disk, sizeText);
     if (diskLine) out.push(diskLine);
+    for (const one of kept) out.push(`copy kept: ${one.dir} (${one.why})`);
+    if (kept.length > 0) {
+      out.push(`  \`${COMMAND} worktree remove <folder>\` removes one, unsaved work and all`);
+    }
     out.push(...liveLines(live));
     out.push(...goalLines(goals, table, false, minute));
     out.push(...agentLines(agents, table, minute));

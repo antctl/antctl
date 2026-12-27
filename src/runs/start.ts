@@ -93,7 +93,9 @@ import {
 } from './slim.js';
 import { partsFor, partsSection } from '../flows/script/parts.js';
 import type { Settings } from '../settings/settings.js';
+import { notSavedWords } from '../reports/saved.js';
 import { LONG_PATHS_ENV, git as gitRun, gitEnvOf, gitOut, isGitRepo } from '../worktrees/git.js';
+import { saveWork } from '../worktrees/save.js';
 import { diskUse } from '../disk/measure.js';
 import { ChatHistory } from '../desk/history.js';
 import { nestDir } from '../home/home.js';
@@ -344,34 +346,25 @@ export async function handInWork(
 ): Promise<Record<string, unknown>> {
   const git = gitEnvOf(deps);
   const dir = worktree.dir;
-  const changes = await uncommitted({ ledger: deps.ledger, home: deps.home, git }, dir);
   const branch =
     (await gitOut(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'])) || worktree.row.branch;
-  if (changes.length > 0) {
-    const identity =
+  const title = task.title.trim() || `Task ${shortId(task.id)}`;
+  const base = worktree.row.base;
+  const saved = await saveWork(git, dir, {
+    message: `${title}\n\n${PRODUCT_NAME} task ${task.id}, run ${run}`,
+    base,
+    identity: async () =>
       (await gitRun(git, dir, ['config', 'user.email'])).code === 0
         ? []
-        : ['-c', `user.name=${PRODUCT_NAME}`, '-c', `user.email=${COMMAND}@localhost`];
-    await gitOut(git, dir, ['add', '--all']);
-    const title = task.title.trim() || `Task ${shortId(task.id)}`;
-    const message = `${title}\n\n${PRODUCT_NAME} task ${task.id}, run ${run}`;
-    await gitOut(git, dir, [
-      ...identity,
-      '-c',
-      'commit.gpgsign=false',
-      'commit',
-      '--quiet',
-      '--no-verify',
-      '-m',
-      message,
-    ]);
-    const sha = await gitOut(git, dir, ['rev-parse', 'HEAD']);
-    return { commit_output: `${branch} ${sha}`, committed: changes.length };
+        : ['-c', `user.name=${PRODUCT_NAME}`, '-c', `user.email=${COMMAND}@localhost`],
+  });
+  const inner = saved.inner.length > 0 ? { inner_repos: saved.inner } : {};
+  if (saved.sha !== undefined) {
+    return { commit_output: `${branch} ${saved.sha}`, committed: saved.files, ...inner };
   }
   const head = await gitOut(git, dir, ['rev-parse', 'HEAD']);
-  const base = worktree.row.base;
-  if (base !== null && head === base) return {};
-  return { commit_output: `${branch} ${head}` };
+  if (base !== null && head === base) return inner;
+  return { commit_output: `${branch} ${head}`, ...inner };
 }
 
 /** What a run's prompt says about working in its project's folder itself (DESIGN A3). */
@@ -1143,7 +1136,10 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         out.commit_failed = why;
-        deps.notice?.(`note: task ${shortId(task.id)}'s work wasn't committed: ${why}`);
+        out.saved_in = worktree.dir;
+        deps.notice?.(
+          `note: task ${shortId(task.id)}'s work is ${notSavedWords({ why, dir: worktree.dir })}`,
+        );
       }
     }
     // The recipe's `[servers] stop` as the run ends, in its worktree, with no shell (ADR-0013 §7).
@@ -1391,7 +1387,9 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       });
       if (!removal.removed) {
         deps.notice?.(
-          `note: worktree ${own.path} wasn't removed after ${removal.tries} tries (${removal.why ?? '?'}); the cleanup job tries again`,
+          'kept' in removal && removal.kept === true
+            ? `note: worktree ${own.path} is kept: ${removal.why ?? '?'}`
+            : `note: worktree ${own.path} wasn't removed after ${removal.tries} tries (${removal.why ?? '?'}); the cleanup job tries again`,
         );
       }
     }

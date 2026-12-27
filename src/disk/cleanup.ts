@@ -273,6 +273,11 @@ export async function cleanUpDisk(
       delete state.failing[row.path];
       continue;
     }
+    if ('kept' in removal && removal.kept === true) {
+      // Kept for its unsaved work, which `status` says: not a failure, and looked at again later.
+      state.failing[row.path] = { tries: 0, next: now + RETRY_MS, told: false };
+      continue;
+    }
     const why = removal.why ?? '?';
     const tries = (failing?.tries ?? 0) + removal.tries;
     out.failed.push({ path: row.path, why });
