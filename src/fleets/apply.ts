@@ -269,6 +269,7 @@ function personSpec(p: FleetPerson): PersonSpec {
     name: p.name,
     lane: p.lane,
     fallbacks: p.fallbacks ?? [],
+    ...(p.fallback ? { fallback: p.fallback } : {}),
     abilities: p.abilities ?? [],
     projects: p.projects ?? [],
     everywhere: p.everywhere === true,
@@ -293,6 +294,7 @@ function processSpec(p: FleetProcess): ProcessSpec {
     ...(p.lane === undefined ? {} : { lane: p.lane }),
     ...(p.tier === undefined ? {} : { tier: p.tier }),
     ...(p.effort ? { effort: p.effort } : {}),
+    ...(p.fallback ? { fallback: p.fallback } : {}),
     abilities: p.abilities ?? [],
     ...(p.scope === undefined ? {} : { scope: p.scope }),
     ...(p.skipIf === undefined ? {} : { skipIf: p.skipIf }),
@@ -402,6 +404,12 @@ async function planPerson(
     edits.push([['fallback_lanes'], p.fallbacks]);
     changes.push(`fallbacks ${listText(settings.fallback_lanes)} -> ${listText(p.fallbacks)}`);
   }
+  const before = JSON.stringify(settings.fallback ?? null);
+  const fallbackChange = p.fallback !== undefined && JSON.stringify(p.fallback) !== before;
+  if (fallbackChange) {
+    if (p.fallback !== null) edits.push([['fallback'], p.fallback!]);
+    changes.push(`fallback ${before} -> ${JSON.stringify(p.fallback)}`);
+  }
   if (p.abilities !== undefined && !sameSet(p.abilities, settings.abilities)) {
     edits.push([['abilities'], p.abilities]);
     changes.push(`abilities ${listText(settings.abilities)} -> ${listText(p.abilities)}`);
@@ -441,10 +449,13 @@ async function planPerson(
       found.caught(part, 'lane', error);
     }
   }
-  if (edits.length > 0 || effort) {
+  if (edits.length > 0 || effort || fallbackChange) {
     try {
       let next = edited(text, edits, tomlFile);
       if (effort?.value === null) next = removeTomlValue(next, ['effort'], tomlFile);
+      if (fallbackChange && p.fallback === null) {
+        next = removeTomlValue(next, ['fallback'], tomlFile);
+      }
       parsePersonToml(next, tomlFile);
       work.files.push({ rel: `${rel}/${SETTINGS_FILES.person}`, text: next });
     } catch (error) {
@@ -568,6 +579,12 @@ async function planProcess(
     if (effort.value !== null) edits.push([['effort'], effort.value]);
     changes.push(effort.change);
   }
+  const before = JSON.stringify(settings.fallback ?? null);
+  const fallbackChange = p.fallback !== undefined && JSON.stringify(p.fallback) !== before;
+  if (fallbackChange) {
+    if (p.fallback !== null) edits.push([['fallback'], p.fallback!]);
+    changes.push(`fallback ${before} -> ${JSON.stringify(p.fallback)}`);
+  }
   if (p.abilities !== undefined && !sameSet(p.abilities, settings.abilities)) {
     set(
       ['abilities'],
@@ -614,7 +631,7 @@ async function planProcess(
       );
     }
   }
-  if (edits.length > 0 || effort) {
+  if (edits.length > 0 || effort || fallbackChange) {
     try {
       const merged = { ...settings };
       const spec: ProcessSpec = {
@@ -654,6 +671,9 @@ async function planProcess(
         next = removeTomlValue(next, ['lane'], tomlFile);
       }
       if (effort?.value === null) next = removeTomlValue(next, ['effort'], tomlFile);
+      if (fallbackChange && p.fallback === null) {
+        next = removeTomlValue(next, ['fallback'], tomlFile);
+      }
       parseProcessToml(next, tomlFile);
       work.files.push({ rel: `${rel}/${SETTINGS_FILES.process}`, text: next });
     } catch (error) {

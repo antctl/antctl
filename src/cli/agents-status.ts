@@ -219,7 +219,8 @@ export function agentStatus(info: AgentInfo): AgentStatus {
     credentialsUsed: [],
   };
   if (info.person) {
-    status.lanes = [info.person.default_lane, ...info.person.fallback_lanes];
+    const named = [info.person.fallback ?? []].flat().filter((one) => one.includes('/'));
+    status.lanes = [info.person.default_lane, ...info.person.fallback_lanes, ...named];
     if (info.person.effort) status.effort = info.person.effort;
     status.abilities = info.person.abilities;
     status.projects = info.projects ?? [];

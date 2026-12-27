@@ -78,6 +78,7 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 | `antctl here`               | What runs in this folder and what waits for this session. |
 | `antctl flow list`          | List your flows and the examples.                         |
 | `antctl lane cap all cheap` | Use only cheap models.                                    |
+| `antctl lane similar`       | Which models take over when a plan is used up.            |
 
 `antctl --help all` lists every command. `antctl <command> --help` shows one. See [Commands](https://antctl.com/docs/commands/).
 

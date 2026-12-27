@@ -70,6 +70,8 @@ export interface PersonSpec {
   name: string;
   lane: string;
   fallbacks?: readonly string[];
+  /** A group, `"none"` or models, written as `fallback`. */
+  fallback?: string | readonly string[];
   abilities?: readonly string[];
   /** Projects to hire it into (FR-01.05). */
   projects?: readonly string[];
@@ -148,6 +150,8 @@ async function homeProject(
 }
 
 export interface ProcessSpec {
+  /** A group, `"none"` or models, written as `fallback`. */
+  fallback?: string | readonly string[];
   name: string;
   reportTo: string;
   mode?: (typeof PROCESS_MODES)[number];
@@ -321,6 +325,7 @@ export function personToml(spec: PersonSpec, copyLines: CopyLines = NO_COPIES): 
       ['default_lane', spec.lane],
       ['effort', spec.effort],
       ['fallback_lanes', [...(spec.fallbacks ?? [])]],
+      ['fallback', typeof spec.fallback === 'object' ? [...spec.fallback] : spec.fallback],
       ['abilities', [...(spec.abilities ?? [])]],
       ['tools', spec.tools],
     ]),
@@ -340,6 +345,7 @@ export function processToml(spec: ProcessSpec, copyLines: CopyLines = NO_COPIES)
       ['lane', spec.lane],
       ['tier', spec.tier],
       ['effort', spec.effort],
+      ['fallback', typeof spec.fallback === 'object' ? [...spec.fallback] : spec.fallback],
       ['abilities', [...(spec.abilities ?? [])]],
       ['scope', spec.scope ?? GLOBAL_SCOPE],
     ]),

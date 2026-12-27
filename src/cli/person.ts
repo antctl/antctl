@@ -2,6 +2,11 @@
 // on|off` (DESIGN A2 "A person belongs to its project", A9; P17): which projects a person works in.
 // `antctl person show|set <name>` (FR-14.22, P39): a person read back, or changed by command.
 // With `--project`, `show` also lists what a run there loads and what it opens on demand.
+import { readLanes } from '../lanes/lanes-file.js';
+import { fallbackOption, asPartKeys } from '../lanes/fallback-option.js';
+import { askedFor, fallbackLine } from '../lanes/fallback-words.js';
+import { uselessList } from '../lanes/fallback.js';
+import { readPickFacts } from '../lanes/pick.js';
 import path from 'node:path';
 import { currentPart } from '../agents/change-part.js';
 import { agentDir, settingsPath, SETTINGS_FILES } from '../agents/files.js';
@@ -115,6 +120,15 @@ const everywhereCommand: CommandSpec = {
   },
 };
 
+/** What is named to take over, as `person show` says it. */
+function fallbackShown(p: { fallbacks?: string[]; fallback?: string | string[] | null }): string {
+  if (typeof p.fallback === 'string') {
+    return p.fallback === 'none' ? 'none (it waits)' : `the group ${p.fallback}`;
+  }
+  const named = p.fallback ?? p.fallbacks ?? [];
+  return named.join(', ') || 'none named (any equal model)';
+}
+
 /** A block of text indented under its title, or `title: (none)`. */
 export function textBlock(title: string, text: string | undefined): string[] {
   if (text === undefined || text.trim() === '') return [`${title}: (none)`];
@@ -165,13 +179,23 @@ const showCommand: CommandSpec = {
       path.join(agentDir(ctx.home.dir, 'person', name), SETTINGS_FILES.person),
     );
     const p = part.value;
+    const settings = await ctx.settings();
+    const models = await withReadLedger(ctx, async (ledger) => {
+      const facts = await readPickFacts(ledger, ctx.home.dir);
+      const { asked, limits } = await askedFor({ ledger, home: ctx.home.dir, settings }, facts, {
+        agent: `person:${name}`,
+        lane: p.lane,
+        project,
+      });
+      return fallbackLine(facts, asked, limits);
+    });
     const rules = ruleItems(p.rules ?? '');
     const plain = plainRules(p.rules ?? '');
     if (ctx.json) {
       const held = grants.map((one) => ({ kind: one.kind, name: one.name }));
       const more = shown ? { context: shown } : {};
       ctx.io.stdout(
-        `${JSON.stringify({ ...p, ...(paidUse === undefined ? {} : { paid_use: paidUse }), ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
+        `${JSON.stringify({ ...p, ...(paidUse === undefined ? {} : { paid_use: paidUse }), models, ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
       );
       return;
     }
@@ -181,7 +205,8 @@ const showCommand: CommandSpec = {
       `person ${name}`,
       `  lane: ${p.lane}`,
       `  effort: ${p.effort ?? '(the default)'}`,
-      `  fallbacks: ${(p.fallbacks ?? []).join(', ') || 'none'}`,
+      `  fallbacks: ${fallbackShown(p)}`,
+      `  models: ${models}`,
       `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
       `  tools: ${p.tools ?? '(the default)'}`,
       `  paid use: ${paidUse === undefined ? '(the default)' : paidUse ? 'allowed' : 'not allowed'}`,
@@ -232,11 +257,11 @@ const setCommand: CommandSpec = {
       )
       .option('--no-effort', 'the default effort')
       .option(
-        '--fallback <lane>',
-        'a model to fall back on, in order (repeatable; replaces the list)',
+        '--fallback <what>',
+        'what takes over when its model can\'t be used: models in order (repeatable; replaces the list), a group, or "none" to wait',
         collect,
       )
-      .option('--no-fallbacks', 'no fallbacks')
+      .option('--no-fallbacks', 'nothing named: any equal model takes over')
       .option('--ability <name>', 'an ability it has (repeatable; replaces the list)', collect)
       .option('--no-abilities', 'no abilities')
       .option('--tools <level>', 'the tool level of its runs: none, read, edit, shell or full')
@@ -282,17 +307,36 @@ const setCommand: CommandSpec = {
         Object.keys(texts).length > 0;
       if (!others) return;
     }
+    const takes =
+      fallbacks === undefined
+        ? undefined
+        : asPartKeys(
+            fallbackOption(
+              (await readLanes(ctx.home.dir)).file,
+              (await ctx.settings()).similar,
+              fallbacks,
+            ),
+          );
+    let useless: string | undefined;
+    const lanes = (await readLanes(ctx.home.dir)).file;
     await runPartChange(ctx, 'person', name, `person set ${name}`, (p) => {
       if (typeof options.lane === 'string') p.lane = options.lane;
       if (effort !== undefined) p.effort = effort;
-      if (fallbacks !== undefined) p.fallbacks = fallbacks;
-      else if (options.fallbacks === false) p.fallbacks = [];
+      if (takes !== undefined) {
+        p.fallbacks = takes.fallbacks;
+        p.fallback = takes.fallback;
+        useless = uselessList(lanes, p.lane, takes.fallbacks);
+      } else if (options.fallbacks === false) {
+        p.fallbacks = [];
+        p.fallback = null;
+      }
       if (abilities !== undefined) p.abilities = abilities;
       else if (options.abilities === false) p.abilities = [];
       if (typeof options.tools === 'string') p.tools = options.tools as typeof p.tools;
       if (texts.about !== undefined) p.text = asFileText(texts.about);
       if (texts.rules !== undefined) p.rules = asFileText(texts.rules);
     });
+    if (useless !== undefined) ctx.io.stderr(`note: ${name}: ${useless}\n`);
   },
 };
 

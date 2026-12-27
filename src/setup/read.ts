@@ -35,7 +35,7 @@ import { parseFlow, type ParsedFlow } from '../flows/parse.js';
 import { nextFlowStart } from '../flows/schedule.js';
 import { flowSchedule } from '../flows/when.js';
 import { holds } from '../grants/grants.js';
-import { anyVendorOf } from '../lanes/fallback.js';
+import { anyVendorOf, saidOf } from '../lanes/fallback.js';
 import { lanesPath, readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { heldLimits } from '../limits/check-data.js';
@@ -351,15 +351,22 @@ export function setupReader(
   ): Promise<(model: string, info?: AgentInfo) => Promise<SetupFact[]>> => {
     const states = await ledger.laneStates();
     const plans = await readPlanStates(ledger, lanes);
-    const setting = (await ctx.settings()).runs.fallbackAnyVendor;
+    const settings = await ctx.settings();
     return async (model, info) =>
       modelLines({
         lanes,
         states,
         plans,
         model,
-        named: info?.person?.fallback_lanes ?? [],
-        anyVendor: anyVendorOf(undefined, info?.person?.fallback_any_vendor, setting),
+        said:
+          saidOf(info?.person?.fallback, info?.person?.fallback_lanes) ??
+          saidOf(settings.runs.fallback),
+        similar: settings.similar,
+        anyVendor: anyVendorOf(
+          undefined,
+          info?.person?.fallback_any_vendor,
+          settings.runs.fallbackAnyVendor,
+        ),
         limits: await heldLimits(ledger, info?.ref ?? 'bare'),
       });
   };
@@ -690,7 +697,8 @@ export function setupReader(
       const kind: Record<AgentKind, 'agent' | 'job'> = { person: 'agent', process: 'job' };
       const who = { t: info.name, to: `${kind[info.kind]}:${info.name}` as const };
       use(info.person?.default_lane ?? info.process?.lane, who, true);
-      for (const other of info.person?.fallback_lanes ?? []) use(other, who, false);
+      const said = saidOf(info.person?.fallback, info.person?.fallback_lanes);
+      for (const other of said && 'lanes' in said ? said.lanes : []) use(other, who, false);
     }
     for (const { name, parsed } of flows) {
       const steps = new Map<string, string[]>();

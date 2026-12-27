@@ -123,6 +123,9 @@ async function describe(
   for (const [at, run] of runs.entries()) {
     const given = run.credentials.length > 0 ? `, given ${run.credentials.join(', ')}` : '';
     lines.push(`  ${runLine(result.runs[at]!)}${given}`);
+    // Which model did it, and why not the job's own.
+    const why = run.lane === task.lane ? undefined : await ledger.runWhy(run.id);
+    if (why !== undefined) lines.push(`    ${why}`);
   }
   const latest = runs.at(-1);
   const doing = latest?.state === 'running' ? await doingNow(home, latest.id) : null;

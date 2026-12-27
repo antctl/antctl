@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { fallbackFindings } from '../lanes/fallback-check.js';
 import path from 'node:path';
 import { detectTools, type ToolReport } from '../adapters/detect.js';
 import { coreCaller } from './caller.js';
@@ -452,6 +453,7 @@ export async function doctorChecks(ctx: Context, options: DoctorOptions = {}): P
   if (homeIsSetUp(ctx.home.dir)) findings.push(...(await checkClashes(ctx.home.dir)));
   if (!options.forInit && ledgerUsable && homeIsSetUp(ctx.home.dir)) {
     findings.push(...(await laneFindings(ctx, reports, settings)));
+    findings.push(...(await fallbackFindings(ctx.home.dir, settings)));
     findings.push(...(await knowledgeFindings(ctx, settings)));
   }
   return { findings, reports, settings };

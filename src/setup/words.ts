@@ -200,7 +200,7 @@ export function problemWords(
   const { why, key } = problem;
   const missing = /^there's no lane "(.+)" in lanes\.toml$/.exec(why)?.[1];
   if (missing !== undefined) {
-    return key === 'fallback_lanes'
+    return key === 'fallback_lanes' || key === 'fallback'
       ? cant(`one of its other models, ${missing}, doesn't exist.`, 'model')
       : cant(`its model ${missing} doesn't exist.`, 'model');
   }

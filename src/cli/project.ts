@@ -4,6 +4,9 @@
 // `--json` (ADR-0033 point 2): a project's path and whether its folder is there, merge rules (as last
 // read into its `project.toml`), setup recipe and worktrees, each worktree with whether it's there
 // and its size from the last disk measurement.
+import { collect } from './create.js';
+import { fallbackOption } from '../lanes/fallback-option.js';
+import { readLanes } from '../lanes/lanes-file.js';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -122,6 +125,44 @@ async function changePaidUse(ctx: Context, name: string, paidUse: boolean): Prom
   for (const line of redactionNotices(recorded)) ctx.io.stderr(`${line}\n`);
 }
 
+/** `project set --fallback`: yours only, written into its project.toml; none given takes it out. */
+async function changeFallback(
+  ctx: Context,
+  name: string,
+  typed: string[] | undefined,
+): Promise<void> {
+  const value =
+    typed === undefined
+      ? undefined
+      : fallbackOption((await readLanes(ctx.home.dir)).file, (await ctx.settings()).similar, typed);
+  const recorded = await withLedger(ctx, async (ledger) => {
+    ledger.onlyYou('project set --fallback');
+    const project = await ledger.project(name);
+    if (!project) {
+      throw new AppError(`there's no project "${name}"`, {
+        fix: `see the projects with \`${COMMAND} project list\``,
+      });
+    }
+    return writeRecorded(ledger, ctx.home.dir, async () => {
+      const file = path.join(projectDir(ctx.home.dir, name), PROJECT_FILE);
+      if (!existsSync(file)) {
+        mkdirSync(path.dirname(file), { recursive: true });
+        await writeTextFile(file, projectFiles(name, project.path ?? '')[PROJECT_FILE]!);
+      }
+      await editTomlFile(file, [
+        {
+          path: ['fallback'],
+          value: value === undefined ? null : typeof value === 'string' ? value : [...value],
+        },
+      ]);
+      return [projectSettingsPath(name)];
+    });
+  });
+  const said = value === undefined ? 'nothing named' : JSON.stringify(value);
+  ctx.io.stdout(`project ${name}: fallback ${said}\n`);
+  for (const line of redactionNotices(recorded)) ctx.io.stderr(`${line}\n`);
+}
+
 /** `project set --worktrees`: where the project's new worktrees go. */
 async function changeWorktrees(ctx: Context, name: string, folder: string): Promise<void> {
   const { cwd, homedir } = ctx.io;
@@ -155,6 +196,12 @@ const setCommand: CommandSpec = {
       )
       .option('--paid-use', 'its jobs may go on for money once a plan is used up (only you)')
       .option('--no-paid-use', 'its jobs never go on for money')
+      .option(
+        '--fallback <what>',
+        'what takes over in its jobs: models (repeatable), a group or "none" (only you)',
+        collect,
+      )
+      .option('--no-fallbacks', 'nothing named for it: any equal model takes over (only you)')
       .addHelpText(
         'after',
         `\nExamples:\n  ${COMMAND} project set acme --path ../acme\n  ${COMMAND} project set acme --worktrees D:/worktrees`,
@@ -164,10 +211,13 @@ const setCommand: CommandSpec = {
     const name = String(args[0]);
     const paid = typeof options.paidUse === 'boolean';
     if (paid) await changePaidUse(ctx, name, options.paidUse as boolean);
+    const typed = options.fallback as string[] | undefined;
+    const takes = typed !== undefined || options.fallbacks === false;
+    if (takes) await changeFallback(ctx, name, typed);
     if (typeof options.worktrees === 'string') await changeWorktrees(ctx, name, options.worktrees);
     if (typeof options.path !== 'string') {
-      if (paid || typeof options.worktrees === 'string') return;
-      throw new UsageError('say what to change', { fix: 'give --path or --worktrees' });
+      if (paid || takes || typeof options.worktrees === 'string') return;
+      throw new UsageError('say what to change', { fix: 'give --path, --worktrees or --fallback' });
     }
     const folder = options.path;
     notInNest(ctx, folder);

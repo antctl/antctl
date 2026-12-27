@@ -94,6 +94,7 @@ function setupLines(colony: string): string[] {
     `Never write a file for ${COMMAND} in a project folder, not even a draft: give text on the command line, or through stdin with \`-\`. ${COMMAND} refuses setup files from anywhere but the colony or a temporary folder.`,
     'Make every change with a command:',
     `  a new person: \`${COMMAND} create person <name> --lane <lane> --about "<what it does>" --rules "<its rules>"\``,
+    `  name a fallback (\`--fallback\`) only when the owner asked for one: with none named, an equal model on another plan takes over by itself when a plan is used up (\`${COMMAND} lane similar\`); what is named is never broken, so the work waits`,
     `  one more rule: \`${COMMAND} rule add <person> "<rule>"\`; see them: \`${COMMAND} rule list <person>\`; remove one: \`${COMMAND} rule rm <person> <n>\``,
     `  a rule for every agent: \`${COMMAND} rule add everyone "<rule>"\`; for everyone in a project: \`${COMMAND} rule add project:<name> "<rule>"\`; only the owner can change those`,
     `  a person's lane, effort, fallbacks, abilities, tools, person.md or whole rules: \`${COMMAND} person set <name> …\`; see it: \`${COMMAND} person show <name>\``,

@@ -1,4 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
+import { fallbackOption, asPartKeys } from '../lanes/fallback-option.js';
+import { uselessList } from '../lanes/fallback.js';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { APP_DIR } from '../app.js';
@@ -154,7 +156,11 @@ const personCommand: CommandSpec = {
         '--effort <level>',
         `how hard it thinks unless a job says otherwise: ${EFFORTS.join(', ')}`,
       )
-      .option('--fallback <lane>', 'a model to fall back on, in order (repeatable)', collect)
+      .option(
+        '--fallback <what>',
+        'only when you want it: models to take over, in order (repeatable), a group, or "none"; unset, any equal model',
+        collect,
+      )
       .option(
         '--ability <name>',
         'an ability it has (repeatable); the names are listed below',
@@ -187,6 +193,11 @@ const personCommand: CommandSpec = {
     if (files !== undefined && Object.keys(texts).length > 0) {
       throw new UsageError('give its content as --about and --rules, or as --files, not both');
     }
+    const typed = (options.fallback as string[] | undefined) ?? [];
+    const takes =
+      typed.length === 0
+        ? undefined
+        : asPartKeys(fallbackOption(lanes, (await ctx.settings()).similar, typed));
     const created = await withLedger(ctx, (ledger) =>
       createPerson(
         { home: ctx.home.dir, lanes, loader: guardedLoader(ctx, ledger), ledger },
@@ -194,7 +205,8 @@ const personCommand: CommandSpec = {
           name: String(args[0]),
           lane: String(options.lane),
           ...ownEffort(options),
-          fallbacks: (options.fallback as string[] | undefined) ?? [],
+          fallbacks: takes?.fallbacks ?? [],
+          ...(takes?.fallback ? { fallback: takes.fallback } : {}),
           abilities: (options.ability as string[] | undefined) ?? [],
           projects: (options.project as string[] | undefined) ?? [],
           everywhere: options.everywhere === true,
@@ -214,6 +226,8 @@ const personCommand: CommandSpec = {
       ),
     );
     printCreated(ctx, 'person', created);
+    const useless = uselessList(lanes, String(options.lane), takes?.fallbacks ?? []);
+    if (useless !== undefined) ctx.io.stderr(`note: ${created.agent.name}: ${useless}\n`);
     // Abilities are given, never preset, so it's said rather than added (FR-14.06).
     const abilities = (options.ability as string[] | undefined) ?? [];
     if (!abilities.includes(LEARNING)) {

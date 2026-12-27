@@ -261,6 +261,11 @@ async function check(
     for (const [key, lane] of [
       ['default_lane', person.default_lane] as const,
       ...person.fallback_lanes.map((lane) => ['fallback_lanes', lane] as const),
+      // A group's name is no model; one that isn't there is doctor's to say.
+      ...[person.fallback ?? []]
+        .flat()
+        .filter((one) => one.includes('/'))
+        .map((lane) => ['fallback', lane] as const),
     ]) {
       const why = laneProblem(env.lanes, lane);
       if (why) info.problems.push(at(key, why));

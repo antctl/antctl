@@ -93,6 +93,11 @@ const plain = v.union(
   'must be plain text, a number, true or false, or a list of them',
 );
 
+/** What takes over when its model can't be used: models, a group or `"none"`; unset, any equal one. */
+const fallback = v.optional(
+  v.union([v.string(), v.array(v.string())], 'must be a list of models, a group or "none"'),
+);
+
 /** The effort of its runs when nothing nearer names one (P69); antctl.toml's `[runs] effort` when left out. */
 const effort = v.optional(v.picklist(EFFORTS, `must be one of ${EFFORTS.join(', ')}`));
 
@@ -100,7 +105,8 @@ const PersonSchema = v.object({
   default_lane: laneName,
   effort,
   fallback_lanes: v.optional(v.array(laneName), []),
-  /** Its tasks may move to another vendor's lanes on their own (FR-13.20); antctl.toml's when left out. */
+  fallback,
+  /** `false` keeps its work with its own company's models; antctl.toml's when left out. */
   fallback_any_vendor: v.optional(v.boolean()),
   /** Its runs may go on for money once a plan is used up; the project's or antctl.toml's when left out. */
   paid_use: v.optional(v.boolean()),
@@ -130,6 +136,7 @@ const ProcessSchema = v.object({
   lane: v.optional(laneName),
   tier: v.optional(v.string()),
   effort,
+  fallback,
   /** Its runs may go on for money once a plan is used up (`paid_use`). */
   paid_use: v.optional(v.boolean()),
   abilities: v.optional(nameList, []),

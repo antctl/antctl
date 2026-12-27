@@ -14,6 +14,8 @@
 // refusals exit 3 and are recorded. A process takes a task too, for work of the caller's own: its
 // report goes to the caller, and with no `--task` it does its usual job. With no daemon running it says the task waits for one. `--expect <time>` says
 // how long the job should take, so its assigner is told when it runs far longer.
+import { readLanes } from '../lanes/lanes-file.js';
+import { fallbackOption, fallbackValue } from '../lanes/fallback-option.js';
 import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
@@ -88,7 +90,8 @@ export interface AssignOptions {
   fresh?: boolean;
   stay?: boolean;
   reviews?: string;
-  fallback?: boolean;
+  /** `true` for a bare `--fallback`: another company's models may take over. */
+  fallback?: boolean | string[];
   paidUse?: boolean;
   tools?: string;
   base?: string;
@@ -506,6 +509,25 @@ async function daemonRunning(ctx: Context, ledger: Ledger): Promise<boolean> {
   return (await daemonAlive(ctx.home.dir, ledger)).alive;
 }
 
+/**
+ * `--fallback` takes a value or none, so a bare one before the job or the person swallows it: a last
+ * word that names no model and no group, with nothing else given as the job, is that one.
+ */
+export async function bareFallback(
+  ctx: Context,
+  person: string | undefined,
+  options: AssignOptions,
+): Promise<{ person: string | undefined; options: AssignOptions }> {
+  const typed = options.fallback;
+  if (person !== undefined || !Array.isArray(typed)) return { person, options };
+  const lanes = (await readLanes(ctx.home.dir)).file;
+  const { similar } = await ctx.settings();
+  const last = typed.at(-1)!;
+  if (fallbackValue(lanes, similar, [last]) !== undefined) return { person, options };
+  const rest = typed.slice(0, -1);
+  return { person: last, options: { ...options, fallback: rest.length > 0 ? rest : true } };
+}
+
 export async function assignWith(
   ctx: Context,
   person: string | undefined,
@@ -702,7 +724,7 @@ export async function assignWith(
           options.worktree !== undefined ||
           options.reviews !== undefined ||
           options.project !== undefined ||
-          options.fallback === true ||
+          options.fallback !== undefined ||
           options.paidUse !== undefined ||
           options.tools !== undefined ||
           options.base !== undefined ||
@@ -778,6 +800,11 @@ export async function assignWith(
         expectMinutes,
         check,
         ...(options.fallback === true ? { anyVendor: true } : {}),
+        ...(Array.isArray(options.fallback)
+          ? {
+              fallback: fallbackOption(assign.lanes, assign.settings.similar, options.fallback),
+            }
+          : {}),
         ...(options.paidUse === undefined ? {} : { paidUse: options.paidUse }),
         ...(asked.tools === undefined ? {} : { tools: asked.tools }),
         ...(asked.base === undefined ? {} : { base: asked.base }),
@@ -963,11 +990,12 @@ export const assignCommand: CommandSpec = {
     command.addHelpText('after', ASSIGN_EXAMPLES);
   },
   async run(ctx, args, options) {
-    await assignWith(
+    const given = await bareFallback(
       ctx,
       args[0] === undefined ? undefined : String(args[0]),
       options as unknown as AssignOptions,
     );
+    await assignWith(ctx, given.person, given.options);
   },
 };
 
@@ -1005,7 +1033,12 @@ export function configureAssign(command: Command): void {
       '--base <which>',
       "its base prompt: slim (the default below full), full (the tool's own) or a text file that replaces the slim one",
     )
-    .option('--fallback', "let it move to another company's models when its own run out")
+    .option(
+      '--fallback [what]',
+      'what takes over when its model can\'t be used: models (repeatable), a group, or "none" to wait; bare, another company\'s equal models may',
+      (value: string, previous: unknown) =>
+        Array.isArray(previous) ? [...previous, value] : [value],
+    )
     .option('--paid-use', 'let it go on for money once its plan is used up (only you)')
     .option('--no-paid-use', 'never go on for money, whatever its agent or project says')
     .option('--kind <label>', 'a short label for the task')

@@ -5,7 +5,7 @@ import { daemonAlive } from '../daemon/alive.js';
 import { AppError, UsageError } from '../errors.js';
 import { backlogLine, backlogWhy, openBacklog } from '../goals/backlog.js';
 import { COMMAND } from '../name.js';
-import { assignWith, configureAssign, type AssignOptions } from './assign.js';
+import { assignWith, bareFallback, configureAssign, type AssignOptions } from './assign.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
@@ -93,8 +93,12 @@ export const laterCommand: CommandSpec = {
       );
   },
   async run(ctx, args, options) {
-    const [what, id] = args.map((one) => (one === undefined ? undefined : String(one)));
-    const given = options as unknown as AssignOptions;
+    const [first, id] = args.map((one) => (one === undefined ? undefined : String(one)));
+    const { person: what, options: given } = await bareFallback(
+      ctx,
+      first,
+      options as unknown as AssignOptions,
+    );
     if (id !== undefined) {
       if (what === 'first' || what === 'drop') return change(ctx, what, id);
       throw new UsageError('give the job in one piece, in quotes', {

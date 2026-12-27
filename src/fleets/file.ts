@@ -25,6 +25,8 @@ export interface FleetPerson {
   /** Its own effort (P69); null takes it away, which only `person set --no-effort` asks for. */
   effort?: Effort | null;
   fallbacks?: string[];
+  /** A group, `"none"` or models; null takes it away, which only `person set` asks for. */
+  fallback?: string | string[] | null;
   abilities?: string[];
   projects?: string[];
   everywhere?: boolean;
@@ -45,6 +47,7 @@ export interface FleetProcess {
   messages?: boolean;
   lane?: string;
   tier?: string;
+  fallback?: string | string[] | null;
   /** Its own effort (P69); null takes it away, which only `process set --no-effort` asks for. */
   effort?: Effort | null;
   abilities?: string[];
@@ -163,7 +166,7 @@ function scanFleetLines(source: string): Scan {
   return scan;
 }
 
-type Kind = 'string' | 'strings' | 'boolean' | 'table';
+type Kind = 'string' | 'strings' | 'string or strings' | 'boolean' | 'table';
 
 /** The keys of a person section, with the type each takes and its name in `FleetPerson`. */
 const PERSON_KEYS: Record<string, [Kind, string]> = {
@@ -171,6 +174,7 @@ const PERSON_KEYS: Record<string, [Kind, string]> = {
   lane: ['string', 'lane'],
   effort: ['string', 'effort'],
   fallbacks: ['strings', 'fallbacks'],
+  fallback: ['string or strings', 'fallback'],
   abilities: ['strings', 'abilities'],
   projects: ['strings', 'projects'],
   everywhere: ['boolean', 'everywhere'],
@@ -190,6 +194,7 @@ const PROCESS_KEYS: Record<string, [Kind, string]> = {
   messages: ['boolean', 'messages'],
   lane: ['string', 'lane'],
   tier: ['string', 'tier'],
+  fallback: ['string or strings', 'fallback'],
   effort: ['string', 'effort'],
   abilities: ['strings', 'abilities'],
   scope: ['string', 'scope'],
@@ -219,6 +224,8 @@ function matches(kind: Kind, value: unknown): boolean {
       return typeof value === 'string';
     case 'strings':
       return Array.isArray(value) && value.every((item) => typeof item === 'string');
+    case 'string or strings':
+      return typeof value === 'string' || matches('strings', value);
     case 'boolean':
       return typeof value === 'boolean';
     case 'table':
@@ -229,6 +236,7 @@ function matches(kind: Kind, value: unknown): boolean {
 const KIND_WORDS: Record<Kind, string> = {
   string: 'text',
   strings: 'a list of text',
+  'string or strings': 'text or a list of text',
   boolean: 'true or false',
   table: 'a table',
 };

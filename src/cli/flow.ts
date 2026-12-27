@@ -4,6 +4,10 @@
 // and, from P26, a real start and following a flow run: its entries, a wait on the flow tables, an
 // answer for a `you` step, a stop, the runs, and a run's outputs. With `--json` an error is
 // `{"error":{"code","what","fix"}}`.
+import { flowAgents } from './flow-models.js';
+import { askedFor, fallbackLine, startLines } from '../lanes/fallback-words.js';
+import { readPickFacts } from '../lanes/pick.js';
+import { wentToWriters } from '../lanes/review.js';
 import { mustSee, visibleFor } from '../ledger/visible.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -144,14 +148,37 @@ const explainCommand: CommandSpec = {
         ctx.io.stdout(
           `${JSON.stringify({ flow: from.name, script: true, ...header, findings })}\n`,
         );
-      else write(ctx, [...scriptLines(from), ...findingLines(findings)]);
+      else {
+        const models = [...(await stepModels(ctx, from))].map(
+          ([name, line]) => `  ${name}: ${line}`,
+        );
+        write(ctx, [...scriptLines(from), ...models, ...findingLines(findings)]);
+      }
       return;
     }
     const explained = explainFlow(readable(parseFlow(from.source, from.origin)));
     if (ctx.json) ctx.io.stdout(`${JSON.stringify(explained)}\n`);
-    else write(ctx, explainLines(explained));
+    else write(ctx, explainLines(explained, await stepModels(ctx, from)));
   },
 };
+
+/** Who each step runs on and who takes over, by the step's id (a script's by the agent's name). */
+async function stepModels(
+  ctx: Context,
+  from: { source: string; origin: string },
+): Promise<Map<string, string>> {
+  const settings = await ctx.settings();
+  return withReadLedger(ctx, async (ledger) => {
+    const facts = await readPickFacts(ledger, ctx.home.dir);
+    const deps = { ledger, home: ctx.home.dir, settings };
+    const out = new Map<string, string>();
+    for (const one of await flowAgents(ledger, ctx.home.dir, facts.lanes, from)) {
+      const { asked, limits } = await askedFor(deps, facts, one);
+      out.set(one.step, fallbackLine(facts, asked, limits));
+    }
+    return out;
+  });
+}
 
 /** A flow written as a script, in words: what it says of itself, and what it can start (P74). */
 function scriptLines(from: FlowSource): string[] {
@@ -425,6 +452,27 @@ function countOf(value: unknown, option: string): number | undefined {
   return number;
 }
 
+/** The start's lines about its agents' models. It never fails a start. */
+async function sayModels(
+  ctx: Context,
+  from: { source: string; origin: string },
+  project: string | null,
+): Promise<void> {
+  try {
+    const settings = await ctx.settings();
+    const said = await withReadLedger(ctx, async (ledger) => {
+      const { lanes } = await readPickFacts(ledger, ctx.home.dir);
+      const who = await flowAgents(ledger, ctx.home.dir, lanes, from, project);
+      const once = new Map(who.map((one) => [JSON.stringify([one.name, one.lane, one.said]), one]));
+      return startLines({ ledger, home: ctx.home.dir, settings }, [...once.values()]);
+    });
+    for (const line of said.lines) ctx.io.stderr(`models: ${line}\n`);
+    for (const line of said.warnings) ctx.io.stderr(`warning: ${line}\n`);
+  } catch {
+    // The run is started; what stands in the way of a step is said when it comes.
+  }
+}
+
 /** A real start: the project, the check, the version, the run; the daemon poked. */
 async function startRun(
   ctx: Context,
@@ -502,6 +550,8 @@ async function startRun(
     { record: true, poke: true },
   );
   const { started } = result;
+  // Who does what and who takes over, said once; a warning only for one that would wait.
+  if (!ctx.json) await sayModels(ctx, from, started.run.project);
   let { alive } = result;
   // Opening the UI never fails or slows `flow start` (P40 point 7).
   if (result.uiFolder !== undefined) await openUiNow(ctx, result.uiFolder);
@@ -642,6 +692,8 @@ interface EntryView {
   outputs: { name: string; kind: string; bytes: number }[];
   /** What it waits for, in words, when it hasn't answered. */
   waiting: string | null;
+  /** A look that was to come from another company and came from the writer's. */
+  sameCompany?: boolean;
 }
 
 /** What an entry's runs spent (P27 point 1): all its runs added up, a retry's included. */
@@ -824,6 +876,7 @@ async function viewOf(
     const failedLine = step?.actor.kind === 'cmd' ? await failedLineOf(ledger, runs) : undefined;
     views.push({
       ...(failedLine === undefined ? {} : { failedLine }),
+      ...((await wentToWriters(ledger, entry.task)) ? { sameCompany: true } : {}),
       entry: entry.id,
       step: entry.step,
       asks: step?.call === undefined ? null : asksOf(step.call),
@@ -895,7 +948,7 @@ function showLines(view: RunView): string[] {
       entry.outputs.length === 0
         ? ''
         : `; gave ${entry.outputs.map((one) => `${one.name} (${one.kind}, ${one.bytes} B)`).join(', ')}`;
-    const failed = entry.failedLine === undefined ? '' : `, ${entry.failedLine}`;
+    const failed = `${entry.failedLine === undefined ? '' : `, ${entry.failedLine}`}${entry.sameCompany ? ' (same company as the writer)' : ''}`;
     lines.push(
       entry.asks === null
         ? `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}${failed}; ${spendText(entry)}${outputs}`

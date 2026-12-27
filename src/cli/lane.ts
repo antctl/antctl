@@ -1,4 +1,5 @@
 import { detectTool } from '../adapters/detect.js';
+import { otherCompaniesCommand, similarCommand } from './lane-similar.js';
 import { AppError, UsageError } from '../errors.js';
 import { capWords, isToolCap, setToolCap, toolCaps, TOOL_CAPS } from '../lanes/caps.js';
 import { readLanes, type Lane } from '../lanes/lanes-file.js';
@@ -334,7 +335,15 @@ export const laneCommand: CommandSpec = {
   name: 'lane',
   summary: `pause or resume a model, or all of a tool's; \`lane cap all cheap\` uses only cheap models`,
   needsHome: true,
-  subcommands: [pauseCommand, resumeCommand, toggleCommand, tierCommand, capCommand],
+  subcommands: [
+    pauseCommand,
+    resumeCommand,
+    toggleCommand,
+    tierCommand,
+    capCommand,
+    similarCommand,
+    otherCompaniesCommand,
+  ],
   run() {
     throw new UsageError('say what to do with the model', {
       fix: `use \`${COMMAND} lane pause <lane>\` or \`${COMMAND} lane resume <lane>\``,

@@ -2,6 +2,8 @@
 // nobody writes a file for it. A change goes through the fleet's checks, rights and recording.
 // `show` also lists what a run of it loads and what it opens on demand, in its own project or the
 // one `--project` names.
+import { fallbackOption } from '../lanes/fallback-option.js';
+import { readLanes } from '../lanes/lanes-file.js';
 import { currentPart } from '../agents/change-part.js';
 import { GLOBAL_SCOPE } from '../agents/files.js';
 import { assertProject, fixedLane, shownRules, shownRulesLines } from '../context/show.js';
@@ -94,6 +96,12 @@ const setCommand: CommandSpec = {
       .option('--no-effort', 'the default effort')
       .option('--ability <name>', 'an ability it has (repeatable; replaces the list)', collect)
       .option('--no-abilities', 'no abilities')
+      .option(
+        '--fallback <what>',
+        'what takes over when its model can\'t be used: models (repeatable), a group or "none"',
+        collect,
+      )
+      .option('--no-fallbacks', 'nothing named: any equal model takes over')
       .option('--about <text>', 'what it does, step by step, its whole process.md; - reads stdin');
   },
   async run(ctx, args, options) {
@@ -108,7 +116,13 @@ const setCommand: CommandSpec = {
     const events = options.event as string[] | undefined;
     const abilities = options.ability as string[] | undefined;
     const effort = effortOption(options.effort);
+    const typed = options.fallback as string[] | undefined;
+    const value = typed
+      ? fallbackOption((await readLanes(ctx.home.dir)).file, (await ctx.settings()).similar, typed)
+      : undefined;
     const asked =
+      typed !== undefined ||
+      options.fallbacks === false ||
       effort !== undefined ||
       ['reportTo', 'mode', 'schedule', 'lane', 'tier'].some((key) => text(key) !== undefined) ||
       events !== undefined ||
@@ -132,6 +146,8 @@ const setCommand: CommandSpec = {
       if (text('lane') !== undefined) p.lane = text('lane')!;
       if (text('tier') !== undefined) p.tier = text('tier')!;
       if (effort !== undefined) p.effort = effort;
+      if (value !== undefined) p.fallback = typeof value === 'string' ? value : [...value];
+      else if (options.fallbacks === false) p.fallback = null;
       if (abilities !== undefined) p.abilities = abilities;
       else if (options.abilities === false) p.abilities = [];
       if (about !== undefined) p.text = asFileText(about);

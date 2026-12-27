@@ -48,6 +48,8 @@ export interface ExplainedStep {
   lane?: string;
   /** The effort the step names; none when its actor's own, or the default, is used. */
   effort?: string;
+  /** The step's `fallback`, when it names one. */
+  fallback?: string | string[];
   /** The step's `paid_use`, when it names one. */
   paidUse?: boolean;
   cwd?: string;
@@ -189,6 +191,9 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
   if (lane !== undefined) explained.lane = lane;
   const effort = str(raw['effort']);
   if (effort !== undefined) explained.effort = effort;
+  const fallback =
+    str(raw['fallback']) ?? (Array.isArray(raw['fallback']) ? strs(raw['fallback']) : undefined);
+  if (fallback !== undefined) explained.fallback = fallback;
   if (typeof raw['paid_use'] === 'boolean') explained.paidUse = raw['paid_use'];
   const cwd = str(raw['cwd']);
   if (cwd !== undefined) explained.cwd = cwd;
@@ -278,7 +283,11 @@ export function startsText(when: unknown): string {
 const NOT_RUN = ' (not run yet)';
 
 /** The explanation as text lines, one block per step. */
-export function explainLines(explained: Explained): string[] {
+export function explainLines(
+  explained: Explained,
+  /** The line saying who does each step and who takes over, by the step's id. */
+  models: ReadonlyMap<string, string> = new Map(),
+): string[] {
   const lines: string[] = [];
   lines.push(explained.name === undefined ? 'Flow' : `Flow ${explained.name}`);
   lines.push(`  starts: ${startsText(explained.when)}`);
@@ -296,6 +305,11 @@ export function explainLines(explained: Explained): string[] {
       `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}${step.paidUse === true ? ', may use paid use' : ''}`,
     );
     if (step.brief !== undefined) lines.push(`   brief: ${step.brief}`);
+    const runsOn = models.get(step.id);
+    if (runsOn !== undefined) lines.push(`   models: ${runsOn}`);
+    else if (step.fallback !== undefined) {
+      lines.push(`   fallback: ${inlineValue(step.fallback)}`);
+    }
     const io: string[] = [];
     if (step.gets.length > 0) {
       const gets = step.gets.map((name) =>

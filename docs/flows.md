@@ -61,6 +61,7 @@ What the lines mean:
 | `gets`, `gives`    | What the step reads and what it hands on. `input` is your request, `changes` is the diff so far.   |
 | `tools`            | What the agent may do: `none`, `read`, `edit`, `shell` or `full`, as far as its tool allows.       |
 | `effort`           | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. Without it, the agent's own, else your default. |
+| `fallback`         | What takes over when the model can't be used: models, a group or `"none"` (wait). Without it, an equal model. |
 | `paid_use`         | Whether the step may go on for money once its plan is used up. Without it, the agent's, the project's or your default: no. |
 | `answers`, `next`  | The answers a step can give, and the step each one leads to. Without `next`, the next one follows. |
 | `loop`             | How often work may go back to the same step before you are asked. Here `test` and `review` share it. |
