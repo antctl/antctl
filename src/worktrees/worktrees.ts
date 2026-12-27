@@ -19,10 +19,6 @@ import { WORKTREE_EVENTS, type Ledger, type WorktreeRow } from '../ledger/ledger
 import { isFinalTask } from '../ledger/states.js';
 import { BRANCH_PREFIX } from '../name.js';
 import type { RunResult } from '../proc/run.js';
-import { restoreAside } from './aside.js';
-import { unlinkShared } from './deps.js';
-import { heldBack } from './copied.js';
-import { commitOfNow } from './copies.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
 
 /** Your colony's folder of worktrees and shared stores (ADR-0013). */
@@ -288,7 +284,7 @@ async function make(
     input.choice === 'copy'
       ? {
           branch: 'the folder as it is now',
-          commit: await commitOfNow(deps.git, input.repo),
+          commit: await (await import('./copies.js')).commitOfNow(deps.git, input.repo),
           from: 'your checkout',
         }
       : await mainBase(deps, input.repo, input.project);
@@ -521,6 +517,7 @@ export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | u
   if (!existsSync(path.join(dir, '.git'))) return undefined;
   try {
     // What antctl copied in itself is no work: it goes with the copy.
+    const { heldBack } = await import('./copied.js');
     const copied = new Set(await heldBack(deps, dir));
     const status = await gitOut(deps, dir, [
       '--no-optional-locks',
@@ -598,6 +595,7 @@ export async function removeWorktree(
     ((repo: string, folder: string) =>
       git(deps.git, repo, ['worktree', 'remove', '--force', folder]));
   // The shared folders' links go first, so nothing reaches into a shared copy (ADR-0013 §5).
+  const { unlinkShared } = await import('./deps.js');
   unlinkShared(dir);
   let why: string | undefined;
   for (let attempt = 1; attempt <= tries; attempt++) {
@@ -664,6 +662,7 @@ export async function removableWorktrees(ledger: Ledger): Promise<WorktreeRow[]>
  */
 export async function pruneWorktrees(deps: WorktreeDeps): Promise<string[]> {
   const pruned: string[] = [];
+  const { restoreAside } = await import('./aside.js');
   for (const project of await deps.ledger.projects()) {
     if (project.path === null || !existsSync(project.path)) continue;
     // A folder with no version control has nothing aside; git says so below.

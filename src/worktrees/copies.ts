@@ -17,9 +17,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
-import { ignoredInTheWay } from './aside.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
-import { addAll } from './save.js';
 
 /** A git environment whose index is a file of its own. */
 const withIndex = (deps: GitEnv, index: string): GitEnv => ({
@@ -82,7 +80,7 @@ export async function commitOfNow(deps: GitEnv, folder: string): Promise<string>
     );
     if (existsSync(yours)) copyFileSync(yours, index);
     const own = withIndex(deps, index);
-    await addAll(own, root, parent);
+    await (await import('./save.js')).addAll(own, root, parent);
     const tree = await gitOut(own, root, ['write-tree']);
     if (
       parent !== undefined &&
@@ -214,6 +212,7 @@ async function joinOne(
         }
         if (change.before === undefined && !leaving.has(name.toLowerCase())) {
           // Git ignores what is there, so nobody would have it back: yours stays.
+          const { ignoredInTheWay } = await import('./aside.js');
           const yours = await ignoredInTheWay(deps, root, name);
           if (yours !== undefined) {
             kept.add(yours.folder ? `${yours.at}/` : yours.at);

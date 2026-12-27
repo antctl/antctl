@@ -28,8 +28,6 @@ import type { ResolvedProgram } from '../proc/resolve.js';
 import { runProgram } from '../proc/run.js';
 import type { Settings } from '../settings/settings.js';
 import { learnFromLimit, learnFromReports } from './observe.js';
-import { ownWindows } from './own-windows.js';
-import { paidCursor, paidPools } from './paid.js';
 import { checkThresholds } from './windows.js';
 
 const MINUTE = 60_000;
@@ -171,7 +169,10 @@ export async function openPool(
   // Its one run takes the gate with its start, or is refused there (FR-13.18).
   if (state.state === 'probing') return { open: true, probe: true };
   // Out only because the plan would go on for money, which this run may.
-  if (paidUse && (await paidPools(ledger, new Map([[lane.pool, state]]))).size > 0) {
+  if (
+    paidUse &&
+    (await (await import('./paid.js')).paidPools(ledger, new Map([[lane.pool, state]]))).size > 0
+  ) {
     return { open: true, probe: false };
   }
   const now = deps.clock?.() ?? Date.now();
@@ -202,7 +203,7 @@ export async function checkReset(
   const now = deps.clock?.() ?? Date.now();
   const all = tool ? await quotaReport(deps, tool.part, tool.program) : [];
   const { lanes, windows, file } = await poolOf(deps.home, lane);
-  const reported = file ? ownWindows(file, lane.pool, all) : all;
+  const reported = file ? (await import('./own-windows.js')).ownWindows(file, lane.pool, all) : all;
   // Past the reset, or the tool says quota is back: the pool is `probing`, and its next run is
   // its one run (FR-13.18, R02 B6).
   if (reported.length === 0 || !reported.some(usedUp)) {
@@ -269,6 +270,7 @@ export async function emptyForPaidUse(
 ): Promise<{ until: string; again: boolean }> {
   const { ledger } = deps;
   const state = (await ledger.poolStates()).get(lane.pool);
+  const { paidCursor, paidPools } = await import('./paid.js');
   const again = (await paidPools(ledger, new Map(state ? [[lane.pool, state]] : []))).size > 0;
   const { lanes, windows } = await poolOf(deps.home, lane);
   const reset = resetTime({
@@ -311,6 +313,7 @@ export async function afterPoolRun(deps: PoolDeps, lane: PoolLane, end: PoolRunE
   }
   if (end.reason === 'out-of-quota') {
     // A real limit holds for every run, those that may spend money too.
+    const { paidCursor } = await import('./paid.js');
     await ledger.setCursor(paidCursor(lane.pool), '');
     const state = (await ledger.poolStates()).get(lane.pool);
     const attempts = state?.state === 'out' || state?.state === 'probing' ? state.attempts + 1 : 0;

@@ -734,6 +734,9 @@ export type ToolFilesPlace = v.InferOutput<typeof ToolFilesPlaceSchema>;
 export type SessionMessage = v.InferOutput<typeof SessionMessageSchema>;
 export type ParsedSession = v.InferOutput<typeof ParsedSessionSchema>;
 
+/** How a step, a job or a script names the tool's own reviewer (`review`). */
+export const BUILT_IN = 'built-in';
+
 /** Every function of the contract (ADR-0017), each called by this app through the host. */
 export const ADAPTER_FUNCTIONS = {
   detect: { returns: 'the commands that tell installed, logged in and models' },

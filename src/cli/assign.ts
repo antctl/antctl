@@ -14,20 +14,15 @@
 // refusals exit 3 and are recorded. A process takes a task too, for work of the caller's own: its
 // report goes to the caller, and with no `--task` it does its usual job. With no daemon running it says the task waits for one. `--expect <time>` says
 // how long the job should take, so its assigner is told when it runs far longer.
-import { repoOfFolder } from '../context/repo.js';
-import { ownForRun } from '../own/for-run.js';
-import { onlyNarrows, ownSetupOf, ownSetupOption } from '../own/setting.js';
-import { BUILT_IN, reviewLine } from '../review/builtin.js';
-import { reviewerOf } from '../review/reviewer.js';
+import type { OwnSetup } from '../own/value.js';
 import { allowedEnvironment } from '../proc/env.js';
 import { readLanes } from '../lanes/lanes-file.js';
-import { fallbackOption, fallbackValue } from '../lanes/fallback-option.js';
 import { setupPath } from '../files/setup-path.js';
 import path from 'node:path';
 import { loadAgents } from '../agents/load.js';
 import { assignmentProblems } from '../goals/assignment.js';
 import { briefFileInput, partKey, type BriefInput } from '../briefs/render.js';
-import { TOOL_LEVELS, type Base } from '../adapters/contract.js';
+import { TOOL_LEVELS, type Base, BUILT_IN } from '../adapters/contract.js';
 import { AppError, UsageError } from '../errors.js';
 import {
   BASE_CHOICES,
@@ -531,6 +526,7 @@ export async function bareFallback(
   const lanes = (await readLanes(ctx.home.dir)).file;
   const { similar } = await ctx.settings();
   const last = typed.at(-1)!;
+  const { fallbackValue } = await import('../lanes/fallback-option.js');
   if (fallbackValue(lanes, similar, [last]) !== undefined) return { person, options };
   const rest = typed.slice(0, -1);
   return { person: last, options: { ...options, fallback: rest.length > 0 ? rest : true } };
@@ -620,9 +616,12 @@ export async function assignWith(
       // Spending money is yours to allow, never an agent's.
       if (options.paidUse === true) ledger.onlyYou('assign --paid-use');
       // So is what the job gets of your own setup, but for taking some of it away.
-      const ownSetup =
-        options.ownSetup === undefined ? undefined : ownSetupOption(options.ownSetup);
-      if (ownSetup !== undefined && !onlyNarrows(ownSetup)) ledger.onlyYou('assign --own-setup');
+      let ownSetup: OwnSetup | undefined;
+      if (options.ownSetup !== undefined) {
+        const { onlyNarrows, ownSetupOption } = await import('../own/setting.js');
+        ownSetup = ownSetupOption(options.ownSetup);
+        if (!onlyNarrows(ownSetup)) ledger.onlyYou('assign --own-setup');
+      }
       if (options.review !== undefined && options.review !== BUILT_IN) {
         throw new UsageError(`--review ${options.review} isn't a reviewer`, {
           fix: `give --review ${BUILT_IN}; a reviewer of your own is a person, a skill named with --own-setup, or a flow's cmd step`,
@@ -789,6 +788,13 @@ export async function assignWith(
         const worktree = await laterWorktree(ctx, ledger, assign, to, options, asked);
         if (worktree !== undefined) options = { ...options, worktree };
       }
+      const fallbacks = Array.isArray(options.fallback)
+        ? (await import('../lanes/fallback-option.js')).fallbackOption(
+            assign.lanes,
+            assign.settings.similar,
+            options.fallback,
+          )
+        : undefined;
       const reviewLines: string[] = [];
       const waitsFor: string[] = [];
       for (const wait of options.waitsFor) waitsFor.push(await resolveId(ledger, 'task', wait));
@@ -819,11 +825,7 @@ export async function assignWith(
         expectMinutes,
         check,
         ...(options.fallback === true ? { anyVendor: true } : {}),
-        ...(Array.isArray(options.fallback)
-          ? {
-              fallback: fallbackOption(assign.lanes, assign.settings.similar, options.fallback),
-            }
-          : {}),
+        ...(fallbacks === undefined ? {} : { fallback: fallbacks }),
         ...(options.paidUse === undefined ? {} : { paidUse: options.paidUse }),
         ...(ownSetup === undefined ? {} : { ownSetup }),
         ...(options.review === undefined ? {} : { review: BUILT_IN }),
@@ -964,6 +966,8 @@ async function reviewerNotes(
   if (!part) return [];
   const title = (part.manifest.sections.adapter as { tool?: string } | undefined)?.tool;
   const { withHost } = await import('./host.js');
+  const { reviewerOf } = await import('../review/reviewer.js');
+  const { reviewLine } = await import('../review/builtin.js');
   const found = await withHost(ctx, (host) => reviewerOf({ host }, { part }));
   return [`${reviewLine(title ?? lane.tool, found)} It only reads and changes no file.`];
 }
@@ -980,6 +984,7 @@ async function ownWarnings(
 ): Promise<string[]> {
   const lane = assign.lanes.lanes[task.lane ?? ''];
   const project = task.project ?? undefined;
+  const { ownSetupOf } = await import('../own/setting.js');
   const setting = await ownSetupOf(
     { ledger, home: ctx.home.dir },
     {
@@ -992,6 +997,8 @@ async function ownWarnings(
   if (!lane || !Array.isArray(setting)) return [];
   const folder = project === undefined ? undefined : (await ledger.project(project))?.path;
   const { withHost } = await import('./host.js');
+  const { ownForRun } = await import('../own/for-run.js');
+  const { repoOfFolder } = await import('../context/repo.js');
   const plan = await withHost(ctx, (host) =>
     ownForRun({
       host,

@@ -16,7 +16,6 @@ import {
 import { projectOfItem, visibleFor } from '../ledger/visible.js';
 import { mergeStateOf } from '../merge/state.js';
 import { COMMAND } from '../name.js';
-import { notSavedIn, notSavedWords, unsavedReposIn } from '../reports/saved.js';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
@@ -62,6 +61,7 @@ export async function itemText(
     case 'report': {
       // A report antctl wrote from the run's work says so (P19 point 10).
       const end = text('run') ? await ledger.runEndBody(text('run')) : undefined;
+      const { notSavedIn, notSavedWords, unsavedReposIn } = await import('../reports/saved.js');
       const lost = notSavedIn(end);
       const repos = unsavedReposIn(end)
         .map((line) => `; ${line}`)

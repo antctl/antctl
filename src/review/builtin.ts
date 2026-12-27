@@ -3,10 +3,10 @@
 // with no reviewer of its own gets antctl's review text instead, and the answer says which it was.
 // Pure.
 import path from 'node:path';
-import type { Reviewer, ReviewResult } from '../adapters/contract.js';
+import { BUILT_IN, type Reviewer, type ReviewResult } from '../adapters/contract.js';
 import { PRODUCT_NAME } from '../name.js';
 
-export const BUILT_IN = 'built-in';
+export { BUILT_IN };
 
 /** How the answer is handed back: a flow step's block, a script's shape, or a job's report. */
 export type ReviewForm = 'flow' | 'script' | 'job';

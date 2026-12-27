@@ -3,7 +3,6 @@ import { fallbackFindings } from '../lanes/fallback-check.js';
 import path from 'node:path';
 import { detectTools, type ToolReport } from '../adapters/detect.js';
 import { coreCaller } from './caller.js';
-import { repairWindows } from '../quota/own-windows.js';
 import { runDoctor, findingLine, type Finding } from '../doctor/doctor.js';
 import { checkClashes, checkExamples } from '../doctor/examples.js';
 import { checkCredentials, type CredentialCheckDeps } from '../doctor/credentials.js';
@@ -278,6 +277,7 @@ async function laneFindings(
           pool.windows.map((window) => ({ name: window.name, pool: pool.name })),
         );
         if (report.pools.length < 2) continue;
+        const { repairWindows } = await import('../quota/own-windows.js');
         for (const one of await repairWindows(
           { ledger, home: ctx.home.dir },
           report.tool,

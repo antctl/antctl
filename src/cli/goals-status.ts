@@ -8,7 +8,6 @@ import { UsageError } from '../errors.js';
 import type { GoalRow, Ledger, PlanVersion, TaskRow } from '../ledger/ledger.js';
 import { TASK_STATES, isFinalTask } from '../ledger/states.js';
 import { diskWaits } from '../disk/budget.js';
-import { storeWaits } from '../credentials/wait.js';
 import { reviewStatus, reviewText, type ReviewStatus } from '../lanes/review.js';
 import { RESTRICTED_GOAL, type Visible } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
@@ -173,7 +172,8 @@ async function taskStatus(
     waits: [
       ...task.waitsFor.map((id) => keys.get(id) ?? shortId(id)),
       ...(task.state === 'queued' && (await diskWaits(ledger)).has(task.id) ? ['disk'] : []),
-      ...(task.state === 'queued' && (await storeWaits(ledger)).has(task.id)
+      ...(task.state === 'queued' &&
+      (await (await import('../credentials/wait.js')).storeWaits(ledger)).has(task.id)
         ? ['password store']
         : []),
       // What a task waiting for quota waits for: its pool and reset, or a budget (FR-13.12).

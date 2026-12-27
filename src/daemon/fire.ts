@@ -12,7 +12,6 @@
 // waits. Retired, invalid and finished processes don't fire, and nothing fires under a
 // `stop --all` hold: `resume` fires a missed schedule once.
 import { allowedCompanies } from '../limits/companies.js';
-import { projectOfItem } from '../ledger/visible.js';
 import { isCapped } from '../lanes/caps.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -528,6 +527,7 @@ async function fireOne(
   let project = scope ?? firing.project ?? null;
   for (const item of items) {
     if (project !== null) break;
+    const { projectOfItem } = await import('../ledger/visible.js');
     const about = await projectOfItem(ledger, item);
     if (about !== undefined && (await allowedCompanies(ledger, about))) project = about;
   }

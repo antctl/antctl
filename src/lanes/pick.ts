@@ -37,8 +37,6 @@ import {
 } from './fallback.js';
 import { groupOrder, groupsOf, similarGroups } from './similar.js';
 import { loadSettings } from '../settings/settings.js';
-import { loggedOutLanes } from './logged-out.js';
-import { paidPools, paidUseOf } from '../quota/paid.js';
 import { DEFAULT_SPARE_THRESHOLD, readLanes, type LanesFile, type Tier } from './lanes-file.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -82,8 +80,10 @@ export async function readPickFacts(
     windows: await ledger.poolWindows(),
     percents: new Map([...views].map(([pool, view]) => [pool, view.percent])),
     spare: views,
-    loggedOut: await loggedOutLanes(ledger),
-    paidPools: await paidPools(ledger, await ledger.poolStates()),
+    loggedOut: await (await import('./logged-out.js')).loggedOutLanes(ledger),
+    paidPools: await (
+      await import('../quota/paid.js')
+    ).paidPools(ledger, await ledger.poolStates()),
     similar: (await loadSettings(home)).settings.similar,
   };
 }
@@ -438,7 +438,9 @@ export async function pickRequestFor(
     ...(runs.length > 0 ? { ranOn: runs.at(-1)!.lane } : {}),
     effort: options.effort,
     low: options.low,
-    paidUse: await paidUseOf(deps, {
+    paidUse: await (
+      await import('../quota/paid.js')
+    ).paidUseOf(deps, {
       task: task.id,
       agent: owner,
       project: task.project,

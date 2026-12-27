@@ -16,7 +16,7 @@ import {
 } from '../ledger/ledger.js';
 import { SYNC_PROPOSALS } from '../sync/proposals.js';
 import { handedIn } from '../host-api/handed-in.js';
-import { notSavedOf, notSavedWords, unsavedReposIn, type NotSaved } from '../reports/saved.js';
+import type { NotSaved } from '../reports/saved.js';
 import { isFinalTask } from '../ledger/states.js';
 import { mergeStateOf } from '../merge/state.js';
 import type { Visible } from '../ledger/visible.js';
@@ -108,7 +108,7 @@ export interface TaskResult {
   /** What was checked of work that says it's done (P71); null before that, and for a flow's step. */
   checked: Checked | null;
   /** Why its work isn't saved as a commit and where it is; left out when it is saved. */
-  notSaved?: NotSaved;
+  notSaved?: NotSaved & { words: string };
   /** Folders with a repository of their own whose files were saved as normal files. */
   innerRepos?: string[];
   /** Folders with a repository of their own that couldn't be saved, a line for each. */
@@ -469,7 +469,7 @@ async function checkedOfTask(
 
 /** A task's state in words: `done, check passed: npm test`, `done, not checked` (P71 point 4). */
 export function stateWords(result: Pick<TaskResult, 'state' | 'checked' | 'notSaved'>): string {
-  if (result.notSaved) return `${result.state}, ${notSavedWords(result.notSaved)}`;
+  if (result.notSaved) return `${result.state}, ${result.notSaved.words}`;
   return result.state === 'done' && result.checked !== null
     ? `done, ${checkedWords(result.checked)}`
     : result.state;
@@ -523,6 +523,8 @@ export async function taskResult(
   const merge = await mergeStateOf(ledger, task.id);
   const repo = task.project ? ((await ledger.project(task.project))?.path ?? null) : null;
   const short = shortId(task.id);
+  // Loaded only for a task that is there: the commands' own start stays small (P28).
+  const { notSavedOf, notSavedWords, unsavedReposIn } = await import('../reports/saved.js');
   const notSaved = await notSavedOf(ledger, task.id);
   const inner = new Set<string>();
   // Of the last run that saved: a later one may have got what an earlier one couldn't.
@@ -533,7 +535,7 @@ export async function taskResult(
     if (end !== undefined) unsaved = unsavedReposIn(end);
   }
   return {
-    ...(notSaved ? { notSaved } : {}),
+    ...(notSaved ? { notSaved: { ...notSaved, words: notSavedWords(notSaved) } } : {}),
     ...(inner.size > 0 ? { innerRepos: [...inner] } : {}),
     ...(unsaved.length > 0 ? { unsavedRepos: unsaved } : {}),
     merge,
