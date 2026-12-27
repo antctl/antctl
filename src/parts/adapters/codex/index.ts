@@ -783,7 +783,7 @@ export function afterTurn(run: RunSpec): ToolSteps {
   if (!run.session) return {};
   // A review runs in a session of its own, under another id: among the newest files.
   return {
-    files: SESSIONS.map((dir) => ({ dir, depth: 4, ...(run.review ? { newest: 12 } : {}) })),
+    files: SESSIONS.map((dir) => ({ dir, depth: 4, ...(run.review ? { newest: 10 } : {}) })),
   };
 }
 

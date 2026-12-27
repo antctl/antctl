@@ -570,7 +570,12 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ...(worktree ? { worktree } : {}),
           ...(input.fresh === true ? { fresh: true } : {}),
           ...(input.backlog === undefined ? {} : { backlog: input.backlog }),
-          ...(input.tools === undefined ? {} : { tools: input.tools }),
+          // A built-in review only reads, whatever was asked for.
+          ...(input.review !== undefined
+            ? { tools: 'read' as const }
+            : input.tools === undefined
+              ? {}
+              : { tools: input.tools }),
           ...(input.base === undefined ? {} : { base: input.base }),
           ...(input.baseFile === undefined ? {} : { base_file: input.baseFile }),
           // The worktree it can't have, with why: it works in the folder (FR-06.17).
