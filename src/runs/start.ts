@@ -52,6 +52,9 @@ import {
   type TaskRow,
 } from '../ledger/ledger.js';
 import { projectOfItem, Visible } from '../ledger/visible.js';
+import { ownForRun } from '../own/for-run.js';
+import { ownNote, skillsSection } from '../own/plan.js';
+import { ownSetupOf } from '../own/setting.js';
 import { paidUseOf } from '../quota/paid.js';
 import { writeGoalDigest } from '../goals/digest.js';
 import { isFinalTask, type EndReason } from '../ledger/states.js';
@@ -824,16 +827,42 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     : inFolder
       ? repoOfFolder(inFolder.folder)
       : undefined;
+  // What it gets of your own setup (`own_setup`): the job's, the agent's, the project's, everyone's.
+  const reach = used.tools === 'none' ? 'none' : hasShell(used.tools) ? 'commands' : 'files';
+  const own = await ownForRun({
+    host: deps.host,
+    loader: deps.loader,
+    ledger,
+    setting: await ownSetupOf(deps, {
+      task: task.id,
+      agent: task.owner,
+      project,
+      everywhere: settings.runs.ownSetup,
+    }),
+    adapter: lane!.tool,
+    level: used.tools,
+    homedir: deps.homedir,
+    env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+    repo,
+    project,
+    lane: lane!,
+  });
+  for (const line of own.without) deps.notice?.(`note: ${line}`);
   const context = await buildContext(ledger, {
     home: deps.home,
     agent: contextAgent(agent),
     ...(project === undefined ? {} : { project }),
     brief,
+    own: {
+      skills: skillsSection(own.skills, settings.context.listLines),
+      note: ownNote(own),
+      toolReads: own.toolReads,
+    },
     lane: { name: laneName, vendor: lane!.vendor, run_by: lane!.run_by },
     ...(repo ? { repo } : {}),
     instructionFiles: await declaredInstructionFiles(deps.loader),
     abilities: { parts: await deps.loader.effective('ability', project), own: runAbilities },
-    reach: used.tools === 'none' ? 'none' : hasShell(used.tools) ? 'commands' : 'files',
+    reach,
     listLines: settings.context.listLines,
   });
 
@@ -1236,6 +1265,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       outputTypes: await loadOutputTypes(deps.loader, project),
       needs: needs.prepared,
       credentials: given.credentials,
+      own: own.run,
+      ownOutside: own.outside,
       tools: used.tools,
       base: used.base,
       ...(baseBody === undefined ? {} : { baseBody }),
@@ -1341,6 +1372,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
             brief_hash: briefHash,
             abilities: runAbilities,
             size: context.size,
+            own: { line: own.line, without: own.without },
             items: items.map((item) => item.id),
             ...(resumedFrom ? { resumed_from: resumedFrom, session: resume!.session } : {}),
             // A flow entry's inputs as hashes and the folder its session lives in (P27 point 5).
@@ -1651,9 +1683,31 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       : undefined;
   const asked = digest ? `${input.prompt.trimEnd()}\n\n${digest}` : input.prompt;
   const folder = project === undefined ? undefined : await projectFolder(ledger, project);
+  const own = await ownForRun({
+    host: deps.host,
+    loader: deps.loader,
+    ledger,
+    setting: await ownSetupOf(deps, {
+      agent: info.ref,
+      project,
+      everywhere: settings.runs.ownSetup,
+    }),
+    adapter: lane.tool,
+    level: 'full',
+    homedir: deps.homedir,
+    env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+    ...(folder === undefined ? {} : { repo: repoOfFolder(folder) }),
+    project,
+    lane,
+  });
   const context = await buildContext(ledger, {
     home: deps.home,
     agent: { kind: 'person', name: input.person },
+    own: {
+      skills: skillsSection(own.skills, deps.settings.context.listLines),
+      note: ownNote(own),
+      toolReads: own.toolReads,
+    },
     ...(folder === undefined ? {} : { repo: repoOfFolder(folder) }),
     ...(project === undefined ? {} : { project }),
     brief: asked,
@@ -1736,6 +1790,8 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       ...(kept && folder !== undefined ? { cwd: folder } : {}),
       needs: needs.prepared,
       credentials: given.credentials,
+      own: own.run,
+      ownOutside: own.outside,
       started: async (run) => {
         started = run;
         if (kept) await ledger.keptRun(kept, run.id);
@@ -1748,6 +1804,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
             files: keptFiles(context),
             brief_hash: sha256(prompt),
             abilities: info.person?.abilities ?? [],
+            own: { line: own.line, without: own.without },
             size: context.size,
             items: [...input.items],
             goal: input.goal,

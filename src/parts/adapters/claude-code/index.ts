@@ -17,6 +17,8 @@ import type {
   InteractiveOptions,
   Limit,
   ModelInfo,
+  OwnPlaces,
+  OwnRun,
   ParsedSession,
   ParsedTurn,
   ReportedWindow,
@@ -276,6 +278,59 @@ function needsOf(run: RunSpec): RunNeeds {
   return run.needs ?? { servers: [], web: false, browser: false, adapters: {} };
 }
 
+const HOME = '${CLAUDE_CONFIG_DIR:-~/.claude}';
+const PLUGINS = `${HOME}/plugins/installed_plugins.json`;
+const STATE = '${CLAUDE_CONFIG_DIR:-~}/.claude.json';
+
+/** Where Claude Code keeps what you and a project set up, and what a run can get of it. */
+export function ownSetup(): OwnPlaces {
+  const json = 'json';
+  const loads = ['skill', 'subagent', 'command', 'server', 'hook', 'plugin'] as const;
+  return {
+    project: {
+      skills: ['.claude/skills'],
+      subagents: ['.claude/agents'],
+      commands: ['.claude/commands'],
+      tables: [
+        { kind: 'server', file: '.mcp.json', format: json, key: 'mcpServers' },
+        { kind: 'hook', file: '.claude/settings.json', format: json, key: 'hooks' },
+        {
+          kind: 'plugin',
+          file: '.claude/settings.json',
+          format: json,
+          key: 'enabledPlugins',
+          installed: PLUGINS,
+        },
+      ],
+    },
+    personal: {
+      skills: [`${HOME}/skills`],
+      subagents: [`${HOME}/agents`],
+      commands: [`${HOME}/commands`],
+      instructions: [`${HOME}/CLAUDE.md`],
+      tables: [
+        { kind: 'server', file: STATE, format: json, key: 'mcpServers' },
+        { kind: 'server', file: STATE, format: json, key: 'mcpServers', byFolder: 'projects' },
+        { kind: 'accounts', file: STATE, format: json, key: 'claudeAiMcpEverConnected' },
+        { kind: 'hook', file: `${HOME}/settings.json`, format: json, key: 'hooks' },
+        {
+          kind: 'plugin',
+          file: `${HOME}/settings.json`,
+          format: json,
+          key: 'enabledPlugins',
+          installed: PLUGINS,
+        },
+      ],
+    },
+    loads: { project: [...loads], all: [...loads, 'instructions'] },
+    named: ['subagent', 'command', 'server', 'plugin'],
+    // `--tools` and `--strict-mcp-config` hold there, and hooks are turned off.
+    belowFull: ['subagent', 'command', 'instructions'],
+    skillsNeedFull: true,
+    accounts: true,
+  };
+}
+
 /**
  * Turning abilities on (ADR-0017, P08 point 0.4): the run's tool servers in its own `mcp.json`,
  * which `--strict-mcp-config` makes the only ones, and the tool's web tools denied with
@@ -347,10 +402,71 @@ function baseOf(run: RunSpec): string {
 /** On the slim base (P22) the run's whole system prompt is `baseText`, from a file of the task folder. */
 const slim = (run: RunSpec): boolean => run.base === 'slim' && run.baseText !== undefined;
 
+/** The settings Claude Code reads at each level of your own setup; none without one. */
+const SOURCES: Record<OwnRun['level'], string> = {
+  all: 'user,project,local',
+  project: 'project',
+  named: '',
+};
+
+/** A server's tools as the deny list names them: `claude.ai Gmail` is `mcp__claude_ai_Gmail`. */
+const denied = (server: string): string => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+
 /**
- * The flags of every turn: the model and the run's effort, only antctl's setup (no settings
- * sources, only its tool servers, its own settings file with Claude Code's memory off) and the
- * start-up context (ADR-0008: a resumed session keeps the context it started with).
+ * Which tool servers load: only the run's own files (`--strict-mcp-config`), unless your setup is
+ * loaded whole or an online account is named, since accounts come only without that flag.
+ */
+function servers(run: RunSpec): string[] {
+  const own = run.own;
+  const strict = !own?.full || own.level === 'project' || (own.level === 'named' && !own.accounts);
+  return [
+    ...(strict ? ['--strict-mcp-config'] : []),
+    '--mcp-config',
+    join(run, 'claude', 'mcp.json'),
+    ...(own?.serverFiles ?? []),
+    ...((own?.servers.length ?? 0) > 0 ? [join(run, 'claude', 'own-mcp.json')] : []),
+  ];
+}
+
+/** The run's ability flags, with the servers it mustn't use beside the web tools it mustn't. */
+function abilityArgs(run: RunSpec): string[] {
+  const needs = needsOf(run);
+  const args = abilityConfig(needs).args.filter(
+    (one, i, all) => one !== '--disallowed-tools' && all[i - 1] !== '--disallowed-tools',
+  );
+  const deny = [...(needs.web ? [] : WEB_TOOLS), ...(run.own?.off ?? []).map(denied)];
+  return [...args, ...(deny.length > 0 ? ['--disallowed-tools', deny.join(',')] : [])];
+}
+
+/** Named plug-ins, and the named subagents and commands as a plug-in of their own. */
+function pluginArgs(run: RunSpec): string[] {
+  const own = run.own;
+  if (!own) return [];
+  const folders = [...own.plugins, ...(own.files.length > 0 ? [join(run, 'claude', 'own')] : [])];
+  return folders.flatMap((folder) => ['--plugin-dir', folder]);
+}
+
+/**
+ * The variables of your own setup: your online accounts off unless named, a limit on one tool
+ * call of a server (its own is over a day, and nobody watches), and the named servers' secrets.
+ */
+function ownEnv(run: RunSpec): Pick<TurnCommand, 'env'> {
+  const own = run.own;
+  if (!own) return {};
+  return {
+    env: {
+      ...own.env,
+      MCP_TOOL_TIMEOUT: '600000',
+      ...(own.accounts ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }),
+    },
+  };
+}
+
+/**
+ * The flags of every turn: the model and the run's effort, antctl's setup (its tool servers, its
+ * own settings file with Claude Code's memory off) with as much of yours as the run gets (none by
+ * default: no settings sources), and the start-up context (ADR-0008: a resumed session keeps the
+ * context it started with).
  */
 function turnArgs(run: RunSpec): string[] {
   return [
@@ -363,13 +479,12 @@ function turnArgs(run: RunSpec): string[] {
     ...(run.effort ? ['--effort', run.effort] : []),
     ...DONT_ASK,
     '--setting-sources',
-    '',
-    '--strict-mcp-config',
-    '--mcp-config',
-    join(run, 'claude', 'mcp.json'),
+    run.own ? SOURCES[run.own.level] : '',
+    ...servers(run),
     '--settings',
     join(run, 'claude', 'settings.json'),
-    ...abilityConfig(needsOf(run)).args,
+    ...abilityArgs(run),
+    ...pluginArgs(run),
     ...toolArgs(run),
     // The slim base replaces the tool's own system prompt (P22); otherwise the context is added to it.
     ...(slim(run)
@@ -383,9 +498,47 @@ function turnArgs(run: RunSpec): string[] {
  * slim base the system prompt (P22), written again on a resume so the session keeps its base.
  */
 function config(run: RunSpec): NonNullable<TurnCommand['files']> {
+  const own = run.own;
+  const files = abilityConfig(needsOf(run)).files ?? [];
   return [
-    ...(abilityConfig(needsOf(run)).files ?? []),
+    ...(own ? files.map((file) => ownSettings(file, own)) : files),
+    ...ownFiles(own),
     ...(slim(run) ? [{ path: 'claude/system.md', content: baseOf(run) }] : []),
+  ];
+}
+
+/**
+ * antctl's settings file for a run with your setup: the instruction files antctl loads itself are
+ * not loaded again, no hook runs below the `full` level, and no online account unless named.
+ */
+function ownSettings(
+  file: { path: string; content: string },
+  own: OwnRun,
+): { path: string; content: string } {
+  if (file.path !== 'claude/settings.json') return file;
+  const settings = {
+    ...(JSON.parse(file.content) as object),
+    claudeMdExcludes: own.hide.map((one) => one.replace(/\\/g, '/')),
+    ...(own.full ? {} : { disableAllHooks: true }),
+    ...(own.accounts ? {} : { disableClaudeAiConnectors: true }),
+  };
+  return { path: file.path, content: `${JSON.stringify(settings)}\n` };
+}
+
+/** The named servers' file, and the named subagents and commands as a plug-in's folder. */
+function ownFiles(own: OwnRun | undefined): NonNullable<TurnCommand['files']> {
+  if (!own) return [];
+  const mcpServers = Object.fromEntries(own.servers.map((one) => [one.name, one.config]));
+  return [
+    ...(own.servers.length > 0
+      ? [{ path: 'claude/own-mcp.json', content: `${JSON.stringify({ mcpServers })}\n` }]
+      : []),
+    ...(own.files.length > 0
+      ? [
+          { path: 'claude/own/.claude-plugin/plugin.json', content: '{"name":"own"}\n' },
+          ...own.files.map((one) => ({ path: `claude/${one.path}`, content: one.content })),
+        ]
+      : []),
   ];
 }
 
@@ -394,12 +547,18 @@ export function startCommand(run: RunSpec): TurnCommand {
     args: [...turnArgs(run), '--session-id', run.uuid],
     stdin: run.prompt,
     files: config(run),
+    ...ownEnv(run),
     session: run.uuid,
   };
 }
 
 export function resumeCommand(run: RunSpec, session: string, message: string): TurnCommand {
-  return { args: [...turnArgs(run), '--resume', session], stdin: message, files: config(run) };
+  return {
+    args: [...turnArgs(run), '--resume', session],
+    stdin: message,
+    files: config(run),
+    ...ownEnv(run),
+  };
 }
 
 /**
@@ -450,6 +609,11 @@ interface Event {
   is_error?: boolean;
   result?: string;
   startup_failure_reason?: string;
+  /** At the start: the tool servers, each with whether it started. */
+  mcp_servers?: { name?: string; status?: string }[];
+  /** A hook's answer, of the start of a session. */
+  hook_name?: string;
+  exit_code?: number;
   permission_denials?: { tool_name?: string; tool_input?: { command?: string } }[];
   total_cost_usd?: number;
   modelUsage?: Record<string, Record<string, number>>;
@@ -595,6 +759,23 @@ function toolWrites(name: string, input: Record<string, unknown>): string[] {
   return typeof file === 'string' ? [file] : [];
 }
 
+/** A tool server that didn't start, or a hook that failed: the job went on without it, said. */
+function ownFailures(all: readonly Event[]): ParsedTurn['actions'] {
+  const failed = (text: string) => ({ kind: 'other' as const, text: clip(text), ok: false });
+  return all.flatMap((event) => {
+    if (event.type !== 'system') return [];
+    if (event.subtype === 'init') {
+      return (event.mcp_servers ?? [])
+        .filter((one) => one.status === 'failed')
+        .map((one) => failed(`tool server ${one.name} didn't start; the job went on without it`));
+    }
+    if (event.subtype === 'hook_response' && (event.exit_code ?? 0) !== 0) {
+      return [failed(`hook ${event.hook_name} failed with exit code ${event.exit_code}`)];
+    }
+    return [];
+  });
+}
+
 export function parseTurn(output: TurnOutput): ParsedTurn {
   const all = events(output.stdout);
   const turn: ParsedTurn = { actions: [], refusals: [] };
@@ -651,6 +832,7 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
   } else if (!result && !output.timedOut) {
     turn.failure = { kind: 'adapter', message: 'the turn ended without its result event' };
   }
+  if (!gone) turn.actions.push(...ownFailures(all));
   return turn;
 }
 
@@ -1007,6 +1189,7 @@ export function trustFolder(input: TrustInput): TrustEdit[] {
 
 // The module checked against the contract.
 export default {
+  ownSetup,
   detect,
   parseDetect,
   supports,

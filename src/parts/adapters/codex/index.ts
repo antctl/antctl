@@ -17,6 +17,7 @@ import type {
   InteractiveOptions,
   Limit,
   ModelInfo,
+  OwnPlaces,
   ParsedSession,
   ParsedTurn,
   ReportedWindow,
@@ -241,6 +242,70 @@ const SETUP = [
   '--skip-git-repo-check',
 ];
 
+const HOME = '${CODEX_HOME:-~/.codex}';
+
+/** Where Codex keeps what you and a project set up, and what a run can get of it. */
+export function ownSetup(): OwnPlaces {
+  const toml = 'toml';
+  return {
+    project: {
+      skills: ['.agents/skills'],
+      tables: [
+        { kind: 'server', file: '.codex/config.toml', format: toml, key: 'mcp_servers' },
+        { kind: 'hook', file: '.codex/hooks.json', format: 'json', key: 'hooks' },
+      ],
+    },
+    personal: {
+      skills: ['~/.agents/skills', `${HOME}/skills`],
+      commands: [`${HOME}/prompts`],
+      instructions: [`${HOME}/AGENTS.md`],
+      tables: [
+        { kind: 'server', file: `${HOME}/config.toml`, format: toml, key: 'mcp_servers' },
+        { kind: 'plugin', file: `${HOME}/config.toml`, format: toml, key: 'plugins' },
+        { kind: 'hook', file: `${HOME}/hooks.json`, format: 'json', key: 'hooks' },
+      ],
+    },
+    // At `project` your config isn't read, so a project's hooks have no record of your trust.
+    loads: { project: ['server'], all: ['skill', 'server', 'hook', 'plugin', 'instructions'] },
+    named: ['server'],
+    belowFull: ['skill', 'instructions'],
+    accounts: true,
+  };
+}
+
+/** A project's folders as ones Codex trusts, for this run only: nothing is written to your config. */
+function trusted(folders: readonly string[]): string {
+  const literal = (text: string): string => (text.includes("'") ? toml(text) : `'${text}'`);
+  const tables = folders.map((folder) => `${literal(folder)} = { trust_level = 'trusted' }`);
+  return `projects={ ${tables.join(', ')} }`;
+}
+
+/**
+ * The setup flags of a run: antctl's alone (`SETUP`), or with as much of yours as it gets. Your
+ * config is read for `all` and for a named server, and antctl's own values still win over it.
+ */
+function setupArgs(run: RunSpec): string[] {
+  const own = run.own;
+  if (!own) return SETUP;
+  const off = (name: string): string[] => ['-c', `features.${name}=false`];
+  // Below `full` a `project` run reads none of the project's config: nothing of it may load then.
+  const trust = own.folders.length > 0 && (own.full || own.level !== 'project');
+  return [
+    ...(own.level === 'project' ? ['--ignore-user-config'] : []),
+    ...(own.level === 'all' ? [] : ['--ignore-rules', '-c', 'skills.include_instructions=false']),
+    // What antctl needs, whatever your config says.
+    ...SETUP.slice(SETUP.indexOf('project_doc_max_bytes=0') - 1),
+    '-c',
+    `model_provider=${toml('openai')}`,
+    ...(trust ? ['-c', trusted(own.folders)] : []),
+    ...(own.accounts ? [] : off('apps')),
+    ...(own.full && own.level === 'all' ? [] : [...off('hooks'), ...off('plugins')]),
+    ...(own.level === 'project'
+      ? []
+      : own.off.flatMap((name) => ['-c', `mcp_servers.${tomlKey(name)}.enabled=false`])),
+  ];
+}
+
 /** The test model (ADR-0017): the first `*-luna` its list shows, its fast and cheap kind. */
 export function testModel(models: string[]): string | null {
   return models.find((model) => /-luna$/.test(model)) ?? null;
@@ -378,7 +443,7 @@ export function startCommand(run: RunSpec): TurnCommand {
       'exec',
       '--json',
       ...permissions(run, false),
-      ...SETUP,
+      ...setupArgs(run),
       ...abilities(run),
       ...args,
       '-C',
@@ -402,7 +467,7 @@ export function resumeCommand(run: RunSpec, session: string, message: string): T
       'resume',
       '--json',
       ...permissions(run, true),
-      ...SETUP,
+      ...setupArgs(run),
       ...abilities(run),
       ...args,
       ...model(run),
@@ -1043,6 +1108,7 @@ export function trustFolder(input: TrustInput): TrustEdit[] {
 
 // The module checked against the contract.
 export default {
+  ownSetup,
   detect,
   parseDetect,
   supports,

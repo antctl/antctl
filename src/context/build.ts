@@ -63,6 +63,11 @@ export interface ContextRequest {
   abilities?: { parts: ReadonlyMap<string, Resolution>; own: readonly string[] };
   /** What its tools let the agent do with files; `commands` when not given. */
   reach?: Reach;
+  /**
+   * What the run gets of your own setup (`own/plan.ts`): the list of skills, what the agent is
+   * told of it, and the repo instruction file names its tool reads by itself.
+   */
+  own?: { skills: string; note: string; toolReads: readonly string[] } | undefined;
   /** The most lines the list of notes has (`[context] list_lines`). */
   listLines?: number;
   /** False records nothing, so a command that only reads can build a context. */
@@ -252,6 +257,11 @@ export async function buildContext(
     const whole = found.filter((file) => 'text' in file.read && !file.imports);
     for (const file of found) {
       const { read } = file;
+      const inRepo = !path.relative(repo.root, file.abs).startsWith('..');
+      if (inRepo && request.own?.toolReads.includes(path.basename(file.abs))) {
+        leftOut.push({ layer: 3, path: file.path, why: 'your tool reads it itself' });
+        continue;
+      }
       if ('why' in read) {
         leftOut.push({ layer: 3, path: file.path, why: read.why });
         continue;
@@ -357,6 +367,11 @@ export async function buildContext(
   if (request.agent.kind !== 'bare' && request.abilities && reach !== 'none') {
     const index = indexText(indexEntries(request.abilities.parts, request.abilities.own));
     if (index !== '') sections.push(index);
+  }
+
+  if (request.own) {
+    if (request.own.note !== '') sections.push(request.own.note);
+    if (reach !== 'none' && request.own.skills !== '') sections.push(request.own.skills);
   }
 
   // Layer 5: a process's own flow, then the brief.

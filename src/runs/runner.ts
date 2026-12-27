@@ -31,6 +31,7 @@ import {
   type Limit,
   type ParsedTurn,
   type ReportedWindow,
+  type OwnRun,
   type RunSpec,
   type ToolLevel,
   type ToolSteps,
@@ -339,6 +340,10 @@ export interface RunRequest {
   outputTypes?: OutputTypes;
   /** It may go on for money once its plan is used up (`paid_use`); false when absent. */
   paidUse?: boolean | undefined;
+  /** What of your setup it gets (`own_setup`), for the adapter; none of it when absent. */
+  own?: OwnRun | undefined;
+  /** It can reach things outside the machine through your servers or accounts. */
+  ownOutside?: boolean | undefined;
   /** Its abilities' needs (P08 point 0.4), turned on through the adapter; none is no abilities. */
   needs?: PreparedNeeds;
   /** The credentials it was given (P08 point 0.7), in its environment every turn; none is none. */
@@ -644,7 +649,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   // A run that read outside content writes `external` rows (ADR-0018, P08 point 0.5): it had web
   // or the browser, or its tool can't turn its own web tools off.
   const needs = request.needs?.needs;
-  const external = needs?.web === true || needs?.browser === true || !webToolsOff(part.manifest);
+  const external =
+    needs?.web === true ||
+    needs?.browser === true ||
+    request.ownOutside === true ||
+    !webToolsOff(part.manifest);
   // What changed before the run started isn't taken as made while it was live (FR-12.11).
   await recordFolder(ledger, deps.home);
   const run = await ledger.startRun({
@@ -704,6 +713,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     ...(request.base === 'slim' && request.baseBody !== undefined
       ? { baseText: `${request.baseBody}\n\n${request.context}` }
       : {}),
+    ...(request.own ? { own: request.own } : {}),
     // Its abilities' tool servers, placeholders filled now its folder is known (P08 point 0.4).
     ...(request.needs
       ? {

@@ -18,6 +18,7 @@ import type {
   InteractiveOptions,
   Limit,
   ModelInfo,
+  OwnPlaces,
   ParsedSession,
   ParsedTurn,
   PoolInfo,
@@ -331,6 +332,49 @@ export function askFlags(): string[] {
   return [...ASK];
 }
 
+const HOME = '~/.gemini/config';
+
+/** Where Antigravity keeps what you and a project set up, and what a run can get of it. */
+export function ownSetup(): OwnPlaces {
+  const json = 'json';
+  return {
+    project: {
+      skills: ['.agents/skills', '.agent/skills'],
+      subagents: ['.agents/agents'],
+      tables: [
+        { kind: 'server', file: '.agents/mcp_config.json', format: json, key: 'mcpServers' },
+        { kind: 'hook', file: '.agents/hooks.json', format: json, key: 'hooks' },
+      ],
+    },
+    personal: {
+      skills: [
+        `${HOME}/skills`,
+        '~/.agents/skills',
+        '~/.gemini/antigravity-cli/skills',
+        '~/.gemini/skills',
+      ],
+      subagents: [`${HOME}/agents`],
+      plugins: [`${HOME}/plugins`],
+      instructions: ['~/.gemini/GEMINI.md', '~/.gemini/AGENTS.md', `${HOME}/rules`],
+      tables: [
+        { kind: 'server', file: `${HOME}/mcp_config.json`, format: json, key: 'mcpServers' },
+        { kind: 'hook', file: `${HOME}/hooks.json`, format: json, key: 'hooks' },
+      ],
+    },
+    // Its home is the task's own: of yours it gets what antctl hands it.
+    loads: { project: [], all: ['server', 'instructions'] },
+    named: ['server'],
+    belowFull: ['instructions'],
+    moved: true,
+  };
+}
+
+/** The start-up context, with your own instructions when the run gets them. */
+const contextOf = (run: RunSpec): string =>
+  run.own?.instructions
+    ? `${run.contextText.trimEnd()}\n\n## Your owner's own instructions\n\n${run.own.instructions}\n`
+    : run.contextText;
+
 /**
  * Turning abilities on (ADR-0017, P08 point 0.4): the run's tool servers as `mcpServers` in the
  * per-task home's `.gemini/config/mcp_config.json`, where the tool reads them (P02 T6: that home is
@@ -406,7 +450,7 @@ function agent(run: RunSpec): Agent | null {
   const body = slim
     ? (run.baseText ?? '')
     : level === 'none'
-      ? run.contextText
+      ? contextOf(run)
       : 'Use only the tools you have.';
   const content = [
     '---',
@@ -432,17 +476,29 @@ function agent(run: RunSpec): Agent | null {
  */
 function setup(run: RunSpec, custom: Agent | null = null): Pick<TurnCommand, 'env' | 'files'> {
   const home = join(run, 'home');
+  const needs = run.needs ?? { servers: [], web: false, browser: false, adapters: {} };
+  const config = abilityConfig(needs).files ?? [];
+  const yours = run.own?.servers ?? [];
   return {
     env: { USERPROFILE: home, HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     files: [
       ...(custom?.holdsContext
         ? []
-        : [{ path: 'home/.gemini/GEMINI.md', content: run.contextText }]),
+        : [{ path: 'home/.gemini/GEMINI.md', content: contextOf(run) }]),
       ...(custom ? [custom.file] : []),
-      ...(abilityConfig(run.needs ?? { servers: [], web: false, browser: false, adapters: {} })
-        .files ?? []),
+      ...(yours.length === 0 ? config : config.map((file) => withServers(file, yours))),
     ],
   };
+}
+
+/** antctl's server file with your own servers beside the run's abilities'. */
+function withServers(
+  file: { path: string; content: string },
+  yours: readonly { name: string; config: Record<string, unknown> }[],
+): { path: string; content: string } {
+  const { mcpServers } = JSON.parse(file.content) as { mcpServers: Record<string, unknown> };
+  const all = { ...Object.fromEntries(yours.map((one) => [one.name, one.config])), ...mcpServers };
+  return { path: file.path, content: `${JSON.stringify({ mcpServers: all }, null, 2)}\n` };
 }
 
 const TURN = ['--output-format', 'stream-json', ...DONT_ASK];
@@ -894,6 +950,7 @@ export function trustFolder(_input: TrustInput): TrustEdit[] {
 
 // The module checked against the contract.
 export default {
+  ownSetup,
   detect,
   parseDetect,
   supports,

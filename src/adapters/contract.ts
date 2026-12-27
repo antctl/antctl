@@ -148,6 +148,102 @@ export const NO_RUN_NEEDS: RunNeeds = { servers: [], web: false, browser: false,
 /** What `testModel(models)` returns: the model a test task uses, or null to take the first. */
 export const TestModelSchema = v.nullable(v.string());
 
+const OWN_KINDS = [
+  'skill',
+  'subagent',
+  'command',
+  'server',
+  'hook',
+  'plugin',
+  'instructions',
+] as const;
+const ownKinds = v.array(v.picklist(OWN_KINDS));
+
+/** A settings file that names servers, hooks, plug-ins or online accounts. */
+const OwnTableSchema = v.object({
+  kind: v.picklist(['server', 'hook', 'plugin', 'accounts']),
+  /** `~` and `${VAR:-other}` in your places; from the project's folders in a project's. */
+  file: text,
+  format: v.picklist(['json', 'toml']),
+  /** The table or list in the file, dots between keys. */
+  key: text,
+  /** A key whose table has one entry per folder, and `key` under the project's. */
+  byFolder: v.optional(text),
+  /** For plug-ins: the file that says where each is installed. */
+  installed: v.optional(text),
+});
+export type OwnTable = v.InferOutput<typeof OwnTableSchema>;
+
+const ownPlace = v.object({
+  skills: v.optional(v.array(text)),
+  subagents: v.optional(v.array(text)),
+  commands: v.optional(v.array(text)),
+  /** Folders whose every folder is a plug-in. */
+  plugins: v.optional(v.array(text)),
+  /** Your own instruction files, or folders of them. */
+  instructions: v.optional(v.array(text)),
+  tables: v.optional(v.array(OwnTableSchema)),
+});
+
+/**
+ * What `ownSetup()` returns: where the tool keeps what you and a project set up, and what a run can
+ * get of it. An adapter without the function gets its runs the skills only, listed by antctl.
+ */
+export const OwnPlacesSchema = v.object({
+  project: v.optional(ownPlace),
+  personal: v.optional(ownPlace),
+  /** The kinds the tool loads by itself at `project` and at `all`. */
+  loads: v.object({ project: ownKinds, all: ownKinds }),
+  /** The kinds, besides skills, a run can be given by name. */
+  named: ownKinds,
+  /** The kinds that still load below the `full` tool level, where nothing may widen it. */
+  belowFull: ownKinds,
+  /** At `project` it loads only the skills under these folders, when not all of the project's. */
+  projectSkills: v.optional(v.array(text)),
+  /** It opens a skill only at the `full` level; below it antctl lists them all. */
+  skillsNeedFull: v.optional(v.boolean()),
+  /** The repo instruction files it reads by itself once it loads a project: antctl leaves them out. */
+  instructionFiles: v.optional(v.array(text)),
+  /**
+   * The tool's home is moved for a run, so it finds nothing of yours: antctl hands it your
+   * instructions, and your tool servers that hold no secret.
+   */
+  moved: v.optional(v.boolean()),
+  /** It brings online accounts of yours unless it is told not to. */
+  accounts: v.optional(v.boolean()),
+});
+export type OwnPlaces = v.InferOutput<typeof OwnPlacesSchema>;
+
+/**
+ * What of your setup a run gets, as the harness worked it out; absent is none of it (`skills` and
+ * `none` too: a skill list is in the start-up context). An adapter only turns it into its tool's
+ * flags and files.
+ */
+export interface OwnRun {
+  level: 'all' | 'project' | 'named';
+  /** The run's tool level is `full`: only then may servers and hooks of yours load. */
+  full: boolean;
+  /** Your online accounts may load. */
+  accounts: boolean;
+  /** Tool servers not to start: not named, or the run's level is below `full`. */
+  off: string[];
+  /** The project's folders, for a tool that reads a project's setup only once it trusts it. */
+  folders: string[];
+  /** Repo instruction files antctl loads itself, so the tool must not load them again. */
+  hide: string[];
+  /** The project's own tool server files. */
+  serverFiles: string[];
+  /** Named tool servers, secret values replaced by `${NAME}` of a variable in `env`. */
+  servers: { name: string; config: Record<string, unknown> }[];
+  /** Named plug-ins' folders. */
+  plugins: string[];
+  /** Files to write into the task's folder: named subagents and commands, or your own files. */
+  files: { path: string; content: string }[];
+  /** Your own instructions, for a tool that takes them only from antctl. */
+  instructions: string;
+  env: Record<string, string>;
+}
+
 /**
  * One run's turn, as the harness hands it to `startCommand`, `resumeCommand`, `afterTurn` and
  * `cleanup` (plain data).
@@ -186,6 +282,8 @@ export interface RunSpec {
    * for them. None is the same as no abilities.
    */
   needs?: RunNeeds;
+  /** What of your setup it gets (`own_setup`). */
+  own?: OwnRun;
   /**
    * The run's tool level (P22), as far as this tool's `trim()` allows: the harness hands `full`
    * to a tool whose `trim().tools` is `none`. Absent is `full`.
@@ -609,6 +707,10 @@ export const ADAPTER_FUNCTIONS = {
     returns:
       "argv, variables and files for the tool's interactive mode on a session, or a first turn first",
   },
+  ownSetup: {
+    returns:
+      'where the tool keeps the skills, subagents, commands, tool servers, hooks and plug-ins you set up, and which a run can get',
+  },
   abilityConfig: {
     returns: "the run's tool servers and web tools as the tool's arguments, variables and files",
   },
@@ -664,6 +766,8 @@ export interface AdapterModule {
    * Optional: an adapter without it opens no desk, and makes `take` only stop the run (ADR-0019).
    */
   interactiveCommand?(run: RunSpec, options: InteractiveOptions): InteractiveCommand;
+  /** Optional: without it a run gets only your skills, listed by antctl. */
+  ownSetup?(): OwnPlaces;
   abilityConfig(needs: RunNeeds): AbilityConfig;
   permissionFlags(): string[];
   /**

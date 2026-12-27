@@ -19,6 +19,7 @@ import type {
   InteractiveOptions,
   Limit,
   ModelInfo,
+  OwnPlaces,
   ParsedSession,
   ParsedTurn,
   PoolInfo,
@@ -289,22 +290,64 @@ function abilities(run: RunSpec): Record<string, unknown> {
   return { ...config, permission: { ...permission, ...denies } };
 }
 
+const HOME = '${XDG_CONFIG_HOME:-~/.config}/opencode';
+
+/** Where OpenCode keeps what you and a project set up, and what a run can get of it. */
+export function ownSetup(): OwnPlaces {
+  const json = 'json';
+  const server = (file: string) =>
+    ['mcp', 'mcp.servers'].map(
+      (key) => ({ kind: 'server' as const, file, format: json, key }) as const,
+    );
+  const under = (dir: string) => ({
+    subagents: [`${dir}/agent`, `${dir}/agents`],
+    commands: [`${dir}/command`, `${dir}/commands`],
+  });
+  const loads = ['skill', 'subagent', 'command', 'server', 'plugin'] as const;
+  return {
+    project: {
+      skills: ['.opencode/skill', '.opencode/skills', '.claude/skills', '.agents/skills'],
+      ...under('.opencode'),
+      tables: [...server('opencode.json'), ...server('opencode.jsonc')],
+    },
+    personal: {
+      skills: [`${HOME}/skill`, `${HOME}/skills`, '~/.claude/skills', '~/.agents/skills'],
+      ...under(HOME),
+      instructions: [`${HOME}/AGENTS.md`],
+      tables: [...server(`${HOME}/opencode.json`), ...server(`${HOME}/opencode.jsonc`)],
+    },
+    loads: { project: [...loads], all: [...loads, 'instructions'] },
+    named: [],
+    // A server or plug-in of yours can't be turned off alone, so below `full` none of it loads.
+    belowFull: [],
+    projectSkills: ['.opencode', '.agents'],
+    // Its own loading of these can't be turned off apart from the rest of a project's setup.
+    instructionFiles: ['AGENTS.md'],
+  };
+}
+
 /** The task's config folder and the settings every turn needs. */
 function setup(run: RunSpec): Pick<TurnCommand, 'env' | 'files'> {
+  const config = { instructions: [run.context], ...abilities(run) };
+  // All of yours: its folders are read as they are, and antctl's config comes on top of them.
+  if (run.own?.level === 'all') {
+    return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PWD: run.cwd }, files: [] };
+  }
   return {
     env: {
       OPENCODE_CONFIG_DIR: join(run, 'opencode'),
       // Claude Code's skills would load otherwise (about 2,400 tokens a turn, P02 T6).
       OPENCODE_DISABLE_CLAUDE_CODE: '1',
       // A repo's AGENTS.md files from the working folder up to the repo's root, and its
-      // opencode.json: antctl loads the instruction files as project content (FR-08.25).
-      OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+      // opencode.json: antctl loads the instruction files as project content (FR-08.25). A run
+      // with the project's setup reads them itself, and antctl leaves them out.
+      ...(run.own ? {} : { OPENCODE_DISABLE_PROJECT_CONFIG: '1' }),
       PWD: run.cwd,
     },
     files: [
       {
         path: CONFIG_FILE,
-        content: `${JSON.stringify({ instructions: [run.context], ...abilities(run) }, null, 2)}\n`,
+        content: `${JSON.stringify(config, null, 2)}\n`,
       },
     ],
   };
@@ -961,6 +1004,7 @@ export function trustFolder(_input: TrustInput): TrustEdit[] {
 
 // The module checked against the contract.
 export default {
+  ownSetup,
   detect,
   parseDetect,
   supports,
