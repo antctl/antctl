@@ -418,6 +418,22 @@ describe("a lead's decision", () => {
   });
 });
 
+describe('a step whose command has several lines', () => {
+  it('is named once by the check, since each line has to work now', () => {
+    const source =
+      '[[step]]\nid = "a"\ncmd = "npm run lint\\nnpm test"\n\n[[step]]\nid = "b"\ncmd = "npm test"\n';
+    const findings = checkFlow(parseFlow(source, 'f.toml'), {
+      persons: [],
+      processes: [],
+      lanes: [],
+    } as unknown as Parameters<typeof checkFlow>[1]);
+    const said = findings.filter((one) => JSON.stringify(one).includes('each line has to work'));
+    expect(said).toHaveLength(1);
+    expect(JSON.stringify(said[0])).toContain('`a`');
+    expect(JSON.stringify(said[0])).not.toContain('`b`');
+  });
+});
+
 describe('a file of steps with keys from before scripts', () => {
   it('still has no errors, so a saved flow keeps running', () => {
     const source =

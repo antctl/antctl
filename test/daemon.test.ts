@@ -7,13 +7,14 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Daemon } from '../src/daemon/daemon.js';
 import { ModHost } from '../src/host/client.js';
-import { DAEMON_EVENTS, type Ledger, type RunRow } from '../src/ledger/ledger.js';
+import { DAEMON_EVENTS, Ledger, type RunRow } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { killTree } from '../src/proc/kill.js';
 import { SETTINGS_FILE } from '../src/name.js';
+import { endLeftoverRuns } from '../src/runs/leftovers.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
 import { addGoal, assign, core, liveRun, ok } from './goal-helpers.js';
@@ -138,6 +139,58 @@ describe('one daemon per folder (FR-11.09)', () => {
     const started = await f.ledger.history({ type: DAEMON_EVENTS.started });
     expect(started.at(-1)?.body).toMatchObject({ pid: process.pid });
     expect((await f.ledger.history({ type: DAEMON_EVENTS.reconciled })).length).toBe(1);
+  });
+});
+
+describe('an error of antctl’s own stays in its job', () => {
+  it('tries the broken job once more, then fails it, while the one beside it goes on', async () => {
+    const f = await fleet('fake/print-report');
+    const broken = await task(f, 'fake/print-report', 'ana');
+    const fine = await task(f, 'fake/print-report', 'bo');
+    const real = Ledger.prototype.setRunSession;
+    const spy = vi.spyOn(Ledger.prototype, 'setRunSession').mockImplementation(async function (
+      this: Ledger,
+      run,
+      session,
+    ) {
+      if ((await this.run(run))?.task === broken) throw new Error('the disk is gone');
+      return real.call(this, run, session);
+    });
+    cleanups.push(async () => spy.mockRestore());
+    const { log } = await daemonHere(f);
+    await until('both tasks', async () => {
+      const [a, b] = [await f.ledger.task(broken), await f.ledger.task(fine)];
+      return a?.state === 'failed' && b?.state === 'done';
+    });
+    const runs = await f.ledger.runs(broken);
+    expect(runs.map((run) => run.endReason)).toEqual(['interrupted', 'interrupted']);
+    expect((await f.ledger.runEnding(runs[1]!.id))?.why).toContain('the disk is gone');
+    expect(await f.ledger.runs(fine)).toHaveLength(1);
+    expect(log.join('\n')).toContain('the disk is gone');
+  }, 60_000);
+
+  it('ends the run as stopped when a stop was asked for', async () => {
+    const f = await fleet();
+    const id = await task(f);
+    const run = await f.ledger.startRun({
+      task: id,
+      lane: 'fake/wait-go',
+      kind: 'task',
+      agent: 'person:ana',
+      why: 'a test',
+      effort: 'low',
+    });
+    await endLeftoverRuns({
+      ledger: f.ledger,
+      home: f.home,
+      broken: {
+        run: run.id,
+        why: 'the disk is gone',
+        stop: { reason: 'stopped', why: 'not now', stop: 'task' },
+      },
+    });
+    expect((await f.ledger.run(run.id))?.endReason).toBe('stopped');
+    expect((await f.ledger.task(id))?.state).toBe('awaiting-assigner');
   });
 });
 

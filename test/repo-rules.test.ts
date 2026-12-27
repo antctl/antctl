@@ -58,6 +58,23 @@ describe('no shell when spawning (ADR-0003, NFR-12)', { timeout: 120_000 }, () =
   });
 });
 
+describe('what can lose work is written only in the listed files', { timeout: 120_000 }, () => {
+  const cases = {
+    'Deletes files': "import { rmSync } from 'node:fs';\nrmSync('x');\n",
+    '`git add --all` goes through': "export const args = ['add', '--all'];\n",
+    '`git merge` and `git reset`': "export const args = ['reset', '--hard'];\n",
+    'A copy goes through removeWorktree': "export const args = ['worktree', 'remove', 'x'];\n",
+  };
+
+  it('fails lint for each anywhere else', async () => {
+    for (const [message, code] of Object.entries(cases)) {
+      expect(await lintErrors(code, 'src/cli/bad.ts'), message).toEqual(
+        expect.arrayContaining([expect.stringContaining(message)]),
+      );
+    }
+  });
+});
+
 describe('no native modules in the installed tree (NFR-10, NFR-11, ADR-0003)', () => {
   const script = path.join(REPO_DIR, 'scripts', 'check-native.mjs');
 

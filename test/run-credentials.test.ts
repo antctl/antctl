@@ -4,17 +4,19 @@
 // credential with no value refuses the start; each use is recorded by name on `run.started`; every
 // known value is hidden in logs, rows, reports and file-history versions; a revoke leaves the next
 // run without it. Every value comes from a fake store: no test reads your real credentials.
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Io } from '../src/cli/context.js';
 import { main } from '../src/cli/main.js';
 import { CredentialValues } from '../src/credentials/values.js';
+import { dispatch } from '../src/daemon/dispatch.js';
 import { ModHost } from '../src/host/client.js';
 import { FILE_CHANGED, WORK_EVENTS, type Ledger } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { RUN_TOKEN_ENV } from '../src/name.js';
+import { projectFolderName } from '../src/parts/adapters/claude-code/index.js';
 import { PipeServer } from '../src/pipe/server.js';
 import { buildRunEnvironment } from '../src/runs/env.js';
 import { startTask, type StartDeps, type StartOutcome } from '../src/runs/start.js';
@@ -308,6 +310,97 @@ describe('every known value is hidden (FR-07.10, FR-12.13, ADR-0012 §6)', () =>
     } finally {
       await ledger.close();
     }
+  });
+});
+
+describe('a stored password never goes to a model', () => {
+  /** What the fake tool was given in `outcome`'s run. */
+  function inputOf(f: Fleet, outcome: StartOutcome): string {
+    const session = outcome.outcome!.session!;
+    return readFileSync(
+      path.join(path.dirname(f.sessions), 'fake-inputs', `${session}.jsonl`),
+      'utf8',
+    );
+  }
+
+  it('is hidden in a job’s text, and the job goes on', async () => {
+    const f = await fleet();
+    await ok(f.home, ['grant', 'ana', 'credential', 'deploy-token']);
+    // bo doesn't hold it: any stored password is hidden, whoever the job is for.
+    const result = await run(f, await give(f, 'bo', 'fake/env', `deploy with ${TOKEN}`));
+    expect(result.outcome?.reason, result.refused).toBe('report');
+    expect(inputOf(f, result)).toContain('deploy with [hidden: deploy-token]');
+    expect(inputOf(f, result)).not.toContain(TOKEN);
+  });
+
+  it('keeps a job waiting, nothing sent, while the store can’t be read', async () => {
+    const f = await fleet();
+    await ok(f.home, ['grant', 'ana', 'credential', 'deploy-token']);
+    await f.ledger.setLaneStates([{ lane: 'fake/env', installed: true }]);
+    const id = await give(f, 'bo', 'fake/env', `deploy with ${TOKEN}`);
+    f.store.read = () => Promise.reject(new Error('the store is locked'));
+    const result = await dispatch(f.deps);
+    expect(result.started).toEqual([]);
+    expect(result.held).toMatchObject([{ task: id }]);
+    expect(result.held[0]!.why).toContain("your stored passwords can't be read");
+    expect(result.held[0]!.why).toContain('the store is locked');
+    expect((await f.ledger.task(id))?.state).toBe('queued');
+    expect(existsSync(path.join(path.dirname(f.sessions), 'fake-inputs'))).toBe(false);
+  });
+
+  /** A command of yours in this process, reading the fleet's store. */
+  async function yours(f: Fleet, argv: string[], userHome = tempDir()) {
+    let stdout = '';
+    let stderr = '';
+    const code = await main([...argv, '--colony', f.home], {
+      stdout: (text) => void (stdout += text),
+      stderr: (text) => void (stderr += text),
+      env: { HOME: userHome, USERPROFILE: userHome },
+      cwd: f.home,
+      homedir: userHome,
+      credentialStore: () => Promise.resolve(f.store),
+    });
+    return { code, stdout, stderr };
+  }
+
+  it('is hidden in a fleet to share, printed too, and nothing is printed with a locked store', async () => {
+    const f = await fleet();
+    await ok(f.home, ['grant', 'ana', 'credential', 'deploy-token']);
+    writeFileSync(path.join(f.home, 'persons', 'ana', 'rules.md'), `The token is ${TOKEN}.\n`);
+    const shared = await yours(f, ['fleet', 'save', 'team', '--share', '-o', '-']);
+    expect(shared.code, shared.stderr).toBe(0);
+    expect(shared.stdout).toContain('[hidden: deploy-token]');
+    expect(shared.stdout).not.toContain(TOKEN);
+    expect(shared.stderr).toContain('hid 1 stored password(s)');
+    f.store.read = () => Promise.reject(new Error('the store is locked'));
+    const locked = await yours(f, ['fleet', 'save', 'team', '--share', '-o', '-']);
+    expect(locked.code).toBe(3);
+    expect(locked.stderr).toContain("couldn't be hidden and nothing was sent");
+    expect(locked.stdout).toBe('');
+  });
+
+  it('is hidden in what sync shows of a past session', async () => {
+    const f = await fleet();
+    await ok(f.home, ['grant', 'ana', 'credential', 'deploy-token']);
+    const userHome = tempDir();
+    const dir = path.join(userHome, '.claude', 'projects', projectFolderName(f.home));
+    mkdirSync(dir, { recursive: true });
+    const line = (type: 'user' | 'assistant', content: unknown) =>
+      JSON.stringify({
+        type,
+        sessionId: 's-token',
+        cwd: f.home,
+        timestamp: new Date().toISOString(),
+        message: { role: type, content },
+      });
+    writeFileSync(
+      path.join(dir, 's-token.jsonl'),
+      `${line('user', `use ${TOKEN}`)}\n${line('assistant', [{ type: 'text', text: 'done' }])}\n`,
+    );
+    const shown = await yours(f, ['sync', '--show', 'claude-code', 's-token'], userHome);
+    expect(shown.code, shown.stderr).toBe(0);
+    expect(shown.stdout).toContain('use [hidden: deploy-token]');
+    expect(shown.stdout).not.toContain(TOKEN);
   });
 });
 

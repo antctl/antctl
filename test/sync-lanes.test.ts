@@ -32,6 +32,7 @@ function setup(options: {
     laneStates: async () =>
       new Map(Object.entries(options.states).map(([lane, state]) => [lane, { lane, state }])),
     spaces: async () => (options.spaces ?? []).map((row) => ({ ...row, running: [] })),
+    projects: async () => [],
   };
   return {
     ledger,

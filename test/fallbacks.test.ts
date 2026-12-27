@@ -126,11 +126,8 @@ describe('fallbacks in full (FR-13.10, FR-13.11)', () => {
     expect(started.lane).toBe('fake/report-b');
     expect(started.why).toMatch(/^a fallback: fake\/limit it is out-of-quota/);
     expect(started.skipped).toContainEqual({ lane: 'fake/limit', why: 'it is out-of-quota' });
-    // Every lane of the pool that ran out was tried and skipped, each with why.
-    expect(started.skipped.length).toBeGreaterThan(1);
-    expect(started.skipped.every((one) => one.lane.startsWith('fake/') && one.why !== '')).toBe(
-      true,
-    );
+    // Models on the plan that ran out come last, so none of them was tried on the way.
+    expect(started.skipped).toHaveLength(1);
   });
 });
 

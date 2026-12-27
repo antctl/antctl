@@ -253,6 +253,8 @@ export function flaky() { n++; if (n % 3 === 0) return 'ok'; throw new Error('fl
     const k = await kit({ home });
     expect(await k.ledger.history({ type: MOD_EVENTS.rolledBack })).toEqual([]);
     expect((await readBooks(k.ledger)).get('adapters/codex')?.strikes ?? 0).toBe(0);
+    // The failed login marked the tool logged out; this check is about the adapter, so ready again.
+    await k.ledger.setLaneStates([{ lane: 'fake/fail', installed: true }]);
     const failed = await cli(home, ['check', '--lane', 'fake/fail'], process.env);
     expect(failed.stdout).toMatch(/adapter-failure.*your adapter codex was switched off/);
     const [row] = await k.ledger.history({ type: MOD_EVENTS.rolledBack });

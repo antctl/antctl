@@ -5,7 +5,15 @@
 // disk, and over one a task needing a new worktree stays `queued` with the wait `disk`, its
 // assigner told once, until cleanup frees room. Every folder here is the test's own: a scratch
 // repository with a bare one as its `origin`, inside a temporary folder.
-import { existsSync, linkSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -283,6 +291,8 @@ describe('disk budgets (FR-06.08, FR-03.03, ADR-0027 point 5)', () => {
   it('keeps a task over its disk_budget queued with disk shown, then starts it after cleanup', async () => {
     const f = await fleet();
     const old = await runFailing(f, 'old');
+    // Ignored by git, so the copy holds no unsaved work and cleanup may remove it.
+    appendFileSync(path.join(f.repo, '.git', 'info', 'exclude'), 'big.bin\n');
     writeFileSync(path.join(old.dir, 'big.bin'), Buffer.alloc(64 * 1024, 3));
     await ok(f.home, ['limit', 'set', 'ana', 'disk_budget', '32KB']);
     const id = await give(f, 'new');

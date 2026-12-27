@@ -327,7 +327,7 @@ describe('detecting a tool through its adapter (FR-15.09)', () => {
 });
 
 describe('the contract (ADR-0017)', () => {
-  it('declares every adapter function (P04 adds the run functions, P11 the interactive ones, P16 the history source, P21 the ask flags, P22 trim)', () => {
+  it('declares every adapter function (P04 adds the run functions, P11 the interactive ones, P16 the history source, P21 the ask flags, P22 trim, P79 your own setup)', () => {
     expect(Object.keys(ADAPTER_FUNCTIONS)).toEqual([
       'detect',
       'parseDetect',
@@ -337,6 +337,7 @@ describe('the contract (ADR-0017)', () => {
       'resumeCommand',
       'sessionCheck',
       'interactiveCommand',
+      'ownSetup',
       'abilityConfig',
       'permissionFlags',
       'askFlags',

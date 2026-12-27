@@ -165,24 +165,20 @@ describe('assign without a goal (FR-09.30, R05 decision 1)', () => {
     expect(result.stderr).toBe('');
   });
 
-  it('records --fallback, which lets the task move to another vendor (FR-13.20)', async () => {
+  it('records --fallback, which lets the task move to another vendor where that is off (FR-13.20)', async () => {
     const home = await fleet(['ana']);
     const plain = await assign(home, ['ana', '--task', 'one']);
     const allowed = await assign(home, ['ana', '--task', 'two', '--fallback']);
     await withCore(home, async (ledger) => {
       const deps = { ledger, home, loader: new PartsLoader({ home }) };
       const options = { effort: 'low' as const, low: false };
-      expect((await pickRequestFor(deps, (await ledger.task(plain))!, options)).anyVendor).toBe(
-        false,
-      );
-      expect((await pickRequestFor(deps, (await ledger.task(allowed))!, options)).anyVendor).toBe(
-        true,
-      );
-      // The setting allows it for every task without its own say.
-      expect(
-        (await pickRequestFor({ ...deps, anyVendor: true }, (await ledger.task(plain))!, options))
-          .anyVendor,
-      ).toBe(true);
+      const anyVendorOf = async (id: string, anyVendor?: boolean) =>
+        (await pickRequestFor({ ...deps, anyVendor }, (await ledger.task(id))!, options)).anyVendor;
+      // Nothing said: another company's equal models may take over.
+      expect(await anyVendorOf(plain)).toBe(true);
+      // The setting keeps work with its own company, but for a task with its own say.
+      expect(await anyVendorOf(plain, false)).toBe(false);
+      expect(await anyVendorOf(allowed, false)).toBe(true);
     });
   });
 });

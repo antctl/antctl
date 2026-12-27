@@ -162,16 +162,18 @@ describe('joining copies into the folder', () => {
     expect([read('foo.txt'), read('a/b'), read('d')]).toEqual(['foo\n', 'b\n', 'a file now\n']);
   });
 
-  it('never writes over a file git ignores', async () => {
+  it('never writes over a file git ignores: yours stays, the rest goes in, and it is named', async () => {
     const { repo, read, write, copy, work } = shop({ '.gitignore': '.env\n' });
     write('.env', 'yours');
     const now = await commitOfNow(deps(), repo);
     const one = copy('one', now);
     writeFileSync(path.join(one, '.env'), 'other');
+    writeFileSync(path.join(one, 'new.txt'), 'new\n');
     git(one, 'add', '-f', '.env');
     const out = await joinCopies(deps(), repo, [work(one, now)]);
-    expect(out.joined).toEqual([]);
-    expect(out.conflicts[0]!.how[0]).toMatch(/\.env/);
+    expect(out.conflicts).toEqual([]);
+    expect(out.files).toEqual(['new.txt']);
+    expect(out.kept).toEqual(['.env']);
     expect(read('.env')).toBe('yours');
   });
 });

@@ -28,6 +28,11 @@ const SHA = '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432';
 async function reviewFleet(options: { project?: boolean } = {}) {
   const home = await fleet(['ana']);
   appendFileSync(path.join(home, 'lanes.toml'), SONNET);
+  // Sonnet as an equal of haiku here: what takes over is of the same level only.
+  appendFileSync(
+    path.join(home, 'antctl.toml'),
+    '\n[similar]\ncheap = ["claude-code/haiku", "codex/luna", "claude-code/sonnet"]\n',
+  );
   await ok(home, [
     'create',
     'person',
@@ -133,7 +138,7 @@ describe('the lane list of a review (ADR-0015 points 3–4, FR-06.15)', () => {
     const id = await longTaskId(f.home, out);
     expect(out).toMatch(/left out: codex\/luna \(lane codex\/luna is vendor openai's/);
     expect(out).toMatch(/left out: claude-code\/haiku \(its model haiku wrote the work/);
-    expect(out).toContain('picked: claude-code/sonnet, same vendor');
+    expect(out).toContain('picked: claude-code/sonnet, same company as the writer');
     const luna = await cli(f.home, [
       'assign',
       'rev',
@@ -173,10 +178,12 @@ describe('the lane list of a review (ADR-0015 points 3–4, FR-06.15)', () => {
     const status = await ok(f.home, ['status', f.goal]);
     expect(status).toMatch(
       new RegExp(
-        `reviews:\\n  task \\w{8} reviews task \\w{8} \\(same vendor\\): approve ${SHA.slice(0, 12)}`,
+        `reviews:\\n  task \\w{8} reviews task \\w{8} \\(same company as the writer\\): approve ${SHA.slice(0, 12)}`,
       ),
     );
-    expect(await ok(f.home, ['task', id])).toContain(`(same vendor): approve ${SHA.slice(0, 12)}`);
+    expect(await ok(f.home, ['task', id])).toContain(
+      `(same company as the writer): approve ${SHA.slice(0, 12)}`,
+    );
   });
 });
 
@@ -202,7 +209,7 @@ describe('a review verdict (ADR-0015 point 5, P08 point 0.13)', () => {
 });
 
 describe("the dispatcher checks a review's lane (ADR-0027, ADR-0015 point 3)", () => {
-  it("never moves a review to its author's vendor, and reads the author's runs again", async () => {
+  it("moves a review to its author's company only when no other has room, and never off a named model", async () => {
     const f = await reviewFleet();
     const id = await longTaskId(
       f.home,
@@ -230,10 +237,13 @@ describe("the dispatcher checks a review's lane (ADR-0027, ADR-0015 point 3)", (
         review: author,
       };
       expect(pickLane(facts, request)).toMatchObject({ lane: 'codex/luna' });
-      // codex/luna out: the review waits rather than move to anthropic.
+      // codex/luna out: a fresh agent of the writer's company looks, and that is said.
       const picked = pickLane(facts, { ...request, skip: ['codex/luna'] });
-      expect(picked.lane).toBeNull();
-      expect(picked.why).toMatch(/claude-code\/sonnet \(its vendor anthropic wrote the work/);
+      expect(picked).toMatchObject({ lane: 'claude-code/sonnet', sameCompany: true });
+      // A model named when the review was given is never replaced by the writer's.
+      const named = pickLane(facts, { ...request, skip: ['codex/luna'], namedLane: true });
+      expect(named.lane).toBeNull();
+      expect(named.why).toMatch(/claude-code\/sonnet \(its vendor anthropic wrote the work/);
     });
   });
 });

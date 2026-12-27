@@ -33,6 +33,13 @@ model = "sonnet"
 vendor = "anthropic"
 pool = "claude-plan"
 tier = "mid"
+
+[lanes."antigravity/flash"]
+tool = "antigravity"
+model = "flash"
+vendor = "google"
+pool = "gemini-plan"
+tier = "cheap"
 `;
 
 describe('the models it uses (P56)', () => {
@@ -49,37 +56,48 @@ describe('the models it uses (P56)', () => {
       ['codex-plan', plan('week 7%')],
     ]),
     model: 'claude-code/haiku',
-    named: [],
     anyVendor: true,
     limits: [],
     ...extra,
   });
 
-  it('shows the fallbacks it names, in order, the same plan as such', () => {
-    const lines = modelLines(facts({ named: ['claude-code/sonnet', 'codex/luna'] }));
-    expect(lines.map((one) => one.label)).toEqual(['Uses', 'Fallback', '']);
-    expect(lines[1]!.side).toBe('same plan');
-    expect(lines[2]!.side).toContain('7%');
+  it('shows the fallbacks it names, in order, in one line, without those on its own plan', () => {
+    const named = ['claude-code/sonnet', 'antigravity/flash', 'codex/luna'];
+    const lines = modelLines(facts({ said: { lanes: named } }));
+    expect(lines.map((one) => one.label)).toEqual(['Uses', 'When its plan is empty']);
+    expect(lines[1]!.value).toMatch(/flash.*, then .*luna/i);
+    expect(lines[1]!.value).not.toMatch(/sonnet/i);
+    expect(lines[1]!.bad).toBeUndefined();
+    expect(modelLines(facts({ said: { lanes: ['claude-code/sonnet'] } }))[1]!.value).toBe(
+      'it waits (the models named for it are all on its own plan)',
+    );
   });
 
   it('shows the ones antctl takes by itself when it names none, never "it waits"', () => {
-    const lines = modelLines(facts());
-    expect(lines.length).toBeGreaterThan(1);
-    expect(lines[1]).toMatchObject({ label: 'Fallback' });
-    expect(lines[1]!.side).toContain('picked by antctl');
-    expect(lines.some((one) => one.value.includes('it waits'))).toBe(false);
+    const [, line] = modelLines(facts());
+    expect(line).toMatchObject({ label: 'When its plan is empty' });
+    expect(line!.value).toMatch(/luna/i);
+    expect(line!.value).not.toContain('it waits');
   });
 
-  it('says it waits only when no other model is left', () => {
-    const lines = modelLines(facts({ states: new Map([ready('claude-code/haiku')]) }));
-    expect(lines.at(-1)).toMatchObject({ label: 'Fallback', value: 'no other model: it waits' });
+  it('says it waits only when no other model is left, or when none was asked for', () => {
+    const off = (lane: string) => ready(lane, { installed: false });
+    const states = new Map([
+      ready('claude-code/haiku'),
+      off('codex/luna'),
+      off('antigravity/flash'),
+    ]);
+    const alone = modelLines(facts({ states }));
+    expect(alone[1]!.value).toBe('it waits (no equal model on another plan)');
+    expect(modelLines(facts({ said: { none: true } }))[1]!.value).toBe(
+      'it waits (fallback is "none")',
+    );
   });
 
   it("marks a model that isn't there", () => {
-    expect(modelLines(facts({ named: ['codex/gone'] }))[1]).toMatchObject({
-      value: 'codex/gone (not found)',
-      bad: true,
-    });
+    const line = modelLines(facts({ said: { lanes: ['codex/gone'] } }))[1]!;
+    expect(line).toMatchObject({ bad: true });
+    expect(line.value).not.toContain('it waits (no equal');
   });
 });
 

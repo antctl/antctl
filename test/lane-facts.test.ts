@@ -292,43 +292,42 @@ describe('the lane picker (FR-13.09–FR-13.11, FR-09.16)', () => {
     });
   });
 
-  it('falls back in tier order, own vendor first, never to an unconfirmed lane', () => {
+  it('falls back to an equal model of another company, never up, never to an unconfirmed lane', () => {
     const picked = pickLane(facts({ out: ['pa'] }), request());
-    expect(picked).toMatchObject({ lane: 'a/mid' });
+    expect(picked).toMatchObject({ lane: 'b/cheap' });
     expect(picked.why).toMatch(/a fallback: a\/cheap pool pa is out of quota/);
-    const none = pickLane(facts({ out: ['pa', 'pb', 'pa2', 'pb2'] }), request({ anyVendor: true }));
+    const none = pickLane(facts({ out: ['pa', 'pb'] }), request());
     expect(none.lane).toBeNull();
     expect(none.why).not.toContain('c/new');
+    expect(none.why).not.toContain('a/mid');
   });
 
-  it('moves to another vendor only when allowed, and says so while it waits (FR-13.20, FR-13.12)', () => {
-    const waits = pickLane(facts({ out: ['pa', 'pa2'] }), request());
+  it('stays with its company where other companies are off, and says so while it waits (FR-13.20, FR-13.12)', () => {
+    const waits = pickLane(facts({ out: ['pa'] }), request({ anyVendor: false }));
     expect(waits.lane).toBeNull();
-    expect(waits.skipped.map((one) => one.lane)).toEqual(['a/cheap', 'a/mid']);
-    expect(waits.why).toMatch(/switching vendors isn't allowed for this task/);
+    expect(waits.skipped.map((one) => one.lane)).toEqual(['a/cheap']);
+    expect(waits.why).toMatch(/fallback_any_vendor = false keeps it with its own/);
     expect(waits.why).toMatch(/assign --fallback/);
-    expect(pickLane(facts({ out: ['pa', 'pa2'] }), request({ anyVendor: true }))).toMatchObject({
-      lane: 'b/cheap',
-    });
+    expect(pickLane(facts({ out: ['pa'] }), request())).toMatchObject({ lane: 'b/cheap' });
     // A lane named in fallback_lanes counts as allowed.
-    expect(pickLane(facts({ out: ['pa'] }), request({ fallbacks: ['b/cheap'] }))).toMatchObject({
-      lane: 'b/cheap',
-    });
-    // With no other vendor's lane ready, the waiting task says nothing of switching.
-    expect(pickLane(facts({ out: ['pa', 'pa2', 'pb'] }), request()).why).not.toMatch(
-      /switching vendors/,
+    expect(
+      pickLane(facts({ out: ['pa'] }), request({ anyVendor: false, fallbacks: ['b/cheap'] })),
+    ).toMatchObject({ lane: 'b/cheap' });
+    // With no other company's lane ready, the waiting task says nothing of switching.
+    expect(pickLane(facts({ out: ['pa', 'pb'] }), request({ anyVendor: false })).why).not.toMatch(
+      /fallback_any_vendor/,
     );
   });
 
-  it('never falls back to a strong lane unless the task ran on one (FR-13.21)', () => {
-    const mid = pickLane(facts({ out: ['pa2'] }), request({ lane: 'a/mid', anyVendor: true }));
+  it('never falls back to a strong lane by itself, only to one named (FR-13.21)', () => {
+    const mid = pickLane(facts({ out: ['pa2'] }), request({ lane: 'a/mid' }));
     expect(mid.lane).toBeNull();
     expect(mid.skipped.map((one) => one.lane)).toEqual(['a/mid']);
-    const strong = pickLane(
+    const named = pickLane(
       facts({ out: ['pa2'] }),
-      request({ lane: 'a/mid', ranOn: 'b/strong', anyVendor: true }),
+      request({ lane: 'a/mid', fallbacks: ['b/strong'] }),
     );
-    expect(strong.lane).toBe('b/strong');
+    expect(named.lane).toBe('b/strong');
   });
 
   it("skips a lane above its tool's cap, even the task's own; unconfirmed counts as strong (FR-08.27)", () => {
@@ -349,7 +348,10 @@ describe('the lane picker (FR-13.09–FR-13.11, FR-09.16)', () => {
   it("skips a fallback outside the assigner's allowed_lanes, and doesn't refuse", () => {
     const picked = pickLane(
       facts({ out: ['pa'] }),
-      request({ assigner: [limit('allowed_lanes', ['a/*'])] }),
+      request({
+        fallbacks: ['b/cheap', 'a/mid'],
+        assigner: [limit('allowed_lanes', ['a/*'])],
+      }),
     );
     expect(picked).toMatchObject({ lane: 'a/mid' });
     if (picked.lane === null) throw new Error('none');
@@ -410,12 +412,13 @@ describe("a run's end asks the picker (FR-13.10, FR-08.19, P06 point 0.8)", () =
         { lane: 'codex/luna', installed: true },
       ]);
       const run = { lane: 'claude-code/haiku' };
-      // Another vendor's lane only where switching vendors is allowed (FR-13.20).
+      // Another company's lane only where that isn't turned off (FR-13.20).
       const own = taskLanePicker({
         ledger,
         home,
         loader: new PartsLoader({ home }),
         effort: 'low',
+        anyVendor: false,
       });
       expect(await own((await ledger.task(id))!, run, 'out-of-quota')).toBeUndefined();
       const picker = taskLanePicker({
