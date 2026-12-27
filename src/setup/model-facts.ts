@@ -19,7 +19,7 @@ const VENDORS: Readonly<Record<string, string>> = {
 };
 
 /** A plan as people call it: `Claude`; `Claude, by Antigravity` when another tool gives it. */
-function planName(pool: string, lanes: LanesFile): string {
+export function planName(pool: string, lanes: LanesFile): string {
   const own = Object.values(lanes.lanes).filter((lane) => lane.pool === pool);
   const tools = [...new Set(own.map((lane) => lane.tool))];
   if (tools.length !== 1) return pool;

@@ -3,6 +3,7 @@
 // step's turn (the reply's block, or `report --answer`, the command winning), and the worker's slim
 // base for a flow step. The engine itself is the ledger's and `engine.ts`'s: nothing here decides
 // where a run goes next.
+import { wentToWriters } from '../lanes/review.js';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ToolLevel } from '../adapters/contract.js';
@@ -347,8 +348,24 @@ export async function entryPlan(
     inlineMax: INLINE_MAX_BYTES,
     soFar: await saidSoFar(ledger, run, flow, step),
     doubts: script?.mayChange === true,
+    sameCompany: await fromWriters(ledger, run, step),
   });
   return { entry, run, flow, step, brief, inputs, hashes, doubts: script?.mayChange === true };
+}
+
+/** The step's inputs that a look gave on the writer's own company. */
+async function fromWriters(ledger: Ledger, run: FlowRunRow, step: SnapStep): Promise<string[]> {
+  const tasks = new Map((await ledger.flowEntries(run.id)).map((one) => [one.id, one.task]));
+  const out: string[] = [];
+  for (const name of step.gets) {
+    const [output, of] = name.split('@');
+    const given = (await ledger.flowOutputs(run.id, { name: output! })).filter(
+      (one) => of === undefined || tasks.has(one.entry),
+    );
+    const task = tasks.get(given.at(-1)?.entry ?? '');
+    if (task && (await wentToWriters(ledger, task))) out.push(output!);
+  }
+  return out;
 }
 
 /** What was said in a script's conversation before this turn, for an agent that starts anew in it (P74). */

@@ -10,6 +10,7 @@
 // resume an earlier run's session (FR-09.09), take messages that came meanwhile as their next turn
 // (FR-10.15), and end `waiting` after a request, stopping a turn that goes on (P06 point 0.11). A
 // setup that isn't only antctl's refuses the run (`refused`, FR-09.18).
+import { wentToWriters } from '../lanes/review.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -1926,7 +1927,12 @@ export async function recordReport(
       : ((await ledger.taskCreated(identity.task))?.body as Record<string, unknown> | undefined);
   const review =
     typeof created?.reviews === 'string'
-      ? { reviews: created.reviews, ...(created.same_vendor === true ? { same_vendor: true } : {}) }
+      ? {
+          reviews: created.reviews,
+          ...(created.same_vendor === true || (await wentToWriters(ledger, identity.task!))
+            ? { same_vendor: true }
+            : {}),
+        }
       : {};
   await ledger.as(runCaller(identity)).append({
     type: WORK_EVENTS.report,

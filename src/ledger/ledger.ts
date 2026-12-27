@@ -1407,6 +1407,8 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'reviews',
     'same_vendor',
     'fallback_any_vendor',
+    'fallback',
+    'lane_named',
     'paid_use',
     // The tool level and base the task asked for (P22); the base file's path stays text.
     'tools',
@@ -7436,6 +7438,17 @@ export class Ledger {
   }
 
   /** What a run's start-up context loaded (its `run.context` row), if it's recorded. */
+  /** Why a run got its model, as its start says it. */
+  async runWhy(run: string): Promise<string | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.why') AS why FROM history
+         WHERE type = ? AND json_extract(body, '$.run') = ? LIMIT 1`,
+      )
+      .get(WORK_EVENTS.runStarted, run);
+    return typeof raw?.why === 'string' ? raw.why : undefined;
+  }
+
   async runContext(run: string): Promise<Record<string, unknown> | undefined> {
     const raw = this.db
       .prepare(
@@ -11662,6 +11675,7 @@ export class Ledger {
       flow_entry: entry,
       ...(step.effort === undefined ? {} : { effort: step.effort }),
       ...(step.paidUse === undefined ? {} : { paid_use: step.paidUse }),
+      ...(step.fallback === undefined ? {} : { fallback: step.fallback }),
       ...(step.tools === undefined ? {} : { tools: step.tools }),
       ...(step.base === undefined ? {} : { base: step.base }),
       // One branch per flow run: the entry takes over the worktree the run's latest entry left.

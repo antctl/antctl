@@ -1,14 +1,11 @@
-// The lane picker (FR-13.09–FR-13.11, FR-13.20, FR-13.21, FR-09.16, FR-09.18, FR-08.06, FR-08.27;
-// ADR-0027 point 4; P06 phase 7): the lane a task's run uses now. First the task's own lane, then
-// the agent's `fallback_lanes` in turn, or, with none set, lanes of the same tier or higher of the
-// same vendor, own-vendor tool first, then, only where switching vendors is allowed, other
-// vendors'; a `strong` lane only for a task that ran on one. A lane the task can't use is skipped,
-// never refused: one above its tool's cap (even the task's own), one that isn't `ready`, whose pool
-// is out or is `probing` with its one run going, outside the agent's or the assigner's
-// `allowed_lanes` or the project's `allowed_vendors`, lacking an ability the agent needs, unable to
-// run the effort within `max_effort`, or, for `low` work, without spare quota or above the tier it
-// ran on. It doesn't choose for anyone: every lane it may return is one the task's agent and
-// assigner may use.
+// The lane picker: the lane a task's run uses now. First the task's own lane, then what takes over:
+// the models or the group named for it, or, with nothing named, the equal models of `similar.ts`
+// (`fallback.ts` says which holds). A lane the task can't use is skipped, never refused: one above
+// its tool's cap (even the task's own), one that isn't `ready`, whose pool is out or is
+// `probing` with its one run going, outside the agent's or the assigner's `allowed_lanes` or the
+// project's `allowed_vendors`, lacking an ability the agent needs, unable to run the effort
+// within `max_effort`, or, for `low` work, without spare quota. It doesn't choose for anyone:
+// every lane it may return is one the task's agent and assigner may use.
 import { effortOfTask } from '../agents/effort.js';
 import { abilityProblem } from '../agents/load.js';
 import { parseAgentRef } from '../agents/names.js';
@@ -29,7 +26,16 @@ import type { PartsLoader, Resolution } from '../mods/loader.js';
 import { readPoolViews, type PoolView } from '../quota/windows.js';
 import type { Effort } from './effort.js';
 import { capAllows, capOf, capWhy } from './caps.js';
-import { ANY_VENDOR_HINT, anyVendorOf } from './fallback.js';
+import {
+  agentFallback,
+  ANY_VENDOR_HINT,
+  anyVendorOf,
+  askedOf,
+  fallbackSaid,
+  type FallbackValue,
+} from './fallback.js';
+import { groupOrder, groupsOf, similarGroups } from './similar.js';
+import { loadSettings } from '../settings/settings.js';
 import { loggedOutLanes } from './logged-out.js';
 import { paidPools, paidUseOf } from '../quota/paid.js';
 import { DEFAULT_SPARE_THRESHOLD, readLanes, type LanesFile, type Tier } from './lanes-file.js';
@@ -55,6 +61,8 @@ export interface PickFacts {
   paidPools?: ReadonlySet<string> | undefined;
   /** Why each lane whose tool is logged out gets no work. */
   loggedOut?: ReadonlyMap<string, string> | undefined;
+  /** The groups of equal models you wrote (`[similar]` in antctl.toml). */
+  similar?: Readonly<Record<string, readonly string[]>> | undefined;
 }
 
 export async function readPickFacts(
@@ -75,6 +83,7 @@ export async function readPickFacts(
     spare: views,
     loggedOut: await loggedOutLanes(ledger),
     paidPools: await paidPools(ledger, await ledger.poolStates()),
+    similar: (await loadSettings(home)).settings.similar,
   };
 }
 
@@ -90,10 +99,18 @@ export interface PickRequest {
   low: boolean;
   /** A backlog job with no model named (P55): any cheap or mid lane, the emptiest plan first. */
   emptiest?: boolean | undefined;
-  /** The agent's `fallback_lanes`; none means lanes of the same tier or higher. */
+  /** The models named to take over, in order; empty when none are. */
   fallbacks: readonly string[];
-  /** Switching vendors is allowed for it (FR-13.20); false when not given. */
+  /** The group named to take over. */
+  group?: string | undefined;
+  /** `fallback = "none"`: it waits for its own plan. */
+  none?: boolean | undefined;
+  /** The job's or agent's tier, which says the group when its model is in several. */
+  level?: string | undefined;
+  /** Another company's equal models may take over; true when not given. */
   anyVendor?: boolean | undefined;
+  /** A review's model was named when it was given out, so its company is never replaced. */
+  namedLane?: boolean | undefined;
   assignee: readonly HeldLimit[];
   assigner: readonly HeldLimit[];
   project: readonly HeldLimit[];
@@ -124,6 +141,8 @@ export type Picked =
       probe: boolean;
       /** The lanes tried before it, each with why it was skipped (FR-13.10). */
       skipped: { lane: string; why: string }[];
+      /** A look that was to come from another company goes to the writer's. */
+      sameCompany?: boolean;
     }
   | {
       lane: null;
@@ -140,21 +159,6 @@ export const TIER_RANK: Readonly<Record<Tier, number>> = {
   unconfirmed: -1,
 };
 
-/** The vendor most of a tool's lanes have: the tool's own (FR-08.09). */
-function toolVendors(lanes: LanesFile): Map<string, string> {
-  const counts = new Map<string, Map<string, number>>();
-  for (const lane of Object.values(lanes.lanes)) {
-    const byVendor = counts.get(lane.tool) ?? new Map<string, number>();
-    byVendor.set(lane.vendor, (byVendor.get(lane.vendor) ?? 0) + 1);
-    counts.set(lane.tool, byVendor);
-  }
-  const out = new Map<string, string>();
-  for (const [tool, byVendor] of counts) {
-    out.set(tool, [...byVendor].sort((a, b) => b[1] - a[1])[0]![0]);
-  }
-  return out;
-}
-
 /** True while every window of the pool is below its threshold (FR-13.09). */
 export function hasSpare(facts: PickFacts, pool: string): boolean {
   const view = facts.spare?.get(pool);
@@ -166,41 +170,36 @@ export function hasSpare(facts: PickFacts, pool: string): boolean {
 }
 
 /**
- * The order the lanes are tried in, after the task's own (FR-13.11): the agent's `fallback_lanes`
- * as named; else lanes of the same tier or higher of the own lane's vendor, then, only where
- * switching vendors is allowed (FR-13.20), other vendors'; `strong` ones only for a task that ran
- * on a strong lane (FR-13.21).
+ * The order the lanes are tried in, after the task's own: the ones named for it; none with
+ * `"none"`; a named group's; else the equal models of its group, of its own company only where
+ * `fallback_any_vendor = false` holds.
  */
 export function fallbackOrder(
-  facts: Pick<PickFacts, 'lanes'>,
-  request: Pick<PickRequest, 'lane' | 'ranOn' | 'fallbacks' | 'anyVendor'>,
+  facts: Pick<PickFacts, 'lanes' | 'similar' | 'percents'>,
+  request: Pick<PickRequest, 'lane' | 'fallbacks' | 'anyVendor' | 'group' | 'none' | 'level'>,
 ): string[] {
+  if (request.none === true) return [];
   if (request.fallbacks.length > 0) return [...request.fallbacks];
   const own = facts.lanes.lanes[request.lane];
-  const base = own ? TIER_RANK[own.tier] : 0;
-  const ranOn = facts.lanes.lanes[request.ranOn ?? request.lane];
-  const strong = ranOn?.tier === 'strong';
-  const vendors = toolVendors(facts.lanes);
-  const names = Object.keys(facts.lanes.lanes);
-  const sameVendor = (lane: { vendor: string }): boolean => lane.vendor === own?.vendor;
-  return names
-    .filter((name) => {
-      const lane = facts.lanes.lanes[name]!;
-      if (lane.tier === 'unconfirmed' || TIER_RANK[lane.tier] < base) return false;
-      if (lane.tier === 'strong' && !strong) return false;
-      return request.anyVendor === true || sameVendor(lane);
-    })
-    .map((name, at) => ({ name, at, lane: facts.lanes.lanes[name]! }))
-    .sort(
-      (a, b) =>
-        Number(sameVendor(b.lane)) - Number(sameVendor(a.lane)) ||
-        TIER_RANK[a.lane.tier] - TIER_RANK[b.lane.tier] ||
-        Number(vendors.get(b.lane.tool) === b.lane.vendor) -
-          Number(vendors.get(a.lane.tool) === a.lane.vendor) ||
-        a.at - b.at,
-    )
-    .map((one) => one.name);
+  if (!own) return [];
+  const groups = similarGroups(facts.lanes, facts.similar);
+  const names =
+    request.group !== undefined
+      ? [request.group]
+      : groupsOf(facts.lanes, groups, request.lane, request.level);
+  const order = names.flatMap((name) => {
+    const group = groups.get(name);
+    return group ? groupOrder(facts.lanes, group, request.lane, facts.percents) : [];
+  });
+  const anyCompany = request.group !== undefined || request.anyVendor !== false;
+  return [...new Set(order)].filter(
+    (name) => anyCompany || facts.lanes.lanes[name]!.vendor === own.vendor,
+  );
 }
+
+/** Nothing was named for it, so equal models take over. */
+const byItself = (request: Pick<PickRequest, 'fallbacks' | 'group' | 'none'>): boolean =>
+  request.fallbacks.length === 0 && request.group === undefined && request.none !== true;
 
 /**
  * The lanes of a backlog job with no model named (P55): every `cheap` or `mid` one, those first whose
@@ -330,7 +329,9 @@ export function pickLane(facts: PickFacts, request: PickRequest): Picked {
       skipped.push({ lane: name, why: 'its run just failed there' });
       continue;
     }
-    const why = unusable(facts, request, name, tierCap);
+    // An equal model is of the same level whatever its tier says, e.g. Gemini Helium in `mid`.
+    const equal = !emptiest && name !== request.lane && byItself(request);
+    const why = unusable(facts, request, name, equal ? undefined : tierCap);
     if (why) {
       if (why.busy) busy = true;
       skipped.push({ lane: name, why: why.why });
@@ -350,71 +351,38 @@ export function pickLane(facts: PickFacts, request: PickRequest): Picked {
       skipped,
     };
   }
-  const why =
+  // No other company has room for a look: a fresh agent of the writer's takes it.
+  const { review } = request;
+  if (review && !review.sameVendor && request.namedLane !== true && !busy && !emptiest) {
+    const own = pickLane(facts, { ...request, review: { ...review, sameVendor: true } });
+    if (own.lane !== null) {
+      return {
+        ...own,
+        sameCompany: true,
+        why: `${own.why}; no other company has room, so it is the writer's company`,
+      };
+    }
+  }
+  let why =
     skipped.length === 0
       ? 'no lane to try'
       : `no lane it can use now: ${skipped.map((one) => `${one.lane} (${one.why})`).join('; ')}`;
-  return {
-    lane: null,
-    why: otherVendorReady(facts, request, tried, tierCap) ? `${why}; ${ANY_VENDOR_HINT}` : why,
-    busy,
-    skipped,
-  };
-}
-
-/**
- * True when another vendor's lane outside the order could take the task now, so the waiting task
- * says switching vendors isn't allowed for it and how to allow it (FR-13.12).
- */
-function otherVendorReady(
-  facts: PickFacts,
-  request: PickRequest,
-  tried: ReadonlySet<string>,
-  tierCap: number | undefined,
-): boolean {
-  if (request.anyVendor === true || request.emptiest) return false;
-  const own = facts.lanes.lanes[request.lane];
-  if (!own) return false;
-  const skip = new Set(request.skip ?? []);
-  return Object.entries(facts.lanes.lanes).some(
-    ([name, lane]) =>
-      !tried.has(name) &&
-      !skip.has(name) &&
-      lane.vendor !== own.vendor &&
-      lane.tier !== 'strong' &&
-      lane.tier !== 'unconfirmed' &&
-      TIER_RANK[lane.tier] >= TIER_RANK[own.tier] &&
-      unusable(facts, request, name, tierCap) === null,
-  );
-}
-
-/**
- * A person's `fallback_lanes`, `fallback_any_vendor` and abilities from its `person.toml`; none
- * when it can't be read.
- */
-async function personSettings(
-  home: string,
-  name: string,
-): Promise<{ fallbacks: string[]; anyVendor?: boolean; abilities: string[] }> {
-  const file = path.join(home, ...settingsPath('person', name).split('/'));
-  if (!existsSync(file)) return { fallbacks: [], abilities: [] };
-  try {
-    const settings = parsePersonToml(await readTextFile(file), file);
-    return {
-      fallbacks: settings.fallback_lanes,
-      ...(settings.fallback_any_vendor === undefined
-        ? {}
-        : { anyVendor: settings.fallback_any_vendor }),
-      abilities: settings.abilities,
-    };
-  } catch {
-    return { fallbacks: [], abilities: [] };
+  if (request.none === true) why += '; its fallback is "none", so it waits for its own plan';
+  if (
+    request.anyVendor === false &&
+    byItself(request) &&
+    !emptiest &&
+    pickLane(facts, { ...request, anyVendor: true }).lane !== null
+  ) {
+    why += `; ${ANY_VENDOR_HINT}`;
   }
+  return { lane: null, why, busy, skipped };
 }
 
 /**
- * What the picker needs about a task, from the ledger and your colony. `deps.anyVendor` is the
- * settings' `fallback_any_vendor`, under the task's `--fallback` and its person's (FR-13.20).
+ * What the picker needs about a task, from the ledger and your colony. `deps.anyVendor` and
+ * `deps.fallback` are the settings' `[runs] fallback_any_vendor` and `fallback`, under what the
+ * task, its agent and its project say.
  */
 export async function pickRequestFor(
   deps: {
@@ -422,6 +390,8 @@ export async function pickRequestFor(
     home: string;
     loader: PartsLoader;
     anyVendor?: boolean | undefined;
+    /** `[runs] fallback` of antctl.toml. */
+    fallback?: FallbackValue | undefined;
     /** `[runs] paid_use` of antctl.toml. */
     paidUse?: boolean | undefined;
   },
@@ -432,14 +402,8 @@ export async function pickRequestFor(
   const owner = task.owner ?? '';
   const ref = parseAgentRef(owner);
   const bare = owner.startsWith('bare:');
-  let fallbacks: string[] = [];
-  let abilities: string[] = [];
-  let personAnyVendor: boolean | undefined;
-  if (ref?.kind === 'person') {
-    const settings = await personSettings(deps.home, ref.name);
-    ({ fallbacks, abilities } = settings);
-    personAnyVendor = settings.anyVendor;
-  }
+  const own = await agentFallback(deps.home, owner);
+  let abilities = ref?.kind === 'person' ? await personAbilities(deps.home, ref.name) : [];
   const created = ((await ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
   if (bare) {
     const named =
@@ -448,13 +412,23 @@ export async function pickRequestFor(
   }
   const anyVendor = anyVendorOf(
     created.fallback_any_vendor === true ? true : undefined,
-    personAnyVendor,
+    own.anyVendor,
     deps.anyVendor,
   );
+  const said = await fallbackSaid(deps, {
+    task: task.id,
+    agent: owner,
+    project: task.project,
+    everywhere: deps.fallback,
+  });
   const runs = await ledger.runs(task.id);
-  const review = await reviewAuthorOf(ledger, deps.home, task);
+  const review =
+    (await reviewAuthorOf(ledger, deps.home, task)) ??
+    (await flowLookAuthor(ledger, deps.home, task, own.tools));
   return {
     ...(review ? { review } : {}),
+    ...(created.lane_named === true ? { namedLane: true } : {}),
+    ...(own.tier === undefined ? {} : { level: own.tier }),
     lane: task.lane ?? '',
     ...(runs.length > 0 ? { ranOn: runs.at(-1)!.lane } : {}),
     effort: options.effort,
@@ -466,7 +440,7 @@ export async function pickRequestFor(
       everywhere: deps.paidUse === true,
     }),
     ...(created.backlog === 'any' ? { emptiest: true } : {}),
-    fallbacks,
+    ...askedOf(said, (await readLanes(deps.home)).file),
     anyVendor,
     assignee: await heldLimits(ledger, bare ? 'bare' : owner),
     // The assigner's `allowed_lanes` hold only for a lane it picked (P44 point 4); the task says.
@@ -484,6 +458,53 @@ export async function pickRequestFor(
         : new Map(),
     ...(options.skip ? { skip: options.skip } : {}),
   };
+}
+
+/** A person's abilities from its `person.toml`; none when it can't be read. */
+async function personAbilities(home: string, name: string): Promise<string[]> {
+  const file = path.join(home, ...settingsPath('person', name).split('/'));
+  if (!existsSync(file)) return [];
+  try {
+    return parsePersonToml(await readTextFile(file), file).abilities;
+  } catch {
+    return [];
+  }
+}
+
+/** The tool levels that change nothing. */
+const LOOKS: readonly string[] = ['none', 'read'];
+
+/**
+ * A flow step that only looks, on a model of another company than all who wrote before it in the
+ * flow run, is a look by another company: when it falls back, it goes to a third one first.
+ * `tools` are its agent's.
+ */
+async function flowLookAuthor(
+  ledger: Ledger,
+  home: string,
+  task: TaskRow,
+  tools: string | undefined,
+): Promise<ReviewAuthor | undefined> {
+  const run = flowOfAssigner(task.assigner);
+  if (run === undefined) return undefined;
+  const toolsOf = async (id: string): Promise<unknown> =>
+    ((await ledger.taskCreated(id))?.body as { tools?: unknown } | undefined)?.tools;
+  if (!LOOKS.includes(String((await toolsOf(task.id)) ?? tools))) return undefined;
+  const lanes = (await readLanes(home)).file;
+  const vendors = new Set<string>();
+  for (const entry of await ledger.flowEntries(run)) {
+    if (entry.task === task.id) break;
+    if (entry.task === null) continue;
+    const before = await ledger.task(entry.task);
+    if (!before || before.lane === null || lanes.lanes[before.lane] === undefined) continue;
+    const level =
+      (await toolsOf(before.id)) ?? (await agentFallback(home, before.owner)).tools ?? 'full';
+    if (LOOKS.includes(String(level))) continue;
+    for (const one of (await authorOf(ledger, lanes, before)).vendors) vendors.add(one);
+  }
+  const mine = lanes.lanes[task.lane ?? '']?.vendor;
+  if (vendors.size === 0 || mine === undefined || vendors.has(mine)) return undefined;
+  return { task: '', vendors: [...vendors], models: [], sameVendor: false };
 }
 
 /**
@@ -553,6 +574,7 @@ export function taskLanePicker(deps: {
   loader: PartsLoader;
   effort: Effort;
   anyVendor?: boolean | undefined;
+  fallback?: FallbackValue | undefined;
   paidUse?: boolean | undefined;
 }): (task: TaskRow, run: { lane: string }, reason: EndReason) => Promise<string | undefined> {
   return async (task, run, reason) => {

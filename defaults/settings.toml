@@ -112,10 +112,13 @@ interruptions_in_a_row = 2
 # `failed` reports of one task on one lane at one effort after which its assigner is told to move it up: retry it at
 # a higher effort or on a stronger lane. The assigner chooses; {{product}} never raises an effort by itself.
 failures_to_move_up = 2
-# A task whose vendor has no lane left may move to another vendor's lane on its own. Off by default: it waits for
-# quota instead. A person's `fallback_any_vendor` in its person.toml, and `{{command}} assign --fallback` for one
-# task, win over this. A lane named in a person's `fallback_lanes` counts as allowed anyway.
-fallback_any_vendor = false
+# When a model can't be used, e.g. its plan is used up, an equal model takes over (see [similar] below). Something
+# named is never broken: the work waits instead. `fallback` names it for everything: a list of models, a group, or
+# "none" (wait for its own plan). The nearest saying wins: `{{command}} assign --fallback` or a flow's step, then a
+# person.toml or process.toml, then a project.toml, then this.
+# fallback = "none"
+# `false` keeps work with the models of its own company (`{{command}} lane other-companies off`).
+# fallback_any_vendor = false
 # A plan that is used up counts as empty, also when its company would go on for money (Claude's extra usage).
 # `true` lets runs go on for money. A `paid_use` in a project's project.toml, a person's person.toml, a process's
 # process.toml, a flow's step or `{{command}} assign --paid-use` wins over this, the nearest first.
@@ -130,6 +133,14 @@ base_environment = [
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
   "{{colony_env}}", "{{nest_env}}",
 ]
+
+# Models that can take over from each other, of the same level. `{{command}} lane similar` shows the groups as
+# they stand. A group you write here replaces the shipped one of that name whole and stays as you wrote it; the
+# others get new models by themselves, each by its tier. Your own groups work too (`fallback = "pictures"`).
+# [similar]
+# strong = ["claude-code/opus", "antigravity/gemini-4-neon", "antigravity/claude-opus-5-5", "antigravity/gemini-helium"]
+# mid = ["claude-code/sonnet", "antigravity/claude-sonnet-5-5", "antigravity/gemini-helium"]
+# cheap = ["claude-code/haiku", "antigravity/gemini-4-hydrogen", "codex/gpt-6-luna"]
 
 [quota]
 # Minutes between checks for a used-up quota pool's reset when its agent tool doesn't say when: each failed check

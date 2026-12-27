@@ -1,7 +1,7 @@
 // The reviewer's lanes (ADR-0015 points 3–4, FR-06.15, FR-08.21; P08 point 0.14): one list,
 // built with the lane picker's own filters, that whoever assigns a review picks from. It starts
-// from the reviewer's `default_lane` and `fallback_lanes` (with none, lanes of the same tier or
-// higher, never higher for `low` work) and keeps the lanes the review can use: ready, within both
+// from the reviewer's `default_lane` and what takes over from it (the named models, else the equal
+// ones) and keeps the lanes the review can use: ready, within both
 // sides' `allowed_lanes` and the project's `allowed_vendors`, with the reviewer's abilities, within
 // `max_effort`. Of these, the lanes of a vendor that isn't the author's are offered; when there are
 // none, a different model of the author's vendor (`same_vendor`). A lane of the author's own model
@@ -91,6 +91,20 @@ export interface ReviewStatus {
   verdicts: { sha: string; verdict: 'approve' | 'changes-requested' }[];
 }
 
+/** Where it's kept that a task's latest run was a look by the writer's own company. */
+const sameCompanyCursor = (task: string): string => `same-company:${task}`;
+
+/** Notes, as a look's run starts, whether it went to the writer's company. */
+export async function noteCompany(ledger: Ledger, task: string, same: boolean): Promise<void> {
+  if (!same && (await ledger.cursor(sameCompanyCursor(task))) === undefined) return;
+  await ledger.setCursor(sameCompanyCursor(task), same ? 'writer' : 'other');
+}
+
+/** True when `task`'s look, to come from another company, went to the writer's. */
+export async function wentToWriters(ledger: Ledger, task: string): Promise<boolean> {
+  return (await ledger.cursor(sameCompanyCursor(task))) === 'writer';
+}
+
 /** `task`'s review, when its assignment named one with `--reviews`. */
 export async function reviewStatus(
   ledger: Ledger,
@@ -105,11 +119,12 @@ export async function reviewStatus(
       if (verdict) verdicts.push(verdict);
     }
   }
-  return { of: created.reviews, sameVendor: created.same_vendor === true, verdicts };
+  const sameVendor = created.same_vendor === true || (await wentToWriters(ledger, task));
+  return { of: created.reviews, sameVendor, verdicts };
 }
 
 /** A review as one line: what it reviews, on which vendor, and its verdicts. */
 export function reviewText(review: ReviewStatus, short: (id: string) => string): string {
   const verdicts = review.verdicts.map((one) => `${one.verdict} ${one.sha.slice(0, 12)}`);
-  return `reviews task ${short(review.of)}${review.sameVendor ? ' (same vendor)' : ''}: ${verdicts.join(', ') || 'no verdict yet'}`;
+  return `reviews task ${short(review.of)}${review.sameVendor ? ' (same company as the writer)' : ''}: ${verdicts.join(', ') || 'no verdict yet'}`;
 }

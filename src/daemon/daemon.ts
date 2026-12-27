@@ -86,6 +86,7 @@ import { anyUiOpen } from '../ui/presence.js';
 import { dropWrongSizes, dropWrongWeights } from '../quota/observe.js';
 import { recheckLogins } from '../lanes/logged-out.js';
 import { tellNewlyShut } from '../limits/newly-shut.js';
+import { tellFallbackNews } from '../lanes/fallback-news.js';
 import { refreshLimits } from '../quota/refresh.js';
 import { checkThresholds, readPoolViews, type PoolView } from '../quota/windows.js';
 import { readLanes } from '../lanes/lanes-file.js';
@@ -1008,6 +1009,7 @@ export class Daemon {
       if (!this.sizesChecked) {
         this.sizesChecked = true;
         for (const why of await tellNewlyShut(ledger, home)) log(why);
+        for (const why of await tellFallbackNews(ledger, home)) log(why);
         for (const one of await dropWrongSizes({ ledger, home, settings })) {
           log(
             `took back the learned size of ${one.pool}'s ${one.window} window: ${one.size} is less than one run used (${one.largest})`,

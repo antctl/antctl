@@ -158,6 +158,10 @@ const STEP_VALIDATORS: Record<string, Validator> = {
   idempotent: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
   resume: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
   paid_use: (value) => (typeof value === 'boolean' ? undefined : 'true or false'),
+  fallback: (value) =>
+    typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'))
+      ? undefined
+      : 'a list of models, a group or "none"',
   was: nonEmpty,
 };
 

@@ -34,6 +34,7 @@ import { handedIn } from '../host-api/handed-in.js';
 import { heldLimits } from '../limits/check-data.js';
 import { authorOf, readPickFacts, reviewAuthorOf, reviewProblem } from '../lanes/pick.js';
 import { capOf, capWords, isCapped } from '../lanes/caps.js';
+import { askedOf, fallbackSaid, saidOf, type FallbackValue } from '../lanes/fallback.js';
 import { reviewLaneLines, reviewLanes, type ReviewLanes } from '../lanes/review.js';
 
 export interface AssignDeps extends AssignmentDeps {
@@ -55,8 +56,10 @@ export interface NewAssignment {
    * `done` when the task is final (FR-09.30). Made only once every check passed.
    */
   oneOff?: { project: string | null };
-  /** It may move to another vendor's lanes when its own run out (FR-13.20, `--fallback`). */
+  /** Another company's equal models may take over, whatever its agent says (bare `--fallback`). */
   anyVendor?: boolean | undefined;
+  /** What takes over from its model, as `--fallback` names it. */
+  fallback?: FallbackValue | undefined;
   /** The job's own `paid_use`; only you give it. */
   paidUse?: boolean | undefined;
   /** Required for a bare lane; a person's `default_lane` otherwise. */
@@ -186,6 +189,7 @@ async function chooseReviewLane(
     low: boolean;
     effort: Effort;
     reviews: string;
+    fallback?: FallbackValue | undefined;
     abilities?: readonly string[] | undefined;
     command: string;
   },
@@ -218,10 +222,23 @@ async function chooseReviewLane(
   const list = reviewLanes(
     facts,
     {
-      lane: bare ? (input.given ?? '') : (info?.person?.default_lane ?? input.given ?? ''),
+      lane: bare
+        ? (input.given ?? '')
+        : (info?.person?.default_lane ?? input.given ?? deps.laneOfProcess ?? ''),
       effort: input.effort,
       low: input.low,
-      fallbacks: bare ? [] : (info?.person?.fallback_lanes ?? []),
+      ...askedOf(
+        saidOf(input.fallback) ??
+          (await fallbackSaid(
+            { ledger, home: deps.home },
+            {
+              agent: bare ? undefined : input.owner,
+              project: input.project,
+              everywhere: deps.settings.runs.fallback,
+            },
+          )),
+        facts.lanes,
+      ),
       // The list is an offer whoever assigns picks a lane from by name: every vendor's is in it.
       anyVendor: true,
       assignee: await heldLimits(ledger, bare ? 'bare' : input.owner),
@@ -446,6 +463,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           low: goal.priority === 'low',
           effort,
           reviews: input.reviews,
+          fallback: input.fallback,
           abilities: input.abilities,
           command: `${command} --reviews ${input.reviews}`,
         });
@@ -534,6 +552,8 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ),
           ...(input.why === undefined ? {} : { why: input.why }),
           ...(input.anyVendor === true ? { fallback_any_vendor: true } : {}),
+          ...(input.fallback === undefined ? {} : { fallback: input.fallback }),
+          ...(review && input.lane !== undefined ? { lane_named: true } : {}),
           ...(input.paidUse === undefined ? {} : { paid_use: input.paidUse }),
           // Whether its assigner picked the lane: when it did, the assigner's `allowed_lanes`
           // hold at dispatch and on fallbacks (P44 point 4).

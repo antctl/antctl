@@ -3,12 +3,13 @@
 // the job to judge.
 
 export const API_TEXT = `A flow script is plain JavaScript with await. It has only these:
-agent(text, { who, tools, gives, effort, label, shared, copy, in, changes })
+agent(text, { who, tools, gives, effort, fallback, label, shared, copy, in, changes })
   gives a job to an agent and gives back its answer, or null when it failed after one more try.
   who: a person, a process or a model, e.g. 'claude-code/haiku'.
   tools: 'none', 'read' (a model's own when not said), 'edit', 'shell', 'full'.
   gives: the shape of the answer: 'text', 'number', 'yes/no' (true or false), 'a|b', ['text'], { name: 'text', 'maybe?': 'number' }, { '*': 'text' }.
   changes: true gives it what the flow changed so far.
+  fallback: only when the owner asked for one: a list of models, a group, or 'none' (it waits). Else an equal model takes over by itself.
 open(who, { does, tools, gives, label, ... }) gives an agent that keeps its conversation: await a.say(text), again and again.
 cmd(command, { label, shared, in }) gives { ok, exit, text }. It runs in this computer's own shell, ${process.platform === 'win32' ? 'cmd.exe: `type`, `dir`, `findstr`, not `cat`, `ls`, `grep`; `node -e` works everywhere' : 'sh'}.
 ask(question, { answers, after, then }) asks the owner and gives { answer, note }; with after ('30m') and then it goes on by itself.

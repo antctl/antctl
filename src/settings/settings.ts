@@ -8,6 +8,7 @@ import { AppError } from '../errors.js';
 import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
 import { loadTomlFile } from '../files/toml.js';
 import { EFFORTS, type Effort } from '../lanes/effort.js';
+import type { FallbackValue } from '../lanes/fallback.js';
 import { COLONY_ENV, NEST_ENV, SETTINGS_FILE } from '../name.js';
 import { RUNTIME_SETTINGS, type RuntimeSetting } from '../runtime/names.js';
 
@@ -70,13 +71,17 @@ export interface Settings {
      */
     failuresToMoveUp: number;
     /**
-     * A task may move to another vendor's lane on its own when its vendor has none left
-     * (FR-13.20); a person's `person.toml` and `assign --fallback` win over it.
+     * Another company's equal models may take over; `false` keeps work with its own company.
+     * A person's `person.toml` and `assign --fallback` win over it.
      */
     fallbackAnyVendor: boolean;
+    /** What takes over where nothing nearer names it; none written means any equal model. */
+    fallback?: FallbackValue;
     /** A run may go on for money once a plan is used up; the nearest `paid_use` wins. */
     paidUse: boolean;
   };
+  /** The groups of equal models you wrote; each replaces the shipped one of its name. */
+  similar: Readonly<Record<string, readonly string[]>>;
   daemon: {
     /** The daemon's interval when nothing wakes it sooner (ADR-0026). */
     cycleMs: number;
@@ -300,9 +305,10 @@ export const DEFAULT_SETTINGS: Settings = {
     startTimeoutMs: 60_000,
     interruptionsInARow: 2,
     failuresToMoveUp: 2,
-    fallbackAnyVendor: false,
+    fallbackAnyVendor: true,
     paidUse: false,
   },
+  similar: {},
   daemon: {
     cycleMs: 15_000,
     wakeWindowMs: 60_000,
@@ -410,6 +416,9 @@ export const SettingsFileSchema = v.object({
       interruptions_in_a_row: v.optional(count),
       failures_to_move_up: v.optional(count),
       fallback_any_vendor: v.optional(v.boolean()),
+      fallback: v.optional(
+        v.union([v.string(), v.array(v.string())], 'must be a list of models, a group or "none"'),
+      ),
       paid_use: v.optional(v.boolean()),
     }),
   ),
@@ -497,6 +506,7 @@ export const SettingsFileSchema = v.object({
       per_vendor: v.optional(v.boolean()),
     }),
   ),
+  similar: v.optional(v.record(v.string(), v.array(v.string(), 'must be a list of models'))),
   ui_auto_open: v.optional(v.boolean()),
   deliver_questions: v.optional(v.boolean()),
   remind_minutes: v.optional(v.pipe(v.number(), v.minValue(0, "can't be negative"))),
@@ -570,7 +580,9 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       failuresToMoveUp: file.runs?.failures_to_move_up ?? defaults.runs.failuresToMoveUp,
       fallbackAnyVendor: file.runs?.fallback_any_vendor ?? defaults.runs.fallbackAnyVendor,
       paidUse: file.runs?.paid_use ?? defaults.runs.paidUse,
+      ...(file.runs?.fallback === undefined ? {} : { fallback: file.runs.fallback }),
     },
+    similar: file.similar ?? defaults.similar,
     daemon: {
       cycleMs: seconds(file.daemon?.cycle_seconds, defaults.daemon.cycleMs),
       wakeWindowMs: seconds(file.daemon?.wake_window_seconds, defaults.daemon.wakeWindowMs),

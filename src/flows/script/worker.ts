@@ -59,8 +59,19 @@ const EFFORT: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /** The options each call takes; another one is a mistake worth saying. */
 const OPTIONS: Record<string, readonly string[]> = {
-  agent: ['who', 'tools', 'gives', 'effort', 'label', 'shared', 'copy', 'in', 'changes'],
-  open: ['tools', 'gives', 'effort', 'label', 'shared', 'copy', 'in', 'does'],
+  agent: [
+    'who',
+    'tools',
+    'gives',
+    'effort',
+    'fallback',
+    'label',
+    'shared',
+    'copy',
+    'in',
+    'changes',
+  ],
+  open: ['tools', 'gives', 'effort', 'fallback', 'label', 'shared', 'copy', 'in', 'does'],
   cmd: ['label', 'shared', 'in'],
   ask: ['answers', 'after', 'then', 'label'],
   part: ['label', 'shared', 'in'],
@@ -115,6 +126,15 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       const words = { tools: TOOLS, effort: EFFORT }[key];
       if (words !== undefined && !words.includes(value as string)) {
         wrong(`${what}'s ${key} is one of ${words.join(', ')}, not ${JSON.stringify(value)}`);
+      }
+      if (
+        key === 'fallback' &&
+        typeof value !== 'string' &&
+        !(Array.isArray(value) && value.every((one) => typeof one === 'string'))
+      ) {
+        wrong(
+          `${what}'s fallback is a list of models, a group or 'none', not ${JSON.stringify(value)}`,
+        );
       }
       if (['label', 'does', 'after', 'then'].includes(key) && typeof value !== 'string') {
         wrong(`${what}'s ${key} is a text, not ${JSON.stringify(value)}`);

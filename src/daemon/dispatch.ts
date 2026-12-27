@@ -13,6 +13,8 @@
 // most `tool_start_rate` runs start on one agent tool in any 60 s (`start-rate.ts`). Persons'
 // pending items are intents too (`wake.ts`): a group whose collection window has passed is a wake
 // run, first within its priority, started on the person's lane after its own checks.
+import { goesOnLine } from '../lanes/fallback-words.js';
+import { noteCompany } from '../lanes/review.js';
 import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { adapterSupports } from '../abilities/supports.js';
 import { parseAgentRef } from '../agents/names.js';
@@ -481,7 +483,12 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     }
     // 4. A lane that can take the run: the task's, or a fallback.
     const request = await pickRequestFor(
-      { ...deps, anyVendor: settings.runs.fallbackAnyVendor, paidUse: settings.runs.paidUse },
+      {
+        ...deps,
+        anyVendor: settings.runs.fallbackAnyVendor,
+        fallback: settings.runs.fallback,
+        paidUse: settings.runs.paidUse,
+      },
       task,
       { effort, low: next.priority === 'low' },
     );
@@ -583,6 +590,29 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         ...(picked.probe && pool ? { probe: pool } : {}),
       });
       result.done.push(done.catch(() => undefined));
+      // Said once per start, and never in the way of the run.
+      if (run.endReason !== 'refused') {
+        if (request.review) {
+          await noteCompany(ledger, task.id, picked.sameCompany === true).catch(() => undefined);
+        }
+        if (task.lane !== null && picked.lane !== task.lane && !request.emptiest) {
+          const why = goesOnLine(facts, {
+            who: parseAgentRef(owner)?.name ?? `task ${task.id.slice(-8)}`,
+            own: task.lane,
+            lane: picked.lane,
+            why: picked.skipped[0]?.why ?? picked.why,
+            sameCompany: picked.sameCompany,
+            conversation: kept !== undefined && kept !== null,
+          });
+          await ledger
+            .recordHarness(
+              FALLBACK_EVENT,
+              { task: task.id, run: run.id, lane: picked.lane, why },
+              { project: task.project, tell: 'you', kind: 'notice' },
+            )
+            .catch(() => undefined);
+        }
+      }
       if (owner.startsWith('process:')) processesStarted.add(owner);
       if (kept) keptTaken.add(kept.id);
       const key = await worktreeKey(ledger, deps.home, task);
@@ -605,6 +635,9 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   }
   return result;
 }
+
+/** The row saying a job goes on with another model than its own. */
+const FALLBACK_EVENT = 'lane.fallback';
 
 /**
  * What a task with no lane left waits for (FR-13.12, P10 point 0.9): its own lane's pool, with the
@@ -745,6 +778,8 @@ async function wakeOne(
     return false;
   }
   if (await pass.renew(checked.lane)) return true;
+  const own = pass.agents.find((one) => one.kind === 'person' && one.name === wake.person)?.person
+    ?.default_lane;
   try {
     const { run, done } = await pass.start({
       person: wake.person,
@@ -756,6 +791,26 @@ async function wakeOne(
       kept: wake.kept,
     });
     pass.result.done.push(done.catch(() => undefined));
+    if (own !== undefined && own !== checked.lane) {
+      const why = goesOnLine(pass.facts, {
+        who: wake.person,
+        own,
+        lane: checked.lane,
+        why: checked.why,
+        conversation: wake.kept !== undefined,
+      });
+      await deps.ledger
+        .recordHarness(
+          FALLBACK_EVENT,
+          { run: run.id, lane: checked.lane, why },
+          {
+            project: wake.goal?.project ?? wake.kept?.project ?? null,
+            tell: 'you',
+            kind: 'notice',
+          },
+        )
+        .catch(() => undefined);
+    }
     pass.rate.take(checked.lane);
     pass.result.woken.push({
       person: wake.person,
@@ -865,6 +920,7 @@ async function askForLane(
     {
       ...deps,
       anyVendor: deps.settings.runs.fallbackAnyVendor,
+      fallback: deps.settings.runs.fallback,
       paidUse: deps.settings.runs.paidUse,
     },
     task,
@@ -882,6 +938,7 @@ export function endPicker(deps: StartDeps): StartDeps['pickLane'] {
     ...deps,
     effort: deps.settings.runs.effort,
     anyVendor: deps.settings.runs.fallbackAnyVendor,
+    fallback: deps.settings.runs.fallback,
     paidUse: deps.settings.runs.paidUse,
   });
 }

@@ -34,6 +34,7 @@ export interface ScriptCall {
   who?: string;
   tools?: string;
   effort?: string;
+  fallback?: string | string[];
   gives?: Shape;
   /** Works beside others in the folder, though it may write. */
   shared?: boolean;
@@ -170,6 +171,7 @@ export function stepOfCall(
         actor,
         ...(tools === undefined ? {} : { tools }),
         ...(call.effort === undefined ? {} : { effort: call.effort as Effort }),
+        ...(call.fallback === undefined ? {} : { fallback: call.fallback }),
         // A conversation's session stays until the flow run ends.
         resume: call.kind === 'say',
       };

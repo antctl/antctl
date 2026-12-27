@@ -18,6 +18,7 @@ import type { AgentInfo } from '../agents/load.js';
 import { howToAnswer, itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
 import type { Effort } from '../lanes/effort.js';
+import { askedOf, fallbackSaid } from '../lanes/fallback.js';
 import { fallbackOrder, pickLane, type PickFacts, type Picked } from '../lanes/pick.js';
 import {
   KEPT_EVENTS,
@@ -280,13 +281,19 @@ export async function wakeLane(
   const abilities = info.person.abilities;
   // Whoever is woken must be allowed to see the projects of what it is given, goal or no goal.
   const projects = new Set(project ? [project] : []);
+  const takes = {
+    ...askedOf(
+      await fallbackSaid(
+        { ledger, home: deps.home },
+        { agent: ref, project, everywhere: deps.settings.runs.fallback },
+      ),
+      facts.lanes,
+    ),
+    anyVendor: info.person.fallback_any_vendor ?? deps.settings.runs.fallbackAnyVendor,
+  };
   const order = [
     info.person.default_lane,
-    ...fallbackOrder(facts, {
-      lane: info.person.default_lane,
-      fallbacks: info.person.fallback_lanes,
-      anyVendor: info.person.fallback_any_vendor ?? deps.settings.runs.fallbackAnyVendor,
-    }),
+    ...fallbackOrder(facts, { lane: info.person.default_lane, ...takes }),
   ];
   for (const item of [...wake.items]) {
     const about = await projectOfItem(ledger, item);
@@ -313,8 +320,7 @@ export async function wakeLane(
     lane: info.person.default_lane,
     effort,
     low: wake.priority === 'low',
-    fallbacks: info.person.fallback_lanes,
-    anyVendor: info.person.fallback_any_vendor ?? deps.settings.runs.fallbackAnyVendor,
+    ...takes,
     assignee: await heldLimits(ledger, ref),
     assigner: [],
     project: projectLimits,

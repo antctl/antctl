@@ -15,6 +15,8 @@ export interface BriefInput {
   soFar?: { said: string; answer: string }[];
   /** Whether its agents may say that the flow's plan is wrong (P74). */
   doubts?: boolean;
+  /** The inputs that were to come from another company than the writer's and didn't. */
+  sameCompany?: string[];
 }
 
 export interface Brief {
@@ -99,6 +101,11 @@ export function entryBrief(input: BriefInput): Brief {
   });
   if (inlined.length > 0) parts.push(inlined.join('\n\n'));
   if (listed.length > 0) parts.push(['Read these files first:', ...listed].join('\n'));
+  if (input.sameCompany !== undefined && input.sameCompany.length > 0) {
+    parts.push(
+      `Note: ${input.sameCompany.join(', ')} came from a model of the same company as the writer, as no other company had room.`,
+    );
+  }
   parts.push(
     (scripted ? replyLines(step.call!, { doubts: input.doubts === true }) : answerLines(step)).join(
       '\n',
