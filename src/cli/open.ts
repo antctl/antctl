@@ -1,12 +1,14 @@
 import { appVersion } from '../app.js';
 import { ledgerFile } from '../home/home.js';
 import { openLedger, type Ledger, type RecordedFile } from '../ledger/ledger.js';
+import { RefusedError } from '../errors.js';
 import { EXAMPLES_DIR } from '../example/index.js';
 import { LedgerGuard } from '../mods/guard.js';
 import { BUILT_IN_DIR, PartsLoader } from '../mods/loader.js';
 import type { AppFacts } from '../mods/update.js';
 import { COMMAND } from '../name.js';
 import { envValue } from '../proc/env.js';
+import { HIDDEN_MARK, type HiddenValue } from '../redact/patterns.js';
 import { daemonAlive } from '../daemon/alive.js';
 import type { Context } from './context.js';
 import { InjectedLedgerError } from './read-ledger.js';
@@ -29,6 +31,53 @@ export interface OpenOptions {
    * records your colony or pokes the daemon, the commands that write.
    */
   secrets?: boolean;
+}
+
+/** The ledgers that have every stored value already, so one command reads the store once. */
+const withStored = new WeakSet<Ledger>();
+
+/** Reads every stored value from the store, as the helper does, and hides it from here on. */
+async function loadStoredValues(ctx: Context, ledger: Ledger): Promise<void> {
+  if (withStored.has(ledger)) return;
+  const own = ledger.hiddenValues();
+  const { openCredentialStore } = await import('../credentials/store.js');
+  const { CredentialValues } = await import('../credentials/values.js');
+  const values = new CredentialValues(
+    () => ctx.io.credentialStore?.() ?? openCredentialStore(ctx.io.env),
+    ledger,
+    ctx.home.dir,
+    ctx.io.env,
+  );
+  await values.load();
+  ledger.hideValues([...own, ...values.hidden()]);
+  withStored.add(ledger);
+}
+
+/**
+ * The stored values to hide in text that is about to leave the machine (P78 R8), read by this
+ * command itself, helper or not. When the store can't be read, the command is refused.
+ */
+export async function storedValuesToSend(
+  ctx: Context,
+  ledger: Ledger,
+): Promise<readonly HiddenValue[]> {
+  try {
+    await loadStoredValues(ctx, ledger);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    throw new RefusedError(
+      `your stored passwords couldn't be read, so they couldn't be hidden and nothing was sent: ${why}`,
+      { fix: `unlock the password store (\`${COMMAND} doctor\` checks it), then run this again` },
+    );
+  }
+  return ledger.hiddenValues();
+}
+
+/** The line that says how many stored passwords were hidden in `text`, or none. */
+export function hiddenNote(text: string): string | undefined {
+  const count = text.split(HIDDEN_MARK).length - 1;
+  if (count === 0) return undefined;
+  return `note: hid ${count} stored password(s); each shows as ${HIDDEN_MARK}<name>]`;
 }
 
 /**
@@ -54,14 +103,7 @@ async function hideKnownValues(ctx: Context, ledger: Ledger, options: OpenOption
     }
     if (caller.kind !== 'local' || !(options.secrets ?? (options.record || options.poke))) return;
     if ((await daemonAlive(ctx.home.dir, ledger)).alive) return;
-    const { openCredentialStore } = await import('../credentials/store.js');
-    const { CredentialValues } = await import('../credentials/values.js');
-    await new CredentialValues(
-      () => ctx.io.credentialStore?.() ?? openCredentialStore(ctx.io.env),
-      ledger,
-      ctx.home.dir,
-      ctx.io.env,
-    ).load();
+    await loadStoredValues(ctx, ledger);
   } catch (error) {
     ctx.io.stderr(
       `note: the credential values couldn't be read, so only the secret patterns are hidden: ${error instanceof Error ? error.message : String(error)}

@@ -26,10 +26,10 @@ function redactInto(
   counts: Map<string, number>,
 ): string {
   let result = text;
-  for (const { name, regex } of patterns) {
+  for (const { name, regex, mark } of patterns) {
     result = result.replace(regex, () => {
       counts.set(name, (counts.get(name) ?? 0) + 1);
-      return `[redacted:${name}]`;
+      return mark ?? `[redacted:${name}]`;
     });
   }
   return result;

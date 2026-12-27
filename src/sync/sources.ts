@@ -19,7 +19,7 @@ import type { LoadedPart, PartsLoader } from '../mods/loader.js';
 import { COMMAND } from '../name.js';
 import {
   SECRET_PATTERNS,
-  credentialPatterns,
+  storedPatterns,
   type HiddenValue,
   type SecretPattern,
 } from '../redact/patterns.js';
@@ -404,7 +404,7 @@ export async function syncPlan(
 }
 
 function patternsFor(hidden: readonly HiddenValue[]): SecretPattern[] {
-  return [...credentialPatterns(hidden), ...SECRET_PATTERNS];
+  return [...storedPatterns(hidden), ...SECRET_PATTERNS];
 }
 
 /** A session found for a sync, before the sync chooses which to read. */

@@ -101,6 +101,9 @@ export function fileValues(text: string): string[] {
   return out;
 }
 
+/** How long before a store that couldn't be read is tried again. */
+const RETRY_MS = 5 * 60_000;
+
 /** The store itself, or how to open it: opened only once there's a name to read. */
 export type StoreSource = CredentialStore | (() => Promise<CredentialStore>);
 
@@ -116,6 +119,8 @@ export class CredentialValues {
   private store: CredentialStore | undefined;
   /** What the last load read: the names and how, and the last `credential.set` row. */
   private loadedKey: string | undefined;
+  /** The load that failed last, and when: tried again, but not on every cycle. */
+  private failed: { key: string; at: number } | undefined;
 
   constructor(
     private readonly source: StoreSource,
@@ -127,7 +132,7 @@ export class CredentialValues {
   /** Reads every known name's value again, in one store call. */
   async load(): Promise<void> {
     const requests = await knownCredentials(this.ledger, this.home);
-    this.loadedKey = await this.keyOf(requests);
+    const key = await this.keyOf(requests);
     if (requests.length === 0) {
       this.values = new Map();
     } else {
@@ -136,6 +141,9 @@ export class CredentialValues {
     }
     this.files = await this.readFiles();
     this.ledger.hideValues(this.hidden());
+    // Only now: a store that was locked is read again.
+    this.loadedKey = key;
+    this.failed = undefined;
   }
 
   /**
@@ -144,7 +152,17 @@ export class CredentialValues {
    */
   async refresh(): Promise<void> {
     const requests = await knownCredentials(this.ledger, this.home);
-    if (this.loadedKey !== (await this.keyOf(requests))) await this.load();
+    const key = await this.keyOf(requests);
+    if (this.loadedKey === key) return;
+    const again = this.failed?.key === key;
+    if (again && Date.now() - this.failed!.at < RETRY_MS) return;
+    try {
+      await this.load();
+    } catch (error) {
+      this.failed = { key, at: Date.now() };
+      // Said the first time; a later try that fails leaves things as they are.
+      if (!again) throw error;
+    }
   }
 
   /** What a load depends on: the names, how each is read, the last value set, the files' times. */

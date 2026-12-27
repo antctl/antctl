@@ -20,7 +20,13 @@ import { readLanes } from '../lanes/lanes-file.js';
 import { COMMAND } from '../name.js';
 import { confirmChange } from './confirm.js';
 import type { CommandSpec, Context } from './context.js';
-import { guardedLoader, redactionNotices, withLedger } from './open.js';
+import {
+  guardedLoader,
+  hiddenNote,
+  redactionNotices,
+  storedValuesToSend,
+  withLedger,
+} from './open.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { withReadLedger } from './read-ledger.js';
 import { toolProgramNames } from './tools.js';
@@ -170,10 +176,13 @@ async function runSave(
   const share = options.share ? { lanes: (await readLanes(ctx.home.dir)).file } : undefined;
   // `-o -` prints it: nothing is written anywhere.
   if (options.out === '-') {
-    const built = await withReadLedger(ctx, (ledger) =>
-      buildFleet({ home: ctx.home.dir, ledger, share }, name),
-    );
+    const built = await withReadLedger(ctx, async (ledger) => {
+      if (share) await storedValuesToSend(ctx, ledger);
+      return buildFleet({ home: ctx.home.dir, ledger, share }, name);
+    });
     for (const line of readFirst(built.read)) ctx.io.stderr(`${line}\n`);
+    const note = share ? hiddenNote(built.text) : undefined;
+    if (note !== undefined) ctx.io.stderr(`${note}\n`);
     ctx.io.stdout(built.text.endsWith('\n') ? built.text : `${built.text}\n`);
     return;
   }
@@ -183,7 +192,10 @@ async function runSave(
       : setupPath(ctx, options.out, `${COMMAND} fleet save -o`, 'write');
   const saved = await withLedger(
     ctx,
-    (ledger) => saveFleet({ home: ctx.home.dir, ledger, share }, name, out),
+    async (ledger) => {
+      if (share) await storedValuesToSend(ctx, ledger);
+      return saveFleet({ home: ctx.home.dir, ledger, share }, name, out);
+    },
     { record: true },
   );
   if (ctx.json) {
@@ -216,6 +228,8 @@ async function runSave(
     ];
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
   }
+  const note = share ? hiddenNote(saved.text) : undefined;
+  if (note !== undefined) ctx.io.stderr(`${note}\n`);
   for (const line of redactionNotices(saved.recorded)) ctx.io.stderr(`${line}\n`);
 }
 

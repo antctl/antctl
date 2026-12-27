@@ -19,7 +19,7 @@ import {
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import { withToolDatabase } from '../ledger/tool-db.js';
 import { layerLabel, type LoadedPart, type PartsLoader } from '../mods/loader.js';
-import { SECRET_PATTERNS, credentialPatterns, type HiddenValue } from '../redact/patterns.js';
+import { SECRET_PATTERNS, storedPatterns, type HiddenValue } from '../redact/patterns.js';
 import { redactJson, type Redaction } from '../redact/redact.js';
 import { firstFile, listFiles, placesOf, sameFolder, type PlaceFile } from './places.js';
 import { estimateTokens } from './window.js';
@@ -470,7 +470,7 @@ export async function readToolSession(
 ): Promise<SessionText> {
   const { text, cut } = await sessionText(session.ref);
   const parsed = await parseSessionText(host, part, text);
-  const patterns = [...credentialPatterns(hidden), ...SECRET_PATTERNS];
+  const patterns = [...storedPatterns(hidden), ...SECRET_PATTERNS];
   const { value, redactions } = redactJson(
     {
       messages: parsed.messages,

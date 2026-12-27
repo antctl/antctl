@@ -5,7 +5,7 @@ import { homedir, userInfo } from 'node:os';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import { TIER_RANK } from '../lanes/pick.js';
 import type { HiddenValue } from '../redact/patterns.js';
-import { SECRET_PATTERNS, credentialPatterns } from '../redact/patterns.js';
+import { SECRET_PATTERNS, storedPatterns } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 
 /** The agent tools antctl knows from the start: others may well have them too. */
@@ -44,7 +44,7 @@ export function readyToShare(
     hidden: readonly HiddenValue[];
   },
 ): SharedText {
-  let text = redactText(source, [...credentialPatterns(about.hidden), ...SECRET_PATTERNS]).value;
+  let text = redactText(source, [...storedPatterns(about.hidden), ...SECRET_PATTERNS]).value;
   const found: [RegExp, string][] = [];
   // A folder is written with either slash, or with doubled ones.
   const slashed = (folder: string): string =>
@@ -67,7 +67,7 @@ export function readyToShare(
   found.push(
     [/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'],
     [/\b[A-Za-z]:[\\/]|(?<![\w/])\/(?:home|Users|var|opt)\//, 'a folder of this computer'],
-    [/\[redacted[^\]]*\]/i, 'a secret that was hidden'],
+    [/\[(redacted|hidden:)[^\]]*\]/i, 'a secret that was hidden'],
     [/https?:\/\//, 'a link'],
   );
   const read: string[] = [];

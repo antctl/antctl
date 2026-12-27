@@ -7,6 +7,8 @@ import { TOKEN_PREFIX } from '../name.js';
 export interface SecretPattern {
   name: string;
   regex: RegExp;
+  /** What a hit is replaced by, when not `[redacted:<name>]`. */
+  mark?: string;
 }
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -43,6 +45,17 @@ export function credentialPatterns(values: readonly HiddenValue[]): SecretPatter
       .filter(({ value }) => value.length >= MIN_HIDDEN_LENGTH)
       .sort((a, b) => b.value.length - a.value.length),
   );
+}
+
+/** How a stored password shows in what antctl sends on: `[hidden: <name>]`. */
+export const HIDDEN_MARK = '[hidden: ';
+
+/** The patterns for stored values in a text that leaves the machine (P78 R8), in every written form. */
+export function storedPatterns(values: readonly HiddenValue[]): SecretPattern[] {
+  return credentialPatterns(writtenForms(values)).map((one) => ({
+    ...one,
+    mark: `${HIDDEN_MARK}${one.name}]`,
+  }));
 }
 
 const escaped = (text: string): string => JSON.stringify(text).slice(1, -1);

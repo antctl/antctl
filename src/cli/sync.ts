@@ -50,7 +50,9 @@ import type { CommandSpec, Context } from './context.js';
 import { detach } from './daemon.js';
 import { withHost } from './host.js';
 import { shortId } from './ids.js';
-import { guardedLoader, withLedger } from './open.js';
+import { storedPatterns } from '../redact/patterns.js';
+import { redactText } from '../redact/redact.js';
+import { guardedLoader, hiddenNote, storedValuesToSend, withLedger } from './open.js';
 import { callingSession } from './session.js';
 
 interface SyncOptions {
@@ -236,6 +238,8 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
         return false;
       }
     }
+    // Before anything starts: what the analyzer is given must have the stored passwords hidden.
+    const stored = await storedValuesToSend(ctx, ledger);
     const name = (await currentCopy(core)) ?? (await copyAnalyzer(ctx, ledger));
     const busy = await openTask(core, name);
     if (busy) {
@@ -245,6 +249,9 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
       );
     }
     const brief = await briefText(ctx, core, plan, lanes);
+    const extra = redactText(brief.text, storedPatterns(stored)).value;
+    const note = hiddenNote(extra);
+    if (note !== undefined) ctx.io.stdout(`${note}\n`);
     const caller = ledger.verifiedCaller;
     const by = caller.kind === 'local' || caller.kind === 'owner' ? 'you' : actorOf(caller);
     const open = options.forProject ? await projectSession(core, folder) : undefined;
@@ -264,7 +271,7 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
       by,
       {
         text: `\`${COMMAND} sync\` of ${folder}`,
-        extra: brief.text,
+        extra,
         detail: { sync: folder },
         session: noted?.session.id,
       },
@@ -310,7 +317,8 @@ async function show(
   folder: string,
 ): Promise<void> {
   const text = await withSync(ctx, async (deps, ledger) => {
-    const shown = await showText(deps, { folder, source, session });
+    const hidden = await storedValuesToSend(ctx, ledger);
+    const shown = await showText({ ...deps, hidden }, { folder, source, session });
     const caller = ledger.verifiedCaller;
     if (deps.perVendor && caller.kind === 'run' && shown.vendor !== undefined) {
       const run = await ledger.run(caller.run);
@@ -330,6 +338,8 @@ async function show(
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '');
   if (lines.length === 0) lines.push('(nothing)');
   ctx.io.stdout(lines.map((line) => `${SESSION_TEXT_MARK} ${line}\n`).join(''));
+  const note = hiddenNote(text);
+  if (note !== undefined) ctx.io.stderr(`${note}\n`);
 }
 
 async function recordAnswer(ledger: Ledger, folder: string, answer: 'yes' | 'no'): Promise<void> {
