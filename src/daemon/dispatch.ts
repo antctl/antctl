@@ -142,7 +142,12 @@ function resolvingAtStart<I extends { onStarted?: ((run: RunRow) => void) | unde
           return result;
         },
         (error: unknown) => {
-          if (!started) reject(error instanceof Error ? error : new Error(String(error)));
+          if (!started) {
+            reject(error instanceof Error ? error : new Error(String(error)));
+            return undefined;
+          }
+          // Passed on: whoever waits for the run's end hears of it (P78 R6).
+          throw error;
         },
       );
     });

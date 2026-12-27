@@ -46,6 +46,7 @@ import type { ProcessTable } from '../proc/table.js';
 import { RunStop } from '../runs/end.js';
 import { NATIVE, NativeRuntime, type Runtime } from '../runtime/runtime.js';
 import { Runtimes } from '../runtime/select.js';
+import { endLeftoverRuns } from '../runs/leftovers.js';
 import { reconcileColony } from '../runs/reconcile.js';
 import type { StartDeps } from '../runs/start.js';
 import { gitEnvOf } from '../worktrees/git.js';
@@ -176,6 +177,9 @@ export function daemonLog(home: string, echo?: (text: string) => void): (line: s
 }
 
 const short = (id: string): string => id.slice(-8);
+/** An error for the helper's log: with its stack, when it has one. */
+export const traceOf = (error: unknown): string =>
+  error instanceof Error ? (error.stack ?? error.message) : String(error);
 
 /**
  * How long the daemon keeps a process's start time (P20 phase 2): a liveness check probes the pid
@@ -1179,6 +1183,25 @@ export class Daemon {
   }
 
   /**
+   * An error that came out of one run stays with it (P78 R6): logged, and the run, if it is still
+   * `running`, ended with the reason, to be tried once more.
+   */
+  private async broke(run: string, error: unknown): Promise<void> {
+    const { ledger, home, log } = this.deps;
+    log(`run ${short(run)} failed: ${traceOf(error)}`);
+    try {
+      await endLeftoverRuns({
+        ledger,
+        home,
+        interruptionsInARow: this.settings!.runs.interruptionsInARow,
+        broken: { run, why: error instanceof Error ? error.message : String(error) },
+      });
+    } catch (again) {
+      log(`run ${short(run)} couldn't be ended: ${traceOf(again)}`);
+    }
+  }
+
+  /**
    * Starts a run for the dispatcher (a task's or a wake run), with a stop of its own beside the
    * daemon's, and keeps it until it ends; its end pokes the daemon.
    */
@@ -1191,21 +1214,36 @@ export class Daemon {
       ...base,
       signal: AbortSignal.any([this.abort.signal, controller.signal]),
     };
-    const started = await begin({ ...deps, pickLane: endPicker(deps) });
+    const before = new Set((await this.deps.ledger.runningRuns()).map((one) => one.id));
+    let started: { run: RunRow; done: Promise<unknown> };
+    try {
+      started = await begin({ ...deps, pickLane: endPicker(deps) });
+    } catch (error) {
+      // A run that was recorded before the error must not stay `running`.
+      for (const run of await this.deps.ledger.runningRuns()) {
+        if (before.has(run.id) || this.served.has(run.id) || run.holder?.pid !== process.pid) {
+          continue;
+        }
+        await this.broke(run.id, error);
+      }
+      throw error;
+    }
     const { run, done } = started;
     this.lastActive = Date.now();
+    const settled = done.then(
+      (result) => {
+        const { run: ended, outcome } = result as {
+          run?: { endReason?: string | null };
+          outcome?: { error?: unknown };
+        };
+        if (outcome?.error !== undefined) {
+          this.deps.log(`run ${short(run.id)} hit an error: ${traceOf(outcome.error)}`);
+        }
+        this.deps.log(`run ${short(run.id)} ended ${ended?.endReason ?? 'without a reason'}`);
+      },
+      (error: unknown) => this.broke(run.id, error),
+    );
     if (run.state === 'running') {
-      const settled = done.then(
-        (result) => {
-          const ended = (result as { run?: { endReason?: string | null } }).run?.endReason;
-          this.deps.log(`run ${short(run.id)} ended ${ended ?? 'without a reason'}`);
-        },
-        (error: unknown) => {
-          this.deps.log(
-            `run ${short(run.id)} failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        },
-      );
       this.served.set(run.id, { kind: run.kind, controller, done: settled });
       void settled.finally(() => {
         this.served.delete(run.id);

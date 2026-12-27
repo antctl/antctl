@@ -1171,6 +1171,11 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     return out;
   };
   const check = await ledger.checkCommand(task.id);
+  const noteLease = (error: unknown): void => {
+    deps.notice?.(
+      `note: a lease wasn't released: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  };
   let outcome: RunOutcome;
   try {
     await noteStartHead();
@@ -1335,74 +1340,92 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       },
     });
   } finally {
-    if (worktree && leaseHolder) await ledger.releaseLease(worktree.lease, { holder: leaseHolder });
-    if (copyHeld && leaseHolder) await ledger.releaseLease(copyHeld, { holder: leaseHolder });
+    if (worktree && leaseHolder)
+      await ledger.releaseLease(worktree.lease, { holder: leaseHolder }).catch(noteLease);
+    if (copyHeld && leaseHolder) {
+      await ledger.releaseLease(copyHeld, { holder: leaseHolder }).catch(noteLease);
+    }
   }
-  // A folder the run made with no shared copy yet is shared now (ADR-0013 §5).
-  if (made) for (const line of settleDeps(made)) deps.notice?.(`note: ${line}`);
-  // A kept conversation outlives its tasks (P57): what its end needs is noted.
-  if (kept) {
-    saveKept(deps.home, kept.id, {
-      lane: laneName,
-      spec: outcome.spec,
-      toolEnv: outcome.toolEnv,
-    });
-  }
-  // A final task's folder and session leave with it (ADR-0020, FR-11.25).
-  if (outcome.taskState !== null && isFinalTask(outcome.taskState)) {
-    // A `resume` step's session and folder stay while its flow run is live, for a loop back to resume
-    // (P27 point 5); they're cleaned when it ends, here or by `cleanFlowKept`.
-    const flowKeeps = task.flowEntry !== null && (await flowRunLive(ledger, task.flowEntry));
-    if (flowKeeps && plan?.step.resume === true) {
-      keepForFlow(deps.home, plan.run.id, {
-        run: outcome.run.id,
+  /** What is left of a run that is over: shared folders, its session, its copies. */
+  const cleanAfter = async (): Promise<void> => {
+    // A folder the run made with no shared copy yet is shared now (ADR-0013 §5).
+    if (made) for (const line of settleDeps(made)) deps.notice?.(`note: ${line}`);
+    // A kept conversation outlives its tasks (P57): what its end needs is noted.
+    if (kept) {
+      saveKept(deps.home, kept.id, {
         lane: laneName,
-        folder: resumeFolder ?? task.id,
-        spec: { ...outcome.spec, prompt: '', contextText: '' },
+        spec: outcome.spec,
         toolEnv: outcome.toolEnv,
       });
-    } else if (kept) {
-      await removeRunDir(deps.home, task.id);
-    } else {
-      await cleanUpTask(
-        {
-          home: deps.home,
-          host: deps.host,
-          env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
-        },
-        task.id,
-        [{ spec: outcome.spec, toolEnv: outcome.toolEnv }],
-        tool.part,
-        tool.program,
-      );
-      // The flow's kept sessions go only once it has ended: other steps may still resume theirs.
-      if (plan && !flowKeeps) await cleanFlowKept(deps, plan.run.id, resumeFolder);
     }
-    // Its browser copy (ADR-0016 point 4); one held open is the cleanup job's.
-    if (existsSync(copyDir(deps.home, task.id)) && !(await removeCopy(deps.home, task.id))) {
-      deps.notice?.(
-        `note: task ${shortId(task.id)}'s browser copy wasn't removed; the cleanup job tries again`,
-      );
-    }
-    // Its own worktree too, a few tries, then it's the cleanup job's (ADR-0013 §8).
-    const own = await ledger.worktreeOf(task.id);
-    // A flow run's branch goes on to its next entry: it's removed only once the flow run has ended.
-    if (own?.kind === 'task' && !flowKeeps) {
-      const removal = await removeWorktree({ ledger, home: deps.home, git: gitEnvOf(deps) }, own, {
-        tries: settings.disk.removeTries,
-        why: `task ${shortId(task.id)} is ${outcome.taskState}`,
-      }).catch((error: unknown) => {
-        if (!(error instanceof AppError)) throw error;
-        return { removed: false, tries: 0, why: error.message };
-      });
-      if (!removal.removed) {
+    // A final task's folder and session leave with it (ADR-0020, FR-11.25).
+    if (outcome.taskState !== null && isFinalTask(outcome.taskState)) {
+      // A `resume` step's session and folder stay while its flow run is live, for a loop back to resume
+      // (P27 point 5); they're cleaned when it ends, here or by `cleanFlowKept`.
+      const flowKeeps = task.flowEntry !== null && (await flowRunLive(ledger, task.flowEntry));
+      if (flowKeeps && plan?.step.resume === true) {
+        keepForFlow(deps.home, plan.run.id, {
+          run: outcome.run.id,
+          lane: laneName,
+          folder: resumeFolder ?? task.id,
+          spec: { ...outcome.spec, prompt: '', contextText: '' },
+          toolEnv: outcome.toolEnv,
+        });
+      } else if (kept) {
+        await removeRunDir(deps.home, task.id);
+      } else {
+        await cleanUpTask(
+          {
+            home: deps.home,
+            host: deps.host,
+            env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+          },
+          task.id,
+          [{ spec: outcome.spec, toolEnv: outcome.toolEnv }],
+          tool.part,
+          tool.program,
+        );
+        // The flow's kept sessions go only once it has ended: other steps may still resume theirs.
+        if (plan && !flowKeeps) await cleanFlowKept(deps, plan.run.id, resumeFolder);
+      }
+      // Its browser copy (ADR-0016 point 4); one held open is the cleanup job's.
+      if (existsSync(copyDir(deps.home, task.id)) && !(await removeCopy(deps.home, task.id))) {
         deps.notice?.(
-          'kept' in removal && removal.kept === true
-            ? `note: worktree ${own.path} is kept: ${removal.why ?? '?'}`
-            : `note: worktree ${own.path} wasn't removed after ${removal.tries} tries (${removal.why ?? '?'}); the cleanup job tries again`,
+          `note: task ${shortId(task.id)}'s browser copy wasn't removed; the cleanup job tries again`,
         );
       }
+      // Its own worktree too, a few tries, then it's the cleanup job's (ADR-0013 §8).
+      const own = await ledger.worktreeOf(task.id);
+      // A flow run's branch goes on to its next entry: it's removed only once the flow run has ended.
+      if (own?.kind === 'task' && !flowKeeps) {
+        const removal = await removeWorktree(
+          { ledger, home: deps.home, git: gitEnvOf(deps) },
+          own,
+          {
+            tries: settings.disk.removeTries,
+            why: `task ${shortId(task.id)} is ${outcome.taskState}`,
+          },
+        ).catch((error: unknown) => {
+          if (!(error instanceof AppError)) throw error;
+          return { removed: false, tries: 0, why: error.message };
+        });
+        if (!removal.removed) {
+          deps.notice?.(
+            'kept' in removal && removal.kept === true
+              ? `note: worktree ${own.path} is kept: ${removal.why ?? '?'}`
+              : `note: worktree ${own.path} wasn't removed after ${removal.tries} tries (${removal.why ?? '?'}); the cleanup job tries again`,
+          );
+        }
+      }
     }
+  };
+  // The run is over: what is cleaned up after it may fail without ending anything (P78 R6).
+  try {
+    await cleanAfter();
+  } catch (error) {
+    deps.notice?.(
+      `note: cleaning up after run ${outcome.run.id.slice(-8)} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+    );
   }
   return { run: outcome.run, outcome };
 }

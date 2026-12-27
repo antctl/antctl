@@ -75,6 +75,7 @@ import {
   fieldsFromText,
   reportFromText,
   type Report,
+  type ReportStatus,
 } from '../reports/report.js';
 import { readAnswer } from '../flows/answer.js';
 import { followUpPrompt } from '../flows/brief.js';
@@ -95,7 +96,7 @@ import type { CheckRan } from './command.js';
 import { changedConfig, writeConfig, type ConfigFile } from './config.js';
 import { buildRunEnvironment } from './env.js';
 import { refuseWrites } from './bare.js';
-import { RunStop, endTask, type LanePicker } from './end.js';
+import { BROKEN_WHY, RunStop, endTask, type LanePicker } from './end.js';
 import { createRunDir, outputsDir, runDirs } from './folder.js';
 import { hashFiles, noteToolFiles } from './guard.js';
 import { launcherFiles, markRunnable } from './launcher.js';
@@ -696,6 +697,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     spec.session = resumed.session;
   }
   let usageRecorded = false;
+  /** Set when an error of antctl's own ends the run. */
+  let broke = false;
   /** The run's launcher, started with its first turn. */
   let launcher: Launcher | undefined;
   /**
@@ -892,6 +895,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       stop: stopAsked()?.stop,
       rests: reason === 'waiting' && rests.length > 0,
       checkFailed: found.checked === 'failed',
+      broke,
       ...(deps.pickLane ? { pickLane: deps.pickLane } : {}),
     });
     const body: Record<string, unknown> = { ...detail, ...(reason === 'report' ? found : {}) };
@@ -987,9 +991,28 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     // Whatever was thrown, the run doesn't stay `running` (FR-09.10, ADR-0022).
     const current = await ledger.run(run.id);
     if (current?.state === 'running') {
-      outcome.why = `stopped by an error in ${COMMAND}: ${error instanceof Error ? error.message : String(error)}`;
+      const message = error instanceof Error ? error.message : String(error);
       delete outcome.failure;
       try {
+        // A report already handed in ends the run by it: the job isn't run a second time (P78 R6).
+        const stored = taskId === null ? undefined : await ledger.report(run.id);
+        if (stored && !signal.aborted) {
+          outcome.report ??= {
+            report: { status: stored.status as ReportStatus, outputs: stored.outputs } as Report,
+            via: 'command',
+          };
+          // A check that hadn't passed yet hasn't passed.
+          const check = request.doneLook?.check;
+          if (check && found.checked !== 'passed' && stored.status === 'done') {
+            found.checked = 'failed';
+            found.check = check.command;
+            found.check_why = `it wasn't finished: ${message}`;
+          }
+          outcome.why = `its report was in when an error in ${COMMAND} came: ${message}`;
+          return { ...(await end('report')), error };
+        }
+        outcome.why = `${BROKEN_WHY}: ${message}`;
+        broke = true;
         return { ...(await end('interrupted')), error };
       } catch {
         throw error;

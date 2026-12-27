@@ -13,7 +13,7 @@ import { isAlive, START_TIME_TOLERANCE_MS, type ProcessId } from '../proc/start-
 import { descendantsOf, readProcessTable, type ProcessTable } from '../proc/table.js';
 import { removeRunDir } from './folder.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
-import { endTask } from './end.js';
+import { BROKEN_WHY, brokeBefore, endTask } from './end.js';
 import type { ReportStatus } from '../reports/report.js';
 
 export interface LeftoverDeps {
@@ -28,6 +28,11 @@ export interface LeftoverDeps {
   except?: (run: RunRow) => boolean;
   /** Told of each process ended with its tree, for the daemon's record (FR-11.12). */
   killed?: (run: RunRow, what: 'launcher' | 'agent', process: ProcessId) => void;
+  /**
+   * Only this run, which an error broke while its command goes on (P78 R6): it is ended as one left
+   * behind, tried once more and then failed.
+   */
+  broken?: { run: string; why: string };
 }
 
 /** Ends every `running` run whose command is gone; returns them as they ended. */
@@ -47,9 +52,12 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
       .filter((row) => row.startedAt >= parent.startedAt - START_TIME_TOLERANCE_MS)
       .map((row) => row.pid);
   };
+  const broken = deps.broken === undefined ? undefined : `${BROKEN_WHY}: ${deps.broken.why}`;
   for (const run of await ledger.runningRuns()) {
     if (deps.except?.(run)) continue;
-    if (run.holder && (await alive(run.holder))) continue;
+    if (deps.broken) {
+      if (run.id !== deps.broken.run) continue;
+    } else if (run.holder && (await alive(run.holder))) continue;
     // Its launcher and its agent, each with everything it started (ADR-0020).
     if (run.launcher && (await alive(run.launcher))) {
       await killTree(run.launcher.pid);
@@ -72,15 +80,16 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
       const step = flowRun
         ? (await ledger.flowSnapshot(flowRun.id)).steps.find((one) => one.id === entry!.step)
         : undefined;
-      const why = `the daemon running it (pid ${run.holder?.pid ?? '?'}) is gone`;
+      const why = broken ?? `the daemon running it (pid ${run.holder?.pid ?? '?'}) is gone`;
+      const failed = broken !== undefined && (await brokeBefore(ledger, run));
+      const again = step?.idempotent === true && !failed;
       try {
         await ledger.revokeTokens(run.id, 'run ended: interrupted');
         await ledger.endRun(run.id, {
           reason: 'interrupted',
-          task: step?.idempotent === true ? 'queued' : 'awaiting-assigner',
+          task: failed ? 'failed' : again ? 'queued' : 'awaiting-assigner',
           detail: {
-            why:
-              step?.idempotent === true ? `${why}; the step is idempotent, so it runs again` : why,
+            why: again ? `${why}; the step is idempotent, so it runs again` : why,
             found: 'left behind',
           },
         });
@@ -96,9 +105,17 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
     const stored = run.task === null ? undefined : await ledger.report(run.id);
     const reason = stored ? 'report' : 'interrupted';
     await ledger.revokeTokens(run.id, `run ended: ${reason}`);
-    const why = run.holder
-      ? `the command running it (pid ${run.holder.pid}) is gone`
-      : 'no command running it was recorded';
+    const why =
+      broken ??
+      (run.holder
+        ? `the command running it (pid ${run.holder.pid}) is gone`
+        : 'no command running it was recorded');
+    // A broken run's check may not have run: a report that says done isn't taken as checked.
+    const unchecked =
+      broken !== undefined &&
+      stored?.status === 'done' &&
+      run.task !== null &&
+      (await ledger.checkCommand(run.task)) !== undefined;
     try {
       await ledger.endRun(run.id, {
         reason,
@@ -108,6 +125,8 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
             : {}),
           interruptionsInARow:
             deps.interruptionsInARow ?? DEFAULT_SETTINGS.runs.interruptionsInARow,
+          broke: broken !== undefined,
+          checkFailed: unchecked,
         }),
         detail: { why, found: 'left behind', ...(stored ? { report: 'stored' } : {}) },
       });

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { APP_DIR } from '../app.js';
 import { openCredentialStore } from '../credentials/store.js';
 import { CredentialValues } from '../credentials/values.js';
-import { Daemon, daemonLog, daemonLogFile } from '../daemon/daemon.js';
+import { Daemon, daemonLog, daemonLogFile, traceOf } from '../daemon/daemon.js';
 import { IDLE_FLAG } from '../daemon/idle.js';
 import { daemonLine } from '../daemon/reconcile.js';
 import { AppError } from '../errors.js';
@@ -74,9 +74,22 @@ async function runHere(ctx: Context, idleStop = false): Promise<void> {
             `${PRODUCT_NAME} background helper running (pid ${process.pid}); Ctrl+C stops it, its log is ${daemonLogFile(ctx.home.dir)}\n`,
           );
           const unhook = ctx.io.signals?.((signal) => void daemon.stop(signal));
+          // The last net (P78 R6): an error nobody caught is written down and the helper lives on,
+          // so the runs it serves do too.
+          const caught = (error: unknown): void => {
+            try {
+              log(`an error nobody caught: ${traceOf(error)}`);
+            } catch {
+              // Nowhere to write it: still no reason to end.
+            }
+          };
+          process.on('uncaughtException', caught);
+          process.on('unhandledRejection', caught);
           try {
             await daemon.finished;
           } finally {
+            process.off('uncaughtException', caught);
+            process.off('unhandledRejection', caught);
             unhook?.();
           }
         },

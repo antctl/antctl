@@ -267,7 +267,11 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     return { run: await end('finished', { why }, { exit: ran.code, tail }) };
   } finally {
     for (const lease of leases) await ledger.releaseLease(lease, { holder }).catch(() => undefined);
-    rmSync(temp, { recursive: true, force: true });
+    try {
+      rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Something the command left running still holds a file there; the system cleans its own.
+    }
     removeLive();
     await afterEnd(deps, task).catch(() => undefined);
   }

@@ -4,6 +4,7 @@
 import type { RunKind } from '../cli/caller.js';
 import type { Ledger, RunRow, TaskRow } from '../ledger/ledger.js';
 import type { EndReason, TaskState } from '../ledger/states.js';
+import { COMMAND } from '../name.js';
 import type { Report } from '../reports/report.js';
 import { BUILT_IN_OUTPUT_TYPES } from '../reports/types.js';
 
@@ -23,6 +24,17 @@ export class RunStop {
   toString(): string {
     return this.why;
   }
+}
+
+/** How the `why` of a run that an error of antctl's own ended begins (P78 R6). */
+export const BROKEN_WHY = `stopped by an error in ${COMMAND}`;
+
+/** True when the task's run right before `run` was ended by such an error too. */
+export async function brokeBefore(ledger: Ledger, run: RunRow): Promise<boolean> {
+  if (run.task === null) return false;
+  const before = (await ledger.runs(run.task)).filter((other) => other.id !== run.id).at(-1);
+  if (before?.endReason !== 'interrupted') return false;
+  return (await ledger.runEnding(before.id))?.why?.startsWith(BROKEN_WHY) === true;
 }
 
 /** What decides the task's state after its run ended. */
@@ -115,6 +127,8 @@ export interface EndOptions {
   stop?: StopKind | undefined;
   rests?: boolean | undefined;
   checkFailed?: boolean | undefined;
+  /** For `interrupted`: an error of antctl's own ended it. Tried once more, then failed. */
+  broke?: boolean | undefined;
   interruptionsInARow: number;
   pickLane?: LanePicker;
 }
@@ -131,6 +145,9 @@ export async function endTask(
   options: EndOptions,
 ): Promise<TaskState | undefined> {
   if (run.task === null) return undefined;
+  if (reason === 'interrupted' && options.broke === true && run.kind !== 'check') {
+    if (await brokeBefore(ledger, run)) return 'failed';
+  }
   let interruptedBefore = 0;
   if (reason === 'interrupted') {
     const before = (await ledger.runs(run.task)).filter((other) => other.id !== run.id);
