@@ -129,6 +129,8 @@ export interface EndOptions {
   checkFailed?: boolean | undefined;
   /** For `interrupted`: an error of antctl's own ended it. Tried once more, then failed. */
   broke?: boolean | undefined;
+  /** For `interrupted`: the tool was logged out. The task stays queued, to go on elsewhere or wait. */
+  loggedOut?: boolean | undefined;
   interruptionsInARow: number;
   pickLane?: LanePicker;
 }
@@ -150,6 +152,8 @@ export async function endTask(
     if (await brokeBefore(ledger, run)) return 'failed';
   }
   let interruptedBefore = 0;
+  // No try is counted against the task for a tool that is logged out: its lanes are off now.
+  if (reason === 'interrupted' && options.loggedOut === true && run.kind === 'task') return 'queued';
   if (reason === 'interrupted') {
     const before = (await ledger.runs(run.task)).filter((other) => other.id !== run.id);
     for (const other of before.reverse()) {

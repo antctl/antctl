@@ -20,4 +20,6 @@ skips_instruction_files = false
 skips_web_tools = false
 # Who runs its models, the Claude and GPT ones too: Google gets the text, so a project's
 # allowed_vendors must allow google besides the model's maker.
+# How to log in, said when a run finds it logged out.
+login = "start `agy` once and sign in with your Google account"
 runs_models = "google"

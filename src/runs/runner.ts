@@ -72,6 +72,7 @@ import type { ResolvedProgram } from '../proc/resolve.js';
 import type { ProcessId } from '../proc/start-time.js';
 import { runProgram } from '../proc/run.js';
 import { readLanes } from '../lanes/lanes-file.js';
+import { markLoggedOut } from '../lanes/logged-out.js';
 import { ownWindows, repairWindows } from '../quota/own-windows.js';
 import { afterPoolRun, openPool } from '../quota/pools.js';
 import {
@@ -910,7 +911,18 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       });
       usageRecorded = true;
     }
+    // Before the task moves, so whatever starts next sees the lanes are off.
+    if (outcome.failure === 'login') {
+      try {
+        await markLoggedOut({ ledger, home: deps.home }, lane.name, part);
+      } catch (error) {
+        deps.notice?.(
+          `note: marking ${lane.tool} logged out failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     const after = await endTask(ledger, run, reason, {
+      loggedOut: outcome.failure === 'login',
       report: outcome.report?.report,
       interruptionsInARow: settings.runs.interruptionsInARow,
       stop: stopAsked()?.stop,

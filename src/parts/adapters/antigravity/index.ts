@@ -705,6 +705,8 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
   }
   if (/log ?in|sign ?in|authenticat|credential/i.test(error)) {
     turn.failure = { kind: 'login', message: clip(error) };
+  } else if (all.length === 0 && /not (logged|signed) in|sign in|log in to/i.test(output.stderr)) {
+    turn.failure = { kind: 'login', message: lastLine(output.stderr) };
   } else if (output.code === 2 || (all.length === 0 && (output.code ?? 0) !== 0)) {
     // Exit 2 is wrong usage, an unknown flag among them (P02 T3).
     turn.failure = {

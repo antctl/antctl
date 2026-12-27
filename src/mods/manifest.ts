@@ -105,6 +105,8 @@ const KIND_SECTIONS: Readonly<Record<Kind, Record<string, v.GenericSchema>>> = {
       // company's name (`lanes/run-by.ts`).
       runs_models: v.optional(v.pipe(v.string(), v.minLength(1, 'must name a company'))),
       providers: v.optional(v.record(v.string(), v.string())),
+      // How to log the tool in, in words, said when a run finds it logged out.
+      login: v.optional(v.string()),
     }),
   },
   trigger: { trigger: loose },

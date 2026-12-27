@@ -637,6 +637,8 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
     turn.failure = { kind: 'other', message: 'the session to resume is gone' };
   } else if (auth || /not logged in/i.test(result?.result ?? '')) {
     turn.failure = { kind: 'login', message: result?.result ?? 'not logged in' };
+  } else if (all.length === 0 && /not logged in|run \/login|auth login/i.test(output.stderr)) {
+    turn.failure = { kind: 'login', message: lastLine(output.stderr) };
   } else if (all.length === 0 && (output.code ?? 0) !== 0) {
     // Bad flags end before any event, with the reason on stderr (P02 T3).
     turn.failure = {

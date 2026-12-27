@@ -30,6 +30,7 @@ import { readPoolViews, type PoolView } from '../quota/windows.js';
 import type { Effort } from './effort.js';
 import { capAllows, capOf, capWhy } from './caps.js';
 import { ANY_VENDOR_HINT, anyVendorOf } from './fallback.js';
+import { loggedOutLanes } from './logged-out.js';
 import { DEFAULT_SPARE_THRESHOLD, readLanes, type LanesFile, type Tier } from './lanes-file.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -49,6 +50,8 @@ export interface PickFacts {
   percents?: ReadonlyMap<string, number> | undefined;
   /** Whether each pool has spare quota now, and when what is left of it expires (P55). */
   spare?: ReadonlyMap<string, Pick<PoolView, 'spare' | 'expiring'>> | undefined;
+  /** Why each lane whose tool is logged out gets no work. */
+  loggedOut?: ReadonlyMap<string, string> | undefined;
 }
 
 export async function readPickFacts(
@@ -67,6 +70,7 @@ export async function readPickFacts(
     windows: await ledger.poolWindows(),
     percents: new Map([...views].map(([pool, view]) => [pool, view.percent])),
     spare: views,
+    loggedOut: await loggedOutLanes(ledger),
   };
 }
 
@@ -254,6 +258,8 @@ export function unusable(
     return { why: `low work never moves to a higher tier (${lane.tier})` };
   }
   const state = facts.states.get(name)?.state;
+  const login = state === 'disabled' ? facts.loggedOut?.get(name) : undefined;
+  if (login !== undefined) return { why: login };
   if (state !== 'ready') return { why: `it is ${state ?? 'unchecked'}` };
   const pool = facts.pools.get(lane.pool);
   if (pool?.state === 'out') return { why: `pool ${lane.pool} is out of quota` };

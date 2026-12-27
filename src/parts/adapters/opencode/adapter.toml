@@ -15,6 +15,8 @@ tool = "OpenCode"
 instruction_files = ["AGENTS.md"]
 # Who runs a model, so who gets the text (a project's allowed_vendors): the provider it is
 # served by, the part of its id before "/". OpenCode's own models are run by "opencode".
+# How to log in, said when a run finds it logged out.
+login = "log in to the model provider with `opencode auth login`"
 runs_models = "{provider}"
 
 # A provider that is another company under another name.

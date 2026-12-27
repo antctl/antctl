@@ -14,4 +14,6 @@ tool = "Codex"
 # antctl loads them as project content (ADR-0008 point 2).
 instruction_files = ["AGENTS.md"]
 # Who runs its models, so who gets the text (a project's allowed_vendors).
+# How to log in, said when a run finds it logged out.
+login = "log in with `codex login`"
 runs_models = "openai"

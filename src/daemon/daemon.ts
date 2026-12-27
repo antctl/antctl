@@ -84,6 +84,8 @@ import { serveMerge } from '../merge/serve.js';
 import { runCheckTurn } from '../quota/check-turn.js';
 import { anyUiOpen } from '../ui/presence.js';
 import { dropWrongSizes, dropWrongWeights } from '../quota/observe.js';
+import { recheckLogins } from '../lanes/logged-out.js';
+import { tellNewlyShut } from '../limits/newly-shut.js';
 import { refreshLimits } from '../quota/refresh.js';
 import { checkThresholds, readPoolViews, type PoolView } from '../quota/windows.js';
 import { readLanes } from '../lanes/lanes-file.js';
@@ -1005,6 +1007,7 @@ export class Daemon {
     const run = async (): Promise<void> => {
       if (!this.sizesChecked) {
         this.sizesChecked = true;
+        for (const why of await tellNewlyShut(ledger, home)) log(why);
         for (const one of await dropWrongSizes({ ledger, home, settings })) {
           log(
             `took back the learned size of ${one.pool}'s ${one.window} window: ${one.size} is less than one run used (${one.largest})`,
@@ -1015,6 +1018,13 @@ export class Daemon {
             `set the learned weight of ${one.lane} back from ${one.weight} to 1: a cheaper model never weighs more than a stronger one`,
           );
         }
+      }
+      // A tool that was logged out is ready again by itself once a check sees the login.
+      for (const label of await recheckLogins({
+        ...this.startDeps(settings),
+        baseEnvironment: settings.runs.baseEnvironment,
+      })) {
+        log(`${label} is logged in again: its models get work`);
       }
       // Only when it matters (FR-13.24): something may use the limits, or someone looks at them.
       const asked = this.statusAsked;
