@@ -16,7 +16,7 @@ import {
 } from '../ledger/ledger.js';
 import { SYNC_PROPOSALS } from '../sync/proposals.js';
 import { handedIn } from '../host-api/handed-in.js';
-import { notSavedOf, notSavedWords, type NotSaved } from '../reports/saved.js';
+import { notSavedOf, notSavedWords, unsavedReposIn, type NotSaved } from '../reports/saved.js';
 import { isFinalTask } from '../ledger/states.js';
 import { mergeStateOf } from '../merge/state.js';
 import type { Visible } from '../ledger/visible.js';
@@ -111,6 +111,8 @@ export interface TaskResult {
   notSaved?: NotSaved;
   /** Folders with a repository of their own whose files were saved as normal files. */
   innerRepos?: string[];
+  /** Folders with a repository of their own that couldn't be saved, a line for each. */
+  unsavedRepos?: string[];
   outputs: ListedOutput[];
   where: Where[];
   cost: Cost;
@@ -511,13 +513,17 @@ export async function taskResult(
   const short = shortId(task.id);
   const notSaved = await notSavedOf(ledger, task.id);
   const inner = new Set<string>();
+  // Of the last run that saved: a later one may have got what an earlier one couldn't.
+  let unsaved: string[] = [];
   for (const run of runs) {
-    const named = (await ledger.runEndBody(run.id))?.inner_repos;
-    if (Array.isArray(named)) for (const one of named) inner.add(String(one));
+    const end = await ledger.runEndBody(run.id);
+    if (Array.isArray(end?.inner_repos)) for (const one of end.inner_repos) inner.add(String(one));
+    if (end !== undefined) unsaved = unsavedReposIn(end);
   }
   return {
     ...(notSaved ? { notSaved } : {}),
     ...(inner.size > 0 ? { innerRepos: [...inner] } : {}),
+    ...(unsaved.length > 0 ? { unsavedRepos: unsaved } : {}),
     merge,
     spend: await spendLine(ledger, runs, usage),
     canDo: await canDoOf(deps, task, runs),
@@ -651,6 +657,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
   const lines: string[] = [];
   if (result.workDir) lines.push(`${indent}works in: ${result.workDir}`);
   if (result.canDo) lines.push(`${indent}the agent ${result.canDo}`);
+  for (const line of result.unsavedRepos ?? []) lines.push(`${indent}${line}`);
   if (result.innerRepos) {
     const names = result.innerRepos.map((one) => `${one}/`).join(', ');
     lines.push(

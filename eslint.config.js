@@ -111,6 +111,7 @@ const DELETES = [
   'src/worktrees/aside.ts',
   'src/worktrees/copies.ts',
   'src/worktrees/deps.ts',
+  'src/worktrees/save.ts',
   'src/worktrees/worktrees.ts',
 ];
 const MERGES = ['src/merge/merge.ts', 'src/worktrees/aside.ts', 'src/worktrees/copies.ts'];

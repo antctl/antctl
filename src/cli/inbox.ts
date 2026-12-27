@@ -16,7 +16,7 @@ import {
 import { visibleFor } from '../ledger/visible.js';
 import { mergeStateOf } from '../merge/state.js';
 import { COMMAND } from '../name.js';
-import { notSavedIn, notSavedWords } from '../reports/saved.js';
+import { notSavedIn, notSavedWords, unsavedReposIn } from '../reports/saved.js';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
@@ -61,8 +61,12 @@ export async function itemText(
       return text('text');
     case 'report': {
       // A report antctl wrote from the run's work says so (P19 point 10).
-      const lost = text('run') ? notSavedIn(await ledger.runEndBody(text('run'))) : undefined;
-      const said = `${text('status')}${lost ? `, ${notSavedWords(lost)}` : ''}: ${text('summary')}${body.by === COMMAND ? ` (report written by ${COMMAND})` : ''}`;
+      const end = text('run') ? await ledger.runEndBody(text('run')) : undefined;
+      const lost = notSavedIn(end);
+      const repos = unsavedReposIn(end)
+        .map((line) => `; ${line}`)
+        .join('');
+      const said = `${text('status')}${lost ? `, ${notSavedWords(lost)}` : ''}: ${text('summary')}${body.by === COMMAND ? ` (report written by ${COMMAND})` : ''}${repos}`;
       const run =
         text('status') === 'failed' && text('run') ? await ledger.run(text('run')) : undefined;
       if (!run || !item.task) return said;

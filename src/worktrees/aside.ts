@@ -1,8 +1,7 @@
-// What git would write over, or take for something else, is put aside for the moment it runs: your
-// ignored files during a merge, an inner repository's own `.git` while its folder is saved. What is
-// put aside is noted in the repository's git folder before it moves, so a process that dies in the
-// middle has it put back by the next one: at the helper's start, or at the next merge or save. What
-// can't go back without writing over something stays where it was put, and that is said.
+// Your ignored files that a merge would write over are put aside for the moment git runs. What is put
+// aside is noted in the repository's git folder before it moves, so a process that dies in the middle
+// has it put back by the next one: at the helper's start, or at the next merge. What can't go back
+// without writing over something stays where it was put, and that is said.
 import { randomBytes } from 'node:crypto';
 import {
   cpSync,
@@ -34,7 +33,7 @@ interface Item {
    * The files git was to write where it was, by path inside `root`, as their blob ids: only these
    * may be removed to make room again.
    */
-  wrote?: Record<string, string>;
+  wrote: Record<string, string>;
 }
 
 interface Note {
@@ -67,7 +66,7 @@ async function onlyWritten(deps: GitEnv, root: string, file: string, wrote: Item
     return true;
   }
   const name = path.relative(root, file).split(path.sep).join('/');
-  const sha = wrote?.[name];
+  const sha = wrote[name];
   if (sha === undefined) return false;
   if (stat.isSymbolicLink()) return true;
   return (await git(deps, root, ['hash-object', '--', name])).stdout.trim() === sha;
@@ -81,8 +80,6 @@ async function back(deps: GitEnv, root: string, item: Item): Promise<boolean> {
       if (!(await onlyWritten(deps, root, item.at, item.wrote))) return false;
       rmSync(item.at, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
-    // The folder it was in went too (a repository's `.git` doesn't bring its folder back).
-    if (item.wrote === undefined && !existsSync(path.dirname(item.at))) return false;
     move(item.to, item.at);
     return true;
   } catch {
@@ -147,7 +144,7 @@ export async function restoreAside(deps: GitEnv, folder: string): Promise<string
 /** Things put aside for one git call. */
 export interface Aside {
   /** Notes the thing, then moves it away. Throws when it can't be moved (a file held open). */
-  take(at: string, wrote?: Record<string, string>): void;
+  take(at: string, wrote: Record<string, string>): void;
   /** Puts everything back; says what stays aside. */
   back(): Promise<string[]>;
 }
@@ -165,7 +162,7 @@ export async function openAside(deps: GitEnv, folder: string, root: string): Pro
       const item: Item = {
         at,
         to: path.join(dir, String(note.items.length), path.basename(at)),
-        ...(wrote === undefined ? {} : { wrote }),
+        wrote,
       };
       mkdirSync(dir, { recursive: true });
       writeFileSync(

@@ -93,7 +93,7 @@ import {
 } from './slim.js';
 import { partsFor, partsSection } from '../flows/script/parts.js';
 import type { Settings } from '../settings/settings.js';
-import { notSavedWords } from '../reports/saved.js';
+import { notSavedWords, unsavedRepoWords } from '../reports/saved.js';
 import { LONG_PATHS_ENV, git as gitRun, gitEnvOf, gitOut, isGitRepo } from '../worktrees/git.js';
 import { saveWork } from '../worktrees/save.js';
 import { diskUse } from '../disk/measure.js';
@@ -339,7 +339,7 @@ function worktreeLines(worktree: PreparedWorktree, from: string | undefined): st
  * and the console trust over an agent's free text. Its git calls run no hooks and sign nothing.
  */
 export async function handInWork(
-  deps: Pick<StartDeps, 'ledger' | 'home' | 'env' | 'settings'>,
+  deps: Pick<StartDeps, 'ledger' | 'home' | 'env' | 'settings' | 'notice'>,
   worktree: PreparedWorktree,
   task: TaskRow,
   run: string,
@@ -358,7 +358,13 @@ export async function handInWork(
         ? []
         : ['-c', `user.name=${PRODUCT_NAME}`, '-c', `user.email=${COMMAND}@localhost`],
   });
-  const inner = saved.inner.length > 0 ? { inner_repos: saved.inner } : {};
+  const inner = {
+    ...(saved.inner.length > 0 ? { inner_repos: saved.inner } : {}),
+    ...(saved.unsaved.length > 0 ? { unsaved_repos: saved.unsaved, saved_in: dir } : {}),
+  };
+  for (const name of saved.unsaved) {
+    deps.notice?.(`note: task ${shortId(task.id)}: ${unsavedRepoWords(name, dir)}`);
+  }
   if (saved.sha !== undefined) {
     return { commit_output: `${branch} ${saved.sha}`, committed: saved.files, ...inner };
   }

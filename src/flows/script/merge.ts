@@ -14,7 +14,7 @@ import {
 } from '../../ledger/ledger.js';
 import { joinCopies, type CopyToJoin } from '../../worktrees/copies.js';
 import { COMMAND, PRODUCT_NAME } from '../../name.js';
-import { notSavedWords } from '../../reports/saved.js';
+import { notSavedWords, unsavedRepoWords } from '../../reports/saved.js';
 import { gitOut, type GitEnv } from '../../worktrees/git.js';
 import { saveWork } from '../../worktrees/save.js';
 import { removeWorktree, worktreeDir } from '../../worktrees/worktrees.js';
@@ -70,6 +70,8 @@ export interface MergeValue {
   files: string[];
   /** Ignored files of yours that stayed, the copies' versions left out. */
   kept?: string[];
+  /** Inner repositories of the copies that couldn't be saved, so aren't joined. */
+  unsaved?: string[];
 }
 
 /** The conflict last marked in a copy: its commit, its files, and when. */
@@ -134,6 +136,7 @@ async function joinAll(
   const { project, folder, git } = into;
   const list: (CopyToJoin & { row: WorktreeRow })[] = [];
   const unsolved: MergeValue['conflicts'] = [];
+  const unsaved: string[] = [];
   for (const id of [...new Set(copies)]) {
     const row = await copyRow(deps, state.run.id, id);
     if (row === undefined || row.base === null) {
@@ -142,7 +145,7 @@ async function joinAll(
     const dir = worktreeDir(home, row.path);
     // What a command left there uncommitted goes with it.
     try {
-      await saveWork(git, dir, {
+      const saved = await saveWork(git, dir, {
         message: `What was left in the copy of ${id}`,
         base: row.base,
         identity: () =>
@@ -153,6 +156,7 @@ async function joinAll(
             `user.email=${COMMAND}@localhost`,
           ]),
       });
+      unsaved.push(...saved.unsaved.map((name) => unsavedRepoWords(name, dir)));
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       throw new AppError(
@@ -215,5 +219,6 @@ async function joinAll(
     ],
     files: done.files,
     ...(done.kept.length > 0 ? { kept: done.kept } : {}),
+    ...(unsaved.length > 0 ? { unsaved } : {}),
   };
 }

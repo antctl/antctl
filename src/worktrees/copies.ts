@@ -82,7 +82,7 @@ export async function commitOfNow(deps: GitEnv, folder: string): Promise<string>
     );
     if (existsSync(yours)) copyFileSync(yours, index);
     const own = withIndex(deps, index);
-    await addAll(own, root, parent, true);
+    await addAll(own, root, parent);
     const tree = await gitOut(own, root, ['write-tree']);
     if (
       parent !== undefined &&
@@ -195,6 +195,23 @@ async function joinOne(
     for (const [name, change] of their) {
       const own = mine.get(name);
       if (own === undefined) {
+        // One side has a file where the other has a folder: neither is dropped for the other.
+        const other =
+          change.before === undefined && change.after !== undefined
+            ? [...mine].find(
+                ([theirName, one]) =>
+                  one.after !== undefined &&
+                  (theirName.startsWith(`${name}/`) || name.startsWith(`${theirName}/`)) &&
+                  !(their.has(theirName) && their.get(theirName)!.after === undefined),
+              )?.[0]
+            : undefined;
+        if (other !== undefined) {
+          clash(
+            name,
+            `this copy has a file or folder where the folder has ${other}; it is here as the folder has it`,
+          );
+          continue;
+        }
         if (change.before === undefined && !leaving.has(name.toLowerCase())) {
           // Git ignores what is there, so nobody would have it back: yours stays.
           const yours = await ignoredInTheWay(deps, root, name);

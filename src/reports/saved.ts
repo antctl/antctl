@@ -24,6 +24,17 @@ export function notSavedIn(
 export const notSavedWords = (one: NotSaved): string =>
   `not saved: ${one.why}; its work is in ${one.dir}`;
 
+export const unsavedRepoWords = (name: string, dir: string): string =>
+  `${name}/ is a git repository of its own and couldn't be saved with the rest; it is in ${dir}`;
+
+/** What a run's end row says of inner repositories that couldn't be saved, one line each. */
+export function unsavedReposIn(end: Readonly<Record<string, unknown>> | undefined): string[] {
+  const names = end?.unsaved_repos;
+  if (!Array.isArray(names)) return [];
+  const dir = typeof end?.saved_in === 'string' ? end.saved_in : 'its copy';
+  return names.map((name) => unsavedRepoWords(String(name), dir));
+}
+
 /** Of the last run of `task` that reported: a later run that saved it clears an earlier failure. */
 export async function notSavedOf(ledger: Ledger, task: string): Promise<NotSaved | undefined> {
   for (const run of [...(await ledger.runs(task))].reverse()) {
