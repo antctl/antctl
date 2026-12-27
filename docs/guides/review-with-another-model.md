@@ -4,6 +4,51 @@ A model that checks its own work tends to miss what it missed while writing. A m
 
 You need [antctl](../getting-started.md) with Claude Code and Antigravity CLI logged in. Any other pair works too.
 
+## Who reviews
+
+antctl doesn't decide that for you. Name the one you want; when you name none, your session picks one and tells you before it starts.
+
+| You want | In a flow step | What it is |
+|---|---|---|
+| The tool's own reviewer | `who = "claude-code/sonnet"` and `review = "built-in"` | Claude Code's `/code-review`, or `codex exec review` |
+| Your own review skill | `own_setup = ["careful-review"]` and `does = "Use the careful-review skill on the changes."` | an agent that follows your skill |
+| An agent with your words | `does = "Look only at security."` | any model, told what you want |
+| A command | `cmd = "npm run review"` | exit 0 is a pass, 1 a fail, and what it prints are the findings |
+
+All four give the same: pass or fail, and findings with file and line. So the rest of the flow is the same whoever looked:
+
+```toml
+[[step]]
+id = "review"
+who = "codex/<model>"
+review = "built-in"
+gets = ["input"]
+gives = ["review"]
+next = { pass = "keep", fail = "build" }
+loop = { max = 2 }
+```
+
+The other three need `gets = ["input", "changes"]`, `gives = ["review"]` and `answers = ["pass", "fail"]`; a command needs no `answers`, and finds the change in the file `changes` in the folder `ANTCTL_GETS_DIR` names.
+
+A built-in review:
+
+- **Only reads.** It changes no file, whatever tools the step or person has.
+- **Looks at the change** the flow made. A `does` adds what else to look at.
+- **Says who looked**, at the top of the result. A tool with no reviewer of its own (Antigravity, OpenCode) gets antctl's review text instead, on the same change.
+- **Doesn't pass by accident.** An answer that can't be read, or no change to look at, is `blocked`: the flow waits for you.
+- **Stays the same kind** when the model's plan is used up and another takes over: its tool's reviewer, or antctl's text.
+
+For one job, without a flow:
+
+```sh
+antctl assign --bare --lane codex/<model> --review built-in --task "Review what I haven't committed."
+antctl assign ana --goal <id> --reviews <task> --review built-in --task "Review it."
+```
+
+In a script: `agent('look at the sums', { who: 'claude-code/haiku', review: 'built-in' })` gives `{ pass, findings: [{ file, line, what }] }`.
+
+On one computer, a built-in review of a change of a dozen lines took 10 to 20 seconds: about 20,000 tokens on Codex, and 35,000 to 50,000 on Claude Code, most of them re-read from the cache.
+
 ## The quick way
 
 `second-opinion` is a ready setup: one command makes the flow below for your project. It asks for the command that runs your tests, and it makes the four steps: a model writes, your tests run, a model of another vendor reviews, and you decide.
@@ -14,7 +59,7 @@ antctl setups use second-opinion --set test="npm test"
 antctl flow start second-opinion --input "<what to change>"
 ```
 
-antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md).
+antctl picks models you have. `--model <slot>=<model>` names another one; the slots of each setup are in [Ready setups](../setups.md). `--set review=built-in` has that model's tool use its own reviewer.
 
 ## What it is made of
 

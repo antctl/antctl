@@ -30,6 +30,29 @@ The nearest saying wins:
 
 `--own-setup default` on `set` takes a saying out. An agent that gives out work may say `skills` or `none`; anything that adds to what a run gets is yours to say.
 
+## Everything but this
+
+A name with a minus is left out. Alone, it means everything else:
+
+```sh
+antctl assign ana --task "tidy the notes" --own-setup -notes-server
+antctl project set shop --own-setup all,-release-helper,-hooks
+antctl person set ana --own-setup project,-release-helper
+```
+
+In a file it is `own_setup = ["-notes-server"]`. Hooks have no names, so `-hooks` leaves all of them out; antctl's own settings for the job stay. A plug-in left out takes its skills with it.
+
+| Left out by a minus | Claude Code | Codex | Antigravity | OpenCode |
+|---|---|---|---|---|
+| Skills antctl lists (every skill the tool doesn't load itself) | yes | yes | yes | yes |
+| Skills the tool loads itself | yes | yes (antctl lists the others instead) | yes | no |
+| Subagents, commands | yes | not loaded | not loaded | no |
+| Tool servers | yes | yes | yours | no |
+| Plug-ins | yes | no | no | no |
+| Hooks | yes | yes | no | no |
+
+Where a tool can't leave one out, the job says so before it starts, and the part loads. A skill that came with a plug-in goes with the plug-in: it can't be left out on its own.
+
 A name the job's tool can't use is said before the job starts, and on its page (`antctl task <id>`), which also shows in one line what was loaded.
 
 ## Skills work with every tool

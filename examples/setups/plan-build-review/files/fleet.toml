@@ -48,6 +48,7 @@ loop = { max = 2 }
 [[flow.step]]
 id = "review"
 who = {{model:checker}}
+review = {{blank:review}}
 does = "Review the changes against the plan. The project's tests ran just before you and passed, their log is given: don't run them again. Answer pass if they do what the plan says without bugs, a test covers it, and nothing is changed that the plan didn't need; a test is always needed, also when the plan names none. Otherwise answer fail and name each problem with its file and line. Change nothing. Done when you have answered."
 gets = ["plan", "test-log", "changes"]
 gives = ["review"]

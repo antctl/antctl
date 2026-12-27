@@ -24,3 +24,7 @@ for = "reviews it"
 
 [setup.blanks.test]
 ask = "Which command runs this project's tests?"
+
+[setup.blanks.review]
+ask = "Who reviews: words (the reviewer's model follows the step's words) or built-in (its tool's own reviewer)?"
+default = "words"

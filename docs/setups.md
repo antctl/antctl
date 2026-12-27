@@ -82,6 +82,7 @@ A plan with a second look, your go, then build, test and review.
 **Asks:**
 
 - test: Which command runs this project's tests?
+- review: Who reviews the work: words (the checker follows the step's words) or built-in (its tool's own reviewer)? (default: `words`)
 
 **Use it:** `antctl setups use plan-build-review --set test="<text>"`. Then start it:
 
@@ -127,6 +128,7 @@ One model writes, your tests run, a model of another vendor reviews, you decide.
 **Asks:**
 
 - test: Which command runs this project's tests?
+- review: Who reviews: words (the reviewer's model follows the step's words) or built-in (its tool's own reviewer)? (default: `words`)
 
 **Use it:** `antctl setups use second-opinion --set test="<text>"`. Then start it:
 

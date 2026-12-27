@@ -63,6 +63,7 @@ What the lines mean:
 | `effort`           | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. Without it, the agent's own, else your default. |
 | `fallback`         | What takes over when the model can't be used: models, a group or `"none"` (wait). Without it, an equal model. |
 | `own_setup`        | How much of your agent tools' setup the step gets: `all` (the default), `project`, `skills`, `none` or names. See [Your own setup](your-own-setup.md). |
+| `review`           | `built-in`: the own reviewer of the step's tool looks at the change and gives `pass` or `fail`. See [Who reviews](guides/review-with-another-model.md). |
 | `paid_use`         | Whether the step may go on for money once its plan is used up. Without it, the agent's, the project's or your default: no. |
 | `answers`, `next`  | The answers a step can give, and the step each one leads to. Without `next`, the next one follows. |
 | `loop`             | How often work may go back to the same step before you are asked. Here `test` and `review` share it. |

@@ -21,6 +21,7 @@ loop = { max = 2 }
 [[flow.step]]
 id = "review"
 who = {{model:reviewer}}
+review = {{blank:review}}
 does = "Review the changes against what was asked: check that they do it, all of it and nothing that wasn't asked for. The project's tests ran just before you and passed, their log is given: don't run them again. Answer fail if something asked for is missing or wrong, if there is a bug, or if a new or changed function that others can call has no comment that says what it returns. Otherwise answer pass. Name each problem with its file and line."
 gets = ["input", "test-log", "changes"]
 gives = ["review"]
