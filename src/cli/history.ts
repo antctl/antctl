@@ -343,7 +343,9 @@ async function undoColonyFile(
 /**
  * Writes back a project folder's file from before `target`, from file history's store, and records
  * that as a new change, "undo of #n" (P16 phase 2). Refused while a run works in the folder. The
- * content it replaces is copied first (under the size cap), so the undo can be undone too.
+ * content it replaces is copied first (under the size cap), so the undo can be undone too. A file
+ * edited since the job left it stays as it is, unless `overEdits`; then your version is copied
+ * whatever its size.
  */
 async function undoProjectFile(
   ledger: Ledger,
@@ -351,6 +353,7 @@ async function undoProjectFile(
   capBytes: number,
   file: string,
   target: HistoryRow,
+  overEdits: boolean,
 ): Promise<Undone> {
   const { project, rel } = parseProjectPath(file)!;
   const folder = (await ledger.project(project))?.path;
@@ -381,10 +384,19 @@ async function undoProjectFile(
       notices: [],
     };
   }
+  const edited = !(await asLeft(ledger, file, target, current));
+  if (edited && !overEdits) {
+    throw new AppError(
+      `${file} was edited since the job, so it's left as it is (\`--over-my-edits\` undoes it too)`,
+      {
+        fix: 'your version is kept in the history either way',
+      },
+    );
+  }
   const replaced: string | null | false =
     current === undefined
       ? null
-      : current.length <= capBytes
+      : edited || current.length <= capBytes
         ? await putBlob(home, current)
         : false;
   if (wanted === null) {
@@ -414,6 +426,33 @@ async function undoProjectFile(
 }
 
 /**
+ * Whether the file is still as the job that made `target` left it, going by its own changes and the
+ * undos of them (your later edits are in neither).
+ */
+async function asLeft(
+  ledger: Ledger,
+  file: string,
+  target: HistoryRow,
+  current: Buffer | undefined,
+): Promise<boolean> {
+  const runs = bodyOf(target).runs ?? [];
+  const last =
+    (await ledger.fileChanges(file))
+      .filter(
+        (row) =>
+          row.seq > target.seq &&
+          (bodyOf(row).undo_of !== undefined ||
+            (bodyOf(row).runs ?? []).some((run) => runs.includes(run))),
+      )
+      .at(-1) ?? target;
+  const body = bodyOf(last);
+  if (body.change === 'deleted') return current === undefined;
+  if (current === undefined) return false;
+  const left = body.store?.after;
+  return sha256(current) === (typeof left === 'string' ? left : body.hash);
+}
+
+/**
  * Undoes `targets` (each a file and the change whose earlier content goes back), yours only
  * (FR-12.28): colony files under the file-history lease, after what changed outside is recorded,
  * so the recorder never takes the write for a change made outside. What can't be undone is listed
@@ -424,6 +463,7 @@ async function undoAll(
   home: string,
   capBytes: number,
   targets: readonly { file: string; target: HistoryRow }[],
+  overEdits: boolean,
 ): Promise<{ lines: string[]; notices: string[]; failed: string[] }> {
   // Yours only (FR-12.28): a run is refused, and recorded, before a file is touched (ADR-0023).
   ledger.onlyYou('history --undo');
@@ -455,7 +495,7 @@ async function undoAll(
   }
   for (const { file, target } of targets.filter((one) => isProjectPath(one.file))) {
     try {
-      const done = await undoProjectFile(ledger, home, capBytes, file, target);
+      const done = await undoProjectFile(ledger, home, capBytes, file, target, overEdits);
       lines.push(done.line);
     } catch (error) {
       if (!(error instanceof AppError) || targets.length === 1) throw error;
@@ -568,13 +608,17 @@ export const historyCommand: CommandSpec = {
       .option(
         '--undo [change]',
         "write back the content from before this change; with --run, all of the run's changes, or one file of them",
-      );
+      )
+      .option('--over-my-edits', 'with --undo: undo files edited since the job left them too');
   },
   async run(ctx, args, options) {
     const fileArg = args[0] === undefined ? undefined : String(args[0]);
     const runArg = options.run as string | undefined;
     const refs = options.compare as string[] | undefined;
     const undoRef = options.undo as string | true | undefined;
+    const overEdits = options.overMyEdits === true;
+    if (overEdits && undoRef === undefined)
+      throw new UsageError('--over-my-edits goes with --undo');
     const chat = options.chat === true;
     if (chat && (runArg !== undefined || fileArg !== undefined)) {
       throw new UsageError('give a file, --run or --chat, not more than one');
@@ -680,9 +724,14 @@ export const historyCommand: CommandSpec = {
         for (const one of chosen) {
           const latest = (await ledger.fileChanges(one.file)).at(-1);
           const undoOf = (latest?.body as { undo_of?: number } | undefined)?.undo_of;
-          if (latest && !ours.has(latest.id) && !(undoOf !== undefined && oursSeq.has(undoOf))) {
+          if (
+            latest &&
+            !overEdits &&
+            !ours.has(latest.id) &&
+            !(undoOf !== undefined && oursSeq.has(undoOf))
+          ) {
             since.push(
-              `${one.file}: changed since the run (#${latest.seq}), so it's left as it is`,
+              `${one.file}: changed since the run (#${latest.seq}), so it's left as it is (\`--over-my-edits\` undoes it too)`,
             );
           } else {
             undoable.push(one);
@@ -691,7 +740,7 @@ export const historyCommand: CommandSpec = {
         const result =
           undoable.length === 0
             ? { lines: [], notices: [], failed: [] }
-            : await undoAll(ledger, home, settings.history.maxFileBytes, undoable);
+            : await undoAll(ledger, home, settings.history.maxFileBytes, undoable, overEdits);
         undoneOut(ctx, { ...result, failed: [...since, ...result.failed] });
         return;
       }
@@ -704,7 +753,7 @@ export const historyCommand: CommandSpec = {
         const target = findChange(changes, ledger, undoRef, file);
         undoneOut(
           ctx,
-          await undoAll(ledger, home, settings.history.maxFileBytes, [{ file, target }]),
+          await undoAll(ledger, home, settings.history.maxFileBytes, [{ file, target }], overEdits),
         );
         return;
       }
