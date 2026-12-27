@@ -52,6 +52,8 @@ export interface ExplainedStep {
   fallback?: string | string[];
   /** The step's `paid_use`, when it names one. */
   paidUse?: boolean;
+  /** The step's `own_setup`, when it names one. */
+  ownSetup?: string | string[];
   cwd?: string;
   /** For a model step a loop can come back to: whether it resumes its earlier session (P27 point 5). */
   resume?: Valued<boolean>;
@@ -195,6 +197,9 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
     str(raw['fallback']) ?? (Array.isArray(raw['fallback']) ? strs(raw['fallback']) : undefined);
   if (fallback !== undefined) explained.fallback = fallback;
   if (typeof raw['paid_use'] === 'boolean') explained.paidUse = raw['paid_use'];
+  const ownSetup =
+    str(raw['own_setup']) ?? (Array.isArray(raw['own_setup']) ? strs(raw['own_setup']) : undefined);
+  if (ownSetup !== undefined) explained.ownSetup = ownSetup;
   const cwd = str(raw['cwd']);
   if (cwd !== undefined) explained.cwd = cwd;
   return explained;
@@ -302,7 +307,7 @@ export function explainLines(
   explained.steps.forEach((step, index) => {
     lines.push('');
     lines.push(
-      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}${step.paidUse === true ? ', may use paid use' : ''}`,
+      `${index + 1}. ${mark(step.id, step.idDefaulted)}: ${actorText(step.actor)}${step.lane === undefined ? '' : ` on lane ${step.lane}`}${step.effort === undefined ? '' : ` at ${step.effort} effort`}${step.paidUse === true ? ', may use paid use' : ''}${step.ownSetup === undefined ? '' : `, own setup ${[step.ownSetup].flat().join(', ')}`}`,
     );
     if (step.brief !== undefined) lines.push(`   brief: ${step.brief}`);
     const runsOn = models.get(step.id);

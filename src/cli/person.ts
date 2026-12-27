@@ -26,10 +26,12 @@ import { holds } from '../grants/grants.js';
 import { EFFORTS } from '../lanes/effort.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { ownSetupSaid, ownSetupSaying } from '../own/setting.js';
 import { paidUseSaid } from '../quota/paid.js';
 import type { CommandSpec, Context } from './context.js';
 import { collect, effortOption } from './create.js';
 import { guardedLoader, redactionNotices, withLedger } from './open.js';
+import { changeOwnSetup, OWN_SETUP_HELP } from './own-option.js';
 import { runPartChange } from './part-change.js';
 import { withReadLedger } from './read-ledger.js';
 import { asFileText, textOptions } from './text-option.js';
@@ -178,6 +180,9 @@ const showCommand: CommandSpec = {
     const paidUse = await paidUseSaid(
       path.join(agentDir(ctx.home.dir, 'person', name), SETTINGS_FILES.person),
     );
+    const ownSetup = await ownSetupSaid(
+      path.join(agentDir(ctx.home.dir, 'person', name), SETTINGS_FILES.person),
+    );
     const p = part.value;
     const settings = await ctx.settings();
     const models = await withReadLedger(ctx, async (ledger) => {
@@ -195,7 +200,7 @@ const showCommand: CommandSpec = {
       const held = grants.map((one) => ({ kind: one.kind, name: one.name }));
       const more = shown ? { context: shown } : {};
       ctx.io.stdout(
-        `${JSON.stringify({ ...p, ...(paidUse === undefined ? {} : { paid_use: paidUse }), models, ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
+        `${JSON.stringify({ ...p, ...(paidUse === undefined ? {} : { paid_use: paidUse }), ...(ownSetup === undefined ? {} : { own_setup: ownSetup }), models, ruleList: rules, plainRules: plain, grants: held, ...more })}\n`,
       );
       return;
     }
@@ -210,6 +215,7 @@ const showCommand: CommandSpec = {
       `  abilities: ${(p.abilities ?? []).join(', ') || 'none'}`,
       `  tools: ${p.tools ?? '(the default)'}`,
       `  paid use: ${paidUse === undefined ? '(the default)' : paidUse ? 'allowed' : 'not allowed'}`,
+      `  own setup: ${ownSetup === undefined ? '(the default)' : ownSetupSaying(ownSetup)}`,
       `  works in: ${where}`,
       `  limits: ${limitsText(p.limits)}`,
       `  grants: ${grants.map((one) => `${one.kind} ${one.name}`).join(', ') || 'none'}`,
@@ -267,6 +273,7 @@ const setCommand: CommandSpec = {
       .option('--tools <level>', 'the tool level of its runs: none, read, edit, shell or full')
       .option('--paid-use', 'its runs may go on for money once a plan is used up (only you)')
       .option('--no-paid-use', 'its runs never go on for money')
+      .option('--own-setup <what>', OWN_SETUP_HELP, collect)
       .option('--about <text>', 'what it is and does, its whole person.md; - reads stdin')
       .option(
         '--rules <text>',
@@ -288,14 +295,17 @@ const setCommand: CommandSpec = {
       options.abilities === false ||
       typeof options.tools === 'string' ||
       typeof options.paidUse === 'boolean' ||
+      options.ownSetup !== undefined ||
       Object.keys(texts).length > 0;
     if (!asked) {
       throw new UsageError('say what to change', {
         fix: `e.g. \`${COMMAND} person set ${name} --lane claude-code/haiku\`; \`${COMMAND} person set --help\` lists the options`,
       });
     }
-    if (typeof options.paidUse === 'boolean') {
-      await changePaidUse(ctx, name, options.paidUse);
+    const ownSetup = options.ownSetup as string[] | undefined;
+    if (ownSetup !== undefined) await changeOwnSetup(ctx, 'person', name, ownSetup);
+    if (ownSetup !== undefined || typeof options.paidUse === 'boolean') {
+      if (typeof options.paidUse === 'boolean') await changePaidUse(ctx, name, options.paidUse);
       const others =
         typeof options.lane === 'string' ||
         effort !== undefined ||

@@ -4,6 +4,7 @@
 // `--json` (ADR-0033 point 2): a project's path and whether its folder is there, merge rules (as last
 // read into its `project.toml`), setup recipe and worktrees, each worktree with whether it's there
 // and its size from the last disk measurement.
+import { changeOwnSetup, OWN_SETUP_HELP } from './own-option.js';
 import { collect } from './create.js';
 import { fallbackOption } from '../lanes/fallback-option.js';
 import { readLanes } from '../lanes/lanes-file.js';
@@ -202,6 +203,7 @@ const setCommand: CommandSpec = {
         collect,
       )
       .option('--no-fallbacks', 'nothing named for it: any equal model takes over (only you)')
+      .option('--own-setup <what>', OWN_SETUP_HELP, collect)
       .addHelpText(
         'after',
         `\nExamples:\n  ${COMMAND} project set acme --path ../acme\n  ${COMMAND} project set acme --worktrees D:/worktrees`,
@@ -214,9 +216,11 @@ const setCommand: CommandSpec = {
     const typed = options.fallback as string[] | undefined;
     const takes = typed !== undefined || options.fallbacks === false;
     if (takes) await changeFallback(ctx, name, typed);
+    const ownSetup = options.ownSetup as string[] | undefined;
+    if (ownSetup !== undefined) await changeOwnSetup(ctx, 'project', name, ownSetup);
     if (typeof options.worktrees === 'string') await changeWorktrees(ctx, name, options.worktrees);
     if (typeof options.path !== 'string') {
-      if (paid || takes || typeof options.worktrees === 'string') return;
+      if (paid || takes || ownSetup !== undefined || typeof options.worktrees === 'string') return;
       throw new UsageError('say what to change', { fix: 'give --path, --worktrees or --fallback' });
     }
     const folder = options.path;

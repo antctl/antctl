@@ -141,6 +141,11 @@ export async function startFlowRun(
   if (input.source !== undefined && /^[^#\n]*\bpaid_use\s*=\s*true\b/m.test(from.source)) {
     ledger.onlyYou('flow start with paid_use');
   }
+  // So is what a step gets of your own setup, but for taking some of it away.
+  const widens = /^[^#\n]*\bown_setup\s*[=:](?!\s*["'](?:skills|none)["'])/m;
+  if (input.source !== undefined && widens.test(from.source)) {
+    ledger.onlyYou('flow start with own_setup');
+  }
   const version = flowVersionHash(from.source);
   await ledger.recordFlowVersion(input.name, version, from.source, counts.errors === 0);
   const changesBase = await folderNow(ctx, ledger, project);

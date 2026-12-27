@@ -42,6 +42,8 @@ export interface SnapStep {
   fallback?: string | string[];
   /** Its `paid_use`: whether it may go on for money; the nearer saying when none. */
   paidUse?: boolean;
+  /** Its `own_setup`: how much of the owner's setup it gets; the nearer saying when none. */
+  ownSetup?: string | string[];
   cwd?: string;
   /** Defaults applied: `["done"]`, `["pass","fail"]` for a cmd step. */
   answers: string[];

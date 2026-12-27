@@ -65,13 +65,25 @@ const OPTIONS: Record<string, readonly string[]> = {
     'gives',
     'effort',
     'fallback',
+    'own_setup',
     'label',
     'shared',
     'copy',
     'in',
     'changes',
   ],
-  open: ['tools', 'gives', 'effort', 'fallback', 'label', 'shared', 'copy', 'in', 'does'],
+  open: [
+    'tools',
+    'gives',
+    'effort',
+    'fallback',
+    'own_setup',
+    'label',
+    'shared',
+    'copy',
+    'in',
+    'does',
+  ],
   cmd: ['label', 'shared', 'in'],
   ask: ['answers', 'after', 'then', 'label'],
   part: ['label', 'shared', 'in'],
@@ -134,6 +146,15 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       ) {
         wrong(
           `${what}'s fallback is a list of models, a group or 'none', not ${JSON.stringify(value)}`,
+        );
+      }
+      if (
+        key === 'own_setup' &&
+        !['all', 'project', 'skills', 'none'].includes(value as string) &&
+        !(Array.isArray(value) && value.every((one) => typeof one === 'string'))
+      ) {
+        wrong(
+          `${what}'s own_setup is 'all', 'project', 'skills', 'none' or a list of names, not ${JSON.stringify(value)}`,
         );
       }
       if (['label', 'does', 'after', 'then'].includes(key) && typeof value !== 'string') {

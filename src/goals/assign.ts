@@ -34,6 +34,7 @@ import { handedIn } from '../host-api/handed-in.js';
 import { heldLimits } from '../limits/check-data.js';
 import { authorOf, readPickFacts, reviewAuthorOf, reviewProblem } from '../lanes/pick.js';
 import { capOf, capWords, isCapped } from '../lanes/caps.js';
+import type { OwnSetup } from '../own/setting.js';
 import { askedOf, fallbackSaid, saidOf, type FallbackValue } from '../lanes/fallback.js';
 import { reviewLaneLines, reviewLanes, type ReviewLanes } from '../lanes/review.js';
 
@@ -62,6 +63,8 @@ export interface NewAssignment {
   fallback?: FallbackValue | undefined;
   /** The job's own `paid_use`; only you give it. */
   paidUse?: boolean | undefined;
+  /** The job's own `own_setup`; anything that adds to a run is only yours to give. */
+  ownSetup?: OwnSetup | undefined;
   /** Required for a bare lane; a person's `default_lane` otherwise. */
   lane?: string | undefined;
   effort?: Effort | undefined;
@@ -555,6 +558,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ...(input.fallback === undefined ? {} : { fallback: input.fallback }),
           ...(review && input.lane !== undefined ? { lane_named: true } : {}),
           ...(input.paidUse === undefined ? {} : { paid_use: input.paidUse }),
+          ...(input.ownSetup === undefined ? {} : { own_setup: input.ownSetup }),
           // Whether its assigner picked the lane: when it did, the assigner's `allowed_lanes`
           // hold at dispatch and on fallbacks (P44 point 4).
           lane_picked: lanePicked,

@@ -1,6 +1,6 @@
 // What agents can reach, said plainly (P19 point 8, P30 point 5, P70): antctl never limits it by
-// default; an agent acts as you, and your agent tools' own settings are nothing to rely on, since a
-// run starts without them as far as each tool allows (ADR-0020). It's said once per project folder, at that folder's first job or
+// default; an agent acts as you, and your agent tools' own settings are nothing to rely on, since
+// what a run gets of them depends on its `own_setup` and on what its tool can load (ADR-0020). It's said once per project folder, at that folder's first job or
 // flow start, and never again in `status`; `doctor --verbose` keeps it.
 import { createHash } from 'node:crypto';
 import path from 'node:path';

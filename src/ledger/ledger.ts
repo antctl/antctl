@@ -1410,6 +1410,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'fallback',
     'lane_named',
     'paid_use',
+    'own_setup',
     // The tool level and base the task asked for (P22); the base file's path stays text.
     'tools',
     'base',
@@ -11675,6 +11676,7 @@ export class Ledger {
       flow_entry: entry,
       ...(step.effort === undefined ? {} : { effort: step.effort }),
       ...(step.paidUse === undefined ? {} : { paid_use: step.paidUse }),
+      ...(step.ownSetup === undefined ? {} : { own_setup: step.ownSetup }),
       ...(step.fallback === undefined ? {} : { fallback: step.fallback }),
       ...(step.tools === undefined ? {} : { tools: step.tools }),
       ...(step.base === undefined ? {} : { base: step.base }),

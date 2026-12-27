@@ -2,6 +2,7 @@
 // nobody writes a file for it. A change goes through the fleet's checks, rights and recording.
 // `show` also lists what a run of it loads and what it opens on demand, in its own project or the
 // one `--project` names.
+import { changeOwnSetup, OWN_SETUP_HELP } from './own-option.js';
 import { fallbackOption } from '../lanes/fallback-option.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { currentPart } from '../agents/change-part.js';
@@ -103,6 +104,7 @@ const setCommand: CommandSpec = {
         collect,
       )
       .option('--no-fallbacks', 'nothing named: any equal model takes over')
+      .option('--own-setup <what>', OWN_SETUP_HELP, collect)
       .option('--about <text>', 'what it does, step by step, its whole process.md; - reads stdin');
   },
   async run(ctx, args, options) {
@@ -121,7 +123,9 @@ const setCommand: CommandSpec = {
     const value = typed
       ? fallbackOption((await readLanes(ctx.home.dir)).file, (await ctx.settings()).similar, typed)
       : undefined;
+    const ownSetup = options.ownSetup as string[] | undefined;
     const asked =
+      ownSetup !== undefined ||
       typed !== undefined ||
       options.fallbacks === false ||
       effort !== undefined ||
@@ -136,6 +140,13 @@ const setCommand: CommandSpec = {
       throw new UsageError('say what to change', {
         fix: `e.g. \`${COMMAND} process set ${name} --schedule "0 6 * * *"\`; \`${COMMAND} process set --help\` lists the options`,
       });
+    }
+    if (ownSetup !== undefined) {
+      await changeOwnSetup(ctx, 'process', name, ownSetup);
+      const others = Object.keys(options).some(
+        (key) => key !== 'ownSetup' && ![undefined, true].includes(options[key] as boolean),
+      );
+      if (!others && about === undefined) return;
     }
     await runPartChange(ctx, 'process', name, `process set ${name}`, (p) => {
       if (text('reportTo') !== undefined) p.reportTo = text('reportTo')!;

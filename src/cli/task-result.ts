@@ -127,6 +127,8 @@ export interface TaskResult {
   next: string;
   /** Where the tokens went, one line: the start-up context, the actions, the cached re-reads; empty when unknown. */
   spend: string;
+  /** What the last run got of your own setup, and what it went without; empty when none ran. */
+  ownSetup: string[];
   /** What its agent may touch, in plain words: "can read", "can edit files" (FR-09.35). */
   canDo: string;
 }
@@ -442,6 +444,16 @@ async function spendLine(
   return parts.join(', ');
 }
 
+/** The last run's own setup in words: what it got, then each thing it went without. */
+async function ownLines(ledger: Ledger, runs: RunRow[]): Promise<string[]> {
+  const last = runs.at(-1);
+  const own = (last ? (await ledger.runContext(last.id))?.own : undefined) as
+    { line?: unknown; without?: unknown } | undefined;
+  if (typeof own?.line !== 'string') return [];
+  const without = Array.isArray(own.without) ? own.without.map(String) : [];
+  return [own.line, ...without.map((one) => `  ${one}`)];
+}
+
 /** What was checked of a task whose last run reported done (P71): none for a flow's step or a question. */
 async function checkedOfTask(
   ledger: Ledger,
@@ -526,6 +538,7 @@ export async function taskResult(
     ...(unsaved.length > 0 ? { unsavedRepos: unsaved } : {}),
     merge,
     spend: await spendLine(ledger, runs, usage),
+    ownSetup: await ownLines(ledger, runs),
     canDo: await canDoOf(deps, task, runs),
     commit: handed?.type === 'commit' ? { branch: handed.branch, sha: handed.sha, repo } : null,
     next:
@@ -734,6 +747,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
       `${indent}tokens: ${result.cost.count > 0 ? tokensText(result.cost.count) : result.cost.text}`,
     );
     if (result.spend) lines.push(`${indent}where the tokens went: ${result.spend}`);
+    for (const line of result.ownSetup) lines.push(`${indent}${line}`);
     // The plan's share is its own line, never beside the task's cost (P30 point 5).
     const share = planShare(result.cost);
     if (share !== '') lines.push(`${indent}${share}`);

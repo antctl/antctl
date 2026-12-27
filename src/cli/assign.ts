@@ -14,6 +14,10 @@
 // refusals exit 3 and are recorded. A process takes a task too, for work of the caller's own: its
 // report goes to the caller, and with no `--task` it does its usual job. With no daemon running it says the task waits for one. `--expect <time>` says
 // how long the job should take, so its assigner is told when it runs far longer.
+import { repoOfFolder } from '../context/repo.js';
+import { ownForRun } from '../own/for-run.js';
+import { onlyNarrows, ownSetupOf, ownSetupOption } from '../own/setting.js';
+import { allowedEnvironment } from '../proc/env.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { fallbackOption, fallbackValue } from '../lanes/fallback-option.js';
 import { setupPath } from '../files/setup-path.js';
@@ -93,6 +97,7 @@ export interface AssignOptions {
   /** `true` for a bare `--fallback`: another company's models may take over. */
   fallback?: boolean | string[];
   paidUse?: boolean;
+  ownSetup?: string[];
   tools?: string;
   base?: string;
 }
@@ -611,6 +616,10 @@ export async function assignWith(
     async (ledger): Promise<AssignResult> => {
       // Spending money is yours to allow, never an agent's.
       if (options.paidUse === true) ledger.onlyYou('assign --paid-use');
+      // So is what the job gets of your own setup, but for taking some of it away.
+      const ownSetup =
+        options.ownSetup === undefined ? undefined : ownSetupOption(options.ownSetup);
+      if (ownSetup !== undefined && !onlyNarrows(ownSetup)) ledger.onlyYou('assign --own-setup');
       const assign = await assignDeps(ctx, ledger);
       const found =
         options.bare || person === undefined ? undefined : processNamed(assign.agents, person);
@@ -726,6 +735,7 @@ export async function assignWith(
           options.project !== undefined ||
           options.fallback !== undefined ||
           options.paidUse !== undefined ||
+          options.ownSetup !== undefined ||
           options.tools !== undefined ||
           options.base !== undefined ||
           quietMinutes !== undefined ||
@@ -806,6 +816,7 @@ export async function assignWith(
             }
           : {}),
         ...(options.paidUse === undefined ? {} : { paidUse: options.paidUse }),
+        ...(ownSetup === undefined ? {} : { ownSetup }),
         ...(asked.tools === undefined ? {} : { tools: asked.tools }),
         ...(asked.base === undefined ? {} : { base: asked.base }),
         ...(asked.baseFile === undefined ? {} : { baseFile: asked.baseFile }),
@@ -833,6 +844,7 @@ export async function assignWith(
       // The tool can't do what was asked (P22): said now, from the lane known now.
       const trimmed = await trimWarnings(ctx, assign, task, asked);
       notes.push(...trimmed.notes);
+      notes.push(...(await ownWarnings(ctx, ledger, assign, task)));
       // The first job in a folder says what agents can reach, once, naming its tool (P30 point 5): the
       // project's folder, else the folder you gave it from (each job without a project has its own
       // scratch folder, which would say it every time).
@@ -928,6 +940,48 @@ export async function assignWith(
       : `next: ${COMMAND} wait ${shortId(result.task.id)}`,
   ];
   ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+}
+
+/**
+ * What a job given names goes without on the tool of its lane, said before it starts; nothing for
+ * a job that asks for no names, since it gets what there is.
+ */
+async function ownWarnings(
+  ctx: Context,
+  ledger: Ledger,
+  assign: Parameters<typeof assignTask>[0],
+  task: TaskRow,
+): Promise<string[]> {
+  const lane = assign.lanes.lanes[task.lane ?? ''];
+  const project = task.project ?? undefined;
+  const setting = await ownSetupOf(
+    { ledger, home: ctx.home.dir },
+    {
+      task: task.id,
+      agent: task.owner,
+      project,
+      everywhere: assign.settings.runs.ownSetup,
+    },
+  );
+  if (!lane || !Array.isArray(setting)) return [];
+  const folder = project === undefined ? undefined : (await ledger.project(project))?.path;
+  const { withHost } = await import('./host.js');
+  const plan = await withHost(ctx, (host) =>
+    ownForRun({
+      host,
+      loader: assign.loader,
+      ledger,
+      setting,
+      adapter: lane.tool,
+      level: 'full',
+      homedir: ctx.io.homedir,
+      env: allowedEnvironment(assign.settings.runs.baseEnvironment, ctx.io.env),
+      ...(folder ? { repo: repoOfFolder(folder) } : {}),
+      project,
+      lane,
+    }),
+  );
+  return plan.without;
 }
 
 /**
@@ -1041,6 +1095,11 @@ export function configureAssign(command: Command): void {
     )
     .option('--paid-use', 'let it go on for money once its plan is used up (only you)')
     .option('--no-paid-use', 'never go on for money, whatever its agent or project says')
+    .option(
+      '--own-setup <what>',
+      'how much of your own setup it gets: all (the default), project, skills, none, or names (repeatable)',
+      collect,
+    )
     .option('--kind <label>', 'a short label for the task')
     .option('--waits-for <task>', 'a task it waits for (repeatable)', collect, [])
     .option('--quiet-minutes <n>', 'minutes without action before its assigner is told')

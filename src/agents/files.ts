@@ -3,6 +3,7 @@
 // `process.toml` load against. The `[grants]`, `[limits]` and `as_person` in them are readable
 // copies the harness writes (ADR-0009, ADR-0012); what holds is in the ledger, so the loader only
 // checks that they're tables and strings.
+import { OwnSetupSchema } from '../own/value.js';
 import path from 'node:path';
 import * as v from 'valibot';
 import { TOOL_LEVELS } from '../adapters/contract.js';
@@ -110,6 +111,8 @@ const PersonSchema = v.object({
   fallback_any_vendor: v.optional(v.boolean()),
   /** Its runs may go on for money once a plan is used up; the project's or antctl.toml's when left out. */
   paid_use: v.optional(v.boolean()),
+  /** What of your agent tools' setup its runs get; the project's or antctl.toml's when left out. */
+  own_setup: v.optional(OwnSetupSchema),
   abilities: v.optional(nameList, []),
   /** The tool level of its runs (P22); antctl.toml's `[runs] tools` when left out. */
   tools: v.optional(v.picklist(TOOL_LEVELS, `must be one of ${TOOL_LEVELS.join(', ')}`)),
@@ -139,6 +142,8 @@ const ProcessSchema = v.object({
   fallback,
   /** Its runs may go on for money once a plan is used up (`paid_use`). */
   paid_use: v.optional(v.boolean()),
+  /** What of your agent tools' setup its runs get (`own_setup`). */
+  own_setup: v.optional(OwnSetupSchema),
   abilities: v.optional(nameList, []),
   scope: v.optional(v.pipe(v.string(), v.minLength(1, "can't be empty")), GLOBAL_SCOPE),
   skip_if: v.optional(SkipIfSchema),

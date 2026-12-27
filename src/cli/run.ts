@@ -169,6 +169,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
     [
       'create',
       'setups',
+      'setup',
       'person',
       'rule',
       'process',

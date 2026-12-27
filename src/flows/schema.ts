@@ -295,6 +295,15 @@ export const STEP_KEYS: readonly KeyDef[] = [
     example: 'true',
   },
   {
+    name: 'own_setup',
+    where: 'step',
+    type: '"all", "project", "skills", "none", or a list of names',
+    default: "the actor's own, else the project's, else `[runs] own_setup` (all)",
+    meaning:
+      'How much of what the owner set up in the agent tools the step gets: skills, subagents, commands, tool servers, hooks, plug-ins. Anything but "skills" and "none" is the owner\'s to allow.',
+    example: '"skills"',
+  },
+  {
     name: 'cwd',
     where: 'step',
     type: 'string',

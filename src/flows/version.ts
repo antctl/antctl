@@ -107,6 +107,9 @@ function stepOf(step: ParsedStep, ids: string[]): SnapStep {
   }
   if (isEffort(raw['effort'])) out.effort = raw['effort'];
   if (typeof raw['paid_use'] === 'boolean') out.paidUse = raw['paid_use'];
+  const ownSetup = raw['own_setup'];
+  if (typeof ownSetup === 'string') out.ownSetup = ownSetup;
+  else if (Array.isArray(ownSetup)) out.ownSetup = strings(ownSetup);
   const fallback = raw['fallback'];
   if (typeof fallback === 'string') out.fallback = fallback;
   else if (Array.isArray(fallback)) out.fallback = strings(fallback);

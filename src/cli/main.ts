@@ -59,6 +59,7 @@ import { processCommand } from './process.js';
 import { flowCommand } from './flow.js';
 import { guideCommand } from './guide.js';
 import { fleetCommand } from './fleet.js';
+import { setupCommand } from './setup-own.js';
 import { setupsCommand } from './setups.js';
 import { updateCommand } from './update.js';
 import {
@@ -140,6 +141,7 @@ export const COMMANDS: CommandSpec[] = [
   flowCommand,
   guideCommand,
   fleetCommand,
+  setupCommand,
   setupsCommand,
   updateCommand,
 ];

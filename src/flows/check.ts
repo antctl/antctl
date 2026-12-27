@@ -4,6 +4,7 @@ import { scheduleProblem } from '../agents/schedule.js';
 import { EFFORTS, isEffort } from '../lanes/effort.js';
 import { nearest } from '../files/nearest.js';
 import { COMMAND } from '../name.js';
+import { ownSetupValue } from '../own/value.js';
 import { splitCommand, type Split } from '../runs/script-lines.js';
 import { flowSchedule } from './when.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
@@ -162,6 +163,10 @@ const STEP_VALIDATORS: Record<string, Validator> = {
     typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'))
       ? undefined
       : 'a list of models, a group or "none"',
+  own_setup: (value) =>
+    ownSetupValue(value) === undefined
+      ? '"all", "project", "skills", "none" or a list of names'
+      : undefined,
   was: nonEmpty,
 };
 

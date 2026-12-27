@@ -9,6 +9,7 @@ import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
 import { loadTomlFile } from '../files/toml.js';
 import { EFFORTS, type Effort } from '../lanes/effort.js';
 import type { FallbackValue } from '../lanes/fallback.js';
+import { DEFAULT_OWN_SETUP, OwnSetupSchema, type OwnSetup } from '../own/value.js';
 import { COLONY_ENV, NEST_ENV, SETTINGS_FILE } from '../name.js';
 import { RUNTIME_SETTINGS, type RuntimeSetting } from '../runtime/names.js';
 
@@ -79,6 +80,8 @@ export interface Settings {
     fallback?: FallbackValue;
     /** A run may go on for money once a plan is used up; the nearest `paid_use` wins. */
     paidUse: boolean;
+    /** What of your agent tools' setup a run gets; the nearest `own_setup` wins. */
+    ownSetup: OwnSetup;
   };
   /** The groups of equal models you wrote; each replaces the shipped one of its name. */
   similar: Readonly<Record<string, readonly string[]>>;
@@ -307,6 +310,7 @@ export const DEFAULT_SETTINGS: Settings = {
     failuresToMoveUp: 2,
     fallbackAnyVendor: true,
     paidUse: false,
+    ownSetup: DEFAULT_OWN_SETUP,
   },
   similar: {},
   daemon: {
@@ -420,6 +424,7 @@ export const SettingsFileSchema = v.object({
         v.union([v.string(), v.array(v.string())], 'must be a list of models, a group or "none"'),
       ),
       paid_use: v.optional(v.boolean()),
+      own_setup: v.optional(OwnSetupSchema),
     }),
   ),
   daemon: v.optional(
@@ -580,6 +585,7 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       failuresToMoveUp: file.runs?.failures_to_move_up ?? defaults.runs.failuresToMoveUp,
       fallbackAnyVendor: file.runs?.fallback_any_vendor ?? defaults.runs.fallbackAnyVendor,
       paidUse: file.runs?.paid_use ?? defaults.runs.paidUse,
+      ownSetup: file.runs?.own_setup ?? defaults.runs.ownSetup,
       ...(file.runs?.fallback === undefined ? {} : { fallback: file.runs.fallback }),
     },
     similar: file.similar ?? defaults.similar,
