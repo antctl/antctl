@@ -143,9 +143,14 @@ public static class StoreHelper {
   static extern bool CredDeleteW(string target, int type, int flags);
   [DllImport("advapi32.dll")]
   static extern void CredFree(IntPtr credential);
-  public static string Read(string target) {
+  public static string Read(string target, bool strict) {
     IntPtr found;
-    if (!CredReadW(target, 1, 0, out found)) return null;
+    if (!CredReadW(target, 1, 0, out found)) {
+      // 1168: there's no such credential. Anything else means it couldn't be read.
+      int error = Marshal.GetLastWin32Error();
+      if (strict && error != 1168) throw new System.ComponentModel.Win32Exception(error);
+      return null;
+    }
     try {
       CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(found, typeof(CREDENTIAL));
       byte[] bytes = new byte[c.CredentialBlobSize];
@@ -169,7 +174,10 @@ public static class StoreHelper {
 "@
 $out = @{}
 switch ($in.op) {
-  "read" { foreach ($t in $in.targets) { $v = [StoreHelper]::Read($t); if ($v -ne $null) { $out[$t] = $v } } }
+  "read" {
+    try { foreach ($t in $in.targets) { $v = [StoreHelper]::Read($t, [bool]$in.strict); if ($v -ne $null) { $out[$t] = $v } } }
+    catch { $out = @{ "!error" = $_.Exception.GetBaseException().Message } }
+  }
   "write" { [StoreHelper]::Write($in.target, $env:USERNAME, $in.value); $out["ok"] = $true }
   "delete" { $out["ok"] = [StoreHelper]::Delete($in.target) }
 }
@@ -182,14 +190,21 @@ export class WindowsStore implements CredentialStore {
   readonly label = 'Windows Credential Manager';
   constructor(private readonly env: NodeJS.ProcessEnv) {}
 
-  async read(requests: readonly CredentialRequest[]): Promise<Map<string, string>> {
+  async read(
+    requests: readonly CredentialRequest[],
+    strict?: boolean,
+  ): Promise<Map<string, string>> {
     const values = new Map<string, string>();
     if (requests.length === 0) return values;
     const out = await runPowerShell(
       WINDOWS_SCRIPT,
-      { op: 'read', targets: requests.map((request) => targetName(request.name)) },
+      { op: 'read', targets: requests.map((request) => targetName(request.name)), strict },
       this.env,
     );
+    // A target's name starts with the product's, so no value is under this.
+    if (typeof out['!error'] === 'string') {
+      throw new AppError(`Windows Credential Manager couldn't be read: ${out['!error']}`);
+    }
     for (const request of requests) {
       const found = out[targetName(request.name)];
       if (typeof found === 'string') values.set(request.name, decodeValue(found, request.encoding));

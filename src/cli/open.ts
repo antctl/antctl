@@ -44,7 +44,7 @@ async function loadStoredValues(ctx: Context, ledger: Ledger, strict?: boolean):
     ctx.home.dir,
     ctx.io.env,
   );
-  await values.load(strict);
+  await values.load(strict ?? false);
   ledger.hideValues([...own, ...values.hidden()]);
 }
 

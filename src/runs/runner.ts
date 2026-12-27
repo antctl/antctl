@@ -53,12 +53,15 @@ import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import { effortUsed, type Effort } from '../lanes/effort.js';
 import { pauseForAdapter } from '../lanes/healing.js';
 import {
+  LIMIT_CHECK_WHY,
   QUOTA_EVENTS,
   WORK_EVENTS,
   type Ledger,
   type RunRow,
   type TaskRow,
 } from '../ledger/ledger.js';
+import { hiddenWords } from '../reports/saved.js';
+import { storedForSending, storeWaitWhy } from './outgoing.js';
 import type { EndReason, TaskState } from '../ledger/states.js';
 import type { LoadedPart } from '../mods/loader.js';
 import { webToolsOff } from '../mods/manifest.js';
@@ -90,7 +93,7 @@ import { parentOfRun, sessionOfRun, spaceOfRun } from '../runtime/herdr/space.js
 import { NATIVE, type Handover, type LaunchRequest, type Runtime } from '../runtime/runtime.js';
 import { nativeFallback } from '../runtime/select.js';
 import type { Settings } from '../settings/settings.js';
-import { SECRET_PATTERNS, credentialPatterns } from '../redact/patterns.js';
+import { SECRET_PATTERNS, credentialPatterns, storedPatterns } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 import type { CheckRan } from './command.js';
 import { changedConfig, writeConfig, type ConfigFile } from './config.js';
@@ -254,6 +257,8 @@ export interface RunnerDeps {
    * holding a credential starts.
    */
   credentials?: CredentialValues | undefined;
+  /** Told of the run as soon as it is recorded, so an error after that is known to be its own. */
+  recorded?: ((run: RunRow) => void) | undefined;
   /** The pinned browser (ADR-0016 point 2); the app's own when absent. Tests give a fake. */
   browser?: BrowserTool | undefined;
   /** Drives the pinned browser for task copies (ADR-0016 point 4); tests give a fake. */
@@ -643,6 +648,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       ? { credentials: request.credentials.given.map((one) => one.name) }
       : {}),
   });
+  deps.recorded?.(run);
   /** The credentials' variables, as the environment builder takes them. */
   const credentialEnv = {
     credentials: Object.fromEntries(
@@ -699,6 +705,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   let usageRecorded = false;
   /** Set when an error of antctl's own ends the run. */
   let broke = false;
+  /** The stored passwords hidden in what was sent to the agent (P78). */
+  let hidden = 0;
   /** The run's launcher, started with its first turn. */
   let launcher: Launcher | undefined;
   /**
@@ -899,6 +907,10 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       ...(deps.pickLane ? { pickLane: deps.pickLane } : {}),
     });
     const body: Record<string, unknown> = { ...detail, ...(reason === 'report' ? found : {}) };
+    if (hidden > 0) {
+      body.hidden_values = hidden;
+      deps.notice?.(`note: run ${run.id.slice(-8)}: ${hiddenWords(hidden)}`);
+    }
     if (runtimeWhy !== undefined) body.runtime_why = runtimeWhy;
     if (outcome.why !== undefined) body.why = outcome.why;
     if (taskId !== null && outcome.reply) body.reply = outcome.reply.slice(0, REPLY_CHARS);
@@ -990,13 +1002,22 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     if (launcher) await runtime.stop(launcher).catch(() => undefined);
     // Whatever was thrown, the run doesn't stay `running` (FR-09.10, ADR-0022).
     const current = await ledger.run(run.id);
+    // A stop asked for wins over the error it may have caused (P78 R6).
+    const asked = (await ledger.pendingStops()).find((one) => one.run === run.id);
+    if (asked && !signal.aborted) {
+      takeStop.abort(new RunStop(asked.reason, asked.why, asked.stop));
+    }
     if (current?.state === 'running') {
       const message = error instanceof Error ? error.message : String(error);
       delete outcome.failure;
       try {
         // A report already handed in ends the run by it: the job isn't run a second time (P78 R6).
+        if (stopAsked()) {
+          outcome.why = stopped();
+          return { ...(await end(stopReason())), error };
+        }
         const stored = taskId === null ? undefined : await ledger.report(run.id);
-        if (stored && !signal.aborted) {
+        if (stored) {
           outcome.report ??= {
             report: { status: stored.status as ReportStatus, outputs: stored.outputs } as Report,
             via: 'command',
@@ -1010,6 +1031,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           }
           outcome.why = `its report was in when an error in ${COMMAND} came: ${message}`;
           return { ...(await end('report')), error };
+        }
+        if (signal.aborted) {
+          // The command serving it was stopped: not an error of this run's own.
+          outcome.why = stopped();
+          return { ...(await end('interrupted')), error };
         }
         outcome.why = `${BROKEN_WHY}: ${message}`;
         broke = true;
@@ -1069,6 +1095,24 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         args: unknown[],
         schema: S,
       ): Promise<v.InferOutput<S>> => callChecked(host, part, fn, args, schema);
+      // Every text for the model has the stored passwords hidden (P78); unchanged text stays as it
+      // is, byte for byte, so the tool's cache still holds it.
+      const sending = await storedForSending(deps.credentials, ledger);
+      // A limit check's one word is antctl's own text.
+      if ('why' in sending && request.why !== LIMIT_CHECK_WHY && request.kind !== 'check') {
+        return { refused: 'revoked', why: storeWaitWhy(sending.why) };
+      }
+      const patterns = storedPatterns('why' in sending ? [] : sending.hidden);
+      const hide = (text: string): string => redactText(text, patterns).value;
+      const count = (text: string): void => {
+        for (const one of redactText(text, patterns).redactions) hidden += one.count;
+      };
+      if (turn === 1) count(request.context);
+      count(message ?? spec.prompt);
+      spec.contextText = hide(request.context);
+      if (spec.baseText !== undefined) spec.baseText = hide(spec.baseText);
+      spec.prompt = hide(spec.prompt);
+      if (message !== undefined) message = hide(message);
       let command: TurnCommand;
       let flags: string[];
       try {
@@ -1107,7 +1151,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         if (!(error instanceof HostCallError)) throw error;
       }
       const files: ConfigFile[] = [
-        { path: 'context.md', content: request.context },
+        { path: 'context.md', content: spec.contextText },
         ...launcherFiles(),
         ...(command.files ?? []),
       ];

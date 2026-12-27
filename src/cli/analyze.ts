@@ -13,6 +13,8 @@ import path from 'node:path';
 import { SETTINGS_FILES, agentDir, settingsPath } from '../agents/files.js';
 import { createProcess } from '../agents/create.js';
 import { scheduleProblem } from '../agents/schedule.js';
+import { openCredentialStore } from '../credentials/store.js';
+import { CredentialValues } from '../credentials/values.js';
 import { fireNow } from '../daemon/fire.js';
 import { daemonIsUp } from '../desk/since.js';
 import { AppError, EXIT, UsageError } from '../errors.js';
@@ -172,6 +174,13 @@ async function serve(
           loader: guardedLoader(ctx, ledger),
           notice: (line) => ctx.io.stderr(`${line}\n`),
           ...(ctx.io.browser ? { browser: ctx.io.browser } : {}),
+          // Stored passwords are hidden from the model, as the helper does it (P78).
+          credentials: new CredentialValues(
+            () => ctx.io.credentialStore?.() ?? openCredentialStore(ctx.io.env),
+            core,
+            ctx.home.dir,
+            ctx.io.env,
+          ),
         },
         { task },
       );

@@ -198,6 +198,8 @@ Nothing of yours or of an agent's is deleted or written over by itself. A merge 
 | `mods`                          | List modifications.                                                                                               |
 | `sync`                          | Learn from this folder's past work, or sync what is new; it can also propose a ready setup. See [Getting started](getting-started.md#learn-from-your-past-work). |
 
+A stored password that turns up in text antctl is about to send to a model (a job's text, a diff to review, a message) is sent as `[hidden: <name>]`, and the job says how many were hidden. When the password store can't be read, nothing is sent: the job waits and is tried again by itself. This covers what antctl sends, not what an agent reads by itself, and passwords under 6 characters are not looked for.
+
 ## Running
 
 | Command       | What it does                                                     |

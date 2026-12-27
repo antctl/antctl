@@ -1186,15 +1186,25 @@ export class Daemon {
    * An error that came out of one run stays with it (P78 R6): logged, and the run, if it is still
    * `running`, ended with the reason, to be tried once more.
    */
-  private async broke(run: string, error: unknown): Promise<void> {
+  private async broke(run: string, error: unknown, signal: AbortSignal): Promise<void> {
     const { ledger, home, log } = this.deps;
     log(`run ${short(run)} failed: ${traceOf(error)}`);
     try {
+      const served =
+        signal.reason instanceof RunStop
+          ? signal.reason
+          : (await ledger.pendingStops()).find((one) => one.run === run);
       await endLeftoverRuns({
         ledger,
         home,
         interruptionsInARow: this.settings!.runs.interruptionsInARow,
-        broken: { run, why: error instanceof Error ? error.message : String(error) },
+        broken: {
+          run,
+          why: error instanceof Error ? error.message : String(error),
+          ...(served
+            ? { stop: { reason: served.reason, why: served.why, stop: served.stop } }
+            : {}),
+        },
       });
     } catch (again) {
       log(`run ${short(run)} couldn't be ended: ${traceOf(again)}`);
@@ -1214,18 +1224,20 @@ export class Daemon {
       ...base,
       signal: AbortSignal.any([this.abort.signal, controller.signal]),
     };
-    const before = new Set((await this.deps.ledger.runningRuns()).map((one) => one.id));
+    // This start's own run, so another's is never taken for it.
+    let recorded: RunRow | undefined;
     let started: { run: RunRow; done: Promise<unknown> };
     try {
-      started = await begin({ ...deps, pickLane: endPicker(deps) });
+      started = await begin({
+        ...deps,
+        pickLane: endPicker(deps),
+        recorded: (run) => {
+          recorded = run;
+        },
+      });
     } catch (error) {
       // A run that was recorded before the error must not stay `running`.
-      for (const run of await this.deps.ledger.runningRuns()) {
-        if (before.has(run.id) || this.served.has(run.id) || run.holder?.pid !== process.pid) {
-          continue;
-        }
-        await this.broke(run.id, error);
-      }
+      if (recorded) await this.broke(recorded.id, error, deps.signal!);
       throw error;
     }
     const { run, done } = started;
@@ -1241,7 +1253,7 @@ export class Daemon {
         }
         this.deps.log(`run ${short(run.id)} ended ${ended?.endReason ?? 'without a reason'}`);
       },
-      (error: unknown) => this.broke(run.id, error),
+      (error: unknown) => this.broke(run.id, error, deps.signal!),
     );
     if (run.state === 'running') {
       this.served.set(run.id, { kind: run.kind, controller, done: settled });

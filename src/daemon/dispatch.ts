@@ -64,6 +64,8 @@ import {
 import { cleanUpDisk } from '../disk/cleanup.js';
 import { diskUse } from '../disk/measure.js';
 import { StartRate } from './start-rate.js';
+import { endStoreWait, storeWaits, waitForStore } from '../credentials/wait.js';
+import { storeWaitWhy } from '../runs/outgoing.js';
 import { scanWakes, wakeLane, wakePrompt, type WakeCandidate } from './wake.js';
 
 export interface DispatchDeps extends StartDeps {
@@ -309,9 +311,21 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   for (const id of await diskWaits(ledger)) {
     if ((await ledger.task(id))?.state !== 'queued') await endDiskWait(ledger, id);
   }
+  /** Why the password store can't be read, asked once a pass: no model is sent anything then. */
+  let asking: Promise<string | undefined> | undefined;
+  const storeProblem = (): Promise<string | undefined> =>
+    (asking ??= (async () => {
+      const why = await deps.credentials?.problem();
+      return why === undefined ? undefined : storeWaitWhy(why);
+    })());
+  for (const id of await storeWaits(ledger)) {
+    const state = (await ledger.task(id))?.state;
+    if (state !== 'queued' && state !== 'waiting-quota') await endStoreWait(ledger, id);
+  }
   // A conversation that got long is renewed at once, while its tool still has it at hand.
   for (const kept of await ledger.kept()) {
     if (kept.state !== 'on' || pausedWhy(kept.agent) || (await keptWait(ledger, kept))) continue;
+    if (await storeProblem()) continue;
     await renewFirst(kept);
   }
   while (candidates.length > 0) {
@@ -322,6 +336,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       const paused = pausedWhy(`person:${next.wake.person}`);
       if (paused) {
         result.sleeping.push({ person: next.wake.person, goal: next.goal, why: paused });
+        continue;
+      }
+      const unreadable = await storeProblem();
+      if (unreadable) {
+        result.sleeping.push({ person: next.wake.person, goal: next.goal, why: unreadable });
         continue;
       }
       const person = next.wake.person;
@@ -392,6 +411,13 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     }
     if (owner.startsWith('process:') && processesStarted.has(owner)) {
       result.held.push({ task: task.id, why: `another firing of ${owner} runs` });
+      continue;
+    }
+    // Before anything of it is prepared: with the password store unreadable it waits (P78).
+    const unreadable = await storeProblem();
+    if (unreadable) {
+      await waitForStore(ledger, task.id, unreadable);
+      result.held.push({ task: task.id, why: unreadable });
       continue;
     }
     const bare = owner.startsWith('bare:');
@@ -536,6 +562,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     }
     const fresh = (await ledger.task(task.id))!;
     await endDiskWait(ledger, task.id);
+    await endStoreWait(ledger, task.id);
     try {
       const pool = facts.lanes.lanes[picked.lane]?.pool;
       const { run, done } = await start({

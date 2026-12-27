@@ -31,9 +31,12 @@ export const unsavedRepoWords = (name: string, dir: string): string =>
 export const leftOutWords = (name: string): string =>
   `${name} was copied in by ${COMMAND} itself, so it isn't committed`;
 
+export const hiddenWords = (count: number): string =>
+  `${count} stored password(s) were hidden in what its agent was sent; each shows as [hidden: <name>]`;
+
 /**
  * What a run's end row says is not in its commit, one line each: inner repositories that couldn't
- * be saved, and files antctl copied in itself.
+ * be saved, and files antctl copied in itself. And what was hidden from its agent.
  */
 export function unsavedReposIn(end: Readonly<Record<string, unknown>> | undefined): string[] {
   const names = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
@@ -41,6 +44,7 @@ export function unsavedReposIn(end: Readonly<Record<string, unknown>> | undefine
   return [
     ...names(end?.unsaved_repos).map((name) => unsavedRepoWords(name, dir)),
     ...names(end?.left_out).map(leftOutWords),
+    ...(typeof end?.hidden_values === 'number' ? [hiddenWords(end.hidden_values)] : []),
   ];
 }
 

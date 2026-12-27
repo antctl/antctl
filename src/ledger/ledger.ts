@@ -1041,7 +1041,11 @@ export const GRANT_EVENTS = {
  * 0.6): its name, the store and the variable it's passed under, never the value, so the ledger
  * knows every name.
  */
-export const CREDENTIAL_EVENTS = { set: 'credential.set' } as const;
+export const CREDENTIAL_EVENTS = {
+  set: 'credential.set',
+  /** A task kept `queued` because the password store can't be read (told to its assigner once). */
+  wait: 'task.password-wait',
+} as const;
 
 /**
  * Disk cleanup and budgets (ADR-0013 §8–9, FR-06.08; P08 point 0.10): what the cleanup job removed,
@@ -1490,6 +1494,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [BROWSER_EVENTS.kept]: ['task', 'site', 'cookies', 'origins', 'by'],
   [DISK_EVENTS.stuck]: ['path', 'project', 'task', 'to', 'tries'],
   [DISK_EVENTS.wait]: ['task', 'budget', 'used', 'on'],
+  [CREDENTIAL_EVENTS.wait]: ['task'],
   [DISK_EVENTS.notCopied]: ['task', 'run', 'project', 'budget'],
   [MERGE_EVENTS.merged]: ['task', 'by', 'route', 'pr', 'commit', 'merged_as', 'main', 'method'],
   [MERGE_EVENTS.refused]: ['task', 'target', 'by', 'commit', 'pr'],

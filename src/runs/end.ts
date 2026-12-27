@@ -145,7 +145,8 @@ export async function endTask(
   options: EndOptions,
 ): Promise<TaskState | undefined> {
   if (run.task === null) return undefined;
-  if (reason === 'interrupted' && options.broke === true && run.kind !== 'check') {
+  const own = options.broke === true && options.stop === undefined;
+  if (reason === 'interrupted' && own && run.kind !== 'check') {
     if (await brokeBefore(ledger, run)) return 'failed';
   }
   let interruptedBefore = 0;

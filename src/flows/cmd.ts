@@ -112,6 +112,7 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     effort: task.effort ?? settings.runs.effort,
     holder,
   });
+  deps.recorded?.(run);
   input.onStarted?.(run);
 
   const temp = mkdtempSync(path.join(tmpdir(), `${COMMAND}-cmd-`));

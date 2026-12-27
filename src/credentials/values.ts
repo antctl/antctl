@@ -120,7 +120,7 @@ export class CredentialValues {
   /** What the last load read: the names and how, and the last `credential.set` row. */
   private loadedKey: string | undefined;
   /** The load that failed last, and when: tried again, but not on every cycle. */
-  private failed: { key: string; at: number } | undefined;
+  private failed: { key: string; at: number; why: string } | undefined;
 
   constructor(
     private readonly source: StoreSource,
@@ -130,9 +130,22 @@ export class CredentialValues {
   ) {}
 
   /** Reads every known name's value again, in one store call; `strict` as the store's `read`. */
-  async load(strict?: boolean): Promise<void> {
+  async load(strict = true): Promise<void> {
     const requests = await knownCredentials(this.ledger, this.home);
     const key = await this.keyOf(requests);
+    try {
+      await this.read(requests, strict);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.failed = { key, at: Date.now(), why };
+      throw error;
+    }
+    // Only now: a store that was locked is read again.
+    this.loadedKey = key;
+    this.failed = undefined;
+  }
+
+  private async read(requests: readonly CredentialRequest[], strict: boolean): Promise<void> {
     if (requests.length === 0) {
       this.values = new Map();
     } else {
@@ -141,9 +154,6 @@ export class CredentialValues {
     }
     this.files = await this.readFiles();
     this.ledger.hideValues(this.hidden());
-    // Only now: a store that was locked is read again.
-    this.loadedKey = key;
-    this.failed = undefined;
   }
 
   /**
@@ -153,16 +163,33 @@ export class CredentialValues {
   async refresh(): Promise<void> {
     const requests = await knownCredentials(this.ledger, this.home);
     const key = await this.keyOf(requests);
-    if (this.loadedKey === key) return;
+    if (this.loadedKey === key) {
+      this.failed = undefined;
+      return;
+    }
     const again = this.failed?.key === key;
     if (again && Date.now() - this.failed!.at < RETRY_MS) return;
     try {
       await this.load();
     } catch (error) {
-      this.failed = { key, at: Date.now() };
       // Said the first time; a later try that fails leaves things as they are.
       if (!again) throw error;
     }
+  }
+
+  /** Why the known values can't be read now, after a `refresh`; none when they are all read. */
+  async problem(): Promise<string | undefined> {
+    try {
+      await this.refresh();
+    } catch (error) {
+      return this.failed?.why ?? (error instanceof Error ? error.message : String(error));
+    }
+    return this.failed?.why;
+  }
+
+  /** The stored values alone, without those in copied files: what is hidden from a model. */
+  stored(): HiddenValue[] {
+    return [...this.values].map(([name, { value }]) => ({ name, value }));
   }
 
   /** What a load depends on: the names, how each is read, the last value set, the files' times. */

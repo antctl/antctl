@@ -13,7 +13,8 @@ import { isAlive, START_TIME_TOLERANCE_MS, type ProcessId } from '../proc/start-
 import { descendantsOf, readProcessTable, type ProcessTable } from '../proc/table.js';
 import { removeRunDir } from './folder.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
-import { BROKEN_WHY, brokeBefore, endTask } from './end.js';
+import { BROKEN_WHY, brokeBefore, endTask, type StopKind } from './end.js';
+import type { EndReason } from '../ledger/states.js';
 import type { ReportStatus } from '../reports/report.js';
 
 export interface LeftoverDeps {
@@ -32,7 +33,12 @@ export interface LeftoverDeps {
    * Only this run, which an error broke while its command goes on (P78 R6): it is ended as one left
    * behind, tried once more and then failed.
    */
-  broken?: { run: string; why: string };
+  broken?: {
+    run: string;
+    why: string;
+    /** A stop asked for, which wins over the error: the run ends stopped. */
+    stop?: { reason: EndReason; why: string; stop?: StopKind | undefined } | undefined;
+  };
 }
 
 /** Ends every `running` run whose command is gone; returns them as they ended. */
@@ -70,6 +76,26 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
       const left = await orphansOf(run.process);
       for (const pid of left) await killTree(pid);
       if (left.length > 0) deps.killed?.(run, 'agent', run.process);
+    }
+    const stop = deps.broken?.stop;
+    if (stop) {
+      try {
+        await ledger.revokeTokens(run.id, `run ended: ${stop.reason}`);
+        await ledger.endRun(run.id, {
+          reason: stop.reason,
+          task: await endTask(ledger, run, stop.reason, {
+            stop: stop.stop,
+            interruptionsInARow:
+              deps.interruptionsInARow ?? DEFAULT_SETTINGS.runs.interruptionsInARow,
+          }),
+          detail: { why: stop.why },
+        });
+      } catch (error) {
+        if (error instanceof RefusedError) continue;
+        throw error;
+      }
+      ended.push((await ledger.run(run.id)) ?? run);
+      continue;
     }
     // A flow's `cmd` step the daemon was running when it went (P26 point 7): queued again only if
     // the step is idempotent; otherwise it's an error of the step (its task goes to its assigner,
