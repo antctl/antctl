@@ -19,6 +19,16 @@ You ask for work in plain words, in the agent session you already use. antctl gi
 
 antctl has no chat of its own. Your agent session is where you ask, and the antctl UI is where you watch.
 
+## What you can do with it
+
+- **Give one request to a whole team.** A [flow](https://antctl.com/docs/flows/) gives each step to an agent or a command, checks the result, and asks you when a decision is needed.
+- **Let another company's model check the work.** Your own words, the reviewer that comes with Claude Code or Codex, or a skill of yours: [who reviews](https://antctl.com/docs/guides/review-with-another-model/).
+- **Keep going when a plan is empty.** An equal model on another plan takes the job, and antctl says so. A model you name as the only one is waited for: [when a plan is used up](https://antctl.com/docs/commands/#when-a-plan-is-used-up).
+- **Use the skills you already have.** A skill made for one tool works with all four; tool servers and instructions come along too: [your own setup](https://antctl.com/docs/your-own-setup/).
+- **See everything, and how it is set up.** [The UI](https://antctl.com/docs/the-ui/) shows who does what, live. Press `tab` for Setup:
+
+<p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/setup.gif" width="900" alt="The Setup screen of antctl: an agent and who takes over when its plan is empty, a flow and one of its steps, and how much of each plan is used"></p>
+
 ## Requirements
 
 - Node 24 or newer.
@@ -55,7 +65,7 @@ antctl assign "sum up notes.md in SUMMARY.md"
 
 See [Getting started](https://antctl.com/docs/getting-started/) for more.
 
-## Three agents at once
+## Agents with a name
 
 Give an agent a name, a model and its rules once. After that, a job is one line:
 
@@ -63,8 +73,6 @@ Give an agent a name, a model and its rules once. After that, a job is one line:
 antctl create person tester --lane codex/gpt-6-luna --about "Writes small, clear tests." --rules "Run the tests before you report."
 antctl assign tester --task "Add tests for an empty basket to price.test.js."
 ```
-
-<p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/three.gif" width="900" alt="Three jobs given to a reviewer on Claude, a tester on GPT and a writer on Gemini, all working at the same time"></p>
 
 ## Everyday commands
 
@@ -89,8 +97,6 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 - **The background helper.** `antctl daemon --detach` starts it. It starts and watches the runs. Closing a terminal or the UI does not stop the work. `antctl daemon stop` stops it.
 - **The ledger.** antctl writes everything that happens to a local ledger, so you can look at it later: `antctl history`, `antctl ledger`, `antctl stats`.
 - **Limits.** `antctl lane` pauses a model or a whole tool. `antctl limit` sets a limit on a person, a process or a project. Nothing is limited until you ask.
-
-The skills, subagents, commands, tool servers, hooks and plug-ins you already set up in your agent tools work in antctl too, and a skill made for one tool works with all of them: [your own setup](docs/your-own-setup.md).
 
 ## Status
 
