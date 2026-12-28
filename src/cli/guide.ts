@@ -42,6 +42,7 @@ const EVERYDAY = [
   'flow',
   'fleet',
   'stats',
+  'checkup',
   'sync',
 ];
 
@@ -96,6 +97,7 @@ function setupLines(colony: string): string[] {
     'Make every change with a command:',
     `  a new person: \`${COMMAND} create person <name> --lane <lane> --about "<what it does>" --rules "<its rules>"\``,
     `  name a fallback (\`--fallback\`) only when the owner asked for one: with none named, an equal model on another plan takes over by itself when a plan is used up (\`${COMMAND} lane similar\`); what is named is never broken, so the work waits`,
+    `  what could be better in the agents and flows (a newer model, a fallback that can't help): \`${COMMAND} checkup\`; say yes or no only as the owner does`,
     `  an agent gets what the owner set up in its tool, in the project and personally (skills, subagents, commands, tool servers, hooks, plug-ins); only when the owner asks for less, say \`--own-setup project|skills|none\` or names (\`${COMMAND} setup own\` lists what there is); "everything but this" is a name with a minus, e.g. \`--own-setup -notes-server\` or \`-hooks\``,
     `  one more rule: \`${COMMAND} rule add <person> "<rule>"\`; see them: \`${COMMAND} rule list <person>\`; remove one: \`${COMMAND} rule rm <person> <n>\``,
     `  a rule for every agent: \`${COMMAND} rule add everyone "<rule>"\`; for everyone in a project: \`${COMMAND} rule add project:<name> "<rule>"\`; only the owner can change those`,

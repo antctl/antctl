@@ -21,6 +21,8 @@ export interface ToolFacts {
   pools: PoolInfo[];
   /** Why its list may be short; then nothing is said to be gone or new. */
   partial?: string | undefined;
+  /** The kinds of ability need its adapter can turn on. */
+  supports?: string[] | undefined;
 }
 
 export interface KnownLane {

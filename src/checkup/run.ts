@@ -5,6 +5,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ToolReport } from '../adapters/detect.js';
 import { parsePersonToml, parseProcessToml } from '../agents/files.js';
+import { abilityProblem } from '../agents/load.js';
 import { coreCaller } from '../cli/caller.js';
 import { AppError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
@@ -19,6 +20,7 @@ import { CHECKUP_EVENTS, PROCESS_EVENTS, type Ledger } from '../ledger/ledger.js
 import { FINAL_TASK_STATES, TASK_STATES } from '../ledger/states.js';
 import { checkLane, type HeldLimit } from '../limits/check.js';
 import { currentLimits } from '../limits/limits.js';
+import { PartsLoader, type Resolution } from '../mods/loader.js';
 import { SETTINGS_FILE } from '../name.js';
 import type { Settings } from '../settings/settings.js';
 import { sameValue, setKey, valueAt } from './edit.js';
@@ -91,6 +93,7 @@ export function takeReports(state: CheckupState, reports: readonly ToolReport[])
       models: report.models,
       pools: report.pools,
       ...(report.partial === undefined ? {} : { partial: report.partial }),
+      ...(report.supports === undefined ? {} : { supports: report.supports }),
     };
     state.offered[report.tool] = [...new Set([...(state.offered[report.tool] ?? []), ...models])];
   }
@@ -311,6 +314,21 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
     });
   }
 
+  /** The abilities each agent has, which its model has to be able to use. */
+  const needs = new Map(
+    agents.flatMap((agent) => {
+      const list = agent.table['abilities'];
+      return Array.isArray(list) && list.length > 0 ? [[agent.name, list.map(String)]] : [];
+    }),
+  );
+  const abilities: ReadonlyMap<string, Resolution> =
+    needs.size === 0 ? new Map() : await new PartsLoader({ home }).effective('ability');
+  const supports = new Map(
+    Object.entries(state.tools).flatMap(([tool, one]) =>
+      one.supports ? [[tool, one.supports] as const] : [],
+    ),
+  );
+
   const settingsFile = files.get(SETTINGS_FILE)?.table as { runs?: { fallback?: unknown } };
   return {
     now,
@@ -341,6 +359,10 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
       const state = states.get(name)?.state;
       if (!lane || (state !== 'ready' && state !== 'out-of-quota')) return false;
       if (!capAllows(capOf(lanes, lane.tool), lane.tier)) return false;
+      const unable = (agent === undefined ? [] : (needs.get(agent) ?? [])).some(
+        (ability) => abilityProblem(abilities, ability, lanes, name, supports) !== undefined,
+      );
+      if (unable) return false;
       return checkLane({
         lane: name,
         vendor: lane.vendor,

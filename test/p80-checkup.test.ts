@@ -22,6 +22,7 @@ import { ledgerFile } from '../src/home/home.js';
 import type { LanesFile, Tier } from '../src/lanes/lanes-file.js';
 import { openLedger, type FlowEntryRow, type Ledger, type StepJob } from '../src/ledger/ledger.js';
 import { loadSettings } from '../src/settings/settings.js';
+import { addFakeTool } from './fake-adapter.js';
 import { ok, withCore, liveRun } from './goal-helpers.js';
 import { tempDir } from './helpers.js';
 import { answerReport, endEntry, openEntry, startFlow } from './p26-helpers.js';
@@ -484,7 +485,10 @@ describe('antctl checkup', () => {
       "antctl: check-up: 1 suggestion for your agents and flows. Say so in one line at the end of your reply; `antctl checkup` lists them. Don't answer for the owner.\n",
     ]);
     const settings = path.join(home, 'antctl.toml');
-    const off = read(settings).replace(/^#?\s*deliver_questions = true/m, 'deliver_questions = false');
+    const off = read(settings).replace(
+      /^#?\s*deliver_questions = true/m,
+      'deliver_questions = false',
+    );
     expect(off).toContain('deliver_questions = false');
     writeFileSync(settings, off);
     await checkupAtEnd(['tree', '--colony', home], {
@@ -566,5 +570,39 @@ answers = ["pass", "fail"]
     expect(read(file)).toBe(source.replace('acme/sonnet-5-5', 'acme/mini'));
     await ok(home, ['checkup', 'undo', id]);
     expect(read(file)).toBe(source);
+  });
+});
+
+describe('the daily ask', () => {
+  it('asks a tool for its models and adds no lane', async () => {
+    const home = await folder();
+    addFakeTool(home);
+    // Its lanes, all but one.
+    const lanesFile = path.join(home, 'lanes.toml');
+    writeFileSync(
+      lanesFile,
+      read(lanesFile).replace(
+        /\[lanes\."fake\/spin"\][^[]*(\[[^\]\n]*\]\n[^[]*)*?(?=\[lanes|\[pools|$)/,
+        '',
+      ),
+    );
+    expect(read(lanesFile)).not.toContain('fake/spin');
+    const before = read(path.join(home, 'lanes.toml'));
+    const { settings } = await loadSettings(home);
+    await withCore(home, async (ledger) => {
+      const log: string[] = [];
+      const env = { ...process.env };
+      const watch = new CheckupWatch({ ledger, home, env, log: (line) => void log.push(line) });
+      // Too soon after the daemon's start: nothing is asked.
+      await watch.pass(settings, Date.now());
+      expect((await readState(ledger)).asked).toBeUndefined();
+      await watch.pass(settings, Date.now(), 0);
+      await watch.stop();
+      const state = await readState(ledger);
+      expect(state.tools['fake']!.models.length).toBeGreaterThan(5);
+      expect(state.list.map((one) => one.kind)).toEqual(['new']);
+      expect(log).toEqual(['the check-up has 1 suggestion(s)']);
+    });
+    expect(read(path.join(home, 'lanes.toml'))).toBe(before);
   });
 });
