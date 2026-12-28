@@ -1307,7 +1307,7 @@ export class Daemon {
       if (waiting) continue;
       try {
         if (await ledger.timeoutEntry(due.entry)) {
-          log(`step ${due.step} of flow run ${short(due.run)} timed out`);
+          log(`time is up for step ${due.step} of flow run ${short(due.run)}`);
         }
       } catch (error) {
         if (!(error instanceof RefusedError)) throw error;

@@ -28,8 +28,8 @@ export interface SnapStep {
     | { kind: 'person' | 'process' | 'lane'; name: string }
     | { kind: 'cmd'; command: string }
     | { kind: 'session'; id: string }
-    /** What the harness does itself for a script: another flow's run, or joining copies (P74). */
-    | { kind: 'harness'; what: 'flow' | 'merge' };
+    /** What the harness does itself for a script: another flow's run, joining copies, or a wait. */
+    | { kind: 'harness'; what: 'flow' | 'merge' | 'wait' };
   does?: string;
   gets: string[];
   gives: string[];

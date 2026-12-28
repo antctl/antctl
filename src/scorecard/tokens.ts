@@ -44,6 +44,14 @@ export function tokensText(count: number): string {
   return short(n / 1_000_000_000, 'G');
 }
 
+/** `500k`, `2M` or a plain number, as tokens; undefined for anything else, and for none. */
+export function tokensAmount(text: string): number | undefined {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*([km])?\s*$/i.exec(text);
+  const factor = { k: 1_000, m: 1_000_000 }[match?.[2]?.toLowerCase() ?? ''] ?? 1;
+  const value = match ? Math.round(Number(match[1]) * factor) : 0;
+  return value > 0 ? value : undefined;
+}
+
 /** `41k tokens`; the count with its word. */
 export function tokensPhrase(count: number): string {
   return `${tokensText(count)} tokens`;

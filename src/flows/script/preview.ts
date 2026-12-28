@@ -1,7 +1,7 @@
 // What another script would use of a run (P74): it is run once against what is finished, nothing is
 // written, and the finished steps it hasn't asked for by its first new step are named.
 import type { Ledger } from '../../ledger/ledger.js';
-import { OWN_KINDS, valueOf } from './calls.js';
+import { isDroppedWait, OWN_KINDS, valueOf } from './calls.js';
 import { replayScript } from './replay.js';
 
 export async function changePreview(
@@ -13,7 +13,7 @@ export async function changePreview(
   if (!state) return {};
   const finished = state.calls
     .filter((one) => one.answer !== null && one.epoch === state.run.epoch)
-    .filter((one) => !OWN_KINDS.has(one.call.kind))
+    .filter((one) => !OWN_KINDS.has(one.call.kind) && !isDroppedWait(one))
     .sort((a, b) => a.answeredSeq! - b.answeredSeq!);
   const out = await replayScript({
     file: `${state.run.flow}.js`,

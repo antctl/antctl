@@ -88,6 +88,7 @@ const OPTIONS: Record<string, readonly string[]> = {
   ],
   cmd: ['label', 'shared', 'in'],
   ask: ['answers', 'after', 'then', 'label'],
+  wait: ['label'],
   part: ['label', 'shared', 'in'],
   merge: ['label'],
 };
@@ -326,6 +327,18 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
         wrong(`ask's then is one of its answers: ${answers.join(', ')}`);
       }
       return ask({ kind: 'ask', label: 'ask', ...options, text, ...heading() });
+    },
+    wait(time: unknown, given?: unknown): Promise<unknown> {
+      const text = typeof time === 'string' ? time.trim() : '';
+      const match = /^(\d+(?:\.\d+)?)\s*([smhd])$/i.exec(text);
+      const days: Record<string, number> = { s: 1 / 86_400, m: 1 / 1440, h: 1 / 24, d: 1 };
+      if (match === null) {
+        wrong(`wait takes a time like '30s', '20m', '2h' or '1d', not ${JSON.stringify(time)}`);
+      } else if (Number(match[1]) * days[match[2]!.toLowerCase()]! > 366) {
+        wrong(`wait takes a year at most, not "${text}"`);
+      }
+      const options = checkOptions('wait', given);
+      return ask({ kind: 'wait', label: 'wait', ...options, text, ...heading() });
     },
     part(name: unknown, inputs?: unknown, given?: unknown): Promise<unknown> {
       const text = checkText('part', name);
