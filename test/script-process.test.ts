@@ -21,7 +21,9 @@ function loaded(): { files: string[]; packages: string[] } {
     if (files.has(file)) continue;
     files.add(file);
     const text = readFileSync(path.join(DIST, file), 'utf8');
-    for (const [, from] of text.matchAll(/^(?:import|export)\b[^'"]*['"]([^'"]+)['"]/gm)) {
+    for (const [, from] of text.matchAll(
+      /^(?:(?:import|export)\b[^'";=]*\bfrom|import)\s*['"]([^'"]+)['"]/gm,
+    )) {
       if (from!.startsWith('.')) todo.push(path.join(path.dirname(file), from!));
       else if (!from!.startsWith('node:')) packages.add(from!);
     }
