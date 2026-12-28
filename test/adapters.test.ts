@@ -66,6 +66,14 @@ process.stdin.on('end', () => {
   return { bin: prefix, script };
 }
 
+/** The required functions that detecting a tool doesn't call. */
+const REST = `
+export function startCommand() { return { args: [], stdin: '' }; }
+export function resumeCommand() { return { args: [], stdin: '' }; }
+export function parseReport() { return { text: null }; }
+export function permissionFlags() { return []; }
+`;
+
 /** An adapter for the fake tool; `parse` is the body of parseDetect(input). */
 function fakeAdapter(parse: string, plan?: string): string {
   return `
@@ -85,7 +93,7 @@ export function detect() {
 }
 export function parseDetect(input) { ${parse} }
 export function supports() { return ['program']; }
-`;
+${REST}`;
 }
 
 const PARSE_ALL = `
@@ -327,7 +335,7 @@ describe('detecting a tool through its adapter (FR-15.09)', () => {
 });
 
 describe('the contract (ADR-0017)', () => {
-  it('declares every adapter function (P04 adds the run functions, P11 the interactive ones, P16 the history source, P21 the ask flags, P22 trim, P79 your own setup)', () => {
+  it('declares every adapter function (P04 adds the run functions, P11 the interactive ones, P16 the history source, P21 the ask flags, P22 trim, P79 your own setup, and the reviewer a tool has itself)', () => {
     expect(Object.keys(ADAPTER_FUNCTIONS)).toEqual([
       'detect',
       'parseDetect',
@@ -338,6 +346,8 @@ describe('the contract (ADR-0017)', () => {
       'sessionCheck',
       'interactiveCommand',
       'ownSetup',
+      'reviewer',
+      'reviewResult',
       'abilityConfig',
       'permissionFlags',
       'askFlags',
@@ -360,7 +370,7 @@ describe('the contract (ADR-0017)', () => {
     ]);
   });
 
-  it('every shipped adapter has every function (`sessionCheck` only where it is needed) and turns on every kind of ability need (NFR-07)', async () => {
+  it('every shipped adapter has every function (but the few it has no use for) and turns on every kind of ability need (NFR-07)', async () => {
     // Everything the harness does goes through these functions and the `antctl` command, so a
     // feature that works on one shipped agent tool works on each.
     for (const tool of ['claude-code', 'codex', 'opencode', 'antigravity']) {
@@ -371,8 +381,15 @@ describe('the contract (ADR-0017)', () => {
       const missing = Object.keys(ADAPTER_FUNCTIONS).filter(
         (name) => typeof adapter[name] !== 'function',
       );
-      // Only OpenCode makes a new session silently when the one to go on in is gone.
-      expect(missing, tool).toEqual(tool === 'opencode' ? [] : ['sessionCheck']);
+      // Only OpenCode makes a new session silently when the one to go on in is gone; OpenCode and
+      // Antigravity have no reviewer of their own; only Codex keeps its findings outside the answer.
+      const without = {
+        'claude-code': ['sessionCheck', 'reviewResult'],
+        codex: ['sessionCheck'],
+        opencode: ['reviewer', 'reviewResult'],
+        antigravity: ['sessionCheck', 'reviewer', 'reviewResult'],
+      }[tool];
+      expect(missing, tool).toEqual(without);
       expect((adapter.supports as () => string[])().sort(), tool).toEqual([...NEED_KINDS].sort());
     }
   });

@@ -84,13 +84,14 @@ describe('a log as a chat (P61)', () => {
     const opencode = chatOf(
       {
         type: 'tool_use',
+        sessionID: 'ses_1',
         part: {
           callID: 'c',
           tool: 'bash',
           state: { status: 'completed', input: { command: 'pwd' }, output: '/x' },
         },
       },
-      { type: 'text', part: { text: 'here' } },
+      { type: 'text', sessionID: 'ses_1', part: { text: 'here' } },
     );
     expect((opencode[0] as Extract<ChatItem, { kind: 'tools' }>).uses[0]).toMatchObject({
       text: '$ pwd',

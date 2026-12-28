@@ -35,6 +35,9 @@ function withoutComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
 }
 
+/** Files that name the adapter function `reviewer`. */
+const REVIEWER_FUNCTION = ['src/review/reviewer.ts', 'src/adapters/scaffold.ts'];
+
 describe('nothing predefined (FR-01.04, NFR-04)', () => {
   it('no harness code or setting names a person: no sample person, no role, by name', () => {
     // The sample persons the app ships as examples, and the roles DESIGN's examples talk about.
@@ -49,7 +52,7 @@ describe('nothing predefined (FR-01.04, NFR-04)', () => {
       const text = withoutComments(code(file));
       for (const name of names) {
         // The adapter function of that name, not a person.
-        if (file === 'src/review/reviewer.ts' && name === 'reviewer') continue;
+        if (name === 'reviewer' && REVIEWER_FUNCTION.includes(file)) continue;
         // A name as a whole string, or as an agent reference.
         if (new RegExp(`(['"\`])${name}\\1|person:${name}\\b`).test(text)) {
           found.push(`${file}: ${name}`);
@@ -181,12 +184,22 @@ describe('what the harness never does (FR-12.23, FR-15.08, NFR-01)', () => {
 
   it('makes no model call of its own: every one is a run of a kind in NFR-01’s table (NFR-01)', () => {
     expect([...RUN_KINDS].sort()).toEqual(['check', 'command', 'desk', 'process', 'task', 'wake']);
-    // Only the runner, and taking a terminal over ask an adapter for a turn.
+    // Only the runner, and taking a terminal over ask an adapter for a turn. `create tool` writes
+    // the names into a new adapter, and `check --tool` looks at the arguments and starts nothing
+    // with them: its turns are a `check` run of the runner.
     const asking = sources
       .filter(({ file }) => !file.startsWith('parts/') && file !== 'adapters/contract.ts')
       .filter(({ text }) => /'(startCommand|resumeCommand|interactiveCommand)'/.test(text))
       .map(({ file }) => file);
-    expect(asking).toEqual(['adapters/takeover.ts', 'runs/runner.ts']);
+    expect(asking).toEqual([
+      'adapters/scaffold.ts',
+      'adapters/takeover.ts',
+      'runs/check-tool.ts',
+      'runs/runner.ts',
+    ]);
+    const check = sources.find(({ file }) => file === 'runs/check-tool.ts')!.text;
+    expect(check).toContain('testLane(');
+    expect(check).not.toMatch(/child_process|runProgram|spawn/);
   });
 });
 

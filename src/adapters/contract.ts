@@ -4,6 +4,7 @@
 import * as v from 'valibot';
 import { EFFORTS, type Effort } from '../lanes/effort.js';
 import { PERIODS, TIERS } from '../lanes/lanes-file.js';
+import { COMMAND } from '../name.js';
 
 const text = v.pipe(v.string(), v.minLength(1, "can't be empty"));
 const env = v.record(
@@ -798,12 +799,12 @@ export const ADAPTER_FUNCTIONS = {
     takes: '',
     returns:
       'where the tool keeps the skills, subagents, commands, tool servers, hooks and plug-ins you set up, and which a run can get',
-    without: 'its runs get only your skills, listed by antctl',
+    without: `its runs get only your skills, listed by ${COMMAND}`,
   },
   reviewer: {
     takes: '',
     returns: "the tool's own reviewer, or null",
-    without: "a built-in review uses antctl's review text",
+    without: `a built-in review uses ${COMMAND}'s review text`,
   },
   reviewResult: {
     takes: "the review turn's output and what afterTurn's steps read",
@@ -826,8 +827,7 @@ export const ADAPTER_FUNCTIONS = {
   },
   trim: {
     takes: 'the platform',
-    returns:
-      "whether the tool can take antctl's short base prompt, and how closely it keeps a tool level",
+    returns: `whether the tool can take ${COMMAND}'s short base prompt, and how closely it keeps a tool level`,
     without: 'it keeps its own base prompt and all of its tools',
   },
   parseTurn: {

@@ -86,16 +86,17 @@ const BUDGETS: { name: string; args: string[]; today: number; budget: number }[]
   { name: '--help', args: ['--help'], today: 5, budget: 8 },
   { name: '--version', args: ['--version'], today: 4, budget: 7 },
   // P58: it says that a settings file has a key nothing reads.
-  { name: 'status', args: ['status'], today: 134, budget: 142 },
+  // The tools' names come from their adapters: one module more in each command that shows them.
+  { name: 'status', args: ['status'], today: 143, budget: 146 },
   { name: 'inbox', args: ['inbox'], today: 61, budget: 68 },
-  { name: 'task <id>', args: ['task', 'abcd1234'], today: 112, budget: 124 },
+  { name: 'task <id>', args: ['task', 'abcd1234'], today: 125, budget: 128 },
   // P57: it says when a helper looks odd, from what the helper's run is doing.
   { name: 'wait', args: ['wait'], today: 119, budget: 124 },
   {
     name: 'assign',
     args: ['assign', 'ana', '--task', 'x', '--done-when', 'y'],
-    today: 136,
-    budget: 150,
+    today: 151,
+    budget: 154,
   },
   // P58: it checks the settings files for keys nothing reads, and hand-written limits. P74: it checks
   // flows written as scripts too.
