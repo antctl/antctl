@@ -9517,11 +9517,8 @@ export class Ledger {
       )
       .all(since);
     const runs = this.db.prepare(
-      `SELECT r.lane,
-              EXISTS (SELECT 1 FROM reports p WHERE p.run = r.id AND p.status = 'failed') AS failed,
-              (SELECT json_extract(h.body, '$.checked') FROM history h
-               WHERE h.type = '${WORK_EVENTS.runEnded}' AND json_extract(h.body, '$.run') = r.id
-                 AND json_extract(h.body, '$.checked') IS NOT NULL LIMIT 1) AS checked
+      `SELECT r.id, r.lane,
+              EXISTS (SELECT 1 FROM reports p WHERE p.run = r.id AND p.status = 'failed') AS failed
        FROM runs r WHERE r.task = ? ORDER BY r.started_at, r.id`,
     );
     return entries.map((raw) => ({
@@ -9534,11 +9531,14 @@ export class Ledger {
       source: String(raw.source),
       at: String(raw.at),
       rating: raw.rating === 'good' || raw.rating === 'bad' ? raw.rating : null,
-      runs: runs.all(String(raw.task)).map((run) => ({
-        lane: String(run.lane),
-        failedReport: Number(run.failed) === 1,
-        checked: run.checked === 'passed' || run.checked === 'failed' ? run.checked : null,
-      })),
+      runs: runs.all(String(raw.task)).map((run) => {
+        const checked = this.runEndRow(String(run.id))?.['checked'];
+        return {
+          lane: String(run.lane),
+          failedReport: Number(run.failed) === 1,
+          checked: checked === 'passed' || checked === 'failed' ? checked : null,
+        };
+      }),
     }));
   }
 

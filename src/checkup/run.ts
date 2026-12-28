@@ -103,6 +103,9 @@ export function filesSignature(home: string): string {
     .join('|');
 }
 
+/** Lets whatever waits go first: the helper answers its pipe on the same thread. */
+const breathe = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 interface Read {
   text: string;
   table: Record<string, unknown>;
@@ -111,6 +114,7 @@ interface Read {
 async function readAll(home: string): Promise<Map<string, Read>> {
   const out = new Map<string, Read>();
   for (const file of checkedFiles(home)) {
+    await breathe();
     try {
       const text = await readTextFile(path.join(home, ...file.split('/')));
       const table = file.endsWith('.toml')
@@ -162,13 +166,17 @@ export async function gatherFacts(deps: CheckupDeps, memory: CheckupState): Prom
   const projects = (await ledger.projects()).map((one) => one.name);
   const pauses = await ledger.pauses();
   const kept = new Set((await ledger.kept()).map((one) => one.agent));
+  await breathe();
   const open = await ledger.tasksIn(TASK_STATES.filter((s) => !FINAL_TASK_STATES.includes(s)));
+  await breathe();
   const planners = new Set(
     (await ledger.goals())
       .filter((goal) => goal.state !== 'done' && goal.state !== 'cancelled')
       .map((goal) => goal.planner),
   );
+  await breathe();
   const ran = await ledger.runsByAgent();
+  await breathe();
   const skipped = await ledger.history({ type: PROCESS_EVENTS.skipped });
   const projectSaid = new Map<string, Said>();
   for (const project of projects) {
@@ -188,6 +196,7 @@ export async function gatherFacts(deps: CheckupDeps, memory: CheckupState): Prom
 
   const agents: AgentFacts[] = [];
   for (const row of registry) {
+    await breathe();
     const file = `${row.kind}${row.kind === 'person' ? 's' : 'es'}/${row.name}/${row.kind}.toml`;
     const read = files.get(file);
     if (!read) continue;
@@ -231,12 +240,15 @@ export async function gatherFacts(deps: CheckupDeps, memory: CheckupState): Prom
     });
   }
 
+  await breathe();
   const runs = await ledger.flowRuns();
+  await breathe();
   const openScript = runs.some((run) => run.driver === 'script' && run.state !== 'ended');
   const since = new Date(now - settings.checkup.unusedDays * DAY_MS).toISOString();
   const recentKinds = (await ledger.tasks()).filter((t) => t.createdAt >= since).map((t) => t.kind);
   const flows: FlowFacts[] = [];
   for (const [file, read] of files) {
+    await breathe();
     // A flow written as a script is left out.
     if (!file.startsWith('flows/') || !file.endsWith('.toml') || formOf(read.text) !== 'steps') {
       continue;
@@ -282,6 +294,7 @@ export async function gatherFacts(deps: CheckupDeps, memory: CheckupState): Prom
     ),
   );
 
+  await breathe();
   const settingsFile = files.get(SETTINGS_FILE)?.table as { runs?: { fallback?: unknown } };
   return {
     now,
@@ -407,6 +420,7 @@ async function writable(
 /** What holds now, from the state. */
 export async function compute(deps: CheckupDeps, state: CheckupState): Promise<Suggestion[]> {
   const facts = await gatherFacts(deps, state);
+  await breathe();
   return writable(deps.home, facts.lanes, findSuggestions(facts));
 }
 

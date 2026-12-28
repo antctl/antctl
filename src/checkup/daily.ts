@@ -14,7 +14,7 @@ import { DAY_MS } from './find.js';
 import { readState } from './kept.js';
 import { filesSignature, refresh, takeReports } from './run.js';
 
-/** The tools are first asked this long after the daemon started. */
+/** It first looks, and asks the tools, this long after the daemon started: starting comes first. */
 export const FIRST_ASK_MS = 60_000;
 /** The files are looked at this often. */
 const EVERY_MS = 30_000;
@@ -42,7 +42,7 @@ export class CheckupWatch {
   /** Starts a pass beside the cycle, unless one runs. */
   tick(settings: Settings, now = Date.now()): void {
     if (this.going || this.stopping.signal.aborted || settings.checkup.everyDays === 0) return;
-    if (now - this.lastAt < EVERY_MS) return;
+    if (now - this.startedAt < FIRST_ASK_MS || now - this.lastAt < EVERY_MS) return;
     this.lastAt = now;
     this.going = this.pass(settings, now)
       .catch((error: unknown) => {
