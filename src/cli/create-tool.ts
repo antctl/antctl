@@ -121,8 +121,7 @@ async function mayCreate(ledger: Ledger, name: string): Promise<void> {
 
 export const toolCommand: CommandSpec = {
   name: 'tool',
-  summary:
-    'write an adapter for another agent tool: ready for a known one, else to fill in',
+  summary: 'write an adapter for another agent tool: ready for a known one, else to fill in',
   needsHome: true,
   configure(command) {
     command
