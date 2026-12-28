@@ -2,7 +2,28 @@
 
 Claude Code, Codex, Antigravity CLI and OpenCode are ready to use. Any other agent tool that has a command line and takes a prompt can be added: you write a small adapter, two files in your own antctl folder. The easy way is to tell the agent session you already work in: "add `<tool>` to antctl, following https://antctl.com/docs/guides/add-your-own-agent-tool.md".
 
-If you are that agent: do what the sections below say, in order. Run `<tool> --help` first.
+**Look in the list first.** For a known tool there may be a ready adapter:
+
+```sh
+antctl create tool --list
+```
+
+It shows the known tools, with the version whose docs were read and the date (`--json` works too). A ready adapter is already filled in: program, models, "don't ask" flags, session, output and login. It comes from the tool's own docs and wasn't tried by us. The check is what tells whether it works on your computer:
+
+```sh
+antctl create tool copilot
+antctl check --tool copilot
+```
+
+The check runs a small job on the tool. `--model`, `--program`, `--label`, `--company` and `--dont-ask` replace only what they name. The adapter is then your own file to change; antctl doesn't update it later.
+
+If a step fails, fix `index.js`: look up the message under "When the check says ..." below, then look at the constants at the top (`PROGRAM`, `VERSION_ARGS`, `MODELS`, `DONT_ASK`, `LOGIN_ARGS`, `LOGGED_OUT`, `SESSION`) and at `turnArgs` and `answerIn`. Then please [send us the fix](https://github.com/antctl/antctl/issues/new?template=adapter.yml).
+
+For a few known tools the docs leave out something antctl needs. The list names them, and `create tool` writes the adapter to fill in and says what is missing.
+
+The rest of this page is for a tool that isn't in the list, or for fixing an adapter.
+
+If you are that agent: look in the list first. When there is no ready adapter, do what the sections below say, in order, and run `<tool> --help` first.
 
 ## Before you start
 
@@ -231,7 +252,7 @@ Each of these is one more exported function in `index.js`. The reference below h
 
 **When it prints.** A turn that has printed nothing on its output 60 seconds after its start is stopped as hanging, its models are paused and the job goes to another model. `prints_at_end = true` under `[adapter]` in `adapter.toml` turns that off, for a tool that prints only when it is done. Its turns still have their time limit, and a run with no sign of work for long is still reported and in the end stopped. Remove the line for a tool that prints as it works, so that a hanging turn ends early.
 
-**A tool that never asks.** Set `DONT_ASK = []`. The check then says "none: this tool never asks". (When you emptied the flags yourself with `lane flags --none`, it says so instead.) `permissionFlags` returns the empty list.
+**A tool that never asks.** Set `DONT_ASK = []`. The check then says "none in its adapter: fine for a tool that never asks; any other may ask", since it can't tell which yours is. (When you emptied the flags yourself with `lane flags --none`, it says so instead.) `permissionFlags` returns the empty list.
 
 **Changing the "don't ask" flags.** You can set other flags than the adapter's own with `antctl lane flags <tool> '--' <flags>`, and go back with `--reset`. Only you can change them, typing a code in your own terminal; an agent can't. They reach the adapter as `run.dontAskFlags`, so pass those on.
 

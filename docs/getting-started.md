@@ -1,6 +1,6 @@
 # Getting started
 
-antctl is a command-line tool that runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine, on the plans you already have. Those four are ready to use, or [add your own](guides/add-your-own-agent-tool.md). This page takes you from the install to your first finished job.
+antctl is a command-line tool that runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine, on the plans you already have. Those four are ready to use, or [add your own](guides/add-your-own-agent-tool.md): for a known tool there may be a ready adapter, filled in from the tool's own docs and not tried by us, listed by `antctl create tool --list`. This page takes you from the install to your first finished job.
 
 ## The short way
 
@@ -24,7 +24,7 @@ When a newer version is on npm, antctl says so once a day, in one line after a c
 
 ## Agent tools
 
-antctl runs your jobs on agent tools you install and log in to yourself. Claude Code, Codex, Antigravity CLI and OpenCode are ready to use; you can also [add your own](guides/add-your-own-agent-tool.md). Install at least one and log in the way that tool says.
+antctl runs your jobs on agent tools you install and log in to yourself. Claude Code, Codex, Antigravity CLI and OpenCode are ready to use; install at least one and log in the way that tool says. You can also [add your own](guides/add-your-own-agent-tool.md); look in `antctl create tool --list` first.
 
 antctl is not a sandbox. The agents run as you, so they can read and change what you can. You can give a job fewer tools (`--tools read`, for example), and antctl applies that as far as the agent tool allows.
 

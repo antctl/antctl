@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-<p align="center"><b>Run your coding agents as one team.</b><br>Claude Code, Codex, Antigravity and OpenCode, working together on the subscriptions you already pay for. Or <a href="https://antctl.com/docs/guides/add-your-own-agent-tool/">add your own</a>.</p>
+<p align="center"><b>Run your coding agents as one team.</b><br>Claude Code, Codex, Antigravity and OpenCode, working together on the subscriptions you already pay for. Or <a href="https://antctl.com/docs/guides/add-your-own-agent-tool/">add another</a>: see <code>antctl create tool --list</code>.</p>
 
 <p align="center"><a href="https://antctl.com">antctl.com</a></p>
 
@@ -32,7 +32,7 @@ antctl has no chat of its own. Your agent session is where you ask, and the antc
 ## Requirements
 
 - Node 24 or newer.
-- At least one agent tool installed and logged in: Claude Code, Codex, Antigravity CLI or OpenCode, or [your own](https://antctl.com/docs/guides/add-your-own-agent-tool/).
+- At least one agent tool installed and logged in: Claude Code, Codex, Antigravity CLI or OpenCode, or [your own](https://antctl.com/docs/guides/add-your-own-agent-tool/). For a known tool there may be a ready adapter, filled in from the tool's own docs and not tried by us: look in `antctl create tool --list` first.
 - Windows is the main platform. Linux works (it is checked on Node 24 and 26 in Docker). macOS works too: people run it on their Macs, but it is not checked automatically yet; reports are welcome.
 
 ## Install
