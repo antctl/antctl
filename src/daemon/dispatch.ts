@@ -356,6 +356,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         continue;
       }
       const person = next.wake.person;
+      const out = await budgetWait(ledger, { flowEntry: null, lane: null, goal: next.goal });
+      if (out !== undefined) {
+        result.sleeping.push({ person, goal: next.goal, why: out });
+        continue;
+      }
       const waking = agents.find((one) => one.kind === 'person' && one.name === person);
       facts = await factsFor(waking?.person?.abilities ?? []);
       const pass = { facts, agents, now, start: wakeStart, result, rate, wakeAt };

@@ -13129,6 +13129,7 @@ export class Ledger {
 
   /** A held script's run goes on as it is: the hold's question is withdrawn and the script runs again. */
   async scriptGoOn(runId: string, why: string, by: string): Promise<FlowRunRow> {
+    await this.loadFlowModule();
     this.db.write(`go on with ${runId}`, () => this.scriptGoOnInside(runId, why, by, true));
     return this.flowRunInside(runId)!;
   }
@@ -13239,12 +13240,16 @@ export class Ledger {
       const run = this.flowRunInside(runId);
       const spent = this.scriptBudgetInside(runId);
       if (!run || run.state !== 'running' || !spent || spent.used < spent.limit) return false;
+      // A wake run has no task: its goal is in its `run.context` row.
       const live = this.db
         .prepare(
-          `${FLOW_TREE} SELECT 1 AS found FROM runs r JOIN tasks t ON t.id = r.task
-           JOIN tree ON t.goal = tree.goal WHERE r.state = 'running' AND r.lane <> 'cmd/local' LIMIT 1`,
+          `${FLOW_TREE} SELECT 1 AS found FROM runs r LEFT JOIN tasks t ON t.id = r.task
+           WHERE r.state = 'running' AND r.lane <> 'cmd/local'
+             AND coalesce(t.goal, (SELECT json_extract(h.body, '$.goal') FROM history h
+               WHERE h.type = ? AND json_extract(h.body, '$.run') = r.id
+               ORDER BY h.seq DESC LIMIT 1)) IN (SELECT goal FROM tree) LIMIT 1`,
         )
-        .get(run.id);
+        .get(run.id, WORK_EVENTS.runContext);
       if (live !== undefined) return false;
       this.flowHoldInside(
         run,

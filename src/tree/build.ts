@@ -143,6 +143,8 @@ export interface TreeFlowInfo {
   /** A run row: the steps entered so far, of the steps the flow has (P42 point 1). */
   reached?: number | null;
   of?: number | null;
+  /** A step of a flow script that waits for a time: when it ends. */
+  until?: string;
   /** When the session it went to was told about what this waits for; none until it was (P42 point 4). */
   told?: string | null;
   /** A step of a flow script: the first line of what it was asked, and the heading it is under (P74). */

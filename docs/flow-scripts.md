@@ -102,7 +102,7 @@ Nothing limits the tokens of a run unless you say so:
 antctl flow start until-done --input "…" --budget 2M
 ```
 
-When the agents of the run have used that many, no new agent starts; those at work finish, then the run is held and says how much was used. Commands still run. `antctl flow answer <run> go` gives the same amount again. A run can go a little over, since tokens are counted when an agent ends. Counted are input, output and cache writes, not cached reads, and the flows that are part of the run count too. `antctl flow show` tells where it stands.
+When the agents of the run have used that many, no new agent starts; those at work finish, then the run is held and says how much was used. Commands still run. A job that an agent of the run hands out may still start while that agent is at work, but once the run is held for its budget, no job or wake of it starts until `antctl flow answer <run> go`, which gives the same amount again. A run can go a little over, since tokens are counted when an agent ends. Counted are input, output and cache writes, not cached reads, and the flows that are part of the run count too. `antctl flow show` tells where it stands.
 
 ## Working at the same time
 

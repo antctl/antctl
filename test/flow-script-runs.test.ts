@@ -14,6 +14,7 @@ import { readReply } from '../src/flows/script/reply.js';
 import { budgetWait, mayWrite, Turns } from '../src/flows/script/turns.js';
 import {
   QUOTA_EVENTS,
+  WORK_EVENTS,
   type FlowRunRow,
   type Ledger,
   type ScriptCallRow,
@@ -22,8 +23,12 @@ import {
 import { PartsLoader } from '../src/mods/loader.js';
 import { endTask } from '../src/runs/end.js';
 import { recordReport } from '../src/runs/runner.js';
+import { agentOfOwner } from '../src/runs/start.js';
+import { ledgerFile } from '../src/home/home.js';
+import type { TreeNode } from '../src/tree/build.js';
+import { runWaiting } from '../src/tree/flow-rows.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
-import { core, fleet, ok } from './goal-helpers.js';
+import { assign, core, fleet, ok } from './goal-helpers.js';
 import { envWith, tempDir } from './helpers.js';
 import { answerReport, endEntry, LANE } from './p26-helpers.js';
 import { git, scratchRepo } from './repo-helpers.js';
@@ -976,5 +981,182 @@ describe('a budget (FR-18.52)', () => {
     expect(steps.stderr).toContain('takes no --budget');
     const bad = await cli(home, ['flow', 'start', '-f', file, '--budget', 'lots']);
     expect(bad.stderr).toContain("isn't a number of tokens");
+  });
+});
+
+describe('under `stop --all`, and a wait that is stopped', () => {
+  const entryOf = async (p: Play, run: string, step: string) =>
+    (await p.ledger.flowEntry((await p.call(run, step)).entry))!;
+
+  it('goes no further after a wait until `resume`, then by itself; stop and answer work', async () => {
+    const p = await play();
+    const waits = await p.start(`await wait('5m'); return 'over';`);
+    const other = await p.start(`await wait('1h');`);
+    const held = await p.start(
+      `const a = await ${agent('a')}; if (a === 'bad') throw new Error('bad'); return a;`,
+    );
+    await p.pass();
+    await p.reply(held.id, 'a', 'bad');
+    await p.pass();
+    expect((await p.state(held.id)).state).toBe('held');
+    await p.ledger.setHold();
+    await p.ledger.timeoutEntry((await entryOf(p, waits.id, 'wait')).id);
+    p.restart();
+    await p.pass();
+    expect(await p.state(waits.id)).toMatchObject({ state: 'running' });
+    expect(await p.result(waits.id)).toBeUndefined();
+    await p.ledger.stopFlow(other.id);
+    expect((await p.state(other.id)).state).toBe('ended');
+    await p.ledger.answerFlowStep(held.id, 'go');
+    await p.pass();
+    // Gone on, but its script is only run again after `resume`.
+    expect((await p.state(held.id)).state).toBe('running');
+    await p.ledger.liftHold();
+    await p.pass();
+    expect(await p.result(waits.id)).toBe('over');
+    expect((await p.state(held.id)).state).toBe('held');
+  });
+
+  it('gives nothing when stopped before its time, so it wins no `first`', async () => {
+    const p = await play();
+    const { id } = await p.start(
+      `const got = await first([cmd('npm test', { label: 'test' }), wait('10m')]); return got.waited ?? got.text;`,
+    );
+    await p.pass();
+    const { task } = await entryOf(p, id, 'wait');
+    await p.ledger.moveTask(task, 'dropped', 'not wanted');
+    await p.pass();
+    expect(await p.open(id)).toEqual(['test']);
+    await p.exit(id, 'test', 0, 'all passed');
+    await p.pass();
+    expect(await p.result(id)).toBe('all passed');
+  });
+
+  it('shows the earliest of several waits, also one before midnight', () => {
+    const early = new Date(2026, 11, 29, 23, 55).toISOString();
+    const late = new Date(2026, 11, 30, 0, 10).toISOString();
+    const steps = [late, early].map((until) => ({ flow: { answer: null, until } }));
+    const run = { state: 'running' } as FlowRunRow;
+    expect(runWaiting(run, steps as unknown as TreeNode[], undefined)).toBe(waitsUntil(early));
+  });
+});
+
+describe('a budget and the work an agent hands out', () => {
+  it('lets a job start while an agent of the run works; none once it is held, until `go`', async () => {
+    const p = await play(['ana']);
+    await p.ledger.setLaneStates([{ lane: LANE, installed: true }]);
+    const { id } = await p.start(`await all([${agent('a')}, ${agent('b')}]); return 'over';`, {
+      budget: 100,
+    });
+    await p.pass();
+    const goal = (await p.state(id)).goal;
+    const harness = p.ledger.as(coreCaller());
+    const usage = async (run: string, task: string): Promise<void> => {
+      await p.ledger.append({
+        type: QUOTA_EVENTS.usage,
+        body: {
+          run,
+          task,
+          lane: LANE,
+          pool: 'claude-plan',
+          goal,
+          unit: 'tokens',
+          source: 'reported',
+          amounts: { input: 200 },
+        },
+      });
+    };
+    const startOf = async (task: string): Promise<string> =>
+      (
+        await harness.startRun({
+          task,
+          kind: 'task',
+          lane: LANE,
+          why: 'test',
+          effort: 'low',
+          agent: 'bare',
+        })
+      ).id;
+    const bTask = (await p.call(id, 'b')).task;
+    const b = await startOf(bTask);
+    const aTask = (await p.call(id, 'a')).task;
+    const a = await startOf(aTask);
+    await usage(a, aTask);
+    await harness.endRun(a, { reason: 'report', task: 'done', detail: {} });
+    const started: string[] = [];
+    const runs = new Map<string, string>();
+    const pass = () =>
+      dispatch({
+        home: p.home,
+        homedir: homedir(),
+        env: process.env,
+        settings: DEFAULT_SETTINGS,
+        ledger: p.ledger,
+        host: {} as never,
+        receiver: {} as never,
+        loader: new PartsLoader({ home: p.home }),
+        start: async ({ task }) => {
+          started.push(task.id);
+          const run = await harness.startRun({
+            task: task.id,
+            lane: LANE,
+            why: 'test',
+            effort: 'low',
+            ...agentOfOwner(task.owner!),
+          });
+          runs.set(task.id, run.id);
+          return { run, done: Promise.resolve() };
+        },
+      });
+    const job = (text: string): Promise<string> =>
+      assign(p.home, ['ana', '--goal', goal, '--task', text, '--done-when', 'done']);
+    const first = await job('one');
+    await pass();
+    expect(started).toContain(first);
+    expect((await p.state(id)).state).toBe('running');
+
+    // A wake of the goal is at work: the run isn't held under it.
+    await harness.endRun(b, { reason: 'report', task: 'done', detail: {} });
+    await harness.endRun(runs.get(first)!, { reason: 'report', task: 'done', detail: {} });
+    const wake = await harness.startRun({
+      kind: 'wake',
+      lane: LANE,
+      why: 'test',
+      effort: 'low',
+      agent: 'person:ana',
+    });
+    await p.ledger.append({ type: WORK_EVENTS.runContext, body: { run: wake.id, goal } });
+    expect(await p.ledger.holdForBudget(id)).toBe(false);
+    await harness.endRun(wake.id, { reason: 'report', detail: {} });
+
+    started.length = 0;
+    const second = await job('two');
+    const result = await pass();
+    expect(started).not.toContain(second);
+    expect((await p.state(id)).state).toBe('held');
+    expect(result.held.find((one) => one.task === second)?.why).toContain('budget');
+    const asWake = { flowEntry: null, lane: null, goal };
+    expect(await budgetWait(p.ledger, asWake)).toContain('budget');
+
+    await p.ledger.answerFlowStep(id, 'go');
+    expect(await budgetWait(p.ledger, asWake)).toBeUndefined();
+    await pass();
+    expect(started).toContain(second);
+  });
+});
+
+// Last: it loads the modules anew, which the tests before it must not see.
+describe('a ledger that has read no flow yet', () => {
+  it('goes on from a hold with a ledger that has read no flow yet', async () => {
+    const p = await play();
+    const { id } = await p.start(`throw new Error('no');`);
+    await p.pass();
+    expect((await p.state(id)).state).toBe('held');
+    vi.resetModules();
+    const fresh = await import('../src/ledger/ledger.js');
+    const callers = await import('../src/cli/caller.js');
+    const ledger = await fresh.openLedger(ledgerFile(p.home), { caller: callers.coreCaller() });
+    closers.push(() => ledger.close());
+    expect((await ledger.scriptGoOn(id, 'go', 'you')).state).toBe('running');
   });
 });
