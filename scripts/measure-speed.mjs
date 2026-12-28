@@ -34,6 +34,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'dist', 'bin.js');
@@ -52,6 +53,8 @@ const colony = given ? path.resolve(given) : path.join(nest, 'colonies', 'measur
 const env = { ...process.env, ANTCTL_HOME: nest, ANTCTL_COLONY: colony };
 for (const key of Object.keys(env)) {
   if (key === 'ANTCTL_RUN_TOKEN' || key === 'ANTCTL_PIPE') delete env[key];
+  // With these the UI library draws only once, on closing, which no person's terminal has.
+  if (key === 'CI' || key === 'CONTINUOUS_INTEGRATION') delete env[key];
 }
 
 /** One timed run of `args` through the real entry, in ms; `argv` empty means bare Node. */
@@ -307,8 +310,13 @@ async function consoleTimes() {
     text += d;
     const now = performance.now();
     // The frame's own words: its title, then the first full view (its bottom bar).
-    if (first === undefined && /antctl/.test(text)) first = now - started;
-    if (settled === undefined && /select/.test(text)) settled = now - started;
+    // What it prints after `q` is no view.
+    if (quitAt === undefined) {
+      // A word in two colours has their codes inside it.
+      const plain = stripVTControlCharacters(text);
+      if (first === undefined && /antctl/.test(plain)) first = now - started;
+      if (settled === undefined && /select/.test(plain)) settled = now - started;
+    }
     if (closedAt === undefined && quitAt !== undefined && /UI closed/.test(text)) closedAt = now;
   });
   const done = new Promise((resolve) =>
@@ -366,7 +374,15 @@ if (process.argv.includes('--console-only')) {
     repoDir = mkdtempSync(path.join(tmpdir(), 'measure-repo-'));
     git(repoDir, 'init', '--quiet', '-b', 'main');
     const results = [];
-    for (let i = 0; i < count; i += 1) results.push(await consoleTimes());
+    for (let i = 0; i < count; i += 1) {
+      results.push(await consoleTimes());
+      // Each one that never shows costs the whole wait: one is enough to know.
+      if (results.at(-1).settled === undefined) {
+        console.error(`the UI's first full view never showed (run ${i + 1} of ${count})`);
+        process.exitCode = 1;
+        break;
+      }
+    }
     const col = (key) => results.map((r) => r[key]).filter((v) => v !== undefined);
     const f = (n) => (n === undefined ? 'n/a' : n.toFixed(0));
     console.log(`Console, ${count} runs (first cold, the rest warm median), ms:`);
