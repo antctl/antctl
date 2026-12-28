@@ -8,7 +8,7 @@ import type { KeptCheck, KeptRow, Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { durationText } from '../runs/doing.js';
 import { keptWait } from '../runs/kept.js';
-import { tokensText } from '../scorecard/tokens.js';
+import { tokensAmount, tokensText } from '../scorecard/tokens.js';
 import { loadSettings } from '../settings/settings.js';
 import type { CommandSpec, Context } from './context.js';
 import { startHelperFor } from './helper.js';
@@ -71,10 +71,8 @@ interface OnOptions {
 
 /** `500k`, `2M` or a plain number, as tokens. */
 function tokensIn(text: string): number {
-  const match = /^\s*(\d+(?:\.\d+)?)\s*([km])?\s*$/i.exec(text);
-  const factor = { k: 1_000, m: 1_000_000 }[match?.[2]?.toLowerCase() ?? ''] ?? 1;
-  const value = match ? Math.round(Number(match[1]) * factor) : 0;
-  if (value > 0) return value;
+  const value = tokensAmount(text);
+  if (value !== undefined) return value;
   throw new UsageError(`--budget "${text}" isn't a number of tokens`, {
     fix: 'give the tokens a day, e.g. 500k or 2M',
   });

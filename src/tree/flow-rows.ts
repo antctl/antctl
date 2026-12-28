@@ -114,7 +114,7 @@ export function stepActor(step: SnapStep | undefined, model: string): string {
     case 'session':
       return 'a session';
     case 'harness':
-      return step.actor.what === 'flow' ? 'a flow' : 'joins copies';
+      return { flow: 'a flow', merge: 'joins copies', wait: 'a wait' }[step.actor.what];
     default:
       return model || 'step';
   }
@@ -162,7 +162,9 @@ export function stepInfo(
         ? null
         : step.call.kind === 'lead'
           ? 'looks at the plan of the flow'
-          : fit(first(step.call.text), PREVIEW_LINE),
+          : step.call.kind === 'wait'
+            ? `wait ${step.call.text}`
+            : fit(first(step.call.text), PREVIEW_LINE),
     group: step?.call?.group ?? null,
     reached: null,
     of: null,
@@ -249,6 +251,9 @@ export function runWaiting(
     return `held${why === '' ? '' : `: ${why}`}${at ? ` at ${at}` : ''}`;
   }
   const open = steps.filter((one) => one.flow?.answer === null);
+  // Nothing else is at work: the run waits for a time, the earliest of them.
+  const waits = open.map((one) => one.why ?? '').filter((why) => why.startsWith('waits until'));
+  if (waits.length > 0 && waits.length === open.length) return waits.sort()[0]!;
   const you = open.find((one) => one.flow?.question !== null && one.flow?.question !== undefined);
   if (you?.flow)
     return `you, at ${you.flow.step}: ${you.flow.answers?.join(' or ') || 'an answer'}`;

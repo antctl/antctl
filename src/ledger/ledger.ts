@@ -515,6 +515,8 @@ export interface ScriptOptions {
   atOnce: number;
   /** A command run when the script is done: it belongs to the run, so no script can drop it. */
   check?: string;
+  /** The tokens after which no new agent of the run starts and it is held (`--budget`). */
+  budget?: number;
   /** Whether its agents may have its plan changed while it runs, and who decides on that. */
   mayChange?: boolean;
   lead?: string;
@@ -604,6 +606,21 @@ export interface FlowVersionRow {
   recordedAt: string;
   valid: boolean;
 }
+
+/** A run's `--budget`: what was given, where it stands after any `go`, and the tokens used. */
+export interface ScriptBudget {
+  /** The run at the top, which the budget belongs to. */
+  run: string;
+  budget: number;
+  limit: number;
+  used: number;
+}
+
+/** A flow run (`?`) and the runs that are parts of it, however deep, each with its goal. */
+const FLOW_TREE = `WITH RECURSIVE tree(id, goal) AS (
+  SELECT id, goal FROM flow_runs WHERE id = ?
+  UNION SELECT r.id, r.goal FROM flow_runs r
+    JOIN flow_entries e ON e.id = r.parent_entry JOIN tree ON e.run = tree.id)`;
 
 /** An entry whose `timeout` has run out (the daemon's cycle acts on it). */
 export interface DueEntry {
@@ -11539,12 +11556,14 @@ export class Ledger {
 
   /** A flow run's cost so far. */
   async flowCost(run: string): Promise<FlowCostRow> {
+    await this.loadFlowModule();
     const raw = this.db.prepare('SELECT * FROM flow_cost WHERE run = ?').get(run);
     return raw
       ? {
           run,
           money: Number(raw.money),
-          tokens: Number(raw.tokens),
+          // Counted from the usage rows each time, with the flows that are parts of the run.
+          tokens: this.flowTokensInside(run),
           quota: Number(raw.quota),
           warned: Number(raw.warned) === 1,
         }
@@ -12646,6 +12665,12 @@ export class Ledger {
       const flow = this.flowSnapshotInside(run);
       const step = flow.steps.find((one) => one.id === String(entry.step));
       const then = step?.timeout?.then ?? 'escalate';
+      // A wait whose time is up is done, not timed out: its task ends `done`.
+      if (step?.actor.kind === 'harness' && step.actor.what === 'wait') {
+        const raw = `waited ${step.timeout!.after}`;
+        this.flowAnswerInside(entryId, then, 'report', { raw, why: raw });
+        return true;
+      }
       this.flowAnswerInside(entryId, then, 'timeout', {
         raw: `timed out after ${step?.timeout?.after ?? 'its limit'}`,
         why: 'timeout',
@@ -12736,8 +12761,15 @@ export class Ledger {
     const steps = this.scriptStepsInside(run.id);
     const epoch = again === undefined ? run.epoch : Number(again.from.fork || 0);
     if (again === undefined) {
+      // A wait dropped with a change of the script is asked again.
+      const dropped =
+        call.kind === 'wait'
+          ? " AND NOT EXISTS (SELECT 1 FROM flow_answers a WHERE a.entry = flow_entries.id AND a.answer = 'dropped')"
+          : '';
       const there = this.db
-        .prepare('SELECT 1 AS found FROM flow_entries WHERE run = ? AND fork = ? AND branch = ?')
+        .prepare(
+          `SELECT 1 AS found FROM flow_entries WHERE run = ? AND fork = ? AND branch = ?${dropped}`,
+        )
         .get(run.id, epoch === 0 ? '' : String(epoch), call.id);
       if (there) return undefined;
     }
@@ -12990,13 +13022,13 @@ export class Ledger {
       let made = Number(
         this.db.prepare('SELECT count(*) AS n FROM flow_entries WHERE run = ?').get(run.id)!.n,
       );
-      const most = flowVersionModule!.MAX_SCRIPT_ENTRIES;
+      const most = this.scriptStepLimitInside(run.id);
       for (const call of move.calls ?? []) {
         if (made >= most) {
           this.flowHoldInside(
             run,
             undefined,
-            `it made ${most} calls; a script that never ends stops here`,
+            `it made ${made} calls; a script that never ends stops here (\`go\` gives it ${flowVersionModule!.MAX_SCRIPT_ENTRIES} more)`,
           );
           return { entered, ended: false, held: true };
         }
@@ -13075,15 +13107,48 @@ export class Ledger {
     return true;
   }
 
+  /** A changed script drops the waits still open; it asks for them again where it wants them. */
+  private scriptDropWaitsInside(run: FlowRunRow): void {
+    const open = this.db
+      .prepare(
+        `SELECT e.id, e.task FROM flow_entries e JOIN history h ON h.id = e.history_id
+         LEFT JOIN flow_answers a ON a.entry = e.id
+         WHERE e.run = ? AND a.entry IS NULL AND json_extract(h.body, '$.call.kind') = 'wait'`,
+      )
+      .all(run.id);
+    const why = 'the script of the flow was changed';
+    for (const raw of open) {
+      this.flowRowInside(
+        FLOW_EVENTS.answer,
+        { run: run.id, entry: String(raw.id), answer: 'dropped', source: 'move', raw: why },
+        run.project,
+      );
+      this.moveInside('task', String(raw.task), 'dropped', 'flow answer', { byFlow: true, why });
+    }
+  }
+
   /** A held script's run goes on as it is: the hold's question is withdrawn and the script runs again. */
   async scriptGoOn(runId: string, why: string, by: string): Promise<FlowRunRow> {
-    this.db.write(`go on with ${runId}`, () => this.scriptGoOnInside(runId, why, by));
+    this.db.write(`go on with ${runId}`, () => this.scriptGoOnInside(runId, why, by, true));
     return this.flowRunInside(runId)!;
   }
 
-  private scriptGoOnInside(runId: string, why: string, by: string): void {
+  /** `again` (your `go`) gives a used-up budget again; another script alone doesn't. */
+  private scriptGoOnInside(runId: string, why: string, by: string, again = false): void {
     const run = this.flowRunInside(runId)!;
     if (run.state !== 'held') return;
+    // One held at its most steps, or with its budget used up, gets as much again from here.
+    const more: { stepsTo?: number; budgetTo?: number } = {};
+    const made = Number(
+      this.db.prepare('SELECT count(*) AS n FROM flow_entries WHERE run = ?').get(run.id)!.n,
+    );
+    if (made >= this.scriptStepLimitInside(run.id)) {
+      more.stepsTo = made + flowVersionModule!.MAX_SCRIPT_ENTRIES;
+    }
+    const spent = again ? this.scriptBudgetInside(run.id) : undefined;
+    if (spent !== undefined && spent.run === run.id && spent.used >= spent.limit) {
+      more.budgetTo = spent.used + spent.budget;
+    }
     for (const raw of this.db
       .prepare(
         `SELECT r.id FROM requests r JOIN history h ON h.id = r.history_id
@@ -13098,7 +13163,96 @@ export class Ledger {
       run.project,
     );
     // What it says of itself goes with the plan's edits, not with a state a person reads.
-    this.flowRowInside(FLOW_EVENTS.edit, { run: run.id, by, patch: { goOn: why } }, run.project);
+    this.flowRowInside(
+      FLOW_EVENTS.edit,
+      { run: run.id, by, patch: { goOn: why, ...more } },
+      run.project,
+    );
+  }
+
+  /** The latest limit a `go` set for a run (`stepsTo`, `budgetTo`); none before one did. */
+  private scriptLimitInside(run: string, name: 'stepsTo' | 'budgetTo'): number | undefined {
+    const set = this.db
+      .prepare(
+        `SELECT json_extract(patch, '$.${name}') AS value FROM flow_edits
+         WHERE run = ? AND json_extract(patch, '$.${name}') IS NOT NULL ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(run);
+    return set === undefined ? undefined : Number(set.value);
+  }
+
+  /** How many steps a script's run may have before it is held. */
+  private scriptStepLimitInside(run: string): number {
+    return this.scriptLimitInside(run, 'stepsTo') ?? flowVersionModule!.MAX_SCRIPT_ENTRIES;
+  }
+
+  /** The tokens of a run and of the flows that are parts of it, cache reads left out. */
+  private flowTokensInside(run: string): number {
+    const rows = this.db
+      .prepare(`${FLOW_TREE} SELECT u.unit, u.amounts FROM usage u JOIN tree ON u.goal = tree.goal`)
+      .all(run)
+      .map((raw) => ({
+        unit: String(raw.unit) as UsageRow['unit'],
+        amounts: JSON.parse(String(raw.amounts)) as Record<string, number>,
+      }));
+    return flowVersionModule!.usageTokens(rows);
+  }
+
+  /** The `--budget` that counts for a run: that of the run at the top; none without one. */
+  private scriptBudgetInside(runId: string): ScriptBudget | undefined {
+    let run = this.flowRunInside(runId);
+    while (run?.parentEntry) {
+      const above = this.db
+        .prepare('SELECT run FROM flow_entries WHERE id = ?')
+        .get(run.parentEntry);
+      const parent = above ? this.flowRunInside(String(above.run)) : undefined;
+      if (!parent) break;
+      run = parent;
+    }
+    if (!run) return undefined;
+    const budget = this.db
+      .prepare(
+        `SELECT json_extract(h.body, '$.options.budget') AS budget
+           FROM flow_runs r JOIN history h ON h.id = r.history_id WHERE r.id = ?`,
+      )
+      .get(run.id)?.budget;
+    if (typeof budget !== 'number') return undefined;
+    return {
+      run: run.id,
+      budget,
+      limit: this.scriptLimitInside(run.id, 'budgetTo') ?? budget,
+      used: this.flowTokensInside(run.id),
+    };
+  }
+
+  /** What a run's `--budget` is and how much of it is used; undefined without one. */
+  async scriptBudget(runId: string): Promise<ScriptBudget | undefined> {
+    await this.loadFlowModule();
+    return this.scriptBudgetInside(runId);
+  }
+
+  /** Holds a run whose budget is used up, once no agent of it is at work any more. */
+  async holdForBudget(runId: string): Promise<boolean> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness holds for a budget');
+    await this.loadFlowModule();
+    return this.db.write(`hold ${runId} for its budget`, () => {
+      const run = this.flowRunInside(runId);
+      const spent = this.scriptBudgetInside(runId);
+      if (!run || run.state !== 'running' || !spent || spent.used < spent.limit) return false;
+      const live = this.db
+        .prepare(
+          `${FLOW_TREE} SELECT 1 AS found FROM runs r JOIN tasks t ON t.id = r.task
+           JOIN tree ON t.goal = tree.goal WHERE r.state = 'running' AND r.lane <> 'cmd/local' LIMIT 1`,
+        )
+        .get(run.id);
+      if (live !== undefined) return false;
+      this.flowHoldInside(
+        run,
+        undefined,
+        `its budget is used up, ${flowVersionModule!.tokensText(spent.used)} tokens used; \`go\` gives ${flowVersionModule!.tokensText(spent.budget)} more`,
+      );
+      return true;
+    });
   }
 
   /**
@@ -13151,6 +13305,7 @@ export class Ledger {
         },
         run.project,
       );
+      this.scriptDropWaitsInside(run);
       this.scriptGoOnInside(run.id, 'its script was changed', who);
     });
     return this.flowRunInside(found.id)!;
@@ -13182,7 +13337,6 @@ export class Ledger {
       .prepare(
         `SELECT coalesce(sum(coalesce(json_extract(amounts, '$.cost_usd'), 0)), 0) AS money,
            coalesce(sum(coalesce(json_extract(amounts, '$.input'), 0) + coalesce(json_extract(amounts, '$.output'), 0)
-             + coalesce(json_extract(amounts, '$.reasoning'), 0) + coalesce(json_extract(amounts, '$.cache_read'), 0)
              + coalesce(json_extract(amounts, '$.cache_write'), 0)), 0) AS tokens,
            coalesce(sum(CASE unit WHEN 'tokens'
              THEN coalesce(json_extract(amounts, '$.input'), 0) + coalesce(json_extract(amounts, '$.output'), 0)

@@ -3,6 +3,7 @@
 // change. Read once for a pass of the dispatcher, then kept up as it starts runs.
 import type { ToolLevel } from '../../adapters/contract.js';
 import type { Ledger, TaskRow } from '../../ledger/ledger.js';
+import { tokensText } from '../../scorecard/tokens.js';
 import type { SnapStep } from '../engine.js';
 import type { ScriptCall } from './calls.js';
 
@@ -17,8 +18,23 @@ interface Load {
 /** Whether a step may change files: a command, or an agent with more than reading. */
 export function mayWrite(step: SnapStep, tools: ToolLevel | undefined): boolean {
   if (step.actor.kind === 'cmd') return true;
+  if (step.actor.kind === 'harness' && step.actor.what === 'wait') return false;
   const level = step.tools ?? tools ?? 'full';
   return level !== 'none' && level !== 'read';
+}
+
+/**
+ * Why an agent's step doesn't start: its flow's `--budget` is used up. Commands go on. The run is
+ * held once no agent of it works any more.
+ */
+export async function budgetWait(ledger: Ledger, task: TaskRow): Promise<string | undefined> {
+  if (task.flowEntry === null || task.lane === 'cmd/local') return undefined;
+  const entry = await ledger.flowEntry(task.flowEntry);
+  if (!entry) return undefined;
+  const spent = await ledger.scriptBudget(entry.run);
+  if (spent === undefined || spent.used < spent.limit) return undefined;
+  await ledger.holdForBudget(spent.run);
+  return `the budget of its flow is used up (${tokensText(spent.used)} tokens used)`;
 }
 
 export class Turns {

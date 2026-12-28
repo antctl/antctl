@@ -11,6 +11,7 @@ export const CALL_KINDS = [
   'say',
   'cmd',
   'ask',
+  'wait',
   'part',
   'flow',
   'merge',
@@ -29,7 +30,7 @@ export interface ScriptCall {
   kind: CallKind;
   /** Its step's name before the number that makes it one of its own. */
   label: string;
-  /** What it asks: an agent's job, a command, a question, a part's name. */
+  /** What it asks: an agent's job, a command, a question, a part's name, how long a `wait` is. */
   text: string;
   who?: string;
   tools?: string;
@@ -100,6 +101,19 @@ export function spanOf(text: string): number | undefined {
   return match === null ? undefined : Number(match[1]) * UNIT_MS[match[2]!.toLowerCase()]!;
 }
 
+/** `waits until 14:20`, in this computer's time; with the date when that isn't today. */
+export function waitsUntil(dueAt: string, now = new Date()): string {
+  const at = new Date(dueAt);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const time = `${two(at.getHours())}:${two(at.getMinutes())}`;
+  const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  return `waits until ${at.toDateString() === now.toDateString() ? time : `${day} ${time}`}`;
+}
+
+/** A wait that was dropped is no result: asked again, it waits anew. */
+export const isDroppedWait = (one: { call: ScriptCall; answer: string | null }): boolean =>
+  one.call.kind === 'wait' && one.answer === 'dropped';
+
 /** Who a script's `who` names, as a flow file reads it: `you` isn't one, that is `ask`. */
 export function actorOfWho(who: string): SnapStep['actor'] {
   if (who.startsWith('person:')) return { kind: 'person', name: who.slice('person:'.length) };
@@ -155,6 +169,15 @@ export function stepOfCall(
           : { timeout: { after: call.after!, afterMs, then: call.then ?? '' } }),
       };
     }
+    case 'wait':
+      // Nobody does it: its time, fixed when the step is entered, answers it.
+      return {
+        ...base,
+        actor: { kind: 'harness', what: 'wait' },
+        gives: [],
+        onError: { retries: 0, then: 'end' },
+        timeout: { after: call.text, afterMs: spanOf(call.text)!, then: 'done' },
+      };
     case 'flow':
     case 'merge':
       return {
@@ -231,6 +254,9 @@ export function valueOf(one: FinishedCall): unknown {
         text: given(PRINTED_OUTPUT) ?? '',
       };
     }
+    case 'wait':
+      // Never nothing, so that `first` takes it as a time limit.
+      return { waited: call.text };
     case 'ask':
       if (one.source === 'timeout') return { answer: one.answer, note: null, byItself: true };
       if (!went(one)) return null;

@@ -17,6 +17,7 @@ agent(text, { who, tools, gives, effort, fallback, own_setup, label, shared, cop
 open(who, { does, tools, gives, label, ... }) gives an agent that keeps its conversation: await a.say(text), again and again.
 cmd(command, { label, shared, in }) gives { ok, exit, text }. It runs in this computer's own shell, ${process.platform === 'win32' ? 'cmd.exe: `type`, `dir`, `findstr`, not `cat`, `ls`, `grep`; `node -e` works everywhere' : 'sh'}.
 ask(question, { answers, after, then }) asks the owner and gives { answer, note }; with after ('30m') and then it goes on by itself.
+wait('20m') waits (s, m, h or d; an agent's answer may give the time) with nothing running and no tokens used, and gives { waited }. To wait for something outside: cmd, then wait, in a loop. It also limits time: first([cmd(…), wait('10m')]).
 part(name, inputs, { label }) runs a ready part of the owner's: { answer, gave: { name: text } }. parts is the list: { name, for, fits, important, gets }.
 all([...]) waits for all. first([...]) takes the first that gives something and stops the others.
 group(name) puts what comes next under a heading. log(text) says something to whoever watches.
