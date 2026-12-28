@@ -585,6 +585,9 @@ describe("the daemon's command runner (P25 point 3)", () => {
     expect(both.map((one) => one.type)).toEqual(['command', 'command']);
     expect(log.some((line) => /^command inbox took \d+ ms$/.test(line))).toBe(true);
     expect(log.some((line) => /^command outputs took \d+ ms$/.test(line))).toBe(true);
+    // A subcommand is named with its command, so the slow one of several is known (P75 point 4).
+    await commands.runCommand(call(['flow', 'list'], home));
+    expect(log.some((line) => /^command flow list took \d+ ms$/.test(line))).toBe(true);
   });
 });
 

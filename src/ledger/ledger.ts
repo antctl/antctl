@@ -2020,6 +2020,14 @@ export interface NewPlanVersion {
   create: NewGoalTask[];
 }
 
+/** A run's start-up context as `latestContext` gives it. */
+export interface LatestContext {
+  run: string;
+  at: string;
+  size: { chars: number; tokens: number };
+  files: { path: string; from: string; layer: number; chars?: number }[];
+}
+
 /** A version of a goal's plan as its row holds it. */
 export interface PlanVersion {
   goal: string;
@@ -3921,15 +3929,33 @@ export class Ledger {
     return Number(raw?.actions ?? 0);
   }
 
+  /**
+   * A run's end row's body. The run's own row holds its end's time, so the row is found by type and
+   * time (the index there is), not among every run's end; a run with no row at that time is
+   * searched for.
+   */
+  private runEndRow(run: string): Record<string, unknown> | undefined {
+    const raw =
+      this.db
+        .prepare(
+          `SELECT body FROM history WHERE type = ?
+             AND at = (SELECT ended_at FROM runs WHERE id = ?)
+             AND json_extract(body, '$.run') = ?
+           ORDER BY at DESC LIMIT 1`,
+        )
+        .get(WORK_EVENTS.runEnded, run, run) ??
+      this.db
+        .prepare(
+          `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
+           ORDER BY at DESC LIMIT 1`,
+        )
+        .get(WORK_EVENTS.runEnded, run);
+    return raw ? (JSON.parse(String(raw.body)) as Record<string, unknown>) : undefined;
+  }
+
   /** A run's end row as recorded, e.g. what was checked (P71); undefined before the run ended. */
   async runEndBody(run: string): Promise<Record<string, unknown> | undefined> {
-    const raw = this.db
-      .prepare(
-        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
-         ORDER BY at DESC LIMIT 1`,
-      )
-      .get(WORK_EVENTS.runEnded, run);
-    return raw ? (JSON.parse(String(raw.body)) as Record<string, unknown>) : undefined;
+    return this.runEndRow(run);
   }
 
   /**
@@ -3937,14 +3963,8 @@ export class Ledger {
    * kept (P27 point 2); undefined before the run ended.
    */
   async runEnding(run: string): Promise<{ why: string | null; output: string | null } | undefined> {
-    const raw = this.db
-      .prepare(
-        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
-         ORDER BY at DESC LIMIT 1`,
-      )
-      .get(WORK_EVENTS.runEnded, run);
-    if (!raw) return undefined;
-    const body = JSON.parse(String(raw.body)) as { why?: unknown; output?: unknown };
+    const body = this.runEndRow(run) as { why?: unknown; output?: unknown } | undefined;
+    if (!body) return undefined;
     return {
       why: typeof body.why === 'string' ? body.why : null,
       output: typeof body.output === 'string' ? body.output : null,
@@ -3956,14 +3976,7 @@ export class Ledger {
    * (P16 phase 2): undefined for a run that worked in no such folder.
    */
   async runFiles(run: string): Promise<RunFile[] | undefined> {
-    const raw = this.db
-      .prepare(
-        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
-         ORDER BY at DESC LIMIT 1`,
-      )
-      .get(WORK_EVENTS.runEnded, run);
-    if (!raw) return undefined;
-    const files = (JSON.parse(String(raw.body)) as { files?: unknown }).files;
+    const files = (this.runEndRow(run) as { files?: unknown } | undefined)?.files;
     if (!Array.isArray(files)) return undefined;
     return files.filter(
       (file): file is RunFile =>
@@ -4654,10 +4667,18 @@ export class Ledger {
 
   /** Every goal, oldest first, each with its state worked out. */
   async goals(): Promise<GoalRow[]> {
-    return this.db
-      .prepare('SELECT * FROM goals ORDER BY created_at, id')
-      .all()
-      .map((raw) => toGoal(raw, this.goalTaskStates(String(raw.id))));
+    const raws = this.db.prepare('SELECT * FROM goals ORDER BY created_at, id').all();
+    // Every goal's task states in one read.
+    const states = new Map<string, TaskState[]>();
+    for (const raw of this.db
+      .prepare('SELECT goal, state FROM tasks WHERE goal IS NOT NULL')
+      .all()) {
+      const goal = String(raw.goal);
+      const of = states.get(goal);
+      if (of) of.push(String(raw.state) as TaskState);
+      else states.set(goal, [String(raw.state) as TaskState]);
+    }
+    return raws.map((raw) => toGoal(raw, states.get(String(raw.id)) ?? []));
   }
 
   /**
@@ -4866,6 +4887,20 @@ export class Ledger {
   /** A goal's plan versions, oldest first (FR-09.02): earlier ones stay readable. */
   async planVersions(goal: string): Promise<PlanVersion[]> {
     return this.planVersionsInside(goal);
+  }
+
+  /** Each planned goal's latest plan version number, all in one read. */
+  async latestPlanVersions(): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const raw of this.db
+      .prepare(
+        `SELECT json_extract(body, '$.goal') AS goal, json_extract(body, '$.version') AS version
+         FROM history WHERE type = ? ${CHAIN_ORDER}`,
+      )
+      .all(PLAN_EVENTS.version)) {
+      out.set(String(raw.goal), Number(raw.version));
+    }
+    return out;
   }
 
   private planVersionsInside(goal: string): PlanVersion[] {
@@ -6633,7 +6668,9 @@ export class Ledger {
   async kept(): Promise<KeptRow[]> {
     const out = new Map<string, KeptRow>();
     for (const raw of this.db
-      .prepare(`SELECT type, body, at FROM history WHERE type LIKE 'kept.%' ORDER BY rowid`)
+      .prepare(
+        `SELECT type, body, at FROM history WHERE type >= 'kept.' AND type < 'kept/' ORDER BY rowid`,
+      )
       .all()) {
       const body = JSON.parse(String(raw.body)) as Record<string, unknown>;
       const id = String(body.kept);
@@ -7041,18 +7078,33 @@ export class Ledger {
    * the run and when it started, newest first.
    */
   async credentialUses(agent: string): Promise<{ name: string; run: string; at: string }[]> {
-    const last = new Map<string, { name: string; run: string; at: string }>();
+    return (await this.credentialUsesOf([agent])).get(agent)!;
+  }
+
+  /** `credentialUses` of each of `agents` (one with none has an empty list), all in one read. */
+  async credentialUsesOf(
+    agents: readonly string[],
+  ): Promise<Map<string, { name: string; run: string; at: string }[]>> {
+    const last = new Map(
+      agents.map((agent) => [agent, new Map<string, { name: string; run: string; at: string }>()]),
+    );
     for (const raw of this.db
       .prepare(
-        'SELECT id, credentials, started_at FROM runs WHERE agent = ? AND credentials IS NOT NULL ORDER BY started_at, id',
+        `SELECT agent, id, credentials, started_at FROM runs
+         WHERE agent IN (SELECT value FROM json_each(?)) AND credentials IS NOT NULL
+         ORDER BY started_at, id`,
       )
-      .all(agent)) {
+      .all(JSON.stringify(agents))) {
+      const mine = last.get(String(raw.agent))!;
       for (const name of namesOf(raw.credentials)) {
-        last.set(name, { name, run: String(raw.id), at: String(raw.started_at) });
+        mine.set(name, { name, run: String(raw.id), at: String(raw.started_at) });
       }
     }
-    return [...last.values()].sort(
-      (a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name),
+    return new Map(
+      [...last].map(([agent, uses]) => [
+        agent,
+        [...uses.values()].sort((a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name)),
+      ]),
     );
   }
 
@@ -7499,23 +7551,27 @@ export class Ledger {
    * The latest start-up context of a run of `agent` (ADR-0008 point 8, P09 point 0.11): its run,
    * when, its size and its files (with their characters, when the row has them).
    */
-  async latestContext(agent: string): Promise<
-    | {
-        run: string;
-        at: string;
-        size: { chars: number; tokens: number };
-        files: { path: string; from: string; layer: number; chars?: number }[];
-      }
-    | undefined
-  > {
-    const raw = this.db
+  async latestContext(agent: string): Promise<LatestContext | undefined> {
+    return (await this.latestContexts([agent])).get(agent);
+  }
+
+  /** The latest start-up context of each of `agents` that has one, all in one read. */
+  async latestContexts(agents: readonly string[]): Promise<Map<string, LatestContext>> {
+    // The names go as one JSON value, so their number meets no limit on a statement's variables.
+    const raws = this.db
       .prepare(
-        `SELECT at, body FROM history WHERE type = ?
-           AND json_extract(body, '$.run') IN (SELECT id FROM runs WHERE agent = ?)
-         ORDER BY at DESC, seq DESC LIMIT 1`,
+        `SELECT agent, at, body FROM (
+           SELECT r.agent AS agent, h.at AS at, h.body AS body,
+             ROW_NUMBER() OVER (PARTITION BY r.agent ORDER BY h.at DESC, h.seq DESC) AS n
+           FROM history h JOIN runs r ON r.id = json_extract(h.body, '$.run')
+           WHERE h.type = ? AND r.agent IN (SELECT value FROM json_each(?))
+         ) WHERE n = 1`,
       )
-      .get(WORK_EVENTS.runContext, agent);
-    if (!raw) return undefined;
+      .all(WORK_EVENTS.runContext, JSON.stringify(agents));
+    return new Map(raws.map((raw) => [String(raw.agent), this.startContext(raw)]));
+  }
+
+  private startContext(raw: Record<string, unknown>): LatestContext {
     const body = JSON.parse(String(raw.body)) as Record<string, unknown>;
     const size = (body.size ?? {}) as { chars?: unknown; tokens?: unknown };
     const files = Array.isArray(body.files) ? body.files : [];
@@ -10827,9 +10883,10 @@ export class Ledger {
     const raws = this.db
       .prepare(
         `SELECT * FROM history WHERE type IN (${types.map(() => '?').join(', ')})
-         AND json_extract(body, '$.${field}') IN (${values.map(() => '?').join(', ')}) ${CHAIN_ORDER}`,
+         AND json_extract(body, '$.${field}') IN (SELECT value FROM json_each(?)) ${CHAIN_ORDER}`,
       )
-      .all(...types, ...values);
+      // One JSON value, so their number meets no limit on a statement's variables.
+      .all(...types, JSON.stringify(values));
     const before = this.db.prepare('SELECT hash FROM history WHERE machine = ? AND seq = ?');
     for (const raw of raws) {
       const seq = Number(raw.seq);
