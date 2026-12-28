@@ -8,7 +8,7 @@
 // done); then one line counting the other rows. Nothing since the cursor is "nothing new". What a
 // run's lane may not see is counted as hidden (ADR-0018).
 import { howToAnswer, itemText, standingOf, taskMerged } from '../cli/inbox.js';
-import { hasUnmergedWork, mergeStateOf } from '../merge/state.js';
+import { hasUnmergedWork, mergeLookup, mergeStateOf } from '../merge/state.js';
 import { shortId } from '../cli/ids.js';
 import {
   DESK_EVENTS,
@@ -173,13 +173,14 @@ export async function sinceYouLooked(
     if (await visible.hide(project)) continue;
     list.push(`- ${line.replace(/ {2,}/g, ' ')}`);
   }
+  const merges = mergeLookup(ledger);
   // Your items raised since, still waiting, in the inbox's order: urgent first, then by time.
   // Skip plain `done` reports/notices that are already listed under Finished (matches Home Needs you, R06 M4).
   for (const item of await ledger.inbox('you')) {
     if (!items.has(item.id)) continue;
     const taskRow = item.task ? await ledger.task(item.task) : undefined;
     // Reports and notices of finished work are listed under Finished, not as needing you (P30 point 2).
-    const standing = await standingOf(ledger, item);
+    const standing = await standingOf(ledger, item, merges);
     if (standing !== 'needs-you' && standing !== 'note') continue;
     const project = taskRow
       ? taskRow.project
@@ -188,12 +189,12 @@ export async function sinceYouLooked(
         : undefined;
     if (await visible.hide(project)) continue;
     if (standing === 'note') {
-      since.notes.push(`- ${clip(await itemText(ledger, item), 110)}`);
+      since.notes.push(`- ${clip(await itemText(ledger, item, undefined, { merges }), 110)}`);
       continue;
     }
     const what = item.kind === 'request' ? 'request' : item.kind;
     since.needsYou.push(
-      `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item))}; ${howToAnswer(item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id)))}`,
+      `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item, undefined, { merges }))}; ${howToAnswer(item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id, merges)))}`,
     );
   }
   if (paused.size > 0) {
@@ -308,8 +309,9 @@ export async function sinceSummaryLines(
   }
   // What waits for you: only what needs a decision or an answer, with its command.
   const waiting: string[] = [];
+  const merges = mergeLookup(ledger);
   for (const item of await ledger.inbox('you')) {
-    if ((await standingOf(ledger, item)) !== 'needs-you') continue;
+    if ((await standingOf(ledger, item, merges)) !== 'needs-you') continue;
     const taskRow = item.task ? await ledger.task(item.task) : undefined;
     const project = taskRow
       ? taskRow.project
@@ -318,7 +320,7 @@ export async function sinceSummaryLines(
         : undefined;
     if (await visible.hide(project)) continue;
     waiting.push(
-      `- ${clip(await itemText(ledger, item, undefined, { commands: false }))}: ${howToAnswer(item, taskRow?.state)}`,
+      `- ${clip(await itemText(ledger, item, undefined, { commands: false, merges }))}: ${howToAnswer(item, taskRow?.state)}`,
     );
   }
   const out: string[] = [];

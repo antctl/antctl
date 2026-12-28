@@ -247,12 +247,18 @@ export async function mismatchOf(
   ledger: Ledger,
   home: string,
   target: string,
+  /** `target`'s limits and grants, when the caller read them already, e.g. for a whole list. */
+  read: { limits?: ReadonlyMap<string, LimitEntry>; holding?: Holding } = {},
 ): Promise<CopyDifference[]> {
   const copy = await readCopy(home, target);
   if (!copy) return [];
-  const limits = copyDifferences(copy, values(await currentLimits(ledger, target)));
+  const limits = copyDifferences(
+    copy,
+    values(read.limits ?? (await currentLimits(ledger, target))),
+  );
   const grants = await readGrantCopy(home, target);
-  return grants ? [...limits, ...grantDifferences(grants, await holds(ledger, target))] : limits;
+  if (!grants) return limits;
+  return [...limits, ...grantDifferences(grants, read.holding ?? (await holds(ledger, target)))];
 }
 
 /**

@@ -19,6 +19,30 @@ async function latestOf(
 /** `merged`, `undone` or none for `task`, from its latest merge event. */
 export async function mergeStateOf(ledger: Ledger, task: string): Promise<MergeState> {
   const { merged, undone } = await latestOf(ledger, task);
+  return stateFrom(merged, undone);
+}
+
+/** How a caller looks up a task's merge state. */
+export type MergeLookup = (task: string) => Promise<MergeState>;
+
+/** `mergeStateOf` for a list of tasks: the merge rows are read once, at the first task asked for. */
+export function mergeLookup(ledger: Ledger): MergeLookup {
+  let read: Promise<Map<string, HistoryRow>[]> | undefined;
+  const latestByTask = async (type: string): Promise<Map<string, HistoryRow>> =>
+    new Map(
+      (await ledger.history({ type })).map((row) => [
+        String((row.body as { task?: string }).task),
+        row,
+      ]),
+    );
+  return async (task) => {
+    read ??= Promise.all([latestByTask(MERGE_EVENTS.merged), latestByTask(MERGE_EVENTS.undone)]);
+    const [merged, undone] = await read;
+    return stateFrom(merged!.get(task), undone!.get(task));
+  };
+}
+
+function stateFrom(merged: HistoryRow | undefined, undone: HistoryRow | undefined): MergeState {
   if (merged && (!undone || undone.seq < merged.seq)) return 'merged';
   return undone && (!merged || merged.seq < undone.seq) ? 'undone' : null;
 }

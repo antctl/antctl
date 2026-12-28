@@ -105,7 +105,36 @@ export async function creatorsAbove(ledger: Ledger, name: string): Promise<strin
 /** The tree-counted keys set on the creators above `name` (ADR-0009 §5). */
 export async function treeLimits(ledger: Ledger, name: string): Promise<TreeLimit[]> {
   const above = await creatorsAbove(ledger, name);
-  const limits = await limitsOf(ledger, above);
+  return treeLimitsFrom(above, await limitsOf(ledger, above));
+}
+
+/** `treeLimits` of each of `names`, with the creators and their limits each read once. */
+export async function treeLimitsOf(
+  ledger: Ledger,
+  names: readonly string[],
+): Promise<Map<string, TreeLimit[]>> {
+  const creators = new Map((await ledger.agents()).map((one) => [one.name, one.creator]));
+  const above = new Map(names.map((name) => [name, chainAbove(creators, name)]));
+  const limits = await limitsOf(ledger, [...new Set([...above.values()].flat())]);
+  return new Map([...above].map(([name, chain]) => [name, treeLimitsFrom(chain, limits)]));
+}
+
+/** `creatorsAbove` from every agent's creator, read already. */
+function chainAbove(creators: ReadonlyMap<string, CreatorRef>, name: string): string[] {
+  const above: string[] = [];
+  let creator = creators.get(name);
+  while (creator !== undefined && creator !== 'you' && !above.includes(creator)) {
+    above.push(creator);
+    const next = parseAgentRef(creator);
+    creator = next ? creators.get(next.name) : undefined;
+  }
+  return above;
+}
+
+function treeLimitsFrom(
+  above: readonly string[],
+  limits: ReadonlyMap<string, ReadonlyMap<string, LimitEntry>>,
+): TreeLimit[] {
   const out: TreeLimit[] = [];
   for (const on of above) {
     for (const entry of limits.get(on)!.values()) {
