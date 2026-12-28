@@ -102,7 +102,7 @@ class Page {
     this.block(
       facts.flatMap((f) =>
         hangSpans(
-          [{ t: pad(oneLine(f.label), space), tone: 'muted' }],
+          [{ t: `${pad(oneLine(f.label), space - 1)} `, tone: 'muted' }],
           [
             ...linked(
               [{ t: f.value, ...(f.to === undefined ? {} : { to: f.to }) }],

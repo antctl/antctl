@@ -47,7 +47,7 @@ export function modelLines(facts: FallbackFacts): SetupFact[] {
   return [
     uses,
     {
-      label: 'When its plan is empty',
+      label: 'If empty',
       value: takersText(picks, asked, facts.limits),
       ...(missing ? { bad: true } : {}),
     },

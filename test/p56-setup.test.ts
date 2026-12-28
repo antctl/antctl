@@ -64,7 +64,7 @@ describe('the models it uses (P56)', () => {
   it('shows the fallbacks it names, in order, in one line, without those on its own plan', () => {
     const named = ['claude-code/sonnet', 'antigravity/flash', 'codex/luna'];
     const lines = modelLines(facts({ said: { lanes: named } }));
-    expect(lines.map((one) => one.label)).toEqual(['Uses', 'When its plan is empty']);
+    expect(lines.map((one) => one.label)).toEqual(['Uses', 'If empty']);
     expect(lines[1]!.value).toMatch(/flash.*, then .*luna/i);
     expect(lines[1]!.value).not.toMatch(/sonnet/i);
     expect(lines[1]!.bad).toBeUndefined();
@@ -75,9 +75,11 @@ describe('the models it uses (P56)', () => {
 
   it('shows the ones antctl takes by itself when it names none, never "it waits"', () => {
     const [, line] = modelLines(facts());
-    expect(line).toMatchObject({ label: 'When its plan is empty' });
+    expect(line).toMatchObject({ label: 'If empty' });
     expect(line!.value).toMatch(/luna/i);
     expect(line!.value).not.toContain('it waits');
+    // Setup gives a label 10 columns and a space; a longer one would push its value aside.
+    expect(line!.label.length).toBeLessThanOrEqual(10);
   });
 
   it('says it waits only when no other model is left, or when none was asked for', () => {
