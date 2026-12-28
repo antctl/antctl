@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Context } from '../src/cli/context.js';
 import { parseLanes } from '../src/lanes/lanes-file.js';
 import type { LaneStateRow } from '../src/ledger/ledger.js';
+import type { HeldLimit } from '../src/limits/check.js';
 import type { PlanState } from '../src/quota/plan-words.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
 import { modelLines, type FallbackFacts } from '../src/setup/fallbacks.js';
@@ -94,6 +95,22 @@ describe('the models it uses (P56)', () => {
     expect(modelLines(facts({ said: { none: true } }))[1]!.value).toBe(
       'it waits (fallback is "none")',
     );
+  });
+
+  it('names the limit when that is why nothing can take over, and never offers what a limit forbids', () => {
+    const held = (key: string, value: string[], on: string) => [
+      { key, value, on, setter: 'you' } as unknown as HeldLimit,
+    ];
+    const says = (limits: HeldLimit[]): string => modelLines(facts({ limits }))[1]!.value;
+    expect(says(held('allowed_lanes', ['claude-code/haiku'], 'person:ana'))).toMatch(
+      /^it waits \(its limit allowed_lanes leaves out .*luna.*\)$/i,
+    );
+    expect(says(held('allowed_vendors', ['anthropic'], 'project:shop'))).toMatch(
+      /^it waits \(its project's limit allowed_vendors leaves out .*luna.*\)$/i,
+    );
+    const some = says(held('allowed_vendors', ['anthropic', 'openai'], 'project:shop'));
+    expect(some).toMatch(/luna/i);
+    expect(some).not.toMatch(/it waits|flash/i);
   });
 
   it("marks a model that isn't there", () => {

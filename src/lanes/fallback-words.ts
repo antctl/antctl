@@ -54,6 +54,7 @@ export function takers(facts: PickFacts, asked: Asked, limits: readonly HeldLimi
         vendor: lane.vendor,
         runBy: lane.run_by,
         assignee: limits,
+        project: limits,
       });
       if (!allowed.allowed) continue;
       plans.add(lane.pool);
@@ -61,6 +62,26 @@ export function takers(facts: PickFacts, asked: Asked, limits: readonly HeldLimi
     out.push(name);
   }
   return out;
+}
+
+/** `its limit allowed_lanes leaves out Gemini 4 Hydrogen, GPT-6 Luna`, when a limit is why nothing can take over. */
+function limitWhy(
+  facts: PickFacts,
+  asked: Asked,
+  limits: readonly HeldLimit[],
+): string | undefined {
+  const out = takers(facts, asked, []);
+  if (out.length === 0) return undefined;
+  const models = `leaves out ${out.map(shortName).join(', ')}`;
+  const by = (key: string): boolean =>
+    takers(
+      facts,
+      asked,
+      limits.filter((one) => one.key === key),
+    ).length === 0;
+  if (by('allowed_lanes')) return `its limit allowed_lanes ${models}`;
+  if (by('allowed_vendors')) return `its project's limit allowed_vendors ${models}`;
+  return `its limits leave out ${out.map(shortName).join(', ')}`;
 }
 
 /** What follows `when its plan is empty: `. */
@@ -81,8 +102,10 @@ export function takersText(facts: PickFacts, asked: Asked, limits: readonly Held
   if (asked.fallbacks.length > 0 && samePlan) {
     return 'it waits (the models named for it are all on its own plan)';
   }
-  return asked.fallbacks.length > 0
-    ? 'it waits (none of the named models can take over)'
+  if (asked.fallbacks.length > 0) return 'it waits (none of the named models can take over)';
+  const limited = limitWhy(facts, asked, limits);
+  return limited !== undefined
+    ? `it waits (${limited})`
     : asked.anyVendor === false
       ? 'it waits (other companies are off, and its own has no equal model on another plan)'
       : 'it waits (no equal model on another plan)';
@@ -159,7 +182,7 @@ export async function startLines(
       low: false,
       assignee: limits,
       assigner: [],
-      project: [],
+      project: limits,
       abilities: [],
       abilityParts: new Map(),
       skip: onOwnPlan,
