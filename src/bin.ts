@@ -72,6 +72,23 @@ try {
     } catch {
       // No line then.
     }
+    // The check-up's line, once per session, when it has suggestions (`checkup/session.ts`); after
+    // a read the daemon answered, only when it says so. Its own catch too.
+    try {
+      if ((thin === undefined || thin.checkup) && Number(process.exitCode ?? 0) === 0) {
+        const { envValue } = await import('./proc/env.js');
+        const { foundSession } = await import('./sessions/outside.js');
+        if (
+          !envValue(process.env, RUN_TOKEN_ENV) &&
+          foundSession(process.env, process.ppid).tool !== 'shell'
+        ) {
+          const { checkupAtEnd } = await import('./checkup/session.js');
+          await checkupAtEnd(args);
+        }
+      }
+    } catch {
+      // No line then.
+    }
     // The first-run offer (`sync/offer.ts`), for an agent session outside every run; after a read
     // the daemon answered, only when it says the folder may still be offered. Its own catch too.
     try {

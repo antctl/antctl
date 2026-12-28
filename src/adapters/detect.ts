@@ -105,6 +105,8 @@ export interface DetectOptions {
    */
   historyFolder?: string;
   historyFrom?: Date;
+  /** When aborted, the tool's commands are killed and no further call into the adapter is made. */
+  signal?: AbortSignal;
 }
 
 /** The tool's history source for `options.historyFolder`, as counts. */
@@ -158,11 +160,12 @@ async function runCommands(
             command.timeoutSeconds === undefined
               ? DEFAULT_DETECT_TIMEOUT_MS
               : Math.round(command.timeoutSeconds * 1000),
+          ...(options.signal ? { signal: options.signal } : {}),
         });
       // A command that timed out runs once more (R05 m4): a tool's first start after a reboot or
       // an update can be slow, and a missed model list would leave its lanes out.
       let result = await once();
-      if (result.timedOut) result = await once();
+      if (result.timedOut && !options.signal?.aborted) result = await once();
       return [command.id, result] as const;
     }),
   );
@@ -192,8 +195,14 @@ export async function detectTool(
   if (!instructions.skipped && instructions.names.length > 0) {
     report.loadsInstructionFiles = instructions.names;
   }
+  /** A call after an abort would start the host again. */
+  const stopped = (): void => {
+    if (!options.signal?.aborted) return;
+    throw new HostCallError('cut-off', `${name}: it was stopped`, name);
+  };
   /** The tool through its adapter's functions, filled into `report`. */
   const detect = async (): Promise<void> => {
+    stopped();
     const has = new Set(await options.host.functions(part));
     const lacks = REQUIRED_FUNCTIONS.filter((fn) => !has.has(fn));
     if (lacks.length > 0) {
@@ -207,6 +216,7 @@ export async function detectTool(
       return 'without' in one && !has.has(fn) ? [{ fn, means: one.without }] : [];
     });
     if (without.length > 0) report.without = without;
+    stopped();
     const plan = await callChecked(options.host, part, 'detect', [], DetectPlanSchema);
     const base = allowedEnvironment(options.baseEnvironment, options.env);
     const program = resolveProgram(plan.program, base);
@@ -220,6 +230,7 @@ export async function detectTool(
         outputs: await runCommands(plan, program, options),
       };
     }
+    stopped();
     const result = await callChecked(
       options.host,
       part,
@@ -240,6 +251,7 @@ export async function detectTool(
       report.message = `the adapter says ${result.status}, but its program wasn't found`;
     }
     if (report.status === 'ready') {
+      stopped();
       const spec = sampleSpec(result.models[0]?.model ?? 'model');
       const takeOver = await takeOverCommandOf(options.host, part, spec, 'session');
       if ('none' in takeOver) report.noTakeOver = takeOver.none;

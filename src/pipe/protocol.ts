@@ -222,6 +222,8 @@ export const DaemonReplySchema = v.variant('type', [
     offer: v.optional(v.boolean()),
     /** A question waits for the owner, so the caller's session may have to be told (`cli/banner.ts`). */
     waits: v.optional(v.boolean()),
+    /** The check-up has suggestions, so the caller's session may be told (`checkup/session.ts`). */
+    checkup: v.optional(v.boolean()),
   }),
   /**
    * The settled target: `result` is its task's or goal's result, `outcome` how it ended. With

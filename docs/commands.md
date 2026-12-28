@@ -140,6 +140,7 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `tree`     | A folder's work as a tree.                                               |
 | `here`     | What runs in this folder, what waits, what's new. `--full` shows all.    |
 | `ui`       | Open the UI.                                                             |
+| `checkup`  | What could be better in your agents and flows, each a yes or a no.      |
 | `stats`    | The scorecard per model, effort, person and kind; `--tokens` for tokens. |
 | `history`  | A file's or a run's changes: list, compare or undo.                      |
 | `ledger`   | List history rows.                                                       |
@@ -150,6 +151,29 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 `antctl history --undo` leaves a file you edited after the job as it is and names it; `--over-my-edits` undoes it too, and your version stays in the history.
 
 In a folder that was never set up and has past agent sessions, `guide`, `here` and the end of other commands ask your agent session to ask you about `sync`.
+
+### The check-up
+
+Your agents and flows are looked over when an agent tool offers a new model, and every 30 days. No model is called, and nothing changes without your yes. When there are suggestions, `antctl status` and `antctl here` say so in one line, and your session is told once.
+
+```sh
+antctl checkup               # asks your tools for their models, then lists
+antctl checkup yes <id>      # makes the change
+antctl checkup no <id>       # keeps it as it is, until something about it changes
+antctl checkup undo <id>     # takes a yes back
+antctl checkup --answered    # your yes and no so far
+```
+
+It can suggest:
+
+- a newer model of the same family and level, or one in place of a model that is gone;
+- adding models a tool offers that you don't have yet, or adding one to a group of yours in `[similar]`;
+- dropping fallbacks that are all on the plan of the agent's own model, so they can't help;
+- another model for a step of a flow, from your own numbers: one that passed where this one fails half the time, or one of a lower level that passed as often. Each model needs 8 jobs with a result in the last 60 days.
+
+A result is your rating, the job's check, a report that says failed, the pass or fail of the step that judged it, or the step's own pass or fail when it changes files. A "done" that nothing checked doesn't count.
+
+An agent or flow not started for 60 days gets a note with the command you can run yourself. Flows written as scripts are not looked over. The numbers are yours to change under `[checkup]` in `antctl.toml`; `every_days = 0` turns it off.
 
 ## Your team
 

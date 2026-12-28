@@ -1,5 +1,7 @@
 import { AppError, UsageError } from '../errors.js';
 import { sinceSummaryLines } from '../desk/since.js';
+import { checkupLine } from '../checkup/line.js';
+import { waitingCount } from '../checkup/kept.js';
 import { backlogLine } from '../goals/backlog.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { daemonAlive } from '../daemon/alive.js';
@@ -775,6 +777,7 @@ export const statusCommand: CommandSpec = {
       backlog,
       budgetGaps,
       keptCopies: kept,
+      checkup,
     } = await withReadLedger(ctx, async (ledger) => {
       const visible = await visibleFor(ledger, ctx.home.dir);
       const daemon = await daemonStatus(ctx.home.dir, ledger);
@@ -957,6 +960,8 @@ export const statusCommand: CommandSpec = {
         limitChanges: await limitsThroughSessions(ledger),
         backlog: await backlogLine(ledger),
         budgetGaps: await budgetGapLines(ledger, file),
+        // The check-up's kept list, counted; a run isn't told.
+        checkup: ledger.verifiedCaller.kind === 'run' ? 0 : await waitingCount(ledger, settings),
       };
     });
     const needsYou = counts?.needsYou ?? null;
@@ -980,6 +985,7 @@ export const statusCommand: CommandSpec = {
         })),
         needsYou,
         limitChanges,
+        checkup,
         counts: {
           running: live.length,
           lanes: lanes.length,
@@ -998,7 +1004,7 @@ export const statusCommand: CommandSpec = {
     if (ctx.json) {
       // The full object (P19 point 12): `--full`; the lane catalogue's `canTrim` only with `--lanes`.
       ctx.io.stdout(
-        `${JSON.stringify({ daemon, runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
+        `${JSON.stringify({ daemon, runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, checkup, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
       );
       return;
     }
@@ -1019,6 +1025,7 @@ export const statusCommand: CommandSpec = {
       out.push(...spaceLines(spaces, true));
       out.push(...taskLines(tasks));
       out.push(...hidden);
+      if (checkup > 0) out.push(checkupLine(checkup));
       ctx.io.stdout(out.map((line) => `${line}\n`).join(''));
       return;
     }
@@ -1037,6 +1044,7 @@ export const statusCommand: CommandSpec = {
     }
     out.push(...throughLines(limitChanges, new Date().toISOString()));
     if (backlog !== undefined) out.push(backlog);
+    if (checkup > 0) out.push(checkupLine(checkup));
     if (needsYou !== null && needsYou > 0) {
       out.push(`needs you: ${needsYou} in your inbox (\`${COMMAND} inbox\`)`);
     }

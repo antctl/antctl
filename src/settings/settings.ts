@@ -177,6 +177,14 @@ export interface Settings {
     /** A pass rate below this removes it, when it's listed (0.5: 50%). */
     weakPass: number;
   };
+  checkup: {
+    /** How often agents and flows are looked over, in days; 0 turns the check-up off. */
+    everyDays: number;
+    /** Jobs with a result on each of two models before a measured suggestion. */
+    jobs: number;
+    /** Days without a start after which an agent or flow is noted. */
+    unusedDays: number;
+  };
   polling: {
     /** How often the built-in `repos` trigger looks for new commits (ADR-0026). */
     reposMs: number;
@@ -341,6 +349,7 @@ export const DEFAULT_SETTINGS: Settings = {
     learnTolerance: 0.25,
   },
   scorecard: { streak: 3, minTasks: 5, strongPass: 0.8, weakPass: 0.5 },
+  checkup: { everyDays: 30, jobs: 8, unusedDays: 60 },
   polling: { reposMs: 120_000, pullRequestsMs: 120_000 },
   disk: { staleOutputMs: 7 * DAY_MS, flowFilesMs: 30 * DAY_MS, removeTries: 3, budgetBytes: null },
   context: { softLimitTokens: 30_000, listLines: 30, longFileTokens: 2_000 },
@@ -479,6 +488,13 @@ export const SettingsFileSchema = v.object({
       min_tasks: v.optional(count),
       strong_pass: v.optional(share),
       weak_pass: v.optional(share),
+    }),
+  ),
+  checkup: v.optional(
+    v.object({
+      every_days: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0, "can't be negative"))),
+      jobs: v.optional(count),
+      unused_days: v.optional(count),
     }),
   ),
   polling: v.optional(
@@ -630,6 +646,11 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
       minTasks: file.scorecard?.min_tasks ?? defaults.scorecard.minTasks,
       strongPass: file.scorecard?.strong_pass ?? defaults.scorecard.strongPass,
       weakPass: file.scorecard?.weak_pass ?? defaults.scorecard.weakPass,
+    },
+    checkup: {
+      everyDays: file.checkup?.every_days ?? defaults.checkup.everyDays,
+      jobs: file.checkup?.jobs ?? defaults.checkup.jobs,
+      unusedDays: file.checkup?.unused_days ?? defaults.checkup.unusedDays,
     },
     polling: {
       reposMs: seconds(file.polling?.repos_seconds, defaults.polling.reposMs),

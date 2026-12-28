@@ -29,6 +29,7 @@ import { requestCommand } from './request.js';
 import { goalCommand } from './goal.js';
 import { planCommand } from './plan.js';
 import { statusCommand } from './status.js';
+import { checkupCommand } from './checkup.js';
 import { taskCommand } from './task.js';
 import { waitCommand } from './wait.js';
 import { daemonCommand } from './daemon.js';
@@ -83,6 +84,7 @@ export const COMMANDS: CommandSpec[] = [
   historyCommand,
   modsCommand,
   statusCommand,
+  checkupCommand,
   outputsCommand,
   laneCommand,
   reportCommand,
