@@ -17,7 +17,7 @@ import { COMMAND, PRODUCT_NAME } from '../name.js';
 import type { CommandSpec } from './context.js';
 import { redactionNotices, withLedger } from './open.js';
 
-const GUIDE = `https://${PRODUCT_NAME}.com/docs/guides/add-your-own-agent-tool`;
+const GUIDE = `https://${PRODUCT_NAME}.com/docs/guides/add-your-own-agent-tool.md`;
 
 const forward = (file: string): string => file.split(path.sep).join('/');
 

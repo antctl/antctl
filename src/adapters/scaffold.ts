@@ -34,7 +34,6 @@ const NEXT_FUNCTIONS: readonly AdapterFunction[] = [
   'sessionCheck',
   'cleanup',
   'supports',
-  'abilityConfig',
   'ownSetup',
   'reviewer',
   'historySource',

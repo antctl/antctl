@@ -1,6 +1,6 @@
 # Add your own agent tool to antctl
 
-Claude Code, Codex, Antigravity CLI and OpenCode are ready to use. Any other agent tool that has a command line and takes a prompt can be added: you write a small adapter, two files in your own antctl folder. The easy way is to tell the agent session you already work in: "add `<tool>` to antctl, following https://antctl.com/docs/guides/add-your-own-agent-tool".
+Claude Code, Codex, Antigravity CLI and OpenCode are ready to use. Any other agent tool that has a command line and takes a prompt can be added: you write a small adapter, two files in your own antctl folder. The easy way is to tell the agent session you already work in: "add `<tool>` to antctl, following https://antctl.com/docs/guides/add-your-own-agent-tool.md".
 
 If you are that agent: do what the sections below say, in order. Run `<tool> --help` first.
 
@@ -229,7 +229,7 @@ Each of these is one more exported function in `index.js`. The reference below h
 
 **Plain text and JSON answers.** For plain text, `answerIn` returns what was printed. For JSON, parse it and return the answer's text; some tools print one object, others a list of events with the answer in one of them. Run the tool once by hand to see. `parseTurn` can also list the tool's actions and refused actions, so you see them in `watch`. Without them you see only whether a turn failed.
 
-**When it prints.** A turn that prints nothing on its output for 60 seconds is stopped as hanging, its models are paused and the job goes to another model. `prints_at_end = true` under `[adapter]` in `adapter.toml` turns that off, for a tool that prints only when it is done. Its turns still have their time limit, and a run with no sign of work for long is still reported and in the end stopped. Remove the line for a tool that prints as it works, so that a hanging turn ends early.
+**When it prints.** A turn that has printed nothing on its output 60 seconds after its start is stopped as hanging, its models are paused and the job goes to another model. `prints_at_end = true` under `[adapter]` in `adapter.toml` turns that off, for a tool that prints only when it is done. Its turns still have their time limit, and a run with no sign of work for long is still reported and in the end stopped. Remove the line for a tool that prints as it works, so that a hanging turn ends early.
 
 **A tool that never asks.** Set `DONT_ASK = []`. The check then says "none: this tool never asks". (When you emptied the flags yourself with `lane flags --none`, it says so instead.) `permissionFlags` returns the empty list.
 
@@ -239,7 +239,7 @@ Each of these is one more exported function in `index.js`. The reference below h
 
 **Taking over its terminal.** `interactiveCommand` gives the command that opens the tool's own interactive mode on a conversation. Without it you can't take over its terminal. Add `askFlags` when the tool has a mode that asks first.
 
-**More.** `supports` and `abilityConfig` give it agents with abilities such as a browser or a tool server. `trim` keeps a job to fewer tools: without it `--tools read` doesn't hold this tool back. `ownSetup` says where the tool keeps your skills and servers. `historySource` and `parseSession` let `antctl sync` read its past sessions.
+**More.** `supports` names the kinds of abilities it can take, such as a browser or a tool server; `startCommand` and `resumeCommand` must then turn `run.needs` into the tool's own arguments or config files. `trim` keeps a job to fewer tools: without it `--tools read` doesn't hold this tool back. `ownSetup` says where the tool keeps your skills and servers. `historySource` and `parseSession` let `antctl sync` read its past sessions.
 
 ## Reference
 
@@ -262,10 +262,9 @@ The adapter is a folder in `~/.antctl/colonies/main/adapters/<name>/` with `adap
 | `ownSetup` | no | nothing | where the tool keeps the skills, subagents, commands, tool servers, hooks and plug-ins you set up, and which a run can get | its runs get only your skills, listed by antctl |
 | `reviewer` | no | nothing | the tool's own reviewer, or null | a built-in review uses antctl's review text |
 | `reviewResult` | no | the review turn's output and what afterTurn's steps read | what the tool's own reviewer found | findings its own reviewer keeps outside its answer can't be read |
-| `abilityConfig` | no | the run's needs | the run's tool servers and web tools as the tool's arguments, variables and files | its tool servers and web tools are only what its turn commands set |
 | `permissionFlags` | yes | nothing | the tool's "don't ask" flags |  |
 | `askFlags` | no | nothing | the tool's "ask first" flags for its interactive mode, or null | it counts as a tool that can't ask first |
-| `trim` | no | the platform | whether the tool can take the harness's short base, and how closely it keeps a tool level | it keeps its own base prompt and all of its tools |
+| `trim` | no | the platform | whether the tool can take antctl's short base prompt, and how closely it keeps a tool level | it keeps its own base prompt and all of its tools |
 | `parseTurn` | no | the turn's output | session id, actions, refusals, and what a failure points at | its session id, actions and refusals aren't read, only whether a turn failed |
 | `parseReport` | yes | the turn's output | the run's last output, where a report may be |  |
 | `afterTurn` | no | the run | commands and session files to read for usage | nothing more is read after a turn to count its use |
@@ -295,7 +294,7 @@ A key that starts with `session.` goes in the `[adapter.session]` table.
 | `providers` | no | Providers that go by another company's name, as provider = company |
 | `login` | no | How to log the tool in, in words |
 | `paid_marker` | no | A regular expression an output line matches when a run is on paid use |
-| `prints_at_end` | no | True when the tool prints nothing until it is done; without it, a turn that prints nothing for 60 s is stopped |
+| `prints_at_end` | no | True when the tool prints nothing until it is done; without it, a turn that has printed nothing 60 s after its start is stopped |
 | `session` | no | A table saying how a shell inside the tool is told apart |
 | `session.name` | yes, in its table | What a session in the tool is called: lowercase letters, digits and dashes |
 | `session.env` | yes, in its table | Variables of which any one set means the shell runs inside the tool |
@@ -466,15 +465,6 @@ reviewResult: {
   }[]
 } | null
 
-abilityConfig: {
-  args: string[]
-  env?: { [name]: string }
-  files?: {
-    path: string
-    content: string
-  }[]
-}
-
 permissionFlags: string[]
 
 askFlags: string[] | null
@@ -593,7 +583,7 @@ historySource: {
   none: string
 } | {
   roots: string[]
-  sessions: {
+  sessions: ({
     kind: "files"
     dirs: string[]
     depth?: number
@@ -607,7 +597,7 @@ historySource: {
       name: string
       sql: string
     }[]
-  }[]
+  })[]
   files: {
     kind: "instructions" | "memory"
     dirs: string[]
@@ -649,13 +639,18 @@ parseSession: {
 | `dir`, `cwd`      | The job's own folder (config files go there) and the folder the tool starts in.        |
 | `platform`        | The system, as Node names it, for example `win32`.                                     |
 | `dontAskFlags`    | The owner's own flags; only there when they were set. Use them in place of yours.      |
-| `tools`, `base`   | How few tools the job gets and whether to use antctl's short base; needs `trim`.       |
-| `needs`           | The tool servers and web tools the agent's abilities need.                             |
+| `tools`           | The job's tool level: `none`, `read`, `edit`, `shell` or `full`; needs `trim`.         |
+| `base`            | `slim`: use `baseText` in place of the tool's own base prompt; `full`: keep it. Needs `trim`. |
+| `baseText`        | With `slim`: antctl's short base prompt, then the text of `contextText`.               |
+| `needs`           | What the agent's abilities need; its shape is below.                                   |
+| `own`             | What of your own setup the job gets; only there when `ownSetup` says it can.            |
 | `review`          | True for a review by the tool's own reviewer, which changes no file.                   |
 
 What `startCommand` returns is under "What each function returns": `args`, `stdin`, `env`, `files` and `session`.
 
-The other input: `parseDetect` gets `{ found: false }`, or `{ found: true, program, outputs }` with each command's `code`, `stdout`, `stderr` and `timedOut`, by its id. The output readers get a turn's `stdout`, `stderr`, `code`, `signal`, `timedOut` and `error`.
+`needs` is `{ servers: { name, command, args, env }[], web: boolean, browser: boolean, adapters }`. `servers` are tool servers to give the tool, `web` says whether its own web tools may be on, and `adapters` holds each ability's data for your adapter, by ability.
+
+The other input: `parseDetect` gets `{ found: false }`, or `{ found: true, program, outputs }` with each command's `code`, `stdout`, `stderr` and `timedOut`, by its id. The output readers get a turn's `stdout`, `stderr`, `code`, `signal`, `timedOut` and `error`. `parseUsage` gets that output, then `{ outputs, files }` with what `afterTurn` asked for, then the conversation's earlier `totals`. `interactiveCommand` gets the run, then `{ session, contextFile, dontAsk }`: no `session` means a new one, and `dontAsk: false` means the tool must ask first.
 
 ## Limits
 

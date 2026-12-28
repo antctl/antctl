@@ -13,8 +13,8 @@ const PAGE = 'docs/guides/add-your-own-agent-tool.md';
 const START = '<!-- tables: made by scripts/adapter-doc.mjs, do not change by hand -->';
 const END = '<!-- end of the tables -->';
 
-/** Functions of the contract that nothing calls yet, so writing one has no effect. */
-const UNUSED = ['sessionRecord', 'sessionUsage', 'finalText', 'trustFolder'];
+/** Functions of the contract that antctl itself never calls, so writing one has no effect. */
+const UNUSED = ['abilityConfig', 'sessionRecord', 'sessionUsage', 'finalText', 'trustFolder'];
 
 /** What each function returns, as the schema the result is checked against. */
 const RETURNS = {
@@ -29,7 +29,6 @@ const RETURNS = {
   ownSetup: 'OwnPlacesSchema',
   reviewer: 'ReviewerSchema',
   reviewResult: 'ReviewResultSchema',
-  abilityConfig: 'AbilityConfigSchema',
   permissionFlags: 'PermissionFlagsSchema',
   askFlags: 'AskFlagsSchema',
   trim: 'TrimSchema',
@@ -67,7 +66,10 @@ function typeOf(schema, indent = '') {
       return schema.options.map(inner).join(' | ');
     case 'array': {
       const item = inner(schema.item);
-      return /^[^{]*\|/.test(item) ? `(${item})[]` : `${item}[]`;
+      const several =
+        ['union', 'variant', 'nullable'].includes(schema.item.type) ||
+        (schema.item.type === 'picklist' && schema.item.options.length > 1);
+      return several ? `(${item})[]` : `${item}[]`;
     }
     case 'record':
       return `{ [name]: ${inner(schema.value)} }`;

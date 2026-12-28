@@ -827,7 +827,7 @@ export const ADAPTER_FUNCTIONS = {
   trim: {
     takes: 'the platform',
     returns:
-      "whether the tool can take the harness's short base, and how closely it keeps a tool level",
+      "whether the tool can take antctl's short base prompt, and how closely it keeps a tool level",
     without: 'it keeps its own base prompt and all of its tools',
   },
   parseTurn: {

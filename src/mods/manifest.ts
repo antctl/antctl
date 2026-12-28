@@ -163,7 +163,7 @@ export const ADAPTER_KEYS: Readonly<Record<AdapterKey, { meaning: string; requir
   },
   prints_at_end: {
     meaning:
-      'True when the tool prints nothing until it is done; without it, a turn that prints nothing for 60 s is stopped',
+      'True when the tool prints nothing until it is done; without it, a turn that has printed nothing 60 s after its start is stopped',
     required: false,
   },
   session: {
