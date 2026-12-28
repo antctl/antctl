@@ -64,7 +64,8 @@ function turnArgs({ model, prompt, session, dontAsk }) {
   // The reason is on stderr too: its last line, but not the warning that --yolo has no sandbox.
   const lines = stderr.split('\n').map((one) => one.trim()).filter(Boolean);
   const reason = lines.filter((one) => !(/yolo/i.test(one) && /sandbox/i.test(one))).pop();
-  return reason ?? textOf(result?.subtype) ?? 'it gave no reason';
+  // Without a result, what it printed as plain text is looked at by parseTurn.
+  return reason ?? textOf(result?.subtype) ?? (failed ? 'it gave no reason' : undefined);
 }`,
     },
   },

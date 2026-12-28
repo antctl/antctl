@@ -51,12 +51,13 @@ export const WITHOUT_ADAPTER: readonly KnownWithout[] = [
     name: 'amp',
     label: 'Amp',
     docs: 'https://ampcode.com/docs/cli/execute-mode',
-    why: 'its docs don\'t say any "don\'t ask" flag: there is only your own setting amp.dangerouslyAllowAll',
+    why: 'its docs name no "don\'t ask" flag, only your own setting amp.dangerouslyAllowAll',
   },
 ];
 
+/** The ready adapter for `name`: the tool's name here, or its command, e.g. `grok`. */
 export const readyTool = (name: string): KnownTool | undefined =>
-  READY_TOOLS.find((one) => one.name === name);
+  READY_TOOLS.find((one) => one.name === name) ?? READY_TOOLS.find((one) => one.program === name);
 
 export const toolWithout = (name: string): KnownWithout | undefined =>
   WITHOUT_ADAPTER.find((one) => one.name === name);
