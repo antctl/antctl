@@ -193,7 +193,8 @@ Nothing of yours or of an agent's is deleted or written over by itself. A merge 
 | `init`                          | Set antctl up, or add what is missing. Your first command does it.                                                |
 | `check`                         | Run a tiny test task on each agent tool's cheapest model.                                                         |
 | `lane`                          | Pause or resume a model or a tool. `lane tier` sets a model's tier. `lane cap all cheap` uses only cheap models.  |
-| `create tool <name>`            | Write an adapter for [your own agent tool](guides/add-your-own-agent-tool.md), to fill in. |
+| `create tool <name>`            | Write an adapter for [your own agent tool](guides/add-your-own-agent-tool.md): a ready one for a known tool, else one to fill in. |
+| `create tool --list`            | List the known tools that have a ready adapter, from the tools' own docs and not tried by us. Look here first. |
 | `check --tool <name>`           | Check one tool's adapter step by step, with two short turns of its cheapest model. |
 | `lane flags`                    | Show or set a tool's "don't ask" flags. Only you can change them. |
 | `limit`                         | Set or remove a limit on a person, process or project.                                                            |

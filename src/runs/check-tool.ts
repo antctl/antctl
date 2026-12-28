@@ -226,7 +226,7 @@ async function flagsInForce(
   if (flags.length === 0) {
     return yours
       ? `none (yours, set with \`${COMMAND} lane flags\`): the tool may ask`
-      : 'none: this tool never asks';
+      : 'none in its adapter: fine for a tool that never asks; any other may ask';
   }
   const whose = yours ? `yours, set with \`${COMMAND} lane flags\`` : "its adapter's own";
   return `${flags.map(shellWord).join(' ')} (${whose})`;

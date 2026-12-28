@@ -1,6 +1,6 @@
 # Set up Claude Code, Codex, Antigravity and OpenCode together
 
-antctl runs the agent tools you already have, on the plans you already pay for. One tool is enough to start. This page is about getting all four ready, and what is special about each. For another tool, [add your own](add-your-own-agent-tool.md).
+antctl runs the agent tools you already have, on the plans you already pay for. One tool is enough to start. This page is about getting all four ready, and what is special about each. For [another tool](#another-tool), look in `antctl create tool --list` first.
 
 ## Install and log in
 
@@ -58,6 +58,18 @@ antctl init --tools claude-code,codex
 ```
 
 switches the others off. `antctl lane` pauses a single model or a tool for a while.
+
+## Another tool
+
+Any other agent tool with a command line can be added. For a known tool there may be a ready adapter, filled in from the tool's own docs and not tried by us:
+
+```sh
+antctl create tool --list        # the known tools
+antctl create tool copilot       # write that tool's adapter
+antctl check --tool copilot      # does it work on your computer?
+```
+
+The check runs a small job on the tool. For a tool that isn't in the list, or when a step fails, see [Add your own agent tool](add-your-own-agent-tool.md).
 
 ## Next
 

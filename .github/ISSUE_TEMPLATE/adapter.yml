@@ -1,0 +1,29 @@
+name: "A tool's adapter: a fix, or one that works"
+description: A ready adapter failed its check and you fixed it, or you have an adapter that works.
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: The tool and its version
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: What `antctl check --tool <name>` prints
+      description: It shows folder paths with your user name, and may show other names; take out what you do not want to share.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: What you changed in index.js
+      description: Leave it empty if you changed nothing. Take out keys and private names.
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true

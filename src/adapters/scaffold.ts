@@ -1,10 +1,12 @@
 // The files `create tool` writes (src/cli/create-tool.ts): a small adapter for a tool whose command
-// takes a prompt and prints an answer. Its owner fills in the constants at the top of index.js. The
-// code is plain JavaScript with no imports, so the folder works as it is.
+// takes a prompt and prints an answer. Its owner fills in the constants at the top of index.js; for a
+// known tool they are filled in from its docs (known/). The code is plain JavaScript with no
+// imports, so the folder works as it is.
 import { formatTomlValue } from '../files/toml-edit.js';
 import { ADAPTER_KEYS, MANIFEST_SCHEMA, type AdapterKey } from '../mods/manifest.js';
 import { COMMAND } from '../name.js';
 import { ADAPTER_FUNCTIONS, type AdapterFunction } from './contract.js';
+import type { KnownAdapter, KnownModel, KnownTool } from './known/types.js';
 
 export interface ToolScaffold {
   /** The adapter's name, a lane's `tool`. */
@@ -15,10 +17,15 @@ export interface ToolScaffold {
   label: string;
   /** Model ids; the first is the cheap one. None: one `default`, with no model named to the tool. */
   models: readonly string[];
-  /** The tool's "don't ask" flags. */
-  dontAsk: readonly string[];
+  /** The tool's "don't ask" flags; with `known`, undefined keeps its own. */
+  dontAsk?: readonly string[] | undefined;
   /** Who runs its models. */
   company?: string | undefined;
+  /**
+   * The ready adapter that fills in what isn't given here: no models keeps its list (an id it knows
+   * keeps its tier and vendor), and a company given here replaces its company and vendors.
+   */
+  known?: KnownTool | undefined;
 }
 
 export interface ScaffoldFile {
@@ -46,7 +53,27 @@ const js = (value: unknown): string => JSON.stringify(value);
 /** Text put in a comment: one line. */
 const oneLine = (text: string): string => text.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
 
+/** A known tool's text or code, with the program in use. */
+const filled = (tool: ToolScaffold, text: string): string =>
+  text.replaceAll('{{program}}', () => tool.program);
+
+const companyOf = (tool: ToolScaffold): string | undefined =>
+  tool.company ?? tool.known?.adapter.company;
+
+function modelsOf(tool: ToolScaffold): KnownModel[] {
+  const known = tool.known?.adapter.models ?? [];
+  const picked: KnownModel[] =
+    tool.models.length === 0 && tool.known
+      ? [...known]
+      : (tool.models.length === 0 ? ['default'] : tool.models).map(
+          (id, i) => known.find((one) => one.id === id) ?? { id, tier: i === 0 ? 'cheap' : 'mid' },
+        );
+  // A company of your own is every model's vendor.
+  return tool.company === undefined ? picked : picked.map(({ id, tier }) => ({ id, tier }));
+}
+
 function loginOf(tool: ToolScaffold): string {
+  if (tool.known) return filled(tool, tool.known.adapter.login);
   return `log in to ${tool.label} with its own login command (see \`${tool.program} --help\`)`;
 }
 
@@ -76,14 +103,23 @@ function manifest(tool: ToolScaffold): string {
     '# The name in a few letters, for lists.',
     `short = ${toml(tool.label)}`,
     '# The company that runs its models, so who gets the text you send; in lowercase.',
-    tool.company === undefined
-      ? '# runs_models = "company"'
-      : `runs_models = ${toml(tool.company)}`,
+    ...(companyOf(tool) === undefined
+      ? [
+          ...(tool.known?.adapter.companyOpen === undefined
+            ? []
+            : [`# ${oneLine(filled(tool, tool.known.adapter.companyOpen))}`]),
+          '# runs_models = "company"',
+        ]
+      : [`runs_models = ${toml(companyOf(tool)!)}`]),
     '# How to log in, said when a run finds the tool logged out.',
     `login = ${toml(loginOf(tool))}`,
-    '# The tool prints nothing until it is done. Remove this line when it prints as it works: then a',
-    '# turn that hangs from the start is stopped after 60 seconds, not only at its time limit.',
-    'prints_at_end = true',
+    ...(tool.known?.adapter.printsAtEnd === false
+      ? []
+      : [
+          '# The tool prints nothing until it is done. Remove this line when it prints as it works: then a',
+          '# turn that hangs from the start is stopped after 60 seconds, not only at its time limit.',
+          'prints_at_end = true',
+        ]),
     '',
     `# Optional: lets ${COMMAND} tell that a shell runs inside this tool. Remove the "# " before each`,
     '# line and put in the variables the tool really sets.',
@@ -97,16 +133,25 @@ function manifest(tool: ToolScaffold): string {
 }
 
 function constants(tool: ToolScaffold): string {
-  const models = tool.models.length === 0 ? ['default'] : tool.models;
-  const vendor = (tool.company ?? tool.name).toLowerCase();
+  const vendor = (companyOf(tool) ?? tool.name).toLowerCase();
+  const known = tool.known;
+  const adapter = known?.adapter;
   return [
     `// The adapter of ${oneLine(tool.label)}. It tells {{command}} how to run the tool and how to read what it`,
     '// prints. It only describes: {{command}} itself starts the program, without a shell, and hands',
     '// back what it printed. So this code reads no files and uses no network.',
     '//',
-    '// Fill in the constants below. Then run: {{command}} check --tool ' + tool.name,
+    ...(known
+      ? [
+          `// Filled in from ${known.docs}, version ${known.version}, read ${known.read}, ${known.tried === undefined ? 'not tried by us' : `tried on ${known.tried}`}.`,
+          "// The file is yours to change; {{command}} doesn't update it. Then run: {{command}} check --tool " +
+            tool.name,
+          ...(known.adapter.notes.length === 0 ? [] : ['//']),
+          ...known.adapter.notes.map((note) => `// ${oneLine(filled(tool, note))}`),
+        ]
+      : ['// Fill in the constants below. Then run: {{command}} check --tool ' + tool.name]),
     '',
-    '// ---- Fill these in ----',
+    known ? '// ---- What the tool takes ----' : '// ---- Fill these in ----',
     '',
     "// The program's command name, as you type it in a terminal.",
     `const PROGRAM = ${js(tool.program)};`,
@@ -117,7 +162,10 @@ function constants(tool: ToolScaffold): string {
     '// Its models. tier is cheap, mid or strong; the first of the cheapest tier is tried in tests.',
     '// The id "default" means: name no model, the tool uses its own choice.',
     'const MODELS = [',
-    ...models.map((id, i) => `  { id: ${js(id)}, tier: ${js(i === 0 ? 'cheap' : 'mid')} },`),
+    ...modelsOf(tool).map(
+      ({ id, tier, vendor }) =>
+        `  { id: ${js(id)}, tier: ${js(tier)}${vendor === undefined ? '' : `, vendor: ${js(vendor)}`} },`,
+    ),
     '];',
     '',
     "// Optional: the arguments that list the models, one id on a line, e.g. ['models']. null: none.",
@@ -129,8 +177,30 @@ function constants(tool: ToolScaffold): string {
     '// The flags that let the tool work without asking you. [] if it never asks. Look in the output of',
     "// its --help for words like yolo, auto-approve or skip permissions. Don't leave them out of",
     "// turnArgs: an owner's own flags (set with '{{command}} lane flags') arrive there too.",
-    `const DONT_ASK = ${js(tool.dontAsk)};`,
+    `const DONT_ASK = ${js(tool.dontAsk ?? adapter?.dontAsk ?? [])};`,
     '',
+    ...(adapter ? knownCode(tool, adapter) : blankCode()),
+    '',
+    '// The arguments of a command that fails, or prints LOGGED_OUT, when the tool is logged out, and',
+    "// costs nothing, e.g. ['auth', 'status']. null: there is none; only a turn shows it then.",
+    `const LOGIN_ARGS = ${adapter?.loginArgs ? js(adapter.loginArgs) : 'null'};`,
+    '',
+    "// What it prints when it is logged out: add the tool's own words. And what to tell the person.",
+    'const LOGGED_OUT =',
+    '  /not (logged|signed) in|please (log|sign) ?in|log ?in required|unauthorized|not authenticated|(invalid|missing|no) (api key|auth|credentials)|authentication (failed|required)/i;',
+    `const LOGIN = ${js(loginOf(tool))};`,
+    '',
+    '// What to tell the person when the program is not found.',
+    `const INSTALL = ${js(adapter ? filled(tool, adapter.install) : `install ${tool.label}, so that \`${tool.program}\` runs in your terminal`)};`,
+    '',
+    `// The adapter's name: the pool its models are counted in.`,
+    `const NAME = ${js(tool.name)};`,
+  ].join('\n');
+}
+
+/** How a blank adapter's turns are made: for its owner to change. */
+function blankCode(): string[] {
+  return [
     '// The arguments of one turn, and what is written to the input of the program.',
     '// The prompt goes in on stdin (the input), since Windows cuts a command line at about 32,000',
     "// letters. A tool that only takes it as an argument: add it to args, e.g. args.push('-p', prompt),",
@@ -156,22 +226,85 @@ function constants(tool: ToolScaffold): string {
     '//   null       neither: each run gets one turn, and a second one is refused',
     'const SESSION = null;',
     'const sessionIn = (stdout) => /session[ _-]?id"?[:=]\\s*"?([\\w-]+)/i.exec(stdout)?.[1];',
+  ];
+}
+
+const SESSION_MEANS = {
+  chosen: 'the tool takes an id that we make up',
+  printed: 'the tool makes its own id and prints it: sessionIn finds it',
+  none: 'neither: each run gets one turn, and a second one is refused',
+};
+
+/** A known tool's functions, with the blank adapter's where it has none of its own. */
+function knownCode(tool: ToolScaffold, adapter: KnownAdapter): string[] {
+  const { helpers, turnArgs, answerIn, sessionIn, errorIn } = adapter.code;
+  const blank = blankCode();
+  const from = (start: string, end: string): string[] =>
+    blank.slice(
+      blank.findIndex((line) => line.startsWith(start)),
+      blank.findIndex((line) => line.startsWith(end)),
+    );
+  const own = (code: string): string => filled(tool, code.trim());
+  return [
+    ...(helpers === undefined ? [] : [own(helpers), '']),
+    own(turnArgs),
     '',
-    '// The arguments of a command that fails, or prints LOGGED_OUT, when the tool is logged out, and',
-    "// costs nothing, e.g. ['auth', 'status']. null: there is none; only a turn shows it then.",
-    'const LOGIN_ARGS = null;',
-    '',
-    "// What it prints when it is logged out: add the tool's own words. And what to tell the person.",
-    'const LOGGED_OUT =',
-    '  /not (logged|signed) in|please (log|sign) ?in|log ?in required|unauthorized|not authenticated|(invalid|missing|no) (api key|auth|credentials)|authentication (failed|required)/i;',
-    `const LOGIN = ${js(loginOf(tool))};`,
-    '',
-    '// What to tell the person when the program is not found.',
-    `const INSTALL = ${js(`install ${tool.label}, so that \`${tool.program}\` runs in your terminal`)};`,
-    '',
-    `// The adapter's name: the pool its models are counted in.`,
-    `const NAME = ${js(tool.name)};`,
-  ].join('\n');
+    ...(answerIn === undefined
+      ? from('// The answer in', '// How a later message')
+      : [own(answerIn), '']),
+    `// How a later message goes on in the same conversation: ${SESSION_MEANS[adapter.session ?? 'none']}.`,
+    `const SESSION = ${adapter.session === null ? 'null' : `'${adapter.session}'`};`,
+    sessionIn === undefined ? blank.at(-1)! : own(sessionIn),
+    ...(errorIn === undefined ? [] : ['', own(errorIn)]),
+  ];
+}
+
+/** `text` with `from`, which it must hold, replaced. */
+function swap(text: string, from: string, to: string): string {
+  if (!text.includes(from)) throw new Error(`the adapter's code has no "${from}"`);
+  return text.replace(from, () => to);
+}
+
+/** The functions of a known tool's adapter: CODE, with what its turns and failures need more. */
+function knownFunctions(adapter: KnownAdapter, flagsGiven: boolean): string {
+  let code = swap(
+    CODE,
+    'return turnArgs({ model: run.model, prompt, session, resume, dontAsk });',
+    `${flagsGiven ? '// DONT_ASK was chosen when this file was written: it counts as flags of your own.\n  const ownFlags = true;' : 'const ownFlags = run.dontAskFlags !== undefined;'}
+  const { model, dir } = run;
+  return turnArgs({ model, prompt, session, resume, dontAsk, dir, ownFlags });`,
+  );
+  code = swap(code, 'vendor: VENDOR,', 'vendor: one.vendor ?? VENDOR,');
+  code = swap(
+    code,
+    "const session = SESSION === 'printed' ? sessionIn(output.stdout) : undefined;",
+    `let session;
+  try {
+    if (SESSION === 'printed') session = sessionIn(output.stdout);
+  } catch {
+    // Not what it prints after all: no session.
+  }`,
+  );
+  if (adapter.code.errorIn === undefined) return code;
+  code = swap(
+    code,
+    'if (!output.timedOut && output.error === undefined && output.code === 0) return result;',
+    `let own;
+  try {
+    own = errorIn(output);
+  } catch {
+    // Not what it prints after all: no error of its own.
+  }
+  if (!own && !output.timedOut && output.error === undefined && output.code === 0) return result;`,
+  );
+  code = swap(code, 'const line = lastLine', 'const line = own || (lastLine');
+  code = swap(code, 'lastLine(output.stdout);', 'lastLine(output.stdout));');
+  // Not in all it printed: its events hold the agent's own words too.
+  return swap(
+    code,
+    "LOGGED_OUT.test(output.stderr + '\\n' + output.stdout)",
+    "LOGGED_OUT.test(output.stderr + '\\n' + line)",
+  );
 }
 
 const CODE = String.raw`
@@ -312,7 +445,10 @@ function nextSteps(): string {
 
 /** The files of a new adapter for `tool`, in its own folder. */
 export function toolScaffold(tool: ToolScaffold): ScaffoldFile[] {
-  const code = `${constants(tool)}\n${CODE}\n${nextSteps()}`;
+  const functions = tool.known
+    ? knownFunctions(tool.known.adapter, tool.dontAsk !== undefined)
+    : CODE;
+  const code = `${constants(tool)}\n${functions}\n${nextSteps()}`;
   return [
     { path: 'adapter.toml', content: manifest(tool) },
     // A function, so a `$` in a name isn't taken for a pattern.
