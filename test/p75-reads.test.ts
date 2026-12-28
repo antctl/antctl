@@ -6,10 +6,13 @@ import path from 'node:path';
 // The one test that changes a row behind the ledger's back.
 // eslint-disable-next-line no-restricted-imports
 import { DatabaseSync } from 'node:sqlite';
-import { appendFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { coreCaller } from '../src/cli/caller.js';
 import { goalStatuses } from '../src/cli/goals-status.js';
+import { FileError } from '../src/files/file-error.js';
+import { readTextFile } from '../src/files/text.js';
 import { grantsOf, holdingsOf, holds } from '../src/grants/grants.js';
 import { ledgerFile } from '../src/home/home.js';
 import {
@@ -24,6 +27,7 @@ import { mergeLookup, mergeStateOf } from '../src/merge/state.js';
 import { RUN_TOKEN_ENV } from '../src/name.js';
 import { tokenForTurn } from '../src/runs/token.js';
 import { addGoal, assign } from './goal-helpers.js';
+import { tempDir } from './helpers.js';
 import { cli, folder } from './work-helpers.js';
 
 const LANES = `
@@ -272,5 +276,28 @@ describe('one read for a whole list (P75 point 3)', () => {
       expect(found).toEqual(['merged', 'undone', 'merged', 'undone', null]);
       expect(await Promise.all(tasks.map((task) => mergeStateOf(ledger, task)))).toEqual(found);
     });
+  });
+});
+
+describe('reading a text file (P75 point 3)', () => {
+  it('reads a small and a large file alike, and fails on a folder or a missing one as before', async () => {
+    const dir = tempDir();
+    const small = path.join(dir, 'small.toml');
+    const large = path.join(dir, 'large.toml');
+    writeFileSync(small, 'a = 1\r\n');
+    writeFileSync(large, 'x\r\n'.repeat(200_000));
+    expect(await readTextFile(small)).toBe('a = 1\n');
+    expect(await readTextFile(large)).toBe('x\n'.repeat(200_000));
+    await expect(readTextFile(dir)).rejects.toMatchObject({ code: 'EISDIR' });
+    const missing = readTextFile(path.join(dir, 'none.toml'));
+    await expect(missing).rejects.toBeInstanceOf(FileError);
+    await expect(missing).rejects.toThrow('the file is missing');
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a pipe without waiting on it', async () => {
+    const pipe = path.join(tempDir(), 'pipe');
+    execFileSync('mkfifo', [pipe]);
+    await expect(readTextFile(pipe)).rejects.toThrow("it isn't a regular file");
+    await expect(readTextFile(pipe)).rejects.toBeInstanceOf(FileError);
   });
 });
