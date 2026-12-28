@@ -34,7 +34,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { localCaller, runCaller, type Caller } from '../cli/caller.js';
 import type { CommandSpec, Io } from '../cli/context.js';
-import { readState } from '../checkup/run.js';
+import { readState } from '../checkup/kept.js';
 import { InjectedLedgerError } from '../cli/read-ledger.js';
 import { spaceOf } from '../desk/space.js';
 import type { Result } from '../cli/wait.js';

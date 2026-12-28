@@ -23,7 +23,7 @@ import { buildTree, TO_YOU, type TreeData } from '../tree/build.js';
 import { RefusedError } from '../errors.js';
 import type { CommandSpec, Context } from './context.js';
 import { checkupLine } from '../checkup/line.js';
-import { waitingCount } from '../checkup/run.js';
+import { waitingCount } from '../checkup/kept.js';
 import { backlogLine } from '../goals/backlog.js';
 import { partsFor } from '../flows/script/parts.js';
 import { projectOfFolder } from '../sync/proposals.js';

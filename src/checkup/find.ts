@@ -9,7 +9,7 @@ import { fallbackOrder, TIER_RANK } from '../lanes/pick.js';
 import { resolveLane } from '../lanes/resolve.js';
 import { groupsOf, LEVELS, similarGroups } from '../lanes/similar.js';
 import type { StepJob } from '../ledger/ledger.js';
-import { COMMAND } from '../name.js';
+import { COMMAND, SETTINGS_FILE } from '../name.js';
 
 export const DAY_MS = 24 * 60 * 60_000;
 /** Measured suggestions count the jobs of this many days. */
@@ -412,7 +412,7 @@ function groupSuggestions(facts: Facts): Suggestion[] {
         sig: lane.tier,
         title: `group ${name}: add ${model}?`,
         why,
-        edits: [{ file: 'antctl.toml', path: ['similar', name], value: [...written, model] }],
+        edits: [{ file: SETTINGS_FILE, path: ['similar', name], value: [...written, model] }],
         done: `group ${name} now holds ${model}`,
       });
     }

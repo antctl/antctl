@@ -11,7 +11,8 @@ import { allowedEnvironment } from '../proc/env.js';
 import type { Settings } from '../settings/settings.js';
 import { askTools } from './ask.js';
 import { DAY_MS } from './find.js';
-import { filesSignature, readState, refresh, takeReports } from './run.js';
+import { readState } from './kept.js';
+import { filesSignature, refresh, takeReports } from './run.js';
 
 /** The tools are first asked this long after the daemon started. */
 export const FIRST_ASK_MS = 60_000;

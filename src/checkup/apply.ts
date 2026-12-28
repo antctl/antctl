@@ -16,15 +16,8 @@ import { CHECKUP_EVENTS } from '../ledger/ledger.js';
 import { COMMAND, SETTINGS_FILE } from '../name.js';
 import { sameValue, setKey, valueAt } from './edit.js';
 import type { Suggestion } from './find.js';
-import {
-  answers,
-  checkText,
-  readState,
-  refresh,
-  visible,
-  type Answered,
-  type CheckupDeps,
-} from './run.js';
+import { answers, readState, visible, type Answered } from './kept.js';
+import { checkText, refresh, type CheckupDeps } from './run.js';
 
 const at = (home: string, file: string): string => path.join(home, ...file.split('/'));
 

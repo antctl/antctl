@@ -16,7 +16,8 @@ import {
   type Suggestion,
 } from '../src/checkup/find.js';
 import { checkupAtEnd } from '../src/checkup/session.js';
-import { readState, takeReports, visible, writeState, type Answered } from '../src/checkup/run.js';
+import { readState, visible, writeState, type Answered } from '../src/checkup/kept.js';
+import { takeReports } from '../src/checkup/run.js';
 import { resolveCaller } from '../src/cli/caller.js';
 import { ledgerFile } from '../src/home/home.js';
 import type { LanesFile, Tier } from '../src/lanes/lanes-file.js';

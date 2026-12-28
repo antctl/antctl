@@ -45,7 +45,7 @@ export async function checkupAtEnd(
         import('../settings/settings.js'),
         import('../ledger/ledger.js'),
         import('../cli/caller.js'),
-        import('./run.js'),
+        import('./kept.js'),
         import('./line.js'),
       ]);
     const { settings } = await loadSettings(home.dir);

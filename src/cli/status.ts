@@ -1,7 +1,7 @@
 import { AppError, UsageError } from '../errors.js';
 import { sinceSummaryLines } from '../desk/since.js';
 import { checkupLine } from '../checkup/line.js';
-import { waitingCount } from '../checkup/run.js';
+import { waitingCount } from '../checkup/kept.js';
 import { backlogLine } from '../goals/backlog.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { daemonAlive } from '../daemon/alive.js';
