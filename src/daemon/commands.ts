@@ -194,12 +194,17 @@ export class CommandRunner {
     const refused: { why?: string } = {};
     const caller = who;
     const ledger = this.viewAs(caller);
-    const wrap = (one: CommandSpec): CommandSpec => ({
+    // What the log calls it: with its subcommand, as far as one ran; never an argument.
+    let ran = name;
+    const wrap = (one: CommandSpec, path: string): CommandSpec => ({
       ...one,
       // The colony is the daemon's own; nothing here sets one up.
       needsHome: false,
-      ...(one.subcommands ? { subcommands: one.subcommands.map(wrap) } : {}),
+      ...(one.subcommands
+        ? { subcommands: one.subcommands.map((sub) => wrap(sub, `${path} ${sub.name}`)) }
+        : {}),
       run: async (ctx, args, options, command) => {
+        ran = path;
         const decline = (why: string): never => {
           refused.why = why;
           throw new Declined(why);
@@ -246,15 +251,15 @@ export class CommandRunner {
     const exitCode = process.exitCode;
     let code: ExitCode;
     try {
-      code = await runMain(argv, io, [wrap(spec)]);
+      code = await runMain(argv, io, [wrap(spec, name)]);
     } finally {
       process.exitCode = exitCode;
     }
     const ms = Math.round(performance.now() - started);
-    if (ms > (this.deps.slowMs ?? SLOW_MS)) this.deps.log(`command ${name} took ${ms} ms`);
+    if (ms > (this.deps.slowMs ?? SLOW_MS)) this.deps.log(`command ${ran} took ${ms} ms`);
     if (refused.why !== undefined) {
       if (refused.why !== 'not a read') {
-        this.deps.log(`command ${name} not served: ${refused.why}`);
+        this.deps.log(`command ${ran} not served: ${refused.why}`);
       }
       return fallback(refused.why);
     }
