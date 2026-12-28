@@ -57,6 +57,8 @@ A name the job's tool can't use is said before the job starts, and on its page (
 
 ## Skills work with every tool
 
+![Gemini follows a review skill made for Claude Code: three findings and a "Not yet"](https://antctl.com/assets/skill.png)
+
 A skill is a folder with a `SKILL.md`. antctl finds the project's skills and yours, wherever any of the four tools keeps them (`.claude/skills`, `.agents/skills`, `.opencode/skills` and the matching folders of your home, and the skills of your plug-ins). A tool that opens a skill by itself does so; every other agent gets a list with each skill's name, description and path, and opens one when its job needs it. Skills that your Claude account syncs load in Claude Code only.
 
 ## What each tool can take

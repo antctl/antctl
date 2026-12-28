@@ -8,6 +8,8 @@ The antctl UI shows, in a terminal, what all your coding agents are doing: Claud
 
 The UI is for watching. It starts nothing. Closing it stops nothing, and opening it again shows everything as it is. The window must be at least 60 columns wide and 12 rows high.
 
+![The antctl UI: a flow of five steps on the left, and on the right what the reviewer said](https://antctl.com/assets/ui.png)
+
 ## What it shows
 
 The UI shows the work of one folder's project: the tree of agents, tasks and flow runs on the left, and the one you select on the right.
@@ -101,6 +103,8 @@ Drag over text and let go: it is on your clipboard, and the bottom of the right 
 Over SSH, antctl asks your terminal to copy. Most terminals do; some need it turned on in their settings. On Linux it uses `wl-copy` or `xclip` when you have one of them.
 
 ## Setup
+
+![The Setup screen: the agents, flows and jobs on the left, one agent on the right](https://antctl.com/assets/setup.png)
 
 Setup is a second screen, for looking at what you have set up. Open it with `tab` or the `[ Setup ]` button. The list is on the left, and what you pick shows on the right:
 
