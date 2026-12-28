@@ -43,6 +43,7 @@ antctl flow start fix-spelling
 | `open(who, { does })`         | An agent that keeps its conversation: `await a.say('…')`, as often as you want.                      |
 | `cmd(command)`                | Runs a command: `{ ok, exit, text }`.                                                                |
 | `ask(question, { answers })`  | Asks you: `{ answer, note }`. With `after: '30m', then: 'yes'` it goes on by itself.                 |
+| `wait('20m')`                 | Waits (`s`, `m`, `h` or `d`) and gives `{ waited: '20m' }`. Nothing runs and no tokens are used.     |
 | `part(name, inputs)`          | Runs one of your ready parts, see below.                                                             |
 | `all([…])`, `first([…])`      | Waits for all, or takes the first that gives something and stops the others.                         |
 | `merge([…])`                  | Joins the work of agents that had a copy of the folder.                                              |
@@ -64,6 +65,44 @@ What an agent can be given:
 | `in`      | The answer of an agent with a copy: it works in the same one.                                                            |
 
 The script itself has no files, no network, no clock and no random numbers. Use `cmd` for those.
+
+## Round by round, until it is done
+
+A script can loop: ask an agent what is next, have it done, check, and ask again. It stops when your script says so. Copy the example `until-done` and set its check and models at the top:
+
+```sh
+antctl flow start until-done --input "All tests pass and the export page handles an empty list"
+```
+
+Each round runs the check, one agent decides whether the goal is reached and what is still to do, and others do it. It ends well only when that agent says so and the check passes. When nothing sensible is left to try, the run is held with the reason.
+
+## Waiting
+
+`wait` takes a time, also one an agent gave: `wait(next.lookAgainIn)`. To wait for something outside, such as a build on a server, run a command, wait, and look again. Your script says which result means "not yet":
+
+```js
+for (;;) {
+  const build = await cmd('gh pr checks 12', { shared: true, label: 'look' });
+  if (build.exit !== 8) return build.text; // 8: still at work
+  await wait('5m');
+}
+```
+
+`wait` also limits time: `await first([cmd('npm test'), wait('10m')])`.
+
+A waiting run shows when it goes on, e.g. `waits until 14:20`. The time is set when the wait is first reached, so a restart changes nothing, and a computer that slept past it goes on when it wakes. A wait uses no place at work and no turn in the folder. `antctl flow stop` ends it. While a run is held, or after `antctl stop --all`, the time goes on and what comes next waits. Giving the run another script drops an open wait.
+
+## Long runs and budgets
+
+A run is held after 1,000 steps, so a script that never ends stops. `antctl flow answer <run> go` gives it 1,000 more, as often as you want.
+
+Nothing limits the tokens of a run unless you say so:
+
+```sh
+antctl flow start until-done --input "…" --budget 2M
+```
+
+When the agents of the run have used that many, no new agent starts; those at work finish, then the run is held and says how much was used. Commands still run. `antctl flow answer <run> go` gives the same amount again. A run can go a little over, since tokens are counted when an agent ends. Counted are input, output and cache writes, not cached reads, and the flows that are part of the run count too. `antctl flow show` tells where it stands.
 
 ## Working at the same time
 
@@ -97,6 +136,7 @@ antctl flow change <run> -f fixed.js --dry-run   # what it keeps
 antctl flow change <run> -f fixed.js
 ```
 
+- **It ran for 1,000 steps, or used its budget.** It is held; `antctl flow answer <run> go` goes on.
 - **The work must pass a check.** `--check "npm test"` runs it at the end. The run is only done when it passes.
 
 ## Letting the plan change while it runs
