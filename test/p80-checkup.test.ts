@@ -3,6 +3,10 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { detectTool } from '../src/adapters/detect.js';
+import { ModHost } from '../src/host/client.js';
+import { PartsLoader } from '../src/mods/loader.js';
+import { runProgram } from '../src/proc/run.js';
 import { takeBack } from '../src/checkup/apply.js';
 import { CheckupWatch } from '../src/checkup/daily.js';
 import { setKey } from '../src/checkup/edit.js';
@@ -27,7 +31,7 @@ import { addFakeTool } from './fake-adapter.js';
 import { ok, withCore, liveRun } from './goal-helpers.js';
 import { tempDir } from './helpers.js';
 import { answerReport, endEntry, openEntry, startFlow } from './p26-helpers.js';
-import { cli, folder } from './work-helpers.js';
+import { cli, folder, projectFolder } from './work-helpers.js';
 
 const DAY = 24 * 60 * 60_000;
 const NOW = Date.parse('2030-06-01T00:00:00Z');
@@ -605,5 +609,151 @@ describe('the daily ask', () => {
       expect(log).toEqual(['the check-up has 1 suggestion(s)']);
     });
     expect(read(path.join(home, 'lanes.toml'))).toBe(before);
+  });
+});
+
+/** A ready tool's answer with these models. */
+const answer = (...models: string[]) => ({
+  tool: 'acme',
+  label: 'Acme',
+  status: 'ready' as const,
+  models: tool(...models).models,
+  pools: [{ name: 'p1', windows: [] }],
+  source: 'colony',
+  ms: 1,
+});
+
+async function tellState(home: string, ...reports: ReturnType<typeof answer>[]): Promise<void> {
+  await withCore(home, async (ledger) => {
+    const state = await readState(ledger);
+    for (const report of reports) takeReports(state, [report]);
+    state.asked = new Date().toISOString();
+    await writeState(ledger, state);
+  });
+}
+
+describe('what Antigravity found in the second round', () => {
+  it('holds a suggested model to the companies of every project the agent serves', async () => {
+    const home = await colony();
+    await ok(home, ['project', 'add', 'shop', projectFolder(home, 'shop')]);
+    expect(await ok(home, ['checkup'])).toContain('ana: use acme/sonnet-5-5');
+    // Narrowing needs no confirmation.
+    await ok(home, ['limit', 'set', 'shop', 'allowed_vendors', 'other']);
+    expect(await ok(home, ['checkup'])).toBe('check-up: nothing to suggest\n');
+  });
+
+  it('suggests no model its tool no longer offers', async () => {
+    const home = await colony();
+    await tellState(home, answer('sonnet-5', 'sonnet-5-5', 'mini'), answer('sonnet-5', 'mini'));
+    expect(await ok(home, ['checkup'])).toBe('check-up: nothing to suggest\n');
+  });
+
+  it('leaves a step alone whose agent may not use the newer model', () => {
+    const lanes = lanesOf(lane('sonnet-5', 'mid'), lane('sonnet-5-5', 'mid'));
+    const steps = flow([
+      { id: 'write', who: 'writer', lane: 'acme/sonnet-5' },
+      { id: 'audit', who: 'auditor', lane: 'acme/sonnet-5' },
+    ]);
+    const found = findSuggestions(
+      facts({
+        lanes,
+        flows: [steps],
+        agents: [person('writer', {}), person('auditor', {})],
+        eligible: (name, agent) => agent !== 'auditor' || name === 'acme/sonnet-5',
+      }),
+    );
+    expect(found[0]!.edits).toEqual([
+      { file: 'flows/f.toml', path: ['step', 0, 'lane'], value: 'acme/sonnet-5-5' },
+    ]);
+    expect(found[0]!.why).toContain('keeps its model');
+  });
+
+  it('keeps added models that something was written under, or that a file names', async () => {
+    const home = await colony();
+    const lanesFile = path.join(home, 'lanes.toml');
+    await tellState(home, answer('sonnet-5', 'sonnet-5-5', 'mini', 'mini+v2'));
+    const listed = await ok(home, ['checkup']);
+    const id = /^([0-9a-f]{6}) {2}add the model/m.exec(listed)![1]!;
+    await ok(home, ['checkup', 'yes', id]);
+    const added = read(lanesFile);
+
+    appendFileSync(lanesFile, 'run_by = "other"\n');
+    const written = await cli(home, ['checkup', 'undo', id]);
+    expect(written.stderr).toContain('was changed since');
+    expect(read(lanesFile)).toBe(`${added}run_by = "other"\n`);
+
+    writeFileSync(lanesFile, added);
+    await ok(home, ['project', 'add', 'shop', projectFolder(home, 'shop')]);
+    const project = path.join(home, 'team', 'projects', 'shop', 'project.toml');
+    appendFileSync(project, '\nfallback = ["acme/mini+v2"]\n');
+    const named = await cli(home, ['checkup', 'undo', id]);
+    expect(named.stderr).toContain('team/projects/shop/project.toml names acme/mini+v2 now');
+    expect(read(lanesFile)).toBe(added);
+  });
+
+  it('knows a session by its tool’s process or terminal, else says nothing', async () => {
+    const home = await colony();
+    await ok(home, ['checkup']);
+    const lines: string[] = [];
+    const say = (env: NodeJS.ProcessEnv, chain: { pid: number; name: string }[]) =>
+      checkupAtEnd(['tree', '--colony', home], {
+        env: { CLAUDECODE: '1', ...env },
+        cwd: tempDir(),
+        stderr: (text) => void lines.push(text),
+        processChain: () => Promise.resolve(chain),
+      });
+    await say({}, []);
+    expect(lines).toHaveLength(0);
+    for (let i = 0; i < 2; i++) await say({}, [{ pid: 4242, name: 'claude.exe' }]);
+    expect(lines).toHaveLength(1);
+    for (let i = 0; i < 2; i++) await say({ HC_TERMINAL_ID: 't1' }, []);
+    expect(lines).toHaveLength(2);
+    // What it was told stays told while that is off the list.
+    const cursor = 'checkup-told:claude:4242';
+    await withCore(home, async (ledger) => {
+      await ledger.setCursor(cursor, `${await ledger.cursor(cursor)} gone01`);
+    });
+    await say({}, [{ pid: 4242, name: 'claude.exe' }]);
+    await withCore(home, async (ledger) => {
+      expect(await ledger.cursor(cursor)).toContain('gone01');
+    });
+  });
+
+  it('stops at once, with its commands killed and no call after', async () => {
+    const abort = new AbortController();
+    setTimeout(() => abort.abort(), 200);
+    const started = Date.now();
+    const result = await runProgram({
+      program: process.execPath,
+      args: ['-e', 'setTimeout(() => {}, 60000)'],
+      env: {},
+      cwd: tempDir(),
+      timeoutMs: 60_000,
+      signal: abort.signal,
+    });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result.code).not.toBe(0);
+
+    const home = await folder();
+    addFakeTool(home);
+    const host = new ModHost({ env: {}, callTimeoutMs: 10_000 });
+    const part = (await new PartsLoader({ home }).effective('adapter')).get('fake')!.part;
+    const report = await detectTool('fake', part, {
+      host,
+      env: {},
+      baseEnvironment: [],
+      signal: abort.signal,
+    });
+    expect(report).toMatchObject({ status: 'error', message: 'fake: it was stopped' });
+    await host.stop();
+
+    const { settings } = await loadSettings(home);
+    await withCore(home, async (ledger) => {
+      const watch = new CheckupWatch({ ledger, home, env: {}, log: () => undefined });
+      const pass = watch.pass(settings, Date.now(), 0);
+      await watch.stop();
+      await pass;
+      expect((await readState(ledger)).asked).toBeUndefined();
+    });
   });
 });

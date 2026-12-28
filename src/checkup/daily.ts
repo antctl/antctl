@@ -24,7 +24,7 @@ const STOP_WAIT_MS = 3_000;
 export class CheckupWatch {
   private going: Promise<void> | undefined;
   private host: ModHost | undefined;
-  private stopping = false;
+  private readonly stopping = new AbortController();
   private lastAt = 0;
   private readonly startedAt: number;
 
@@ -41,7 +41,7 @@ export class CheckupWatch {
 
   /** Starts a pass beside the cycle, unless one runs. */
   tick(settings: Settings, now = Date.now()): void {
-    if (this.going || this.stopping || settings.checkup.everyDays === 0) return;
+    if (this.going || this.stopping.signal.aborted || settings.checkup.everyDays === 0) return;
     if (now - this.lastAt < EVERY_MS) return;
     this.lastAt = now;
     this.going = this.pass(settings, now)
@@ -59,6 +59,8 @@ export class CheckupWatch {
     const { ledger, home, env } = this.deps;
     const state = await readState(ledger);
     const { file: lanes } = await readLanes(home);
+    const stopped = (): boolean => this.stopping.signal.aborted;
+    if (stopped()) return;
     let changed = false;
     const due = !(now - Date.parse(state.asked ?? '') < DAY_MS);
     if (due && now - this.startedAt >= firstAskMs && Object.keys(lanes.lanes).length > 0) {
@@ -73,8 +75,9 @@ export class CheckupWatch {
           host,
           env,
           baseEnvironment: settings.runs.baseEnvironment,
+          signal: this.stopping.signal,
         });
-        if (this.stopping) return;
+        if (stopped()) return;
         changed = takeReports(state, reports);
         state.asked = new Date(now).toISOString();
       } finally {
@@ -82,7 +85,7 @@ export class CheckupWatch {
         await host.stop();
       }
     }
-    if (this.stopping) return;
+    if (stopped()) return;
     const names = Object.keys(lanes.lanes).sort().join(' ');
     const all =
       changed ||
@@ -100,7 +103,7 @@ export class CheckupWatch {
 
   /** Cuts the tools' calls and waits a moment for the pass to end. */
   async stop(): Promise<void> {
-    this.stopping = true;
+    this.stopping.abort();
     await this.host?.stop();
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([

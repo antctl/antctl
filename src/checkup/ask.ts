@@ -8,7 +8,12 @@ import type { PartsLoader } from '../mods/loader.js';
 export async function askTools(
   loader: PartsLoader,
   lanes: LanesFile,
-  options: { host: ModHost; env: NodeJS.ProcessEnv; baseEnvironment: readonly string[] },
+  options: {
+    host: ModHost;
+    env: NodeJS.ProcessEnv;
+    baseEnvironment: readonly string[];
+    signal?: AbortSignal;
+  },
 ): Promise<ToolReport[]> {
   const tools = new Set(Object.values(lanes.lanes).map((lane) => lane.tool));
   if (tools.size === 0) return [];

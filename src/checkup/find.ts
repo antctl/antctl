@@ -341,6 +341,11 @@ function modelSuggestions(facts: Facts): { out: Suggestion[]; touched: Set<strin
       for (const place of subject.places) {
         const names = list(place.value);
         if (!names.some((name) => nameIn(facts.lanes, name) === old)) continue;
+        // Another step's agent may be barred from it: its place stays as it is.
+        if (!facts.eligible(to, place.agent)) {
+          s.why = `${s.why.split('; ')[0]!}; a step whose agent may not use it keeps its model`;
+          continue;
+        }
         const next = names.map((name) => (nameIn(facts.lanes, name) === old ? to : name));
         s.edits!.push({
           file: subject.file,

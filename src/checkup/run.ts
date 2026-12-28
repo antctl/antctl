@@ -18,7 +18,7 @@ import { readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import { PROCESS_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { FINAL_TASK_STATES, TASK_STATES } from '../ledger/states.js';
 import { checkLane, type HeldLimit } from '../limits/check.js';
-import { currentLimits } from '../limits/limits.js';
+import { heldLimits } from '../limits/check-data.js';
 import { PartsLoader, type Resolution } from '../mods/loader.js';
 import { SETTINGS_FILE } from '../name.js';
 import type { Settings } from '../settings/settings.js';
@@ -152,7 +152,7 @@ export interface CheckupDeps {
   now?: number | undefined;
 }
 
-export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promise<Facts> {
+export async function gatherFacts(deps: CheckupDeps, memory: CheckupState): Promise<Facts> {
   const { ledger, home, settings } = deps;
   const now = deps.now ?? Date.now();
   const { file: lanes } = await readLanes(home);
@@ -183,14 +183,8 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
     }
   }
 
-  const limits = new Map<string, HeldLimit[]>();
-  const held = async (target: string): Promise<HeldLimit[]> =>
-    [...(await currentLimits(ledger, target))].map(([key, entry]) => ({
-      key,
-      value: entry.value,
-      on: target,
-      setter: entry.setter,
-    }));
+  /** Each agent's own limits, and those of the projects it serves, held as a run's are. */
+  const limits = new Map<string, { own: HeldLimit[]; projects: HeldLimit[] }>();
 
   const agents: AgentFacts[] = [];
   for (const row of registry) {
@@ -205,11 +199,11 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
         : table['everywhere'] === true || own.length === 0
           ? projects
           : own;
-    limits.set(row.name, [
-      ...(await held(row.ref)),
+    limits.set(row.name, {
+      own: await heldLimits(ledger, row.ref),
       // Every project it serves: a model has to be allowed in all of them.
-      ...(await Promise.all(serves.map((p) => held(`project:${p}`)))).flat(),
-    ]);
+      projects: (await Promise.all(serves.map((p) => heldLimits(ledger, `project:${p}`)))).flat(),
+    });
     let lastStart = ran.get(row.ref)?.last;
     if (row.kind === 'process') {
       lastStart = later(lastStart, (await ledger.lastFiring(row.name))?.at);
@@ -283,7 +277,7 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
   const abilities: ReadonlyMap<string, Resolution> =
     needs.size === 0 ? new Map() : await new PartsLoader({ home }).effective('ability');
   const supports = new Map(
-    Object.entries(state.tools).flatMap(([tool, one]) =>
+    Object.entries(memory.tools).flatMap(([tool, one]) =>
       one.supports ? [[tool, one.supports] as const] : [],
     ),
   );
@@ -292,9 +286,9 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
   return {
     now,
     lanes,
-    known: state.known,
-    offered: state.offered,
-    tools: state.tools,
+    known: memory.known,
+    offered: memory.offered,
+    tools: memory.tools,
     pausedTools: new Set(
       [...new Set(Object.values(lanes.lanes).map((lane) => lane.tool))].filter((tool) =>
         Object.entries(lanes.lanes)
@@ -318,6 +312,16 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
       const state = states.get(name)?.state;
       if (!lane || (state !== 'ready' && state !== 'out-of-quota')) return false;
       if (!capAllows(capOf(lanes, lane.tool), lane.tier)) return false;
+      // A model its tool no longer offers keeps its state, since the check-up writes none.
+      const tool = memory.tools[lane.tool];
+      if (
+        tool &&
+        tool.partial === undefined &&
+        (memory.offered[lane.tool] ?? []).includes(lane.model) &&
+        !tool.models.some((one) => one.model === lane.model)
+      ) {
+        return false;
+      }
       const unable = (agent === undefined ? [] : (needs.get(agent) ?? [])).some(
         (ability) => abilityProblem(abilities, ability, lanes, name, supports) !== undefined,
       );
@@ -326,8 +330,8 @@ export async function gatherFacts(deps: CheckupDeps, state: CheckupState): Promi
         lane: name,
         vendor: lane.vendor,
         runBy: lane.run_by,
-        assignee: (agent === undefined ? undefined : limits.get(agent)) ?? [],
-        project: [],
+        assignee: (agent === undefined ? undefined : limits.get(agent)?.own) ?? [],
+        project: (agent === undefined ? undefined : limits.get(agent)?.projects) ?? [],
       }).allowed;
     },
   };

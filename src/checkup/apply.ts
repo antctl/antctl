@@ -118,6 +118,12 @@ export async function sayNo(deps: CheckupDeps, id: string): Promise<string> {
 async function namingFiles(home: string): Promise<[string, string][]> {
   const { readdirSync } = await import('node:fs');
   const out: string[] = [SETTINGS_FILE];
+  const projects = 'team/projects';
+  if (existsSync(at(home, projects))) {
+    for (const name of readdirSync(at(home, projects))) {
+      out.push(`${projects}/${name}/project.toml`);
+    }
+  }
   for (const [folder, file] of [
     ['persons', 'person.toml'],
     ['processes', 'process.toml'],
@@ -146,16 +152,31 @@ async function removeModels(deps: CheckupDeps, said: Answered): Promise<void> {
   const stuck = (why: string): RefusedError =>
     new RefusedError(`can't take it back: ${why}; \`${COMMAND} history ${LANES_FILE}\` shows it`);
   for (const [file, text] of await namingFiles(home)) {
-    const named = Object.keys(lanes).find((lane) => new RegExp(`["']${lane}["']`).test(text));
+    const named = Object.keys(lanes).find((lane) =>
+      ['"', "'", '`'].some((quote) => text.includes(`${quote}${lane}${quote}`)),
+    );
     if (named) throw stuck(`${file} names ${named} now`);
   }
   await writeRecorded(ledger, home, async () => {
     let { text } = await readLanes(home);
     const drop = (block: string, what: string): void => {
       const from = text.indexOf(`${block}\n`);
-      if (from < 0) throw stuck(`${what} was changed since`);
+      if (from < 0 || (from > 0 && text[from - 1] !== '\n'))
+        throw stuck(`${what} was changed since`);
       let before = text.slice(0, from);
       const after = text.slice(from + block.length + 1);
+      // A key or a sub-table written under the block would be left to the table above it.
+      const next = after
+        .split('\n')
+        .find((line) => !/^\s*(#.*)?$/.test(line))
+        ?.trim();
+      const table = block.slice(0, block.indexOf(']'));
+      if (
+        next !== undefined &&
+        (!next.startsWith('[') || next.replace(/^\[+/, '').startsWith(`${table.slice(1)}.`))
+      ) {
+        throw stuck(`${what} was changed since`);
+      }
       // The tool's heading goes with its last model under it.
       const heading = `# ${said.added!.label}\n`;
       if (before.endsWith(heading) && !after.startsWith('[')) {
