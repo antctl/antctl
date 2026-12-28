@@ -408,6 +408,8 @@ const startCommand: CommandSpec = {
         await startRun(ctx, from, options);
         return;
       }
+      countOf(options.atOnce, '--at-once');
+      budgetOf(options);
       if (formOf(from.source) === 'script') {
         write(ctx, [
           ...scriptLines(from),
@@ -456,6 +458,18 @@ function countOf(value: unknown, option: string): number | undefined {
   return number;
 }
 
+/** The tokens `--budget` gives. */
+function budgetOf(options: Record<string, unknown>): number | undefined {
+  if (typeof options.budget !== 'string') return undefined;
+  const budget = tokensAmount(options.budget);
+  if (budget === undefined) {
+    throw new UsageError(`--budget "${options.budget}" isn't a number of tokens`, {
+      fix: 'e.g. 500k or 2M',
+    });
+  }
+  return budget;
+}
+
 /** The start's lines about its agents' models. It never fails a start. */
 async function sayModels(
   ctx: Context,
@@ -485,12 +499,7 @@ async function startRun(
 ): Promise<void> {
   const { name } = from;
   const atOnce = countOf(options.atOnce, '--at-once');
-  const budget = typeof options.budget === 'string' ? tokensAmount(options.budget) : undefined;
-  if (typeof options.budget === 'string' && budget === undefined) {
-    throw new UsageError(`--budget "${options.budget}" isn't a number of tokens`, {
-      fix: 'e.g. 500k or 2M',
-    });
-  }
+  const budget = budgetOf(options);
   const mayChange =
     options.mayChange === true ? true : options.keepPlan === true ? false : undefined;
   const { startFlowRun, installFlowLaneResolver } = await import('../flows/run.js');

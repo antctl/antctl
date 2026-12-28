@@ -8,7 +8,7 @@
 // same finished calls always lead to the same place. That stops mistakes. It isn't a security wall.
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { BUILT_IN, REVIEW_SHAPE } from '../../review/builtin.js';
+import { BUILT_IN_REVIEW, REVIEW_SHAPE } from '../../review/shape.js';
 import { shapeProblem } from './shape.js';
 
 /** What the parent writes to stdin. */
@@ -160,8 +160,8 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           `${what}'s own_setup is 'all', 'project', 'skills', 'none' or a list of names, not ${JSON.stringify(value)}`,
         );
       }
-      if (key === 'review' && value !== BUILT_IN) {
-        wrong(`${what}'s review is '${BUILT_IN}', not ${JSON.stringify(value)}`);
+      if (key === 'review' && value !== BUILT_IN_REVIEW) {
+        wrong(`${what}'s review is '${BUILT_IN_REVIEW}', not ${JSON.stringify(value)}`);
       }
       if (['label', 'does', 'after', 'then'].includes(key) && typeof value !== 'string') {
         wrong(`${what}'s ${key} is a text, not ${JSON.stringify(value)}`);
