@@ -22,6 +22,8 @@ import { inScope, routedQuestions, scopeOf, takeOver, type Routed } from '../ses
 import { buildTree, TO_YOU, type TreeData } from '../tree/build.js';
 import { RefusedError } from '../errors.js';
 import type { CommandSpec, Context } from './context.js';
+import { checkupLine } from '../checkup/line.js';
+import { waitingCount } from '../checkup/run.js';
 import { backlogLine } from '../goals/backlog.js';
 import { partsFor } from '../flows/script/parts.js';
 import { projectOfFolder } from '../sync/proposals.js';
@@ -108,38 +110,46 @@ async function printContext(ctx: Context): Promise<void> {
 
 async function here(ctx: Context, full: boolean): Promise<void> {
   const short = !full && !ctx.json;
-  const { data, noted, list, limitChanges, news, models, parts, backlog, offer } = await withLedger(
-    ctx,
-    async (ledger) => {
-      const noted = await callingSession(ctx, ledger);
-      const data = await buildTree(ledger, {
-        home: ctx.home.dir,
-        folder: ctx.io.cwd,
-        viewer: noted?.session.id,
-      });
-      const out = {
-        data,
-        noted,
-        list: await projectSessions(ledger, ctx.io.cwd),
-        limitChanges: await limitsThroughSessions(ledger),
-        offer: ctx.json ? '' : await offerOnTop(ctx, ledger),
-      };
-      if (!short) return { ...out, news: undefined, models: [], parts: [], backlog: undefined };
-      const visible = await visibleFor(ledger, ctx.home.dir);
-      // A pong from the daemon's pipe: walking the process list takes half a second on Windows.
-      const { alive } = await daemonAlive(ctx.home.dir, ledger);
-      const since = await sinceYouLooked(ledger, visible, alive);
-      await ledger.markLooked(since.place);
-      return {
-        ...out,
-        news: { off: since.daemonOff, lines: shortSince(since, visible) },
-        backlog: await backlogLine(ledger),
-        models: await modelLines(ledger, ctx.home.dir),
-        parts: partsFor(ctx.home.dir, projectOfFolder(await ledger.projects(), ctx.io.cwd) ?? null),
-      };
-    },
-    { snapshot: short },
-  );
+  const { data, noted, list, limitChanges, news, models, parts, backlog, offer, checkup } =
+    await withLedger(
+      ctx,
+      async (ledger) => {
+        const noted = await callingSession(ctx, ledger);
+        const data = await buildTree(ledger, {
+          home: ctx.home.dir,
+          folder: ctx.io.cwd,
+          viewer: noted?.session.id,
+        });
+        const out = {
+          data,
+          noted,
+          list: await projectSessions(ledger, ctx.io.cwd),
+          limitChanges: await limitsThroughSessions(ledger),
+          offer: ctx.json ? '' : await offerOnTop(ctx, ledger),
+          checkup:
+            ledger.verifiedCaller.kind === 'run'
+              ? 0
+              : await waitingCount(ledger, await ctx.settings()),
+        };
+        if (!short) return { ...out, news: undefined, models: [], parts: [], backlog: undefined };
+        const visible = await visibleFor(ledger, ctx.home.dir);
+        // A pong from the daemon's pipe: walking the process list takes half a second on Windows.
+        const { alive } = await daemonAlive(ctx.home.dir, ledger);
+        const since = await sinceYouLooked(ledger, visible, alive);
+        await ledger.markLooked(since.place);
+        return {
+          ...out,
+          news: { off: since.daemonOff, lines: shortSince(since, visible) },
+          backlog: await backlogLine(ledger),
+          models: await modelLines(ledger, ctx.home.dir),
+          parts: partsFor(
+            ctx.home.dir,
+            projectOfFolder(await ledger.projects(), ctx.io.cwd) ?? null,
+          ),
+        };
+      },
+      { snapshot: short },
+    );
   const working = data.nodes.filter((node) => node.state === 'working').length;
   if (ctx.json) {
     ctx.io.stdout(
@@ -165,6 +175,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
         questions: data.questions.filter((one) => one.to === TO_YOU),
         toDecide: data.toDecide,
         limitChanges,
+        checkup,
       })}\n`,
     );
     return;
@@ -194,6 +205,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
       '',
       ...news.lines,
       ...(backlog === undefined ? [] : [backlog]),
+      ...(checkup > 0 ? [checkupLine(checkup)] : []),
       '',
       ...models,
       '',
@@ -210,6 +222,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
     ...(data.nodes.length === 0 ? [] : [`${working} of ${data.nodes.length} agents working here`]),
     ...treeText(data, (count) => `${tokensText(count)} tokens`).slice(1),
     ...throughLines(limitChanges, new Date().toISOString()),
+    ...(checkup > 0 ? [checkupLine(checkup)] : []),
     '',
   );
   ctx.io.stdout(`${offer}${lines.join('\n')}\n`);

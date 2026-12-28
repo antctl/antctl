@@ -1181,6 +1181,26 @@ export const SCORE_EVENTS = {
   laneLearned: 'lane.learned',
 } as const;
 
+/** Your yes, no or undo to a suggestion of the check-up; a no holds while `sig` is the same. */
+export const CHECKUP_EVENTS = { answered: 'checkup.answered' } as const;
+
+/** One entry of a flow of steps with its answer, as the check-up measures it. */
+export interface StepJob {
+  entry: string;
+  run: string;
+  flow: string;
+  step: string;
+  /** The entry it came from; empty for the first. */
+  fromEntry: string;
+  answer: string;
+  /** How the answer came: `report`, `exit`, `timeout`, `error`, `move` or `reserved`. */
+  source: string;
+  at: string;
+  rating: Rating | null;
+  /** The runs of its task, oldest first, each with what says how it went. */
+  runs: { lane: string; failedReport: boolean; checked: 'passed' | 'failed' | null }[];
+}
+
 /** Your rating of a task (FR-13.15). */
 export const RATINGS = ['good', 'bad'] as const;
 export type Rating = (typeof RATINGS)[number];
@@ -1397,6 +1417,7 @@ const POOL_KEEPS = [
  * other field is text, which a scrub blanks; a row of a type not listed is all text.
  */
 const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
+  [CHECKUP_EVENTS.answered]: ['id', 'answer', 'kind', 'sig'],
   [WORK_EVENTS.taskCreated]: [
     'task',
     'kind',
@@ -9407,6 +9428,45 @@ export class Ledger {
         usage: usage.get(id) ?? [],
       };
     });
+  }
+
+  /** The entries of flows of steps (not scripts) answered since `since`, each with its task's runs. */
+  async stepJobs(since: string): Promise<StepJob[]> {
+    const entries = this.db
+      .prepare(
+        `SELECT e.id, e.run, e.step, e.from_entry, e.task, f.flow, a.answer, a.source, a.at, g.rating
+         FROM flow_entries e
+         JOIN flow_runs f ON f.id = e.run
+         JOIN flow_answers a ON a.entry = e.id
+         LEFT JOIN ratings g ON g.task = e.task
+         WHERE f.driver <> 'script' AND a.at >= ?
+         ORDER BY a.at, e.id`,
+      )
+      .all(since);
+    const runs = this.db.prepare(
+      `SELECT r.lane,
+              EXISTS (SELECT 1 FROM reports p WHERE p.run = r.id AND p.status = 'failed') AS failed,
+              (SELECT json_extract(h.body, '$.checked') FROM history h
+               WHERE h.type = '${WORK_EVENTS.runEnded}' AND json_extract(h.body, '$.run') = r.id
+                 AND json_extract(h.body, '$.checked') IS NOT NULL LIMIT 1) AS checked
+       FROM runs r WHERE r.task = ? ORDER BY r.started_at, r.id`,
+    );
+    return entries.map((raw) => ({
+      entry: String(raw.id),
+      run: String(raw.run),
+      flow: String(raw.flow),
+      step: String(raw.step),
+      fromEntry: String(raw.from_entry),
+      answer: String(raw.answer),
+      source: String(raw.source),
+      at: String(raw.at),
+      rating: raw.rating === 'good' || raw.rating === 'bad' ? raw.rating : null,
+      runs: runs.all(String(raw.task)).map((run) => ({
+        lane: String(run.lane),
+        failedReport: Number(run.failed) === 1,
+        checked: run.checked === 'passed' || run.checked === 'failed' ? run.checked : null,
+      })),
+    }));
   }
 
   private goalTaskStates(goal: string): TaskState[] {

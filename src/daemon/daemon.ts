@@ -91,6 +91,7 @@ import { refreshLimits } from '../quota/refresh.js';
 import { checkThresholds, readPoolViews, type PoolView } from '../quota/windows.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { changeLine, dailyStrengths } from '../scorecard/strengths.js';
+import { CheckupWatch } from '../checkup/daily.js';
 import { dailyPrune, sizeText } from '../runs/prune.js';
 import { ModUpkeep } from '../mods/upkeep.js';
 import { ModFolders } from '../mods/watch.js';
@@ -304,6 +305,12 @@ export class Daemon {
     });
     this.runtimes = deps.runtimes ?? new Runtimes({ env: deps.env });
     this.native = terminals.state.on ? new NativeRuntime({ terminals, env: deps.env }) : NATIVE;
+    this.checkup = new CheckupWatch({
+      ledger: deps.ledger,
+      home: deps.home,
+      env: deps.env,
+      log: deps.log,
+    });
     this.scripts = new ScriptDriver({
       ledger: deps.ledger,
       home: deps.home,
@@ -563,6 +570,7 @@ export class Daemon {
       await this.loopDone;
       await Promise.allSettled([...this.served.values()].map((one) => one.done));
       await this.checkingLimits;
+      await this.checkup.stop();
       await this.scripts.settled();
       await ledger.recordDaemon(DAEMON_EVENTS.stopped, { pid: process.pid, why });
       await this.upkeep.settled();
@@ -843,6 +851,8 @@ export class Daemon {
     this.checkLimits(settings, now);
     // Once a day, npm asked for a newer antctl, beside the cycle (P53, ADR-0039 point 1).
     this.checkUpdate(settings);
+    // The check-up, beside the cycle: the tools' models once a day, and what no longer holds.
+    this.checkup.tick(settings);
     // Once a day, the lanes' strengths corrected from the scorecard, with no model (FR-13.16).
     const strengths = await step('correcting strengths', () =>
       dailyStrengths({ ledger, home, settings }),
@@ -880,6 +890,9 @@ export class Daemon {
     this.logDispatched(result);
     return result;
   }
+
+  /** Looks over your agents and flows; made in the constructor. */
+  private readonly checkup: CheckupWatch;
 
   /** Moves the runs of flow scripts on (P74). */
   private readonly scripts: ScriptDriver;

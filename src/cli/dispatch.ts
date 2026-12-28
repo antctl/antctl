@@ -18,6 +18,7 @@ const LOADERS: Readonly<Record<string, CommandLoader>> = {
   history: () => import('./history.js').then((m) => m.historyCommand),
   mods: () => import('./mods.js').then((m) => m.modsCommand),
   status: () => import('./status.js').then((m) => m.statusCommand),
+  checkup: () => import('./checkup.js').then((m) => m.checkupCommand),
   outputs: () => import('./outputs.js').then((m) => m.outputsCommand),
   lane: () => import('./lane.js').then((m) => m.laneCommand),
   report: () => import('./report.js').then((m) => m.reportCommand),

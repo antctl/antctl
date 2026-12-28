@@ -28,6 +28,8 @@ export interface Thinned {
   offer: boolean;
   /** The daemon says a question waits for the owner: the session's banner may be due (`banner.ts`). */
   waits: boolean;
+  /** The daemon says the check-up has suggestions: its line may be due (`checkup/session.ts`). */
+  checkup: boolean;
 }
 
 /** What the thin client needs of a call. */
@@ -166,7 +168,12 @@ async function thin(argv: readonly string[]): Promise<Thinned | undefined> {
   }
   if (stdout !== '') process.stdout.write(stdout);
   if (stderr !== '') process.stderr.write(stderr);
-  return { code: exitCode, offer: result.reply.offer === true, waits: result.reply.waits === true };
+  return {
+    code: exitCode,
+    offer: result.reply.offer === true,
+    waits: result.reply.waits === true,
+    checkup: result.reply.checkup === true,
+  };
 }
 
 /**

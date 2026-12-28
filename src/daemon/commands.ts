@@ -34,6 +34,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { localCaller, runCaller, type Caller } from '../cli/caller.js';
 import type { CommandSpec, Io } from '../cli/context.js';
+import { readState } from '../checkup/run.js';
 import { InjectedLedgerError } from '../cli/read-ledger.js';
 import { spaceOf } from '../desk/space.js';
 import type { Result } from '../cli/wait.js';
@@ -261,6 +262,7 @@ export class CommandRunner {
     this.deps.served?.(name);
     const offer = await this.mayOffer(call.cwd, caller);
     const waits = await this.somethingWaits(caller);
+    const checkup = await this.hasCheckup(caller);
     return {
       v: PIPE_INTERFACE,
       ok: true,
@@ -270,7 +272,18 @@ export class CommandRunner {
       exitCode: code,
       ...(offer ? { offer: true } : {}),
       ...(waits ? { waits: true } : {}),
+      ...(checkup ? { checkup: true } : {}),
     };
+  }
+
+  /** Whether the check-up may have a line for the caller's session; unknown counts as no. */
+  private async hasCheckup(caller: Caller): Promise<boolean> {
+    if (caller.kind !== 'local' || caller.desk !== undefined) return false;
+    try {
+      return (await readState(this.deps.ledger)).list.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether a question is open for the owner, for a caller outside every run; unknown counts as no. */

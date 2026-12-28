@@ -153,6 +153,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
     'Look',
     [
       'status',
+      'checkup',
       'tree',
       'here',
       'takeover',
