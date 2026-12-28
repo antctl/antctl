@@ -121,13 +121,17 @@ async function mayCreate(ledger: Ledger, name: string): Promise<void> {
 
 export const toolCommand: CommandSpec = {
   name: 'tool',
-  summary: 'write an adapter for another agent tool: ready for a known one, else to fill in; no model call',
+  summary:
+    'write an adapter for another agent tool: ready for a known one, else to fill in; no model call',
   needsHome: true,
   configure(command) {
     command
       .argument('[name]', 'its name: lowercase letters, digits and "-"')
       .option('--list', 'the known tools, and which have a ready adapter')
-      .option('--program <command>', 'the command that runs it; by default its name, or what a known tool is run with')
+      .option(
+        '--program <command>',
+        'the command that runs it; by default its name, or what a known tool is run with',
+      )
       .option('--label <name>', 'its name for people, e.g. "My Tool"')
       .option(
         '--model <id>',

@@ -242,7 +242,13 @@ describe('a tool of your own', () => {
       const q = await quill({ neverAsks: true });
       const result = await check(q);
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      expect(result.stdout).toContain(line('ok', "don't ask", 'none in its adapter: fine for a tool that never asks; any other may ask'));
+      expect(result.stdout).toContain(
+        line(
+          'ok',
+          "don't ask",
+          'none in its adapter: fine for a tool that never asks; any other may ask',
+        ),
+      );
       for (const turn of q.turns()) expect(turn.args).not.toContain('--yolo');
     },
     SLOW,
