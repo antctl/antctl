@@ -394,6 +394,7 @@ function groupSuggestions(facts: Facts): Suggestion[] {
           const its = familyOf(member.model);
           return (
             member.tool === lane.tool &&
+            member.tier === lane.tier &&
             its.family === family &&
             its.version.length > 0 &&
             version.length > 0 &&

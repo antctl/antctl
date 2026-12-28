@@ -461,7 +461,7 @@ export interface Answered {
   /** Per file, each key with its value before and after; null for a key that wasn't there. */
   changes?: { file: string; path: (string | number)[]; before: unknown; after: unknown }[];
   /** For added models: their names, and the blocks written for them and their plans. */
-  added?: { lanes: Record<string, string>; pools: Record<string, string> };
+  added?: { label: string; lanes: Record<string, string>; pools: Record<string, string> };
 }
 
 /** The last answer to each suggestion. */

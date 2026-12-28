@@ -62,7 +62,7 @@ async function addModels(deps: CheckupDeps, one: Suggestion): Promise<Answered['
     models: facts.models.filter((m) => models.includes(m.model)),
     pools: facts.pools,
   } as ToolReport;
-  const added: NonNullable<Answered['added']> = { lanes: {}, pools: {} };
+  const added: NonNullable<Answered['added']> = { label: facts.label, lanes: {}, pools: {} };
   await writeRecorded(ledger, home, async () => {
     const { file, text } = await readLanes(home);
     const additions = laneAdditions(file, [report]);
@@ -159,16 +159,22 @@ async function removeModels(deps: CheckupDeps, said: Answered): Promise<void> {
   await writeRecorded(ledger, home, async () => {
     let { text } = await readLanes(home);
     const drop = (block: string, what: string): void => {
-      if (!text.includes(`${block}\n`)) throw stuck(`${what} was changed since`);
-      text = text.replace(`${block}\n`, '');
+      const from = text.indexOf(`${block}\n`);
+      if (from < 0) throw stuck(`${what} was changed since`);
+      let before = text.slice(0, from);
+      const after = text.slice(from + block.length + 1);
+      // The tool's heading goes with its last model under it.
+      const heading = `# ${said.added!.label}\n`;
+      if (before.endsWith(heading) && !after.startsWith('[')) {
+        before = before.slice(0, -heading.length);
+      }
+      text = before.endsWith('\n\n') ? before + after.replace(/^\n/, '') : before + after;
     };
     for (const [name, block] of Object.entries(lanes)) drop(block, name);
     const left = parseLanes(text);
     for (const [name, block] of Object.entries(pools)) {
       if (!Object.values(left.lanes).some((lane) => lane.pool === name)) drop(block, name);
     }
-    // The heading the models were added under, when nothing is left under it.
-    text = text.replace(/^# [^\n]*\n(?=\n|$(?![\s\S]))/gm, '').replace(/\n{3,}/g, '\n\n');
     parseLanes(text);
     await writeTextFile(at(home, LANES_FILE), `${text.trimEnd()}\n`);
     return [LANES_FILE];
