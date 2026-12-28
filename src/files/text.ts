@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { FileError } from './file-error.js';
 
 // PowerShell 5.1's `>` and Out-File write UTF-16 or UTF-8 with a BOM, and agents on Windows use it
@@ -39,11 +39,15 @@ export function decodeText(bytes: Uint8Array, file: string): string {
   return text.replace(/\r\n/g, '\n');
 }
 
-/** Reads one of antctl's text files (see decodeText). */
+/**
+ * Reads one of antctl's text files (see decodeText). The files are small and read at once: an
+ * asynchronous read waits for Node's worker threads at each of its steps, which on a busy machine
+ * takes tens of milliseconds a file, over a hundred files in one `status`.
+ */
 export async function readTextFile(file: string): Promise<string> {
   let bytes: Uint8Array;
   try {
-    bytes = await readFile(file);
+    bytes = readFileSync(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new FileError(file, 'the file is missing');
