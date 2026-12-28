@@ -372,7 +372,7 @@ export function startCommand(run: RunSpec): TurnCommand {
     args: [
       'run',
       '--standalone',
-      ...DONT_ASK,
+      ...(run.dontAskFlags ?? DONT_ASK),
       '--format',
       'json',
       '--model',
@@ -393,7 +393,7 @@ export function resumeCommand(run: RunSpec, session: string, message: string): T
     args: [
       'run',
       '--standalone',
-      ...DONT_ASK,
+      ...(run.dontAskFlags ?? DONT_ASK),
       '--format',
       'json',
       '--model',
@@ -420,7 +420,12 @@ export function interactiveCommand(
   const session = options.session ?? sessionId(run);
   const { env, files } = setup({ ...run, context: options.contextFile });
   return {
-    args: ['--standalone', ...(options.dontAsk !== false ? DONT_ASK : ASK), '--session', session],
+    args: [
+      '--standalone',
+      ...(options.dontAsk !== false ? (run.dontAskFlags ?? DONT_ASK) : ASK),
+      '--session',
+      session,
+    ],
     ...(env ? { env } : {}),
     ...(files ? { files } : {}),
     ...(options.session === undefined ? { session } : {}),

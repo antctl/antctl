@@ -10,13 +10,21 @@ entry = "index.js"
 
 [adapter]
 tool = "Claude Code"
+short = "Claude Code"
 # The repo instruction files Claude Code reads; --setting-sources "" turns its own loading off, and
 # antctl loads them as project content (ADR-0008 point 2).
 instruction_files = ["CLAUDE.md"]
-# Who runs its models, so who gets the text (a project's allowed_vendors).
 # How to log in, said when a run finds it logged out.
 login = "log in with `claude auth login` (or start `claude` and use /login)"
 # A line of its output that says the run is on paid extra usage: a run that may not spend is
 # stopped as soon as one comes.
 paid_marker = '"type":"rate_limit_event".*"isUsingOverage":true'
+# Who runs its models, so who gets the text (a project's allowed_vendors).
 runs_models = "anthropic"
+
+[adapter.session]
+name = "claude"
+env = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]
+id = "CLAUDE_CODE_SESSION_ID"
+pid = "CLAUDE_PID"
+program = ["claude"]

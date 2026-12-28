@@ -9,6 +9,7 @@
 // says something new is a `quota.report` row, found or not, and one that doesn't moves the time of
 // the last, so the next waits its interval; a failed one is told in the results, never raised, and
 // the shown age keeps growing.
+import { cheapestFirst } from '../lanes/pick.js';
 import { TestModelSchema, type ReportedWindow } from '../adapters/contract.js';
 import { HostCallError, callChecked } from '../host/client.js';
 import { readLanes, type Lane, type LimitWindow } from '../lanes/lanes-file.js';
@@ -262,19 +263,20 @@ export async function refreshLimits(
       continue;
     }
     if (mute || !checkDue({ ...turnEvery, everyMs: turnMs })) continue;
+    const cheap = cheapestFirst(lanes);
     let model: string | null = null;
     try {
       model = await callChecked(
         deps.host,
         found.part,
         'testModel',
-        [lanes.map(([, lane]) => lane.model)],
+        [cheap.map(([, lane]) => lane.model)],
         TestModelSchema,
       );
     } catch (error) {
       if (!(error instanceof HostCallError)) throw error;
     }
-    const [name, lane] = lanes.find(([, one]) => one.model === model) ?? lanes[0]!;
+    const [name, lane] = cheap.find(([, one]) => one.model === model) ?? cheap[0]!;
     // The try is recorded first, so it isn't made again while it runs or if it fails.
     await record('turn', []);
     // The ledger stamps rows with its own time, so the turn's windows are told by that.

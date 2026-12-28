@@ -86,9 +86,22 @@ async function handle(call: CallMessage): Promise<void> {
     fail(call.id, 'threw', `loading ${call.part} failed: ${messageOf(error)}`, true);
     return;
   }
+  if (call.list === true) {
+    const names = Object.keys(module).filter((name) => typeof module[name] === 'function');
+    send({ v: HOST_INTERFACE, type: 'result', id: call.id, value: names });
+    return;
+  }
   const fn = module[call.fn];
   if (typeof fn !== 'function') {
-    fail(call.id, 'not-found', `${call.part} has no function ${call.fn}`);
+    const message = `${call.part} has no function ${call.fn}`;
+    send({
+      v: HOST_INTERFACE,
+      type: 'error',
+      id: call.id,
+      code: 'not-found',
+      message,
+      missing: true,
+    });
     return;
   }
   let value: unknown;

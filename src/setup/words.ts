@@ -1,28 +1,25 @@
 // The words of the Setup screen (P56; DESIGN A10 "Setup"): models, limits, dates, problems and the
-// first sentence of a description, in plain English. Pure: nothing here reads or writes.
+// first sentence of a description, in plain English. Nothing here writes, and only the adapters'
+// names are read.
+import { nameOf, shippedFacts, shortName, toolFacts } from '../adapters/facts.js';
 import type { AgentProblem } from '../agents/load.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import type { LimitValue } from '../limits/keys.js';
 
-/** Each tool as people call it. */
-const TOOLS: Readonly<Record<string, string>> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-  opencode: 'OpenCode',
-};
+/**
+ * The tool a vendor makes itself: the one whose adapter runs only that vendor's models, a shipped
+ * one first, else the first by name; undefined for another vendor.
+ */
+export function ownTool(vendor: string): string | undefined {
+  const shipped = new Set(shippedFacts().map((one) => one.tool));
+  return toolFacts()
+    .filter((one) => one.runsModels === vendor)
+    .map((one) => one.tool)
+    .sort((a, b) => Number(shipped.has(b)) - Number(shipped.has(a)) || a.localeCompare(b))[0];
+}
 
-/** The tool each vendor makes itself. */
-const OWN_TOOL: Readonly<Record<string, string>> = {
-  anthropic: 'claude-code',
-  openai: 'codex',
-  google: 'antigravity',
-};
-
-/** The tool a vendor makes itself; undefined for another vendor. */
-export const ownTool = (vendor: string): string | undefined => OWN_TOOL[vendor];
 /** A tool as people call it. */
-export const toolName = (tool: string): string => TOOLS[tool] ?? cap(tool);
+export const toolName = (tool: string): string => shortName(tool) ?? cap(tool);
 
 const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -53,11 +50,11 @@ export function bareName(model: string): string {
 export function modelWords(model: string, lanes: LanesFile): string {
   const name = bareName(model);
   const own = lanes.lanes[model];
-  if (!own || OWN_TOOL[own.vendor] === own.tool) return name;
+  if (!own || ownTool(own.vendor) === own.tool) return name;
   const twice = Object.entries(lanes.lanes).some(
     ([other, entry]) => entry.tool !== own.tool && bareName(other) === name,
   );
-  return twice ? `${name} by ${TOOLS[own.tool] ?? cap(own.tool)}` : name;
+  return twice ? `${name} by ${toolName(own.tool)}` : name;
 }
 
 /** A model in short, for the list: `Haiku`, `Gemini`, `GPT-6`. */
@@ -88,7 +85,7 @@ export function usedWords(used: { count: number; last: string } | undefined): st
 function allowedWords(pattern: string, lanes: LanesFile): string {
   if (!pattern.endsWith('/*')) return modelWords(pattern, lanes);
   const tool = pattern.slice(0, -2);
-  return `every ${TOOLS[tool] ?? tool} model`;
+  return `every ${nameOf(tool)} model`;
 }
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -198,7 +195,7 @@ export function problemWords(
     tell: `fix ${name}'s ${what}`,
   });
   const { why, key } = problem;
-  const missing = /^there's no lane "(.+)" in lanes\.toml$/.exec(why)?.[1];
+  const missing = /^there's no lane "(.+)" in lanes\.toml(?:;|$)/.exec(why)?.[1];
   if (missing !== undefined) {
     return key === 'fallback_lanes' || key === 'fallback'
       ? cant(`one of its other models, ${missing}, doesn't exist.`, 'model')

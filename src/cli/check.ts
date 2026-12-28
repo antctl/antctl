@@ -4,7 +4,7 @@ import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { PipeServer } from '../pipe/server.js';
-import { runChecks, type CheckResult } from '../runs/check.js';
+import { runChecks, type CheckDeps, type CheckResult } from '../runs/check.js';
 import { ModUpkeep } from '../mods/upkeep.js';
 import { Runtimes } from '../runtime/select.js';
 import type { Settings } from '../settings/settings.js';
@@ -57,6 +57,16 @@ export async function testLanes(
   settings?: Settings,
 ): Promise<CheckResult[]> {
   const use = settings ?? (await ctx.settings());
+  return withCheckHarness(ctx, use, `${COMMAND} check`, (deps) => checkWith(ctx, request, deps));
+}
+
+/** Runs `run` with the harness started, stopped and cleaned up as a check is. */
+export async function withCheckHarness<T>(
+  ctx: Context,
+  use: Settings,
+  again: string,
+  run: (deps: CheckDeps) => Promise<T>,
+): Promise<T> {
   const stop = new AbortController();
   const unhook = ctx.io.signals?.((signal) => {
     ctx.io.stderr(`stopping (${signal}): ending the test tasks' runs and cleaning up\n`);
@@ -68,14 +78,14 @@ export async function testLanes(
         ctx,
         async (host) => {
           await endLeftovers(ctx, ledger, 'check');
-          return checkWith(ctx, request, use, ledger, host, stop.signal);
+          return withDeps(ctx, use, ledger, host, stop.signal, run);
         },
         use,
       ),
     );
     if (stop.signal.aborted) {
       throw new AppError(`stopped (${String(stop.signal.reason)}) before the check finished`, {
-        fix: `its runs ended interrupted; run \`${COMMAND} check\` again`,
+        fix: `its runs ended interrupted; run \`${again}\` again`,
         exitCode: EXIT.interrupted,
       });
     }
@@ -85,16 +95,15 @@ export async function testLanes(
   }
 }
 
-/** The check itself, with the harness started. */
-async function checkWith(
+/** What a test run needs, around `run`. */
+async function withDeps<T>(
   ctx: Context,
-  request: CheckRequest,
   use: Settings,
   ledger: Ledger,
   host: ModHost,
   signal: AbortSignal,
-): Promise<CheckResult[]> {
-  const print = !ctx.json;
+  run: (deps: CheckDeps) => Promise<T>,
+): Promise<T> {
   const core = ledger.as(coreCaller());
   const pipe = await PipeServer.start({ ledger: core });
   const loader = guardedLoader(ctx, ledger);
@@ -113,48 +122,55 @@ async function checkWith(
   const runtimes = new Runtimes({ env: ctx.io.env });
   try {
     const pick = await runtimes.pick(use);
-    const results = await runChecks(
-      {
-        home: ctx.home.dir,
-        homedir: ctx.io.homedir,
-        env: ctx.io.env,
-        settings: use,
-        ledger: core,
-        host,
-        receiver: pipe,
-        loader,
-        // The assigner is who the ledger verified when it opened, not the environment's claim.
-        caller: ledger.verifiedCaller,
-        notice: (line) => ctx.io.stderr(`${line}\n`),
-        signal,
-        runtime: pick.runtime ?? undefined,
-        runtimeDown: pick.runtime === null ? pick.why : undefined,
-      },
-      {
-        lane: request.lane,
-        allLanes: request.allLanes,
-        effort: request.effort,
-        tools: request.tools,
-        onPlan: (lanes) => {
-          if (print && lanes.length > 0) {
-            ctx.io.stdout(
-              `testing ${lanes.length} lane(s) with a tiny test task: ${lanes.join(', ')}\n`,
-            );
-          }
-        },
-        onResult: (result) => {
-          if (print) ctx.io.stdout(`${checkLine(result)}\n`);
-        },
-      },
-    );
-    if (ctx.json) ctx.io.stdout(`${JSON.stringify(results, null, 2)}\n`);
-    return results;
+    return await run({
+      home: ctx.home.dir,
+      homedir: ctx.io.homedir,
+      env: ctx.io.env,
+      settings: use,
+      ledger: core,
+      host,
+      receiver: pipe,
+      loader,
+      // The assigner is who the ledger verified when it opened, not the environment's claim.
+      caller: ledger.verifiedCaller,
+      notice: (line) => ctx.io.stderr(`${line}\n`),
+      signal,
+      runtime: pick.runtime ?? undefined,
+      runtimeDown: pick.runtime === null ? pick.why : undefined,
+    });
   } finally {
     await upkeep.settled();
     host.observer = undefined;
     await pipe.stop();
     await runtimes.close();
   }
+}
+
+/** The check of the lanes, printing each result as it comes. */
+async function checkWith(
+  ctx: Context,
+  request: CheckRequest,
+  deps: CheckDeps,
+): Promise<CheckResult[]> {
+  const print = !ctx.json;
+  const results = await runChecks(deps, {
+    lane: request.lane,
+    allLanes: request.allLanes,
+    effort: request.effort,
+    tools: request.tools,
+    onPlan: (lanes) => {
+      if (print && lanes.length > 0) {
+        ctx.io.stdout(
+          `testing ${lanes.length} lane(s) with a tiny test task: ${lanes.join(', ')}\n`,
+        );
+      }
+    },
+    onResult: (result) => {
+      if (print) ctx.io.stdout(`${checkLine(result)}\n`);
+    },
+  });
+  if (ctx.json) ctx.io.stdout(`${JSON.stringify(results, null, 2)}\n`);
+  return results;
 }
 
 /** `3 passed, 1 failed, 1 skipped`. */
@@ -179,8 +195,16 @@ export const checkCommand: CommandSpec = {
       .option('--lane <lane>', 'test this lane, e.g. claude-code/sonnet')
       .option('--all-lanes', 'test every lane that can be tested')
       .option(
+        '--tool <name>',
+        "check one tool's adapter step by step, with two short turns of its cheapest model",
+      )
+      .option(
         '--effort <level>',
         `the effort the test asks for: ${EFFORTS.join(', ')} (default low)`,
+      )
+      .addHelpText(
+        'after',
+        `\n--tool says what works in an adapter, what is missing and how to fix it. It uses two short turns\nof the tool's cheapest model.\n\nExample:\n  ${COMMAND} check --tool my-tool`,
       );
   },
   async run(ctx, _args, options) {
@@ -196,6 +220,16 @@ export const checkCommand: CommandSpec = {
       throw new UsageError(`--effort ${String(effort)} isn't a level`, {
         fix: `use one of ${EFFORTS.join(', ')}`,
       });
+    }
+    if (options.tool !== undefined) {
+      if (lane !== undefined || allLanes) {
+        throw new UsageError("--tool can't go with --lane or --all-lanes", {
+          fix: `use \`${COMMAND} check --tool <name>\` alone, with --effort if you want`,
+        });
+      }
+      const { checkOneTool } = await import('./check-tool.js');
+      await checkOneTool(ctx, String(options.tool), effort);
+      return;
     }
     const results = await testLanes(ctx, { lane, allLanes, effort });
     if (results.length === 0) {

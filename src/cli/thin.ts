@@ -6,6 +6,7 @@
 // and the help table (all dependency-free): no ledger, no valibot, no Commander, no dispatch.
 import os from 'node:os';
 import { removeDaemonFile, readDaemonFile, currentBuild } from '../daemon/daemon-file.js';
+import { useColony } from '../adapters/facts.js';
 import { resolveHome } from '../home/home.js';
 import { ENV_PREFIX, RUN_TOKEN_ENV } from '../name.js';
 import { PIPE_INTERFACE, rawCall } from '../pipe/raw.js';
@@ -123,6 +124,7 @@ async function thin(argv: readonly string[]): Promise<Thinned | undefined> {
     cwd,
     homedir: os.homedir(),
   });
+  useColony(home.dir);
   const file = readDaemonFile(home.dir);
   if (file === undefined) return undefined;
   const build = currentBuild();

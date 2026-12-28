@@ -14,6 +14,7 @@
 // would start it again), `stopped` (stopped by
 // you or an agent, dropped or cancelled).
 import path from 'node:path';
+import { factsOf, sessionNameOf } from '../adapters/facts.js';
 import { parseAgentRef } from '../agents/names.js';
 import { shortId } from '../cli/ids.js';
 import { parentTask } from '../cli/task-tree.js';
@@ -31,7 +32,7 @@ import {
 import { AppError } from '../errors.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { planShort, readPlanStates } from '../quota/plan-words.js';
-import { bareName } from '../setup/words.js';
+import { bareName, ownTool, toolName } from '../setup/words.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
@@ -323,11 +324,6 @@ function related(a: string, b: string): boolean {
 
 const first = (text: string): string => text.trim().split(/\r?\n/)[0]!.trim();
 
-/** An agent tool's short name: `claude-code` is `claude`. */
-function toolName(tool: string): string {
-  return tool.replace(/-code$/, '').replace(/-cli$/, '');
-}
-
 /**
  * A lane (`<tool>/<model>`) as a person reads it, short (P40): `Claude Opus`, `GPT-6 Luna`,
  * `Gemini 4 Neon`. A lane that isn't known (a task not placed yet) has no model.
@@ -335,13 +331,14 @@ function toolName(tool: string): string {
 export function modelName(lane: string | null): { model: string; tool: string } {
   if (lane === null) return { model: '', tool: '' };
   const at = lane.indexOf('/');
-  const tool = toolName(at < 0 ? lane : lane.slice(0, at));
+  const full = at < 0 ? lane : lane.slice(0, at);
+  const tool = sessionNameOf(full);
   // `opencode/opencode/big-pickle`: the model is the last part.
   const id = at < 0 ? '' : lane.slice(lane.lastIndexOf('/') + 1);
   const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
   const family = /(opus|sonnet|haiku|fable)/i.exec(id)?.[1];
   if (family) return { model: `Claude ${cap(family.toLowerCase())}`, tool };
-  if (tool === 'claude') {
+  if (factsOf(full)?.runsModels === 'anthropic') {
     return {
       model: `Claude ${cap(id.replace(/^claude-/, '').split(/[-s]/)[0] ?? '')}`.trim(),
       tool,
@@ -372,12 +369,16 @@ function skippedWords(why: string): string {
   return why.replace(/^it is unchecked$/, 'it wasn’t checked').replace(/^it is /, 'it was ');
 }
 
-/** A model with its version, and its tool when that isn't the vendor's own. */
+/**
+ * A model with its version, and its tool when that isn't the vendor's own. Only a Claude model's
+ * name says its vendor, and a tool that runs each provider's models is never told.
+ */
 function fullName(lane: string): string {
   const name = bareName(lane);
-  return lane.startsWith('antigravity/') && name.startsWith('Claude')
-    ? `${name} by Antigravity`
-    : name;
+  const tool = lane.split('/')[0]!;
+  const runs = factsOf(tool)?.runsModels;
+  const other = runs !== undefined && runs !== '{provider}' && tool !== ownTool('anthropic');
+  return other && name.startsWith('Claude') ? `${name} by ${toolName(tool)}` : name;
 }
 
 /** Tells how much of the plan of each of `lanes` is used; reads nothing when there are none. */

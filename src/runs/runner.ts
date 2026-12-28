@@ -46,7 +46,7 @@ import type { BrowserDriver } from '../browser/driver.js';
 import type { BrowserTool, PinnedBrowser } from '../browser/pinned.js';
 import type { RunCredentials } from '../credentials/run.js';
 import type { CredentialValues } from '../credentials/values.js';
-import { takeOverCommandOf } from '../adapters/takeover.js';
+import { dontAskFault, NO_SESSION, takeOverCommandOf } from '../adapters/takeover.js';
 import type { AgentRef } from '../agents/names.js';
 import { runCaller, type RunIdentity, type RunKind } from '../cli/caller.js';
 import { APP_DIR } from '../app.js';
@@ -68,7 +68,7 @@ import {
 import { hiddenWords } from '../reports/saved.js';
 import { storedForSending, storeWaitWhy } from './outgoing.js';
 import type { EndReason, TaskState } from '../ledger/states.js';
-import type { LoadedPart } from '../mods/loader.js';
+import { layerLabel, type LoadedPart } from '../mods/loader.js';
 import { webToolsOff } from '../mods/manifest.js';
 import { COMMAND, PRODUCT_NAME, RUN_TOKEN_ENV } from '../name.js';
 import { TERMINAL_FOOTER, handBackLines, renderAction, turnLine } from './render.js';
@@ -543,11 +543,6 @@ function adapterFault(error: unknown): error is HostCallError {
   return error instanceof HostCallError && error.code !== 'cut-off' && error.code !== 'unavailable';
 }
 
-/** True when `flags` appear in `args` in order, side by side. */
-function holds(args: readonly string[], flags: readonly string[]): boolean {
-  return args.some((_, i) => flags.every((flag, j) => args[i + j] === flag));
-}
-
 /** The size of a file in bytes, 0 when it isn't there (a flow step's file output). */
 function fileSize(file: string): number {
   try {
@@ -699,6 +694,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     harness: request.env,
     outputs,
   };
+  // The owner's own "don't ask" flags, read once: the same on every turn of the run.
+  const dontAskFlags = await ledger.toolFlags(lane.tool);
   const spec: RunSpec = {
     run: run.id,
     task: taskId ?? '',
@@ -722,6 +719,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       : {}),
     ...(request.own ? { own: request.own } : {}),
     ...(request.review ? { review: true } : {}),
+    ...(dontAskFlags === undefined ? {} : { dontAskFlags }),
     // Its abilities' tool servers, placeholders filled now its folder is known (P08 point 0.4).
     ...(request.needs
       ? {
@@ -831,12 +829,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
   /** It was stopped in a turn because it may not spend. */
   const paidStop = new AbortController();
   /** A line that says the turn is on paid use, when this run may not spend and the tool says so. */
-  const paidMarker =
-    request.paidUse === true
-      ? undefined
-      : markerOf(
-          (part.manifest.sections.adapter as { paid_marker?: string } | undefined)?.paid_marker,
-        );
+  const says = part.manifest.sections.adapter as
+    { paid_marker?: string; prints_at_end?: boolean } | undefined;
+  const paidMarker = request.paidUse === true ? undefined : markerOf(says?.paid_marker);
+  /** Its tool prints only when it is done, so only the turn's time limit counts. */
+  const printsAtEnd = says?.prints_at_end === true;
 
   /** What the look at a report that says done found (P71), kept with the run's end. */
   const found: {
@@ -1203,6 +1200,9 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       if (spec.baseText !== undefined) spec.baseText = hide(spec.baseText);
       spec.prompt = hide(spec.prompt);
       if (message !== undefined) message = hide(message);
+      if (message !== undefined && outcome.session === undefined) {
+        return { refused: 'adapter-failure', why: NO_SESSION };
+      }
       let command: TurnCommand;
       let flags: string[];
       try {
@@ -1216,14 +1216,10 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         return { refused: 'adapter-failure', why: error.message };
       }
       // Below `full` the adapter keeps the run from asking by its own means (P22), e.g. Codex's
-      // sandbox with approval_policy never, so the "don't ask" flags are checked only at `full`.
+      // sandbox with approval_policy never, so the flags in force must be there only at `full`.
       const atFull = spec.tools === undefined || spec.tools === 'full';
-      if (atFull && !holds(command.args, flags)) {
-        return {
-          refused: 'adapter-failure',
-          why: `the turn's arguments lack the "don't ask" flags ${flags.join(' ')}`,
-        };
-      }
+      const fault = dontAskFault(command.args, flags, spec.dontAskFlags, lane.tool, atFull);
+      if (fault !== undefined) return { refused: 'adapter-failure', why: fault };
       if (command.session !== undefined && outcome.session === undefined) {
         outcome.session = command.session;
         spec.session = command.session;
@@ -1362,6 +1358,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         );
       });
       const turnSignal = AbortSignal.any([signal, afterRequest.signal, paidStop.signal]);
+      const timeoutMs = request.timeoutMs ?? settings.runs.turnTimeoutMs;
       let output: TurnOutput;
       let pidInfo: { pid?: number; startedAt?: number; ms: number };
       let recording: Promise<unknown> | undefined;
@@ -1373,8 +1370,9 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           env,
           cwd: workDir,
           stdin: command.stdin,
-          timeoutMs: request.timeoutMs ?? settings.runs.turnTimeoutMs,
-          startTimeoutMs: settings.runs.startTimeoutMs,
+          timeoutMs,
+          // Past the turn's own limit, it never comes first.
+          startTimeoutMs: settings.runs.startTimeoutMs + (printsAtEnd ? timeoutMs : 0),
           onLine: (stream, line) => {
             log.line(turn, stream, line);
             deps.watch?.line(run.id, line);
@@ -1413,9 +1411,13 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         if (result.silent) {
           outcome.turns = turn;
           lastOutput = output;
+          const hint =
+            layerLabel(part.layer) === 'built-in'
+              ? ''
+              : '; if it prints only when it is done, set `prints_at_end = true` under [adapter] in its adapter.toml';
           return {
             refused: 'adapter-failure',
-            why: `the tool printed nothing within ${settings.runs.startTimeoutMs / 1000} s and was stopped`,
+            why: `the tool printed nothing within ${settings.runs.startTimeoutMs / 1000} s and was stopped${hint}`,
           };
         }
       } finally {

@@ -204,7 +204,9 @@ export async function toolOf(
   lane: Lane,
 ): Promise<{ part: LoadedPart; program: ResolvedProgram } | string> {
   const resolution = await deps.loader.resolve('adapter', lane.tool);
-  if (!resolution) return `there's no adapter named "${lane.tool}"`;
+  if (!resolution) {
+    return `there's no adapter named "${lane.tool}"; add the tool with \`${COMMAND} create tool ${lane.tool}\``;
+  }
   try {
     const plan = await callChecked(deps.host, resolution.part, 'detect', [], DetectPlanSchema);
     const yours = allowedEnvironment(deps.settings.runs.baseEnvironment, deps.env);

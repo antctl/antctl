@@ -1027,6 +1027,18 @@ export const LIMIT_EVENTS = {
 } as const;
 
 /**
+ * The "don't ask" flags you set for an agent tool (`lane flags`): each set or reset as a row with
+ * the tool, read back on every read and checked like a limit row. Only you write them, after the
+ * typed confirmation; a session acting for you doesn't.
+ */
+export const TOOL_FLAG_EVENTS = {
+  set: 'tool.flags-set',
+  reset: 'tool.flags-reset',
+} as const;
+
+const TOOL_FLAG_TYPES: ReadonlySet<string> = new Set(Object.values(TOOL_FLAG_EVENTS));
+
+/**
  * Grants (FR-03.18–FR-03.20, ADR-0012 §3; P05 point 0.11): each given or taken back as a row with
  * the agent, its kind (`credential`, `site` or `as`), its name and who gave it, read back on every
  * read and checked like a limit row; refusals; and a retired giver's grants passing on.
@@ -1272,6 +1284,7 @@ const KEPT_BY_RESTORE: readonly string[] = [
   GRANT_EVENTS.revoked,
   GRANT_EVENTS.passed,
   CREDENTIAL_EVENTS.set,
+  ...Object.values(TOOL_FLAG_EVENTS),
 ];
 
 /** A restore's copy of a kept row carries the original's id, actor and time in `restored`. */
@@ -1335,6 +1348,7 @@ const HARNESS_ONLY: ReadonlySet<string> = new Set([
   ...Object.values(REGISTRY_EVENTS),
   ...Object.values(CALL_EVENTS),
   ...Object.values(LIMIT_EVENTS),
+  ...Object.values(TOOL_FLAG_EVENTS),
   ...Object.values(GRANT_EVENTS),
   ...Object.values(CREDENTIAL_EVENTS),
   ...Object.values(DISK_EVENTS),
@@ -3376,6 +3390,9 @@ export class Ledger {
    */
   async append(event: HistoryEvent): Promise<Appended> {
     this.checkRunScope(event);
+    if (TOOL_FLAG_TYPES.has(event.type)) {
+      throw new RefusedError(`only \`${COMMAND} lane flags\` writes ${event.type} rows`);
+    }
     const prepared = this.prepareEvent(
       event.type === WORK_EVENTS.report ? this.resolveReport(event) : event,
       false,
@@ -10828,6 +10845,67 @@ export class Ledger {
     return raws.map(toRow);
   }
 
+  /** The flags you set for `tool`; undefined when you never set them, or reset them. */
+  async toolFlags(tool: string): Promise<string[] | undefined> {
+    return this.toolFlagsOf([tool]).get(tool);
+  }
+
+  /** The flags you set, by tool; a tool that goes by its adapter's own isn't listed. */
+  async allToolFlags(): Promise<Map<string, string[]>> {
+    const types = [...TOOL_FLAG_TYPES];
+    const tools = this.db
+      .prepare(
+        `SELECT DISTINCT json_extract(body, '$.tool') AS tool FROM history
+         WHERE type IN (${types.map(() => '?').join(', ')})`,
+      )
+      .all(...types)
+      .map((raw) => String(raw.tool));
+    return this.toolFlagsOf(tools);
+  }
+
+  /** Worked out from the checked rows on every read, as limits are: never from a cache. */
+  private toolFlagsOf(tools: readonly string[]): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    for (const row of this.checkedRows('tool flag', [...TOOL_FLAG_TYPES], 'tool', tools)) {
+      const { tool, flags } = row.body as { tool: string; flags?: string[] };
+      if (row.type === TOOL_FLAG_EVENTS.set && Array.isArray(flags)) out.set(tool, flags);
+      else out.delete(tool);
+    }
+    return out;
+  }
+
+  /**
+   * Sets the flags of `tool`, or with undefined goes back to its adapter's own. Only you, after
+   * the typed confirmation: not `local`, not a run, not a session acting for you.
+   */
+  async setToolFlags(tool: string, flags: string[] | undefined): Promise<HistoryRow> {
+    const caller = this.caller;
+    if (!isIssuedCaller(caller) || caller.kind !== 'owner' || caller.through !== undefined) {
+      throw new RefusedError("only you change an agent tool's flags, typing a code to confirm", {
+        fix: `run \`${COMMAND} lane flags\` yourself, in your own terminal`,
+      });
+    }
+    if (typeof tool !== 'string' || tool === '') {
+      throw new AppError(`bad tool name ${JSON.stringify(tool)}`);
+    }
+    const bad = (flag: unknown) => typeof flag !== 'string' || flag === '' || /[\r\n]/.test(flag);
+    if (flags !== undefined && (!Array.isArray(flags) || flags.some(bad))) {
+      throw new AppError(`bad flags ${JSON.stringify(flags)}`);
+    }
+    const type = flags === undefined ? TOOL_FLAG_EVENTS.reset : TOOL_FLAG_EVENTS.set;
+    const prepared = this.prepareEvent(
+      { type, body: flags === undefined ? { tool } : { tool, flags: [...flags] } },
+      false,
+    );
+    // A redacted flag would be stored, and passed to the tool, as something else.
+    if (prepared.redactions.length > 0) {
+      throw new RefusedError("a flag looks like a secret, which isn't stored", {
+        fix: 'leave the secret out of the flags',
+      });
+    }
+    return this.db.write(`record ${type} ${tool}`, () => this.insertRow(prepared));
+  }
+
   /**
    * Writes a limit change and the rows that follow from it in one transaction, as the caller: the
    * first row, then `rest(firstId)` (a tightening's cascade, each with `via` the first row's id).
@@ -14312,6 +14390,14 @@ export class Ledger {
   /** Stamps, redacts and canonicalises an event, outside any transaction. */
   private prepareEvent(event: HistoryEvent, own: boolean, caller = this.caller): PreparedEvent {
     checkEvent(event, own);
+    // Whatever method asks: a tool's flags are yours alone; a restore copies your rows as `core`.
+    if (
+      TOOL_FLAG_TYPES.has(event.type) &&
+      !(caller.kind === 'owner' && caller.through === undefined) &&
+      !(caller.kind === 'core' && 'restored' in event.body)
+    ) {
+      throw new RefusedError(`only you write ${event.type} rows`);
+    }
     const { actor, origin } = stamp(caller);
     // A `desk` acts as you; its run goes beside the row, for its usage (ADR-0023 point 4).
     const body =

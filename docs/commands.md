@@ -1,6 +1,6 @@
 # Commands
 
-antctl runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine. These are its commands. New here? Start with [Getting started](getting-started.md).
+antctl runs coding agents (Claude Code, Codex, Antigravity CLI and OpenCode) together on your own machine; you can also [add your own tool](guides/add-your-own-agent-tool.md). These are its commands. New here? Start with [Getting started](getting-started.md).
 
 `antctl --help` shows the start. `antctl --help all` lists every command. `antctl <command> --help` shows one.
 
@@ -193,6 +193,9 @@ Nothing of yours or of an agent's is deleted or written over by itself. A merge 
 | `init`                          | Set antctl up, or add what is missing. Your first command does it.                                                |
 | `check`                         | Run a tiny test task on each agent tool's cheapest model.                                                         |
 | `lane`                          | Pause or resume a model or a tool. `lane tier` sets a model's tier. `lane cap all cheap` uses only cheap models.  |
+| `create tool <name>`            | Write an adapter for [your own agent tool](guides/add-your-own-agent-tool.md), to fill in. |
+| `check --tool <name>`           | Check one tool's adapter step by step, with two short turns of its cheapest model. |
+| `lane flags`                    | Show or set a tool's "don't ask" flags. Only you can change them. |
 | `limit`                         | Set or remove a limit on a person, process or project.                                                            |
 | `grant`, `revoke`, `credential` | Give an agent a credential, a site or a person to run as; take it back; store a value in your OS credential store. |
 | `mods`                          | List modifications.                                                                                               |

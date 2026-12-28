@@ -6,6 +6,7 @@
 // whatever another does. Each task is final right after its run (`done`, or given up as `failed`); its sessions then
 // leave the tool and its folder goes. A passing test turns back on the tool's lanes an adapter
 // failure paused. Stopped (Ctrl+C), no new test starts and each run ends `interrupted`.
+import { addToolHint } from '../adapters/facts.js';
 import { DetectPlanSchema, TestModelSchema } from '../adapters/contract.js';
 import type { Caller } from '../cli/caller.js';
 import { AppError, RefusedError } from '../errors.js';
@@ -13,6 +14,7 @@ import { HostCallError, callChecked } from '../host/client.js';
 import { CHECK_EFFORT, type Effort } from '../lanes/effort.js';
 import { clearAdapterPauses, pausedByAdapter } from '../lanes/healing.js';
 import { readLanes, type Lane } from '../lanes/lanes-file.js';
+import { cheapestFirst } from '../lanes/pick.js';
 import { resolveLane } from '../lanes/resolve.js';
 import {
   laneStateOf,
@@ -88,7 +90,7 @@ export interface CheckResult {
 }
 
 /** A lane that may be tested, with its adapter and program. */
-interface Pick {
+export interface Pick {
   name: string;
   lane: Lane;
   part: LoadedPart;
@@ -115,7 +117,7 @@ async function notTestable(
     case 'ready':
       return null;
     case 'disabled':
-      return `lane not ready: disabled, its tool isn't installed or logged in; \`${COMMAND} doctor\` says how to fix it`;
+      return `lane not ready: disabled: its tool isn't installed or logged in, or its adapter fails; \`${COMMAND} doctor\` says how to fix it`;
     case 'paused': {
       // Paused only after an adapter failure, a test may clear it: the lane is what its other
       // facts say (FR-08.19).
@@ -199,13 +201,25 @@ async function overridesBuiltIn(loader: PartsLoader, part: LoadedPart): Promise<
   return found?.part.dir === part.dir && found.shadows.some((one) => one.layer.kind === 'built-in');
 }
 
+/** What a test run asks and how it is judged, when not the check task's own. */
+export interface LaneTest {
+  prompt?: string | undefined;
+  context?: string;
+  nextMessage?: () => Promise<string | undefined>;
+  passed?: (outcome: RunOutcome) => boolean;
+  /** Told how the run ended, when there was one. */
+  onOutcome?: (outcome: RunOutcome) => void;
+  /** Told that the failure switched your override of a built-in adapter off. */
+  onSwitchedOff?: (note: string) => void;
+}
+
 /** Runs the check task on `pick` and cleans up after it. */
-async function testLane(
+export async function testLane(
   deps: CheckDeps,
   pick: Pick,
   effort: Effort,
   yours: Record<string, string>,
-  prompt: string = CHECK_PROMPT,
+  test: LaneTest = {},
 ): Promise<CheckResult> {
   const { ledger, settings } = deps;
   const assigner = ledger.as(deps.caller);
@@ -233,8 +247,9 @@ async function testLane(
       part: pick.part,
       program: pick.program,
       why: `${COMMAND} check`,
-      prompt,
-      context: CHECK_CONTEXT,
+      prompt: test.prompt ?? CHECK_PROMPT,
+      context: test.context ?? CHECK_CONTEXT,
+      ...(test.nextMessage ? { nextMessage: test.nextMessage } : {}),
       goal: 'check',
       timeoutMs: settings.runs.checkTurnTimeoutMs,
     });
@@ -265,11 +280,12 @@ async function testLane(
   result.reason = outcome.reason;
   result.effort = effort;
   result.effortUsed = outcome.run.effortUsed;
+  test.onOutcome?.(outcome);
   if (deps.signal?.aborted && outcome.reason === 'interrupted') {
     // Not tested: the check was stopped (FR-11.11).
     result.result = 'skipped';
     result.why = `the check was stopped; the run ended interrupted`;
-  } else if (checkPassed(outcome)) {
+  } else if ((test.passed ?? checkPassed)(outcome)) {
     result.result = 'passed';
     const resumed = await clearAdapterPauses(ledger, deps.home, pick.lane.tool, pick.name);
     if (resumed.length > 0) result.resumed = resumed;
@@ -298,15 +314,18 @@ async function testLane(
           errors: [outcome.why ?? 'adapter-failure'],
         },
       );
-      if (off)
-        result.why += `; your adapter ${pick.part.manifest.name} was switched off, and the built-in one is used again`;
+      if (off) {
+        const note = `your adapter ${pick.part.manifest.name} was switched off, and the built-in one is used again`;
+        result.why += `; ${note}`;
+        test.onSwitchedOff?.(note);
+      }
     }
   }
   return result;
 }
 
 /** The program and adapter of `tool`, or why it can't be tested. */
-async function toolOf(
+export async function toolOf(
   deps: CheckDeps,
   tool: string,
   yours: Record<string, string>,
@@ -354,7 +373,7 @@ export async function runChecks(
     options = { ...options, lane: resolveLane(file.lanes, options.lane) };
   if (options.lane !== undefined && !(options.lane in file.lanes)) {
     throw new AppError(`there's no lane named "${options.lane}" in lanes.toml`, {
-      fix: `see the lanes with \`${COMMAND} status\``,
+      fix: `see the lanes with \`${COMMAND} status\`${addToolHint(options.lane)}`,
     });
   }
   const states = await ledger.laneStates();
@@ -409,14 +428,15 @@ export async function runChecks(
     }
     let chosen = testable;
     if (!options.allLanes && options.lane === undefined) {
+      const cheap = cheapestFirst(testable);
       let model: string | null = null;
       try {
-        const models = testable.map(([, lane]) => lane.model);
+        const models = cheap.map(([, lane]) => lane.model);
         model = await callChecked(deps.host, found.part, 'testModel', [models], TestModelSchema);
       } catch (error) {
         if (!(error instanceof HostCallError)) throw error;
       }
-      chosen = [testable.find(([, lane]) => lane.model === model) ?? testable[0]!];
+      chosen = [cheap.find(([, lane]) => lane.model === model) ?? cheap[0]!];
     }
     for (const [name, lane] of chosen) picks.push({ name, lane, ...found });
   }
@@ -456,7 +476,7 @@ export async function runChecks(
         return;
       }
       try {
-        report(await testLane(deps, pick, effort, yours, options.prompt));
+        report(await testLane(deps, pick, effort, yours, { prompt: options.prompt }));
       } catch (error) {
         report({
           tool: pick.lane.tool,

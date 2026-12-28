@@ -4,6 +4,7 @@
 // stripped of control characters and the status marks agent tools put before it, and cut to a short
 // length. A session with no name reads `<tool> session HH:MM` (with the date when it is not
 // today's), as its start time.
+import { sessionNameOf } from '../adapters/facts.js';
 import type { Ledger, SessionRow } from '../ledger/ledger.js';
 import type { HerdrClient } from '../runtime/herdr/client.js';
 import { sessionAlive } from './outside.js';
@@ -50,11 +51,6 @@ export function cleanTitle(raw: string | null | undefined): string | undefined {
     : text;
 }
 
-/** An agent tool's short name: `claude-code` is `claude`. */
-function toolName(tool: string): string {
-  return tool.replace(/-code$/, '').replace(/-cli$/, '');
-}
-
 const two = (n: number): string => String(n).padStart(2, '0');
 
 /** `claude session 14:05`, or `claude session 20 Dec 14:05` when it began on another day. */
@@ -71,7 +67,7 @@ export function fallbackName(
   const day = today
     ? ''
     : `${at.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][at.getMonth()]} `;
-  return `${toolName(session.tool)} session ${day}${time}`;
+  return `${sessionNameOf(session.tool)} session ${day}${time}`;
 }
 
 /** What a session reads as: its name, else the fallback. */

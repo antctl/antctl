@@ -403,11 +403,13 @@ const SANDBOX: Record<Exclude<ToolLevel, 'full'>, 'read-only' | 'workspace-write
  */
 function permissions(run: RunSpec, resume: boolean): string[] {
   const level = run.tools ?? 'full';
-  if (level === 'full') return [...DONT_ASK];
+  if (level === 'full') return [...(run.dontAskFlags ?? DONT_ASK)];
   const sandbox = SANDBOX[level];
   // On Windows `workspace-write` left the run unable to write anything (P22's measured runs, 0.172.0),
   // so a level that writes runs there without the sandbox: every tool, the slim base kept.
-  if (sandbox === 'workspace-write' && run.platform === 'win32') return [...DONT_ASK];
+  if (sandbox === 'workspace-write' && run.platform === 'win32') {
+    return [...(run.dontAskFlags ?? DONT_ASK)];
+  }
   return [
     ...(resume ? ['-c', `sandbox_mode=${toml(sandbox)}`] : ['-s', sandbox]),
     '-c',
@@ -542,7 +544,7 @@ export function interactiveCommand(
   return {
     args: [
       'resume',
-      ...(options.dontAsk !== false ? DONT_ASK : ASK),
+      ...(options.dontAsk !== false ? (run.dontAskFlags ?? DONT_ASK) : ASK),
       '-c',
       'skills.include_instructions=false',
       '-c',

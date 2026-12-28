@@ -4,6 +4,7 @@
 // flow start, and never again in `status`; `doctor --verbose` keeps it.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { nameOf } from '../adapters/facts.js';
 import type { ToolLevel } from '../adapters/contract.js';
 import { COMMAND } from '../name.js';
 import type { Ledger } from '../ledger/ledger.js';
@@ -17,14 +18,6 @@ export const SETTINGS_LINE =
 
 /** How every agent is given a rule, whatever its tool. */
 const RULE_LINE = `for a rule every agent follows: \`${COMMAND} rule add everyone "<rule>"\``;
-
-/** Each agent tool as a person calls it. */
-const TOOL_NAMES: Readonly<Record<string, string>> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Gemini (Antigravity)',
-  opencode: 'OpenCode',
-};
 
 /** The whole of it in one line, for `doctor --verbose`'s details. */
 export function reachDetails(): string {
@@ -113,7 +106,7 @@ export async function firstJobLines(
   input: FirstJobInput,
 ): Promise<string[]> {
   if (!(await firstTime(ledger, folderKey(input.folder)))) return [];
-  const tool = input.tool === undefined ? undefined : TOOL_NAMES[input.tool];
+  const tool = input.tool === undefined ? undefined : nameOf(input.tool);
   const project = input.project ?? '<project>';
   const cap = (await input.budgetHolds?.())
     ? `; to cap what a project spends: \`${COMMAND} limit set ${project} budget <percent>\``

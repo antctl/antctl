@@ -3,6 +3,7 @@
 // and who created them; a folder the ledger doesn't know isn't an agent. A process that can't run
 // says why: no flow, no trigger, no `report_to` naming you or a current person, or a `skip_if`,
 // scope, lane, tier or ability nothing provides.
+import { addToolHint } from '../adapters/facts.js';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { needKinds, resolveNeeds } from '../abilities/needs.js';
@@ -141,7 +142,9 @@ export class PartCache {
 
 /** Why `lane` can't be used: not in lanes.toml. */
 export function laneProblem(lanes: LanesFile, lane: string): string | undefined {
-  return lanes.lanes[lane] === undefined ? `there's no lane "${lane}" in lanes.toml` : undefined;
+  return lanes.lanes[lane] === undefined
+    ? `there's no lane "${lane}" in lanes.toml${addToolHint(lane)}`
+    : undefined;
 }
 
 /**

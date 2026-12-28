@@ -12,9 +12,9 @@ import { RefusedError } from '../errors.js';
 import { CALL_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { START_TIME_TOLERANCE_MS } from '../proc/start-time.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
-import { ownProcessChain, programName, type ProcessInfo } from '../proc/tree.js';
+import { ownProcessChain, programName, runsOthers, type ProcessInfo } from '../proc/tree.js';
 import { actingSession } from '../sessions/acting.js';
-import { foundSession } from '../sessions/outside.js';
+import { foundSession, sessionPids } from '../sessions/outside.js';
 import { actorOf, coreCaller, ownerCaller, type Caller } from './caller.js';
 import type { Io } from './context.js';
 
@@ -70,11 +70,45 @@ export interface ConfirmDeps {
   io: Io;
   /** As the verified caller. */
   ledger: Ledger;
-  /** The agent tools' program names, from each adapter's `detect` plan. */
+  /**
+   * The agent tools' program names, and the whole path of the script of each that a runtime such as
+   * node starts (`toolProgramNames`).
+   */
   toolPrograms: readonly string[];
   /** The code to print; a random one by default. For tests. */
   code?: () => string;
   timeoutMs?: number;
+}
+
+/** A path as it is compared: one kind of slash, none doubled, in lowercase. */
+const samePath = (text: string): string => text.replace(/[\\/]+/g, '/').toLowerCase();
+
+/** The agent tool among `chain`, as words for a refusal; undefined when none is known there. */
+function toolAround(
+  chain: readonly ProcessInfo[],
+  programs: readonly string[],
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const isPath = (one: string): boolean => /[\\/]/.test(one);
+  // A runtime's own name would refuse everyone: this command runs in one too.
+  const names = new Set(
+    programs.filter((one) => !isPath(one) && !runsOthers(one)).map((one) => programName(one)),
+  );
+  const scripts = programs.filter(isPath);
+  const named = sessionPids(env);
+  // The first is this command itself, which may name a tool's script in its arguments.
+  for (const [at, one] of chain.entries()) {
+    if ([one.name, one.script].some((name) => name !== undefined && names.has(programName(name)))) {
+      return `${one.script ?? one.name} (pid ${one.pid})`;
+    }
+    if (at === 0) continue;
+    const line = one.commandLine === undefined ? undefined : samePath(one.commandLine);
+    const script = scripts.find((file) => line?.includes(samePath(file)));
+    if (script !== undefined) return `${script} (pid ${one.pid})`;
+    const session = named.find((tool) => tool.pid === one.pid);
+    if (session) return `${session.tool} (pid ${one.pid})`;
+  }
+  return undefined;
 }
 
 /** The running run whose agent process is among `chain`, if any (the call is inside its tree). */
@@ -127,12 +161,8 @@ export async function confirmByTyping(deps: ConfirmDeps, request: ConfirmRequest
   const chain = await (io.processChain ?? ownProcessChain)();
   const inside = await runAround(ledger, chain);
   if (inside) return refuse(`it runs inside run ${inside}'s process tree`);
-  const tools = new Set(deps.toolPrograms.map((name) => programName(name)));
-  const tool = chain.find((parent) =>
-    [parent.name, parent.script].some((name) => name !== undefined && tools.has(programName(name))),
-  );
-  if (tool)
-    return refuse(`it runs under ${tool.script ?? tool.name} (pid ${tool.pid}), an agent tool`);
+  const tool = toolAround(chain, deps.toolPrograms, io.env);
+  if (tool !== undefined) return refuse(`it runs under ${tool}, an agent tool`);
   const code = (deps.code ?? confirmationCode)();
   const timeoutMs = deps.timeoutMs ?? CONFIRM_TIMEOUT_MS;
   io.stdout(

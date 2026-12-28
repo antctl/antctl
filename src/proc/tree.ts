@@ -47,6 +47,18 @@ export interface ProcessInfo {
   path?: string;
   /** The file name of the script a runtime runs, e.g. `codex` for `node /usr/bin/codex` (Linux). */
   script?: string;
+  /** The whole command line of a runtime such as node, whose name doesn't tell the tool (Windows). */
+  commandLine?: string;
+}
+
+/** Programs that run other programs or scripts, so their name tells nothing of an agent tool. */
+const RUNTIMES = /^(?:node|bun|deno|pythonw?[\d.]*)$/i;
+const SHELLS = /^(?:cmd|powershell|pwsh|bash|sh|zsh|fish)$/i;
+
+/** True for a runtime's or a shell's program name. */
+export function runsOthers(name: string): boolean {
+  const plain = programName(name);
+  return RUNTIMES.test(plain) || SHELLS.test(plain);
 }
 
 /** The longest chain walked; a real one is a dozen at most. */
@@ -54,21 +66,23 @@ const MAX_DEPTH = 64;
 
 /**
  * Windows: every process in one query, times as Unix ms, fields split by `|`, which no file name
- * holds.
+ * holds. A runtime's command line comes last.
  */
 export function windowsTreeQuery(): string[] {
   const command =
     'Get-CimInstance Win32_Process | ForEach-Object ' +
-    "{ '{0}|{1}|{2}|{3}|{4}' -f $_.ProcessId, $_.ParentProcessId, " +
-    '([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name, $_.ExecutablePath }';
+    "{ $line = ''; if ($_.Name -match '^(node|bun|deno|pythonw?[0-9.]*)\\.exe$') " +
+    "{ $line = $_.CommandLine -replace '[\\r\\n]+', ' ' }; " +
+    "'{0}|{1}|{2}|{3}|{4}|{5}' -f $_.ProcessId, $_.ParentProcessId, " +
+    '([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name, $_.ExecutablePath, $line }';
   return ['-NoProfile', '-NonInteractive', '-Command', command];
 }
 
-/** Parses `<pid>|<ppid>|<unix ms>|<name>|<path>` lines; a line without a start time is skipped. */
+/** Parses `<pid>|<ppid>|<unix ms>|<name>|<path>|<command line>` lines; a line without a start time is skipped. */
 export function parseWindowsTree(stdout: string): Map<number, ProcessInfo> {
   const table = new Map<number, ProcessInfo>();
   for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s*(\d+)\|(\d+)\|(-?\d+)\|([^|]*)\|([^|]*?)\s*$/.exec(line);
+    const match = /^\s*(\d+)\|(\d+)\|(-?\d+)\|([^|]*)\|([^|]*?)\s*(?:\|(.*))?$/.exec(line);
     if (!match) continue;
     const info: ProcessInfo = {
       pid: Number(match[1]),
@@ -77,6 +91,8 @@ export function parseWindowsTree(stdout: string): Map<number, ProcessInfo> {
       name: match[4]!,
     };
     if (match[5]) info.path = match[5];
+    const commandLine = match[6]?.trim();
+    if (commandLine) info.commandLine = commandLine;
     table.set(info.pid, info);
   }
   return table;

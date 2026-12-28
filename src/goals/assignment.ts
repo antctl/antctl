@@ -7,6 +7,7 @@
 // the assignee needs; a person works in the task's project (P17); a bare lane's credentials are
 // ones its assigner holds. The dispatcher checks them all again at the start, since limits change
 // (ADR-0027).
+import { addToolHint } from '../adapters/facts.js';
 import { abilityProblem, worksIn, type AgentInfo } from '../agents/load.js';
 import { COMMAND } from '../name.js';
 import { agentDir, GLOBAL_SCOPE } from '../agents/files.js';
@@ -140,7 +141,9 @@ export async function assignmentProblems(
   limit(checkDepth(links));
   const lane = lanes.lanes[assignment.lane];
   if (!lane) {
-    problems.push({ why: `there's no lane ${assignment.lane} in lanes.toml` });
+    problems.push({
+      why: `there's no lane ${assignment.lane} in lanes.toml${addToolHint(assignment.lane)}`,
+    });
     return problems;
   }
   const assignee = await heldLimits(ledger, bare ? 'bare' : assignment.owner);

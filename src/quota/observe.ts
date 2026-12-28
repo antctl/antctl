@@ -8,6 +8,7 @@
 // single run is never believed, nor a weight that makes a cheaper model heavier than a stronger one.
 // Nothing is learned from a time a session of yours on the same tool was open. A write edits only its own line of lanes.toml, under the file-history
 // lease, as the harness, with a `quota.learned` row; a value you set by hand is never overwritten.
+import { factsOf } from '../adapters/facts.js';
 import { AppError } from '../errors.js';
 import { removeTomlValue, setTomlValue } from '../files/toml-edit.js';
 import { weightedAmount } from '../limits/check.js';
@@ -149,8 +150,15 @@ async function outsideUse(ledger: Ledger, lanes: LanesFile, pool: string): Promi
     .filter((lane) => lane.pool === pool)
     .map((lane) => lane.tool);
   const open = (await ledger.sessions())
-    // A session's tool is its program's name, e.g. `claude` for the tool `claude-code`.
-    .filter((one) => tools.some((tool) => tool === one.tool || tool.startsWith(`${one.tool}-`)))
+    // A session's tool is the name its adapter gives sessions, e.g. `claude` for `claude-code`;
+    // with none said, the tool's name or its first part.
+    .filter((one) =>
+      tools.some((tool) => {
+        const name = factsOf(tool)?.session?.name;
+        if (name !== undefined) return name === one.tool;
+        return tool === one.tool || tool.startsWith(`${one.tool}-`);
+      }),
+    )
     .map((one) => ({
       from: Date.parse(one.startedAt),
       to: one.endedAt === null ? Infinity : Date.parse(one.endedAt),

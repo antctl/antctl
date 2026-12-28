@@ -64,6 +64,9 @@ function trimWords(trim: { base: boolean; tools: string }): string {
   return [...(trim.base ? ['base'] : []), ...(tools ? [tools] : [])].join('+') || 'none';
 }
 
+/** Why a tool's models can't run; the facts don't hold which of the three it is. */
+const NOT_READY = `not installed, logged out, or its adapter fails; \`${COMMAND} doctor\` says which`;
+
 /** Why a lane isn't ready, from its facts, for the status table. */
 function laneWhy(lane: LaneStatus): string {
   const facts = lane.facts;
@@ -71,7 +74,7 @@ function laneWhy(lane: LaneStatus): string {
   const out: string[] = [];
   if (facts.pauses.includes('you')) out.push('paused by you');
   if (facts.pauses.includes('adapter')) out.push('paused after an adapter failure');
-  if (facts.installed === false) out.push('not installed or logged in');
+  if (facts.installed === false) out.push(NOT_READY);
   if (facts.installed === null) out.push('doctor has not looked yet');
   if (facts.quota !== 'fine') out.push(`pool ${facts.quota}`);
   return out.join(', ');
@@ -564,7 +567,7 @@ function plainState(lane: LaneStatus): string {
     case 'out-of-quota':
       return 'used up for now';
     case 'disabled':
-      return "can't run (not installed or logged in)";
+      return `can't run (${NOT_READY})`;
     default:
       return 'not checked yet';
   }
@@ -575,7 +578,7 @@ const STATE_ORDER = [
   'used up for now',
   'off',
   'paused after a failure',
-  "can't run (not installed or logged in)",
+  `can't run (${NOT_READY})`,
   'not checked yet',
 ];
 

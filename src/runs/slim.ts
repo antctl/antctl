@@ -2,6 +2,7 @@
 // own base prompt on a tool that can trim it, and the report lines every first prompt ends with. The
 // worker text is R08 round 3's, with the report's five fields as they are today.
 import { readFileSync } from 'node:fs';
+import { nameOf } from '../adapters/facts.js';
 import {
   NO_TRIM,
   TOOL_LEVELS,
@@ -108,17 +109,9 @@ export function usedOf(wanted: Wanted, trim: Trim): Used {
   };
 }
 
-/** An agent tool as people call it; any other by its own name. */
-const TOOL_WORDS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-  opencode: 'OpenCode',
-};
-
 /** A tool as people call it. */
 export function toolName(tool: string): string {
-  return TOOL_WORDS[tool] ?? tool;
+  return nameOf(tool);
 }
 
 /**
@@ -132,7 +125,7 @@ export function toolsRun(
 ): { level: ToolLevel; limit?: string } {
   const used = usedOf(wanted, trim);
   if (used.honoured.tools) return { level: used.tools };
-  const name = TOOL_WORDS[tool] ?? tool;
+  const name = toolName(tool);
   return {
     level: 'full',
     limit: trim.tools === 'none' ? `${name} can't limit its tools` : `${name} runs every tool here`,
@@ -144,7 +137,7 @@ export function toolsRun(
  * The `run.started` row's `honoured` is the record; this is the early warning.
  */
 export function trimNotes(tool: string, wanted: Wanted, trim: Trim): string[] {
-  const name = TOOL_WORDS[tool] ?? tool;
+  const name = toolName(tool);
   const used = usedOf(wanted, trim);
   const notes: string[] = [];
   // Its tools are worded where the job's level is (`toolsRun`), so only the base is said here.

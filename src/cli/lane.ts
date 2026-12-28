@@ -1,4 +1,6 @@
+import { addToolHint } from '../adapters/facts.js';
 import { detectTool } from '../adapters/detect.js';
+import { flagsCommand } from './lane-flags.js';
 import { otherCompaniesCommand, similarCommand } from './lane-similar.js';
 import { AppError, UsageError } from '../errors.js';
 import { capWords, isToolCap, setToolCap, toolCaps, TOOL_CAPS } from '../lanes/caps.js';
@@ -18,7 +20,7 @@ async function knownLane(ctx: Context, name: string): Promise<Lane> {
   const lane = file.lanes[resolveLane(file.lanes, name)];
   if (!lane) {
     throw new AppError(`there's no model named "${name}" in lanes.toml`, {
-      fix: `see the models with \`${COMMAND} status\``,
+      fix: `see the models with \`${COMMAND} status\`${addToolHint(name)}`,
     });
   }
   return lane;
@@ -38,7 +40,7 @@ export async function lanesNamed(
   const short = resolveLane(file.lanes, name);
   if (file.lanes[short]) return { lanes: [short] };
   throw new AppError(`there's no model or tool named "${name}" in lanes.toml`, {
-    fix: `see the models with \`${COMMAND} status\``,
+    fix: `see the models with \`${COMMAND} status\`${addToolHint(name)}`,
   });
 }
 
@@ -341,6 +343,7 @@ export const laneCommand: CommandSpec = {
     toggleCommand,
     tierCommand,
     capCommand,
+    flagsCommand,
     similarCommand,
     otherCompaniesCommand,
   ],

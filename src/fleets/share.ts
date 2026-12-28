@@ -2,19 +2,23 @@
 // models only this computer has, with known secrets hidden, and a list of what to read before you
 // post it. Nothing is sent anywhere.
 import { homedir, userInfo } from 'node:os';
+import { shippedFacts } from '../adapters/facts.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import { TIER_RANK } from '../lanes/pick.js';
 import type { HiddenValue } from '../redact/patterns.js';
 import { SECRET_PATTERNS, storedPatterns } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 
-/** The agent tools antctl knows from the start: others may well have them too. */
-const COMMON_TOOLS = new Set(['claude-code', 'codex', 'antigravity']);
+/** A shipped tool that runs one company's own models: others may well have it too. */
+const commonTool = (tool: string): boolean =>
+  shippedFacts().some(
+    (one) => one.tool === tool && one.runsModels !== undefined && one.runsModels !== '{provider}',
+  );
 
 /** True for a model others are unlikely to have: of another tool, or of no known vendor. */
 export function machineOnly(lanes: LanesFile, name: string): boolean {
   const lane = lanes.lanes[name];
-  return !lane || !COMMON_TOOLS.has(lane.tool) || lane.vendor === 'unknown';
+  return !lane || !commonTool(lane.tool) || lane.vendor === 'unknown';
 }
 
 /** A model others are likely to have in place of `name`: of the same tier, else the nearest above. */

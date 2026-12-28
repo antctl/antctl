@@ -4,6 +4,7 @@ import { Command, CommanderError, Help, type Option } from 'commander';
 import { HELP_ALL, asksHelpAll } from './help-table.js';
 import { appVersion } from '../app.js';
 import { EXIT, AppError, QuietExit, UsageError, errorLine, type ExitCode } from '../errors.js';
+import { useColony } from '../adapters/facts.js';
 import { homeIsSetUp, resolveHome } from '../home/home.js';
 import { COLONY_ENV, COMMAND, DEFAULT_COLONY, PRODUCT_NAME } from '../name.js';
 import { renderAnsiLogo, type LogoStream } from '../logo.js';
@@ -407,6 +408,7 @@ async function setUpOnFirstRun(
 ): Promise<void> {
   if (!spec.needsHome) return;
   const home = resolveHome({ flag: options.colony, env: io.env, cwd: io.cwd, homedir: io.homedir });
+  useColony(home.dir);
   if (homeIsSetUp(home.dir)) return;
   if (home.source !== 'default') {
     throw new AppError(`no colony at ${home.dir}`, {
@@ -444,6 +446,7 @@ export async function setUpQuietly(ctx: Context, initSpec: CommandSpec): Promise
 
 function contextFor(options: GlobalOptions, io: Io): Context {
   const home = resolveHome({ flag: options.colony, env: io.env, cwd: io.cwd, homedir: io.homedir });
+  useColony(home.dir);
   let settings: Promise<Settings> | undefined;
   return {
     io,

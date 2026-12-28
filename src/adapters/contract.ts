@@ -101,6 +101,8 @@ export const DetectResultSchema = v.pipe(
     models: v.array(ModelInfoSchema),
     /** The pools those models bill to, with their limit windows (ADR-0030). */
     pools: v.array(PoolInfoSchema),
+    /** True for a `ready` tool when nothing looked whether it is logged in. */
+    loginUnchecked: v.optional(v.boolean()),
     /** How to fix a missing tool or login. */
     fix: v.optional(text),
     /** Models the tool lists that the adapter doesn't offer as lanes by itself. */
@@ -298,6 +300,12 @@ export interface RunSpec {
    * for them. None is the same as no abilities.
    */
   needs?: RunNeeds;
+  /**
+   * The owner's own "don't ask" flags for this tool, in place of the adapter's `permissionFlags()`;
+   * present only when the owner set them, and then may be empty. `InteractiveOptions.dontAsk` is
+   * something else: only whether an interactive session gets such flags at all.
+   */
+  dontAskFlags?: string[];
   /** What of your setup it gets (`own_setup`). */
   own?: OwnRun;
   /** A review by the tool's own reviewer (`reviewer()`), which changes no file. */
@@ -535,8 +543,11 @@ export interface SessionRecordInput {
   after: AfterTurnInput;
 }
 
-/** What `permissionFlags()` returns: arguments every turn's argv must hold, in this order. */
-export const PermissionFlagsSchema = v.pipe(v.array(text), v.minLength(1));
+/**
+ * What `permissionFlags()` returns: arguments every turn's argv must hold, in this order; empty for
+ * a tool that never asks.
+ */
+export const PermissionFlagsSchema = v.array(text);
 
 /**
  * What `askFlags()` returns (P21 part 1): the arguments that make the tool's interactive mode ask
@@ -737,73 +748,239 @@ export type ParsedSession = v.InferOutput<typeof ParsedSessionSchema>;
 /** How a step, a job or a script names the tool's own reviewer (`review`). */
 export const BUILT_IN = 'built-in';
 
-/** Every function of the contract (ADR-0017), each called by this app through the host. */
+/**
+ * Every function of the contract (ADR-0017), each called by this app through the host: what it takes
+ * and returns in words, and for an optional one what the tool can't do without it (read after
+ * "without <name>: ").
+ */
 export const ADAPTER_FUNCTIONS = {
-  detect: { returns: 'the commands that tell installed, logged in and models' },
-  parseDetect: { returns: "the tool's state, version, models and pools" },
-  supports: { returns: 'the kinds of ability need it can turn on' },
-  testModel: { returns: 'the model a test task uses: the cheapest' },
+  detect: {
+    takes: '',
+    returns: 'the commands that tell installed, logged in and models',
+  },
+  parseDetect: {
+    takes: 'whether the program was found, its path and what the commands printed',
+    returns: "the tool's state, version, models and pools",
+  },
+  supports: {
+    takes: '',
+    returns: 'the kinds of ability need it can turn on',
+    without:
+      'it gets no agent whose abilities need a program, a tool server, a browser, a credential or the web',
+  },
+  testModel: {
+    takes: 'the model names, the cheapest tier first',
+    returns: 'the model a test task uses: the cheapest',
+    without: 'a test task uses the first model of its cheapest tier',
+  },
   startCommand: {
+    takes: 'the run',
     returns:
       'argv with the model and effort, stdin, setting variables, config files, the session id',
   },
-  resumeCommand: { returns: 'the same for the next turn of the same session' },
+  resumeCommand: {
+    takes: 'the run, the session id and the new message',
+    returns: 'the same for the next turn of the same session',
+  },
   sessionCheck: {
+    takes: 'the run and the session id',
     returns:
       'how to tell that a session to go on in is gone, when the tool makes a new one silently',
+    without: "a tool that silently replaces a lost session isn't noticed",
   },
   interactiveCommand: {
+    takes: 'the run, and the session to open, the context file and whether not to ask',
     returns:
       "argv, variables and files for the tool's interactive mode on a session, or a first turn first",
+    without: "its terminal can't be taken over",
   },
   ownSetup: {
+    takes: '',
     returns:
       'where the tool keeps the skills, subagents, commands, tool servers, hooks and plug-ins you set up, and which a run can get',
+    without: 'its runs get only your skills, listed by antctl',
+  },
+  reviewer: {
+    takes: '',
+    returns: "the tool's own reviewer, or null",
+    without: "a built-in review uses antctl's review text",
+  },
+  reviewResult: {
+    takes: "the review turn's output and what afterTurn's steps read",
+    returns: "what the tool's own reviewer found",
+    without: "findings its own reviewer keeps outside its answer can't be read",
   },
   abilityConfig: {
+    takes: "the run's needs",
     returns: "the run's tool servers and web tools as the tool's arguments, variables and files",
+    without: 'its tool servers and web tools are only what its turn commands set',
   },
-  permissionFlags: { returns: 'the tool\'s "don\'t ask" flags' },
-  askFlags: { returns: 'the tool\'s "ask first" flags for its interactive mode, or null' },
+  permissionFlags: {
+    takes: '',
+    returns: 'the tool\'s "don\'t ask" flags',
+  },
+  askFlags: {
+    takes: '',
+    returns: 'the tool\'s "ask first" flags for its interactive mode, or null',
+    without: "it counts as a tool that can't ask first",
+  },
   trim: {
+    takes: 'the platform',
     returns:
       "whether the tool can take the harness's short base, and how closely it keeps a tool level",
+    without: 'it keeps its own base prompt and all of its tools',
   },
-  parseTurn: { returns: 'session id, actions, refusals, and what a failure points at' },
-  parseReport: { returns: "the run's last output, where a report may be" },
-  afterTurn: { returns: 'commands and session files to read for usage' },
-  parseUsage: { returns: 'tokens or runs, reported or estimated, and window shares' },
-  isLimitError: { returns: 'whether the tool hit its quota, and the reset time' },
-  quotaCheck: { returns: "commands that tell the pool's window shares with no model call" },
-  parseQuota: { returns: "the window shares in quotaCheck's outputs" },
-  cleanup: { returns: "how to remove a final task's sessions from the tool" },
-  userFiles: { returns: 'your user-level files of the tool' },
-  sessionRecord: { returns: "what tells a finished interactive session's usage" },
+  parseTurn: {
+    takes: "the turn's output",
+    returns: 'session id, actions, refusals, and what a failure points at',
+    without: "its session id, actions and refusals aren't read, only whether a turn failed",
+  },
+  parseReport: {
+    takes: "the turn's output",
+    returns: "the run's last output, where a report may be",
+  },
+  afterTurn: {
+    takes: 'the run',
+    returns: 'commands and session files to read for usage',
+    without: 'nothing more is read after a turn to count its use',
+  },
+  parseUsage: {
+    takes: "the turn's output, what afterTurn's steps read and the session's earlier totals",
+    returns: 'tokens or runs, reported or estimated, and window shares',
+    without: 'its use is counted as runs',
+  },
+  isLimitError: {
+    takes: "the turn's output",
+    returns: 'whether the tool hit its quota, and the reset time',
+    without: "a used-up quota isn't told apart from other failures",
+  },
+  quotaCheck: {
+    takes: '',
+    returns: "commands that tell the pool's window shares with no model call",
+    without: "its limits can't be checked without a run",
+  },
+  parseQuota: {
+    takes: "what quotaCheck's steps read",
+    returns: "the window shares in quotaCheck's outputs",
+    without: "what its quota check reads isn't understood",
+  },
+  cleanup: {
+    takes: 'the run',
+    returns: "how to remove a final task's sessions from the tool",
+    without: 'its sessions stay in the tool',
+  },
+  userFiles: {
+    takes: '',
+    returns: 'your user-level files of the tool',
+    without: "changes to your own files of the tool aren't noted",
+  },
+  sessionRecord: {
+    takes: 'the run and the session id',
+    returns: "what tells a finished interactive session's usage",
+    without: "the use of a session you run by hand isn't read",
+  },
   sessionUsage: {
+    takes: "the run, and what sessionRecord's steps read before and after",
     returns: "an interactive session's tokens or runs, from its record before and after",
+    without: "the use of a session you run by hand isn't counted from its record",
   },
-  finalText: { returns: "a headless turn's last answer" },
+  finalText: {
+    takes: "the turn's output",
+    returns: "a headless turn's last answer",
+    without: 'its last answer is what parseReport finds',
+  },
   historySource: {
+    takes: 'the folder',
     returns:
       "where the tool keeps a folder's sessions, how one is matched, and its own instruction and memory files",
+    without: 'it has no history of past sessions to read',
   },
   trustFolder: {
+    takes: "the folder, your home folder, the platform and the tool's variables",
     returns:
       "the edits to the tool's own settings that mark a folder trusted, before a main session opens",
+    without: 'it may ask you to trust a folder when its terminal opens',
   },
   parseSession: {
+    takes: "a session's text",
     returns: 'one session: id, folder, start and end, model and vendor, the messages in order',
+    without: "its past sessions can't be read",
   },
-} as const;
+} as const satisfies Record<keyof Adapter, { takes: string; returns: string; without?: string }>;
 
 export type AdapterFunction = keyof typeof ADAPTER_FUNCTIONS;
 
-/** The shape of an adapter module, for adapter authors (built-in adapters are typed with it). */
-export interface AdapterModule {
+/** The functions every adapter needs; each other one has a default or a way without it. */
+export const REQUIRED_FUNCTIONS: readonly AdapterFunction[] = [
+  'detect',
+  'parseDetect',
+  'startCommand',
+  'resumeCommand',
+  'parseReport',
+  'permissionFlags',
+];
+
+/** The optional functions whose lack you notice most: `check --tool` and `doctor` name these. */
+export const MOST_MISSED: readonly AdapterFunction[] = [
+  'interactiveCommand',
+  'supports',
+  'trim',
+  'parseUsage',
+  'isLimitError',
+  'historySource',
+];
+
+type Defaults = {
+  [F in keyof Adapter]?: (
+    ...args: Parameters<NonNullable<Adapter[F]>>
+  ) => ReturnType<NonNullable<Adapter[F]>>;
+};
+
+/** The last line of `text` that isn't empty. */
+const lastLine = (text: string): string | undefined =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .findLast((line) => line !== '');
+
+/**
+ * What an adapter without a function answers, for the ones the app calls with no way of its own
+ * without them (`callChecked`).
+ */
+export const ADAPTER_DEFAULTS = {
+  supports: () => [],
+  testModel: (models) => models[0] ?? null,
+  abilityConfig: () => ({ args: [] }),
+  parseTurn: (output) => {
+    const turn: ParsedTurn = { actions: [], refusals: [] };
+    if (!output.timedOut && output.error === undefined && output.code === 0) return turn;
+    const what = output.timedOut
+      ? 'timed out'
+      : output.error !== undefined
+        ? `couldn't start: ${output.error}`
+        : 'failed';
+    const line = lastLine(output.stderr) ?? lastLine(output.stdout);
+    const exit = `exit code ${output.code ?? output.signal ?? 'none'}`;
+    const message = `the turn ${what} (${exit})${line === undefined ? '' : `: ${line}`}`;
+    return { ...turn, failure: { kind: 'other', message } };
+  },
+  afterTurn: () => ({}),
+  parseUsage: () => ({ unit: 'runs', source: 'estimated', amounts: { runs: 1 } }),
+  isLimitError: () => ({ limited: false }),
+  quotaCheck: () => ({}),
+  parseQuota: () => [],
+  cleanup: () => ({}),
+  userFiles: () => [],
+} satisfies Defaults;
+
+/** The shape of any adapter module: six functions are required (`REQUIRED_FUNCTIONS`). */
+export interface Adapter {
   detect(): DetectPlan;
   parseDetect(input: DetectInput): DetectResult;
-  supports(): Supports;
-  testModel(models: string[]): string | null;
+  /** Optional: without it the tool turns on no kind of ability need. */
+  supports?(): Supports;
+  /** Optional: without it a test task uses the first model of its cheapest tier. */
+  testModel?(models: string[]): string | null;
   startCommand(run: RunSpec): TurnCommand;
   resumeCommand(run: RunSpec, session: string, message: string): TurnCommand;
   /**
@@ -821,7 +998,8 @@ export interface AdapterModule {
   reviewer?(): Reviewer;
   /** With `reviewer().reads`: the findings of a review turn, from its output and session files. */
   reviewResult?(output: TurnOutput, after: AfterTurnInput): ReviewResult;
-  abilityConfig(needs: RunNeeds): AbilityConfig;
+  /** Optional: without it there are no arguments for abilities (`{ args: [] }`). */
+  abilityConfig?(needs: RunNeeds): AbilityConfig;
   permissionFlags(): string[];
   /**
    * Optional (P21 part 1): the flags of the tool's interactive "ask first" mode; none when it asks
@@ -834,19 +1012,27 @@ export interface AdapterModule {
    * Node names it, for a tool whose sandbox differs there.
    */
   trim?(platform: string): Trim;
-  parseTurn(output: TurnOutput): ParsedTurn;
+  /** Optional: without it no session, action or refusal is read, only whether the turn failed. */
+  parseTurn?(output: TurnOutput): ParsedTurn;
   parseReport(output: TurnOutput): ReportText;
-  afterTurn(run: RunSpec): ToolSteps;
-  parseUsage(
+  /** Optional: without it nothing is run or read after a turn. */
+  afterTurn?(run: RunSpec): ToolSteps;
+  /** Optional: without it each turn counts as one estimated run. */
+  parseUsage?(
     output: TurnOutput,
     after: AfterTurnInput,
     previous: Record<string, number> | null,
   ): Usage;
-  isLimitError(output: TurnOutput): Limit;
-  quotaCheck(): ToolSteps;
-  parseQuota(after: AfterTurnInput): ReportedWindow[];
-  cleanup(run: RunSpec): ToolSteps;
-  userFiles(): string[];
+  /** Optional: without it no failure is taken for a used-up quota. */
+  isLimitError?(output: TurnOutput): Limit;
+  /** Optional: without it the pool's window shares aren't checked without a run. */
+  quotaCheck?(): ToolSteps;
+  /** Optional: without it the quota check shows no window shares. */
+  parseQuota?(after: AfterTurnInput): ReportedWindow[];
+  /** Optional: without it the tool's sessions are left where they are. */
+  cleanup?(run: RunSpec): ToolSteps;
+  /** Optional: without it changes to your own files of the tool aren't noted. */
+  userFiles?(): string[];
   /** Optional, with `sessionUsage`: without them a desk counts as one estimated run. */
   sessionRecord?(run: RunSpec, session: string): ToolSteps;
   sessionUsage?(run: RunSpec, input: SessionRecordInput): Usage;
@@ -864,6 +1050,9 @@ export interface AdapterModule {
    */
   trustFolder?(input: TrustInput): TrustEdit[];
 }
+
+/** A shipped adapter: it also has every function the app has only a default for. */
+export type AdapterModule = Adapter & Required<Pick<Adapter, keyof typeof ADAPTER_DEFAULTS>>;
 
 /** What `trustFolder` is asked about: the main session's folder, your home folder and the tool's variables. */
 export interface TrustInput {

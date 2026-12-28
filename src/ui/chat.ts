@@ -27,6 +27,55 @@ export type ChatItem =
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
+const isObject = (value: Json): boolean =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** True for an event only one of the four agent tools with a form of its own here prints. */
+function hasOwnForm(event: Json): boolean {
+  const type = typeof event.type === 'string' ? event.type : '';
+  return (
+    (['init', 'step_update', 'result'].includes(event.event) && isObject(event[event.event])) ||
+    /^(?:thread|turn|item)\./.test(type) ||
+    ((isObject(event.part) || (type === 'error' && isObject(event.error))) &&
+      event.sessionID !== undefined) ||
+    ((type === 'system' || type === 'result') && typeof event.subtype === 'string') ||
+    ((type === 'assistant' || type === 'user') && Array.isArray(event.message?.content)) ||
+    type === 'rate_limit_event'
+  );
+}
+
+/** The usual fields for what an agent says, tried in this order. */
+const TEXT_FIELDS = ['text', 'content', 'message', 'result', 'response'];
+
+/** What a JSON value of no known form says, or '' when none of the usual fields holds a text. */
+function saidIn(value: Json, depth = 0): string {
+  if (typeof value === 'string') return value;
+  if (depth > 4 || typeof value !== 'object' || value === null) return '';
+  if (Array.isArray(value)) {
+    return value
+      .map((one) => saidIn(one, depth + 1))
+      .filter((one) => one.trim() !== '')
+      .join('\n');
+  }
+  // What you said, e.g. the job itself printed back.
+  if (value.role === 'user' || value.type === 'user') return '';
+  for (const field of TEXT_FIELDS) {
+    const said = saidIn(value[field], depth + 1);
+    if (said.trim() !== '') return said;
+  }
+  return '';
+}
+
+/** What an event of no known form gives as an error, or '' when it is none. */
+function errorIn(event: Json): string {
+  const error = event.error;
+  const said = typeof error === 'string' ? error : isObject(error) ? saidIn(error) : '';
+  if (said.trim() !== '') return said;
+  const failed = event.type === 'error' || event.event === 'error' || event.is_error === true;
+  if (!failed) return '';
+  return saidIn(event) || (isObject(error) ? plainText(error) : '') || 'error';
+}
+
 /** The most of a result that is kept: it shows as one line. */
 const RESULT_CHARS = 300;
 
@@ -57,6 +106,11 @@ export class Chat {
   /** An Antigravity message, as its pieces arrive. */
   private pieces: { raw: string; item: Extract<ChatItem, { kind: 'text' }> } | undefined;
 
+  /** One of the four tools with a form of its own printed this: what it leaves out stays out. */
+  private ownForm = false;
+  /** Says that the output can't be shown, until some of it can. */
+  private unread: ChatItem | undefined;
+
   /** One line of the full log. */
   add(entry: { stream?: unknown; line?: unknown }): void {
     const line = typeof entry.line === 'string' ? entry.line : '';
@@ -74,6 +128,8 @@ export class Chat {
       }
     }
     if (event === undefined) return this.plain(line);
+    this.ownForm ||= hasOwnForm(event);
+    if (!this.ownForm) return this.other(event);
     if (event.event === 'step_update') return this.antigravity(event.step_update);
     if (event.event !== undefined) return this.antigravityRun(event);
     if (event.item !== undefined || /^(?:turn|thread)\./.test(event.type)) return this.codex(event);
@@ -94,8 +150,45 @@ export class Chat {
     else this.say(line);
   }
 
+  /** JSON of another agent tool: its text, whatever else it holds. */
+  private other(event: Json): void {
+    const error = clean(errorIn(event)).trim();
+    const text = clean(saidIn(event)).trim();
+    // An error's own words show once, as the error.
+    const failed = event.type === 'error' || event.event === 'error' || event.is_error === true;
+    const said = failed || text === error ? '' : text;
+    if (error !== '') {
+      if (said !== '') this.say(said);
+      this.readable();
+      const last = this.items.at(-1);
+      if (last?.kind !== 'note' || last.text !== `✗ ${error}`) this.note(`✗ ${error}`, 'bad');
+      return;
+    }
+    if (said === '') {
+      if (this.items.length > 0) return;
+      this.unread = {
+        kind: 'note',
+        text: "its output is JSON with no text I know how to show; the run's log has all of it",
+        tone: 'muted',
+      };
+      this.items.push(this.unread);
+      return;
+    }
+    const last = this.items.at(-1);
+    // A last event often says the whole answer once more.
+    if (last?.kind !== 'text' || last.text !== said) this.say(said);
+  }
+
   private say(text: string): void {
-    if (text.trim() !== '') this.items.push({ kind: 'text', text: clean(text).trim() });
+    if (text.trim() === '') return;
+    this.readable();
+    this.items.push({ kind: 'text', text: clean(text).trim() });
+  }
+
+  /** Some of the output can be shown after all. */
+  private readable(): void {
+    if (this.unread !== undefined) this.items.splice(this.items.indexOf(this.unread), 1);
+    this.unread = undefined;
   }
 
   private note(text: string, tone: Tone): void {

@@ -1,5 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import js from '@eslint/js';
 import globals from 'globals';
+import { parse } from 'smol-toml';
 import tseslint from 'typescript-eslint';
 
 // Only src/ledger/ may use node:sqlite (ADR-0028). Static imports are caught by no-restricted-imports;
@@ -116,6 +118,33 @@ const DELETES = [
 ];
 const MERGES = ['src/merge/merge.ts', 'src/worktrees/aside.ts', 'src/worktrees/copies.ts'];
 
+// The core keeps no list of agent tools: what it needs of one comes from its adapter. The names,
+// session names and labels of the shipped tools, read from their manifests, so a new one is covered.
+const adapters = new URL('src/parts/adapters/', import.meta.url);
+const toolNames = readdirSync(adapters, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .flatMap((entry) => {
+    const manifest = new URL(`${entry.name}/adapter.toml`, adapters);
+    // The build fills in the {{…}} words; here any word does.
+    const source = readFileSync(manifest, 'utf8').replace(/\{\{\w+\}\}/g, 'x');
+    const { name, adapter } = parse(source);
+    return [name, adapter.tool, adapter.short, adapter.session?.name].filter(Boolean);
+  });
+// A selector's regex can't hold a slash, so the trailing one is written as its code.
+const TOOL_NAME = `/^(${[...new Set(toolNames)].join('|')})\\x2F?$/`;
+const noToolNames = {
+  rules: {
+    'no-tool-name': forbid(
+      "No agent tool's name in the core: read it from its adapter (src/adapters/facts.ts).",
+      [
+        `Literal[value=${TOOL_NAME}]`,
+        `TemplateLiteral[expressions.length=0] > TemplateElement[value.cooked=${TOOL_NAME}]`,
+        `Property[computed=false][key.name=${TOOL_NAME}]`,
+      ],
+    ),
+  },
+};
+
 export default tseslint.config(
   { ignores: ['dist/', 'node_modules/', 'trials/'] },
   js.configs.recommended,
@@ -137,6 +166,18 @@ export default tseslint.config(
       'keep-work/merge-reset': 'error',
       'keep-work/worktree-remove': 'error',
     },
+  },
+  {
+    files: ['src/**'],
+    ignores: ['src/parts/adapters/**'],
+    plugins: { adapters: noToolNames },
+    rules: { 'adapters/no-tool-name': 'error' },
+  },
+  // similar.ts holds the built-in groups of lanes, named by their tools; outside.ts keeps the order
+  // the tools' sessions are asked in.
+  {
+    files: ['src/lanes/similar.ts', 'src/sessions/outside.ts'],
+    rules: { 'adapters/no-tool-name': 'off' },
   },
   { files: DELETES, rules: { 'keep-work/delete': 'off' } },
   { files: ['src/worktrees/save.ts'], rules: { 'keep-work/add-all': 'off' } },

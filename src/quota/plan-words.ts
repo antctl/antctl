@@ -64,7 +64,7 @@ export async function readPlanStates(
     const bad = (state: string): PlanState => ({ state, resets: '', bad: true, known: false });
     if (every((row) => row.pauses.length > 0)) out.set(pool, bad('off (paused)'));
     else if (every((row) => row.installed === false)) {
-      out.set(pool, bad('not ready: its tool isn’t installed or logged in'));
+      out.set(pool, bad('not ready: its tool or login is missing, or its adapter fails'));
     } else if (quota?.state === 'out') {
       const until = quota.until ? ` until ${atText(quota.until, now)}` : '';
       out.set(pool, bad(`used up${until}`));

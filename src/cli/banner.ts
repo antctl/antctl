@@ -14,6 +14,7 @@
 // its own words, also for the commands that list questions, once per tap and session and not one
 // `wait` already gave it. Being shown one is no reaction: nothing is recorded as seen or let be.
 import os from 'node:os';
+import { useColony } from '../adapters/facts.js';
 import { resolveHome } from '../home/home.js';
 import { RUN_TOKEN_ENV } from '../name.js';
 import { envValue } from '../proc/env.js';
@@ -39,6 +40,7 @@ export async function bannerAfterRead(argv: readonly string[]): Promise<void> {
     if (name === undefined || OWN_LIST.has(name)) return;
     const [env, cwd, homedir] = [process.env, process.cwd(), os.homedir()];
     const home = resolveHome({ flag: colony, env, cwd, homedir });
+    useColony(home.dir);
     const { resolveCaller } = await import('./caller.js');
     let settings: Promise<Settings> | undefined;
     await printBanner(

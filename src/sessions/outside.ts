@@ -5,6 +5,7 @@
 // stays as fast as before), and its process is the one the tool names, else the calling shell's
 // parent. A session is alive while its process is.
 import path from 'node:path';
+import { shippedFacts, toolFacts, type ToolFacts } from '../adapters/facts.js';
 import type { Ledger, SessionRow } from '../ledger/ledger.js';
 
 /** What the environment says about the session a call comes from. */
@@ -17,37 +18,58 @@ export interface FoundSession {
   pid: number | null;
 }
 
-/** Agent tools by the variables they set in the shells they start. */
-const TOOLS: {
+/** An agent tool as its sessions are told apart. */
+interface KnownTool {
+  /** The name its sessions go by. */
   tool: string;
-  test: (env: NodeJS.ProcessEnv) => boolean;
-  /** The session's own id, when the tool gives one. */
-  id?: (env: NodeJS.ProcessEnv) => string | undefined;
-  /** The tool's process id, when the tool gives it. */
-  pid?: (env: NodeJS.ProcessEnv) => string | undefined;
-  /** The tool's program name, for finding it among a process's parents. */
-  program: RegExp;
-}[] = [
-  {
-    tool: 'claude',
-    test: (env) => env.CLAUDECODE !== undefined || env.CLAUDE_CODE_SESSION_ID !== undefined,
-    id: (env) => env.CLAUDE_CODE_SESSION_ID,
-    pid: (env) => env.CLAUDE_PID,
-    program: /^claude$/i,
-  },
-  {
-    tool: 'codex',
-    test: (env) =>
-      env.CODEX_THREAD_ID !== undefined ||
-      env.CODEX_SANDBOX !== undefined ||
-      env.CODEX_CI !== undefined,
-    id: (env) => env.CODEX_THREAD_ID,
-    program: /^codex$/i,
-  },
-  { tool: 'gemini', test: (env) => env.GEMINI_CLI !== undefined, program: /^gemini$/i },
-  { tool: 'opencode', test: (env) => env.OPENCODE !== undefined, program: /^opencode$/i },
-  { tool: 'cursor', test: (env) => env.CURSOR_AGENT !== undefined, program: /^cursor-agent$/i },
+  /** Any of these set marks a shell it started. */
+  env: readonly string[];
+  /** The variable with the session's own id, when the tool gives one. */
+  id?: string;
+  /** The variable with the tool's process id, when the tool gives it. */
+  pid?: string;
+  /** The tool's program names, for finding it among a process's parents. */
+  program?: readonly string[];
+}
+
+/** Tools people run antctl from that have no adapter, so nothing else says how to know them. */
+const NO_ADAPTER: readonly KnownTool[] = [
+  { tool: 'gemini', env: ['GEMINI_CLI'], program: ['gemini'] },
+  { tool: 'cursor', env: ['CURSOR_AGENT'], program: ['cursor-agent'] },
 ];
+
+/**
+ * The order the tools are asked in; any other comes after. One tool runs inside another's shell
+ * with both their variables set, so the order stays the same whatever adapters are added.
+ */
+const ORDER = ['claude', 'codex', 'gemini', 'opencode', 'cursor'];
+
+const built = new WeakMap<readonly ToolFacts[], readonly KnownTool[]>();
+
+/** The tools known by their sessions, built once for each list of adapters. */
+function knownTools(): readonly KnownTool[] {
+  const facts = toolFacts();
+  let known = built.get(facts);
+  if (!known) {
+    const shipped = new Set(shippedFacts().map((one) => one.tool));
+    const byName = new Map(NO_ADAPTER.map((one) => [one.tool, one]));
+    // The shipped adapters last, so another can't take the place of one of their names.
+    for (const one of [...facts].sort(
+      (a, b) => Number(shipped.has(a.tool)) - Number(shipped.has(b.tool)),
+    )) {
+      if (!one.session) continue;
+      const { name, ...says } = one.session;
+      byName.set(name, { tool: name, ...says });
+    }
+    const place = (one: KnownTool): number => {
+      const at = ORDER.indexOf(one.tool);
+      return at < 0 ? ORDER.length : at;
+    };
+    known = [...byName.values()].sort((a, b) => place(a) - place(b));
+    built.set(facts, known);
+  }
+  return known;
+}
 
 /**
  * The terminal the call's shell runs in, in a terminal manager (P42 point 4): Herdr puts it in
@@ -58,9 +80,28 @@ export function terminalOf(env: NodeJS.ProcessEnv): string | null {
   return id === '' ? null : id;
 }
 
+/** The program names of every tool known by its sessions, also of those with no adapter. */
+export function sessionPrograms(): string[] {
+  return knownTools().flatMap((one) => one.program ?? []);
+}
+
+/**
+ * The tools' processes that `env` names. A variable alone may only be inherited, e.g. by a terminal
+ * that a session opened; its process counts only when it is among the caller's parents.
+ */
+export function sessionPids(env: NodeJS.ProcessEnv): { tool: string; pid: number }[] {
+  return knownTools().flatMap((one) => {
+    const pid = pidOf(one.pid === undefined ? undefined : env[one.pid]);
+    return pid === null ? [] : [{ tool: one.tool, pid }];
+  });
+}
+
 /** The program names the tools run as, for the walk up the parents. */
 export function agentProgram(tool: string): RegExp {
-  return TOOLS.find((one) => one.tool === tool)?.program ?? /^$/;
+  const names = knownTools().find((one) => one.tool === tool)?.program;
+  if (!names) return /^$/;
+  const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^(?:${escaped.join('|')})$`, 'i');
 }
 
 const pidOf = (text: string | undefined): number | null => {
@@ -75,10 +116,10 @@ const pidOf = (text: string | undefined): number | null => {
  * gives an id but no process (the caller may look for it once, when the session is first seen).
  */
 export function foundSession(env: NodeJS.ProcessEnv, ppid: number): FoundSession {
-  for (const known of TOOLS) {
-    if (!known.test(env)) continue;
-    const named = pidOf(known.pid?.(env));
-    const id = known.id?.(env);
+  for (const known of knownTools()) {
+    if (!known.env.some((name) => env[name] !== undefined)) continue;
+    const named = pidOf(known.pid === undefined ? undefined : env[known.pid]);
+    const id = known.id === undefined ? undefined : env[known.id];
     if (named !== null) return { tool: known.tool, key: `${known.tool}:${named}`, pid: named };
     if (id) return { tool: known.tool, key: `${known.tool}:${id}`, pid: null };
     return { tool: known.tool, key: `${known.tool}:${ppid}`, pid: ppid };

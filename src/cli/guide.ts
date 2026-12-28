@@ -142,6 +142,15 @@ function reviewerLines(): string[] {
   ];
 }
 
+/** An agent tool that has no adapter yet. */
+function toolLines(): string[] {
+  return [
+    `${COMMAND} works with any agent tool that has a command line, not only those that come with it. When the owner names one that isn't there (e.g. "use Grok Build"), offer to add it.`,
+    `\`${COMMAND} create tool <name>\` writes its adapter to fill in, \`${COMMAND} check --tool <name>\` says what to fix, then \`${COMMAND} assign --bare --lane <name>/<model> --task "…"\` uses it.`,
+    `Only the owner can change its "don't ask" flags, with \`${COMMAND} lane flags <name>\`.`,
+  ];
+}
+
 /** When to keep a person on, and when to start fresh (P57): advice, no rule in the code. */
 function keepLines(): string[] {
   return [
@@ -162,6 +171,7 @@ function sections(
     { id: 'setup', title: `Where ${PRODUCT_NAME} keeps things`, lines: setupLines(colony) },
     { id: 'commands', title: 'Everyday commands', lines: everydayLines() },
     { id: 'follow', title: 'After you start work', lines: followLines() },
+    { id: 'tools', title: "A tool that isn't there yet", lines: toolLines() },
     { id: 'later', title: 'Work that can wait', lines: laterLines() },
     { id: 'keep', title: 'Keep an agent on, or start fresh', lines: keepLines() },
     { id: 'review', title: 'Who reviews', lines: reviewerLines() },

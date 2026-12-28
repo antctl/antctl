@@ -3,13 +3,16 @@
 // terminal over by hand (which is the call on the run's session). It's returned as data and
 // validated like `resumeCommand`, and runs in the tool's "don't ask" mode as every run does
 // (FR-08.14). An adapter without the function, or one that returns none, has no interactive mode:
-// `take` only stops the run, and no desk opens.
+// `take` only stops the run, and no desk opens. The check of the "don't ask" flags is here too,
+// for a run's turns and a take-over alike.
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import type { LoadedPart } from '../mods/loader.js';
+import { COMMAND } from '../name.js';
 import {
   InteractiveCommandSchema,
   type InteractiveCommand,
   type InteractiveOptions,
+  PermissionFlagsSchema,
   type RunSpec,
 } from './contract.js';
 
@@ -18,6 +21,41 @@ export type InteractiveRun = Exclude<NonNullable<InteractiveCommand>, { firstTur
 
 /** A tool's interactive command, a first turn to open its session with, or why it has none. */
 export type Interactive = { command: InteractiveRun } | { firstTurn: true } | { none: string };
+
+/** Why a run can't take a second turn: there is no session to resume. */
+export const NO_SESSION =
+  'the tool gave no session id, so there is no second turn: its adapter must return `session` from startCommand, or read it in parseTurn';
+
+/** True when `flags` appear in `args` in order, side by side; always for no flags. */
+export function holds(args: readonly string[], flags: readonly string[]): boolean {
+  return flags.length === 0 || args.some((_, i) => flags.every((flag, j) => args[i + j] === flag));
+}
+
+/**
+ * Why arguments break the "don't ask" rule, or undefined: `own` are the adapter's
+ * `permissionFlags()`, `set` the owner's flags for `tool` when they set them, and `full` whether
+ * the tool level is `full`, where the flags in force must be there.
+ */
+export function dontAskFault(
+  args: readonly string[],
+  own: readonly string[],
+  set: readonly string[] | undefined,
+  tool: string,
+  full: boolean,
+): string | undefined {
+  const command = `\`${COMMAND} lane flags ${tool}\``;
+  const inForce = set ?? own;
+  if (full && !holds(args, inForce)) {
+    const why = `the turn's arguments lack the "don't ask" flags ${inForce.join(' ')}`;
+    return set === undefined
+      ? why
+      : `${why}, which you set with ${command}: its adapter must use \`run.dontAskFlags\``;
+  }
+  if (set !== undefined && own.length > 0 && !holds(set, own) && holds(args, own)) {
+    return `its adapter still passes its own flags ${own.join(' ')}, not the ones you set with ${command}`;
+  }
+  return undefined;
+}
 
 /** The adapter's interactive command for `spec`, checked. */
 export async function interactiveCommandOf(
@@ -42,6 +80,19 @@ export async function interactiveCommandOf(
   }
   if (command === null) return { none: 'its tool has no interactive mode' };
   if ('firstTurn' in command) return { firstTurn: true };
+  // With the owner's own flags set, an interactive command that doesn't ask holds them.
+  if (spec.dontAskFlags !== undefined && options.dontAsk !== false) {
+    let own: string[];
+    try {
+      own = await callChecked(host, part, 'permissionFlags', [], PermissionFlagsSchema);
+    } catch (error) {
+      if (!(error instanceof HostCallError)) throw error;
+      return { none: `its adapter's "don't ask" flags couldn't be read: ${error.message}` };
+    }
+    const tool = spec.lane.split('/')[0]!;
+    const fault = dontAskFault(command.args, own, spec.dontAskFlags, tool, true);
+    if (fault !== undefined) return { none: fault };
+  }
   return { command };
 }
 

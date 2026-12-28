@@ -1,6 +1,6 @@
 # Set up Claude Code, Codex, Antigravity and OpenCode together
 
-antctl runs the agent tools you already have, on the plans you already pay for. One tool is enough to start. This page is about getting all four ready, and what is special about each.
+antctl runs the agent tools you already have, on the plans you already pay for. One tool is enough to start. This page is about getting all four ready, and what is special about each. For another tool, [add your own](add-your-own-agent-tool.md).
 
 ## Install and log in
 

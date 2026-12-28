@@ -8,9 +8,15 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import * as v from 'valibot';
+import {
+  ADAPTER_DEFAULTS,
+  REQUIRED_FUNCTIONS,
+  type AdapterFunction,
+} from '../adapters/contract.js';
 import { APP_DIR } from '../app.js';
 import { AppError } from '../errors.js';
 import type { LoadedPart } from '../mods/loader.js';
+import { COMMAND } from '../name.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
 import { killTree } from '../proc/kill.js';
 import {
@@ -32,6 +38,8 @@ export class HostCallError extends AppError {
     readonly part: string,
     /** Its module failed to load in the host (ADR-0010 point 8). */
     readonly loading: boolean = false,
+    /** A `not-found` for a function its module doesn't have. */
+    readonly missing: boolean = false,
   ) {
     super(message);
     this.name = 'HostCallError';
@@ -67,6 +75,8 @@ interface Pending {
   retry: boolean;
   /** Its value is checked by the caller, who tells the observer (`callChecked`). */
   checked: boolean;
+  /** It lists the module's functions (`functions`). */
+  list: boolean;
 }
 
 /** The `<kind>/<name>` a part is called by. */
@@ -194,7 +204,7 @@ export class ModHost {
       } else {
         this.retrying++;
         this.retries = this.retries.then(() =>
-          this.send(call.part, call.fn, call.args, true, call.checked)
+          this.send(call.part, call.fn, call.args, true, call.checked, call.list)
             .then(call.resolve, call.reject)
             .finally(() => this.retrying--),
         );
@@ -232,11 +242,13 @@ export class ModHost {
     this.pending.delete(message.id);
     clearTimeout(call.timer);
     if (message.type === 'result') {
-      // A value the caller checks is told once it's checked (`callChecked`).
-      if (!call.checked) this.report(call.part, { ok: true });
+      // A value the caller checks is told once it's checked (`callChecked`). A listing ran none of
+      // the part's functions, so it clears no strikes.
+      if (!call.checked && !call.list) this.report(call.part, { ok: true });
       call.resolve(message.value);
     } else {
-      this.fail(call, new HostCallError(message.code, message.message, call.key, message.loading));
+      const { code, loading, missing } = message;
+      this.fail(call, new HostCallError(code, message.message, call.key, loading, missing));
     }
     this.drained(child);
   }
@@ -250,7 +262,7 @@ export class ModHost {
     part: LoadedPart,
     fn: string,
     args: unknown[] = [],
-    options: { checked?: boolean } = {},
+    options: { checked?: boolean; list?: boolean } = {},
   ): Promise<unknown> {
     if (this.retrying > 0) {
       // While the calls a lost host cut off are tried again, a new call waits: each second try
@@ -269,7 +281,12 @@ export class ModHost {
         throw error;
       }
     }
-    return this.send(part, fn, args, false, options.checked === true);
+    return this.send(part, fn, args, false, options.checked === true, options.list === true);
+  }
+
+  /** The names of the functions `part`'s module exports; it runs none of them. */
+  async functions(part: LoadedPart): Promise<string[]> {
+    return (await this.call(part, 'functions', [], { list: true })) as string[];
   }
 
   private send(
@@ -278,6 +295,7 @@ export class ModHost {
     args: unknown[],
     retry: boolean,
     checked: boolean,
+    list: boolean,
   ): Promise<unknown> {
     const key = partKey(part);
     const entry = part.manifest.entry;
@@ -298,6 +316,7 @@ export class ModHost {
       entry,
       fn,
       args,
+      ...(list ? { list } : {}),
     };
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -332,6 +351,7 @@ export class ModHost {
         answered: this.answered,
         retry,
         checked,
+        list,
       });
       child.stdin.write(`${JSON.stringify(message)}\n`);
     });
@@ -375,6 +395,28 @@ export function schemaProblem(schema: v.GenericSchema, value: unknown): string |
   return `${at ? `${at}: ` : ''}${first.message}${more}`;
 }
 
+/**
+ * What an adapter without `fn` answers: the contract's default. Throws when there is none: `error`
+ * itself, or for a function every adapter needs, one that says so.
+ */
+function withoutFunction(
+  part: LoadedPart,
+  fn: string,
+  args: unknown[],
+  error: HostCallError,
+): unknown {
+  if (REQUIRED_FUNCTIONS.includes(fn as AdapterFunction)) {
+    const check = `${COMMAND} check --tool ${part.manifest.name}`;
+    const message = `${error.part} has no function ${fn}, which every adapter needs; \`${check}\` shows all that's missing`;
+    throw new HostCallError('not-found', message, error.part, false, true);
+  }
+  if (!Object.hasOwn(ADAPTER_DEFAULTS, fn)) throw error;
+  const fallback = ADAPTER_DEFAULTS[fn as keyof typeof ADAPTER_DEFAULTS] as (
+    ...args: unknown[]
+  ) => unknown;
+  return fallback(...args);
+}
+
 /** A call whose value is checked against `schema` before the harness uses it (ADR-0010). */
 export async function callChecked<S extends v.GenericSchema>(
   host: ModHost,
@@ -387,7 +429,13 @@ export async function callChecked<S extends v.GenericSchema>(
   const tell = (outcome: PartOutcome): void => {
     if (typeof host.report === 'function') host.report(part, outcome);
   };
-  const value = await host.call(part, fn, args, { checked: true });
+  let value: unknown;
+  try {
+    value = await host.call(part, fn, args, { checked: true });
+  } catch (error) {
+    if (!(error instanceof HostCallError && error.missing && part.kind === 'adapter')) throw error;
+    return v.parse(schema, withoutFunction(part, fn, args, error));
+  }
   const result = v.safeParse(schema, value);
   if (result.success) {
     tell({ ok: true });

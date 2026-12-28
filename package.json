@@ -1,7 +1,7 @@
 {
   "name": "antctl",
   "version": "0.11.1",
-  "description": "Run your coding agents as one team: Claude Code, Codex, Antigravity and OpenCode, on the subscriptions you already pay for.",
+  "description": "Run your coding agents as one team: Claude Code, Codex, Antigravity, OpenCode or your own, on the subscriptions you already pay for.",
   "keywords": [
     "ai",
     "agents",
@@ -50,6 +50,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run && vitest run --config vitest.tools.config.ts",
     "test:changed": "vitest run --changed main",
+    "docs:adapter": "node scripts/adapter-doc.mjs",
     "check:native": "node scripts/check-native.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:native",

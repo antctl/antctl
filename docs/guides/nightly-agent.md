@@ -45,7 +45,7 @@ The test step hands what it printed to the next one (`gives` and `gets`), and bo
 If the quick way made the flow, skip the `create` line.
 
 ```sh
-antctl create flow nightly-check -f nightly-check.toml
+cat nightly-check.toml | antctl create flow nightly-check -f -
 antctl flow explain nightly-check
 antctl daemon --detach
 ```

@@ -7,7 +7,7 @@
 // dist/build-id.json (a hash of the compiled JS). The UI's entry, with the UI library and React,
 // is also bundled into dist/ui/bundle.js (P28, ADR-0037) before the hash, so the hash covers it.
 // Examples are copied to dist/examples/, and files there whose source in examples/ is gone are
-// removed. Last, the build fails when an example has a problem or docs/setups.md is out of date.
+// removed. Last, the build fails when an example has a problem, or docs/setups.md or the guide to add a tool is out of date.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -43,7 +43,8 @@ execFileSync(
   // so `instanceof AppError` and the like hold with one copy of the classes, cli/caller.js, whose
   // set of issued callers the ledger checks (a caller made by the CLI side must be accepted by the
   // UI's ledger), and four that find
-  // files next to themselves through import.meta.url.
+  // files next to themselves through import.meta.url, and adapters/facts.js, so the bundle and
+  // the rest share the colony it was told.
   const staying = [
     'errors.js',
     'cli/caller.js',
@@ -51,6 +52,7 @@ execFileSync(
     'ledger/db.js',
     'ledger/chain-pool.js',
     'cli/help-table.js',
+    'adapters/facts.js',
   ].map((file) => path.join(distDir, ...file.split('/')));
   const keepOutside = {
     name: 'keep-built-modules-outside',
@@ -143,6 +145,23 @@ if (existsSync(partsSrc)) {
     }
   }
 }
+// The shipped adapters' facts (src/adapters/facts.ts) in one file, so a command reads no manifest.
+{
+  const { readFacts } = await import(new URL('../dist/adapters/facts.js', import.meta.url).href);
+  const from = path.join(partsOut, 'adapters');
+  const facts = readFacts(from, true);
+  const missing = readdirSync(path.join(partsSrc, 'adapters')).filter(
+    (name) => !facts.some((one) => one.tool === name),
+  );
+  if (missing.length > 0) {
+    console.error(`adapter facts: can't read the manifest of ${missing.join(', ')}`);
+    process.exit(1);
+  }
+  writeFileSync(
+    new URL('../dist/adapters/facts.json', import.meta.url),
+    `${JSON.stringify(facts)}\n`,
+  );
+}
 // Examples (ADR-0031): the package's examples/ copied into dist/examples/, every text file with the
 // names filled in, so the examples' commands and variables say the product's current name.
 const examplesSrc = fileURLToPath(new URL('../examples', import.meta.url));
@@ -207,7 +226,7 @@ writeFileSync(
   }
 }
 
-// Every example must pass its check, and the docs page made from the setups must match them.
+// Every example must pass its check, and the docs pages made from the code must match it.
 {
   const { readExamples } = await import(
     new URL('../dist/example/manifest.js', import.meta.url).href
@@ -220,10 +239,9 @@ writeFileSync(
   if (bad.length > 0) process.exit(1);
 }
 try {
-  execFileSync(process.execPath, ['scripts/setups-doc.mjs', '--check'], {
-    cwd: root,
-    stdio: 'inherit',
-  });
+  for (const script of ['scripts/setups-doc.mjs', 'scripts/adapter-doc.mjs']) {
+    execFileSync(process.execPath, [script, '--check'], { cwd: root, stdio: 'inherit' });
+  }
 } catch {
   process.exit(1);
 }

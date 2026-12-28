@@ -31,7 +31,7 @@ Run it once from a file, or save it and start it by its name:
 
 ```sh
 antctl flow start -f fix-spelling.js
-antctl create flow fix-spelling -f fix-spelling.js
+cat fix-spelling.js | antctl create flow fix-spelling -f -
 antctl flow start fix-spelling
 ```
 

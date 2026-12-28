@@ -37,7 +37,13 @@ import {
 } from './fallback.js';
 import { groupOrder, groupsOf, similarGroups } from './similar.js';
 import { loadSettings } from '../settings/settings.js';
-import { DEFAULT_SPARE_THRESHOLD, readLanes, type LanesFile, type Tier } from './lanes-file.js';
+import {
+  DEFAULT_SPARE_THRESHOLD,
+  readLanes,
+  type Lane,
+  type LanesFile,
+  type Tier,
+} from './lanes-file.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -159,6 +165,12 @@ export const TIER_RANK: Readonly<Record<Tier, number>> = {
   strong: 2,
   unconfirmed: -1,
 };
+
+/** Named lanes, the cheapest tier first and one without a tier last; else in the order given. */
+export function cheapestFirst(lanes: readonly [string, Lane][]): [string, Lane][] {
+  const rank = ({ tier }: Lane): number => (tier === 'unconfirmed' ? Infinity : TIER_RANK[tier]);
+  return [...lanes].sort(([, a], [, b]) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
+}
 
 /** True while every window of the pool is below its threshold (FR-13.09). */
 export function hasSpare(facts: PickFacts, pool: string): boolean {

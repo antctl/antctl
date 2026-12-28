@@ -312,16 +312,18 @@ const DONT_ASK = ['--dangerously-skip-permissions'];
  */
 const ASK = ['--settings', '{"agentMode":"","toolPermission":"request-review"}'];
 
+/** Gemini's fast and cheap kinds, by their id. */
+const FAST = /^gemini-.*(hydrogen|flash)/;
+
 /**
- * The test model (ADR-0017): its model (a test task runs at `low`); a lane added by hand with a
- * level in its id, the `-low` one, else none.
+ * The test model (ADR-0017): a fast and cheap Gemini, else the first model (a test task runs at
+ * `low`); of lanes added by hand with a level in their id, a `-low` one, else none.
  */
 export function testModel(models: string[]): string | null {
-  return (
-    models.find((model) => splitLevel(model).level === undefined) ??
-    models.find((model) => splitLevel(model).level === 'low') ??
-    null
-  );
+  const plain = models.filter((model) => splitLevel(model).level === undefined);
+  const from =
+    plain.length > 0 ? plain : models.filter((model) => splitLevel(model).level === 'low');
+  return from.find((model) => FAST.test(model)) ?? from[0] ?? null;
 }
 
 export function permissionFlags(): string[] {
@@ -502,7 +504,12 @@ function withServers(
   return { path: file.path, content: `${JSON.stringify({ mcpServers: all }, null, 2)}\n` };
 }
 
-const TURN = ['--output-format', 'stream-json', ...DONT_ASK];
+/** The flags every turn starts with. */
+const turnFlags = (run: RunSpec): string[] => [
+  '--output-format',
+  'stream-json',
+  ...(run.dontAskFlags ?? DONT_ASK),
+];
 
 /** The model id with the run's level as its suffix; without a level, the model as it is. */
 function model(run: RunSpec): string {
@@ -512,7 +519,7 @@ function model(run: RunSpec): string {
 export function startCommand(run: RunSpec): TurnCommand {
   const custom = agent(run);
   return {
-    args: [...TURN, '--model', model(run), ...(custom ? AGENT_ARGS : [])],
+    args: [...turnFlags(run), '--model', model(run), ...(custom ? AGENT_ARGS : [])],
     stdin: run.prompt,
     ...setup(run, custom),
   };
@@ -523,7 +530,7 @@ export function resumeCommand(run: RunSpec, session: string, message: string): T
   const custom = agent(run);
   return {
     args: [
-      ...TURN,
+      ...turnFlags(run),
       '--model',
       model(run),
       ...(custom ? AGENT_ARGS : []),
@@ -555,7 +562,7 @@ export function interactiveCommand(
       options.session,
       '--model',
       model(run),
-      ...(options.dontAsk !== false ? DONT_ASK : ASK),
+      ...(options.dontAsk !== false ? (run.dontAskFlags ?? DONT_ASK) : ASK),
     ],
     ...(env ? { env } : {}),
     ...(files ? { files } : {}),

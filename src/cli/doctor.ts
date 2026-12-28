@@ -91,7 +91,10 @@ function modelList(report: ToolReport): string {
 }
 
 /** One line per agent tool (FR-15.09, FR-15.11), plus one when none is ready. */
-export function toolFindings(reports: readonly ToolReport[]): Finding[] {
+export function toolFindings(
+  reports: readonly ToolReport[],
+  builtIn: ReadonlySet<string> = new Set(),
+): Finding[] {
   // A tool that isn't installed is a note while another one is ready: it's optional (P30 point 4).
   const anyReady = reports.some((report) => report.status === 'ready');
   const findings = reports.map((report): Finding => {
@@ -105,7 +108,7 @@ export function toolFindings(reports: readonly ToolReport[]): Finding[] {
         return {
           ...base,
           level: 'ok',
-          message: `${name}: ready, ${report.models.length} model(s): ${modelList(report)}${skipped}`,
+          message: `${name}: ${report.loginUnchecked ? `found, login not checked (\`${COMMAND} check --tool ${report.tool}\` tries it)` : 'ready'}, ${report.models.length} model(s): ${modelList(report)}${skipped}`,
         };
       }
       case 'not-installed':
@@ -117,6 +120,14 @@ export function toolFindings(reports: readonly ToolReport[]): Finding[] {
           ...(report.fix ? { fix: report.fix } : {}),
         };
       case 'error':
+        if (report.lacks) {
+          return {
+            ...base,
+            level: 'problem',
+            message: `the ${report.tool} adapter (${report.source}) lacks ${report.lacks.join(', ')}, which every adapter needs`,
+            ...(report.fix ? { fix: report.fix } : {}),
+          };
+        }
         return {
           ...base,
           level: 'problem',
@@ -124,7 +135,9 @@ export function toolFindings(reports: readonly ToolReport[]): Finding[] {
           fix:
             report.source === 'built-in'
               ? `this is a bug in the built-in adapter; \`${COMMAND} mods\` shows where each part comes from`
-              : `fix it, or remove it to use the built-in one; \`${COMMAND} --safe doctor\` uses only built-in parts`,
+              : builtIn.has(report.tool)
+                ? `fix it, or remove it to use the built-in one; \`${COMMAND} --safe doctor\` uses only built-in parts`
+                : `fix it; \`${COMMAND} check --tool ${report.tool}\` goes through it step by step`,
         };
     }
   });
@@ -147,6 +160,17 @@ export function toolFindings(reports: readonly ToolReport[]): Finding[] {
       level: 'note',
       message: `${report.label} loads a repo's ${report.loadsInstructionFiles.join(' and ')} itself, and no setting turns that off: its runs get those files' text twice, once from ${PRODUCT_NAME} as project content`,
       fix: "nothing to do: it's the same text, only sent twice",
+    });
+  }
+  // What an adapter of your own leaves out, and what its tool can't do without it.
+  for (const report of reports) {
+    if (report.status !== 'ready' || report.source === 'built-in') continue;
+    if (!report.without?.length) continue;
+    findings.push({
+      check: 'agent-tool',
+      tool: report.tool,
+      level: 'info',
+      message: `${report.label} works without some optional functions of its adapter: ${report.without.map((one) => `${one.means} (${one.fn})`).join('; ')}`,
     });
   }
   // What each ready tool's adapter can turn on, and web tools it can't turn off (P08 point 0.4).
@@ -446,7 +470,8 @@ export async function doctorChecks(ctx: Context, options: DoctorOptions = {}): P
     settings,
     ledgerUsable && homeIsSetUp(ctx.home.dir) && existsSync(ledgerFile(ctx.home.dir)),
   );
-  findings.push(...toolFindings(reports));
+  const builtIn = await new PartsLoader({ home: ctx.home.dir, safe: true }).effective('adapter');
+  findings.push(...toolFindings(reports, new Set(builtIn.keys())));
   findings.push(...historyFindings(reports, settings.sync.firstDays));
   // The app's examples that don't load, and parts copied from two examples that clash (FR-16.07).
   findings.push(...(await checkExamples(ctx.io.examplesDir)));

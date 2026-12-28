@@ -1,6 +1,6 @@
 # Flows
 
-A flow is a set of steps for one request. Each step says who does it: a model of Claude Code, Codex, Antigravity CLI or OpenCode, a plain command, or you. So one vendor's model can build and another's can review. antctl runs the flow in the background, passes each step's result to the next, and records it.
+A flow is a set of steps for one request. Each step says who does it: a model of Claude Code, Codex, Antigravity CLI, OpenCode or [a tool you added](guides/add-your-own-agent-tool.md), a plain command, or you. So one vendor's model can build and another's can review. antctl runs the flow in the background, passes each step's result to the next, and records it.
 
 ## An example: plan, build, test, review
 
@@ -71,10 +71,12 @@ What the lines mean:
 Change the models to ones you have. Then save the flow, look at it and start it in your project's folder:
 
 ```sh
-antctl create flow fix-and-review -f fix-and-review.toml
+cat fix-and-review.toml | antctl create flow fix-and-review -f -
 antctl flow explain fix-and-review
 antctl flow start fix-and-review --input "Add a FRIEND5 code that takes 5% off"
 ```
+
+Windows PowerShell 5 garbles letters such as é on the way; there, use `cmd /c "antctl create flow fix-and-review -f - < fix-and-review.toml"`.
 
 A shorter one, where the review sends the work back, is in [Have another model review it](guides/review-with-another-model.md).
 
@@ -103,7 +105,7 @@ antctl flow check <name>          # errors and warnings, with the line and how t
 antctl flow start <name>          # start a run (--dry-run shows what a start would do)
 antctl flow runs                  # your flow runs, newest first
 antctl flow show <run>            # each step's state, answer, cost and outputs
-antctl flow wait <run>            # wait until the run is done or needs a decision
+antctl flow wait <run>            # wait until the run is done; --until you also stops when a step waits for you
 antctl flow answer <run> <text>   # answer a step that is for you; --note "<text>" tells the next step more
 antctl flow output <run> [name]   # a run's latest output of that name
 antctl flow change <run> -f <file> # give a script's run a repaired script; what is done is kept

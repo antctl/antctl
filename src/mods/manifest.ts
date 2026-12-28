@@ -75,6 +75,114 @@ const LimitDeclSchema = v.strictObject({
   help: v.pipe(v.string(), v.minLength(1, 'must say in one line what it limits')),
 });
 
+const variableName = v.pipe(
+  v.string(),
+  v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be a variable name'),
+);
+
+/** `[adapter.session]`: how a shell inside the tool is told apart (`adapters/facts.ts`). */
+const SESSION_ENTRIES = {
+  name: partName,
+  env: v.pipe(v.array(variableName), v.minLength(1, 'must name at least one variable')),
+  id: v.optional(variableName),
+  pid: v.optional(variableName),
+  program: v.optional(
+    v.pipe(
+      v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9._-]+$/, 'must be a plain program name'))),
+      v.minLength(1, 'must name at least one program'),
+    ),
+  ),
+};
+
+/**
+ * `[adapter]`: the agent tool it describes, for people (ADR-0005), the repo instruction files the
+ * tool reads (ADR-0008 point 2, P05 point 0.16) and more. A new key goes in ADAPTER_KEYS too.
+ */
+const ADAPTER_ENTRIES = {
+  tool: v.pipe(v.string(), v.minLength(1, "must name the agent tool, e.g. 'Claude Code'")),
+  short: v.optional(v.pipe(v.string(), v.minLength(1, "can't be empty"))),
+  instruction_files: v.optional(
+    v.array(
+      v.pipe(
+        v.string(),
+        v.regex(/^[^\\/]+$/, 'must be file names, e.g. AGENTS.md, with no folder'),
+      ),
+    ),
+  ),
+  skips_instruction_files: v.optional(v.boolean()),
+  // False when the tool's own web tools can't be turned off (ADR-0017, P08 point 0.4).
+  skips_web_tools: v.optional(v.boolean()),
+  // Who runs its models (a company, or "{provider}"), and providers that go by another
+  // company's name (`lanes/run-by.ts`).
+  runs_models: v.optional(v.pipe(v.string(), v.minLength(1, 'must name a company'))),
+  providers: v.optional(v.record(v.string(), v.string())),
+  // How to log the tool in, in words, said when a run finds it logged out.
+  login: v.optional(v.string()),
+  // A regular expression a line of a turn's output matches when the run is on paid use.
+  paid_marker: v.optional(v.string()),
+  // True for a tool that prints nothing until it is done: the start limit doesn't stop its turns.
+  prints_at_end: v.optional(v.boolean()),
+  session: v.optional(v.strictObject(SESSION_ENTRIES)),
+};
+
+/** A key of `[adapter]`, or of `[adapter.session]` as `session.<key>`. */
+export type AdapterKey = keyof typeof ADAPTER_ENTRIES | `session.${keyof typeof SESSION_ENTRIES}`;
+
+/** What each key means, in one line, and whether it must be there (inside its table). */
+export const ADAPTER_KEYS: Readonly<Record<AdapterKey, { meaning: string; required: boolean }>> = {
+  tool: { meaning: "The agent tool's name", required: true },
+  short: {
+    meaning: "The tool's name in a few letters, for lists and sentences; `tool` without it",
+    required: false,
+  },
+  instruction_files: {
+    meaning: 'The instruction files the tool reads from a repo, e.g. AGENTS.md',
+    required: false,
+  },
+  skips_instruction_files: {
+    meaning: "False when the tool's own loading of those files can't be turned off",
+    required: false,
+  },
+  skips_web_tools: {
+    meaning: "False when the tool's own web tools can't be turned off",
+    required: false,
+  },
+  runs_models: {
+    meaning:
+      'The company that runs its models, or "{provider}" for the model id\'s part before "/"',
+    required: false,
+  },
+  providers: {
+    meaning: "Providers that go by another company's name, as provider = company",
+    required: false,
+  },
+  login: { meaning: 'How to log the tool in, in words', required: false },
+  paid_marker: {
+    meaning: 'A regular expression an output line matches when a run is on paid use',
+    required: false,
+  },
+  prints_at_end: {
+    meaning:
+      'True when the tool prints nothing until it is done; without it, a turn that prints nothing for 60 s is stopped',
+    required: false,
+  },
+  session: {
+    meaning: 'A table saying how a shell inside the tool is told apart',
+    required: false,
+  },
+  'session.name': {
+    meaning: 'What a session in the tool is called: lowercase letters, digits and dashes',
+    required: true,
+  },
+  'session.env': {
+    meaning: 'Variables of which any one set means the shell runs inside the tool',
+    required: true,
+  },
+  'session.id': { meaning: "The variable with the session's id", required: false },
+  'session.pid': { meaning: "The variable with the tool's process id", required: false },
+  'session.program': { meaning: 'The program names the tool runs as, a list', required: false },
+};
+
 /** Each kind's own section(s), and what must be in them. */
 const KIND_SECTIONS: Readonly<Record<Kind, Record<string, v.GenericSchema>>> = {
   ability: {
@@ -85,32 +193,8 @@ const KIND_SECTIONS: Readonly<Record<Kind, Record<string, v.GenericSchema>>> = {
       LimitDeclSchema,
     ),
   },
-  // The adapter section names the agent tool it describes, for people (ADR-0005), and the repo
-  // instruction files its tool reads (ADR-0008 point 2, P05 point 0.16).
-  adapter: {
-    adapter: v.looseObject({
-      tool: v.pipe(v.string(), v.minLength(1, "must name the agent tool, e.g. 'Claude Code'")),
-      instruction_files: v.optional(
-        v.array(
-          v.pipe(
-            v.string(),
-            v.regex(/^[^\\/]+$/, 'must be file names, e.g. AGENTS.md, with no folder'),
-          ),
-        ),
-      ),
-      skips_instruction_files: v.optional(v.boolean()),
-      // False when the tool's own web tools can't be turned off (ADR-0017, P08 point 0.4).
-      skips_web_tools: v.optional(v.boolean()),
-      // Who runs its models (a company, or "{provider}"), and providers that go by another
-      // company's name (`lanes/run-by.ts`).
-      runs_models: v.optional(v.pipe(v.string(), v.minLength(1, 'must name a company'))),
-      providers: v.optional(v.record(v.string(), v.string())),
-      // How to log the tool in, in words, said when a run finds it logged out.
-      login: v.optional(v.string()),
-      // A regular expression a line of a turn's output matches when the run is on paid use.
-      paid_marker: v.optional(v.string()),
-    }),
-  },
+  // The adapter section names the agent tool it describes and what the app has to know of it.
+  adapter: { adapter: v.looseObject(ADAPTER_ENTRIES) },
   trigger: { trigger: loose },
   command: { command: loose },
   // An output type of reports (FR-10.10, ADR-0025, P08 point 0.18).

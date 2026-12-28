@@ -27,6 +27,7 @@ import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
+import { toolCommand } from './create-tool.js';
 import { guardedLoader, redactionNotices, withLedger } from './open.js';
 import { setupPath } from '../files/setup-path.js';
 import { asFileText, textOptions } from './text-option.js';
@@ -373,12 +374,12 @@ const flowCommand: CommandSpec = {
 // prints what it wrote. No model call and no modification host.
 export const createCommand: CommandSpec = {
   name: 'create',
-  summary: 'create a person, a process (a job that runs on its own) or a flow',
+  summary: "create a person, a process (a job that runs on its own), a flow or a tool's adapter",
   needsHome: true,
-  subcommands: [personCommand, processCommand, flowCommand],
+  subcommands: [personCommand, processCommand, flowCommand, toolCommand],
   run() {
     throw new UsageError('say what to create', {
-      fix: `use \`${COMMAND} create person <name>\`, \`${COMMAND} create process <name>\` or \`${COMMAND} create flow <name> -f <file>\``,
+      fix: `use \`${COMMAND} create person <name>\`, \`${COMMAND} create process <name>\`, \`${COMMAND} create flow <name> -f <file>\` or \`${COMMAND} create tool <name>\``,
     });
   },
 };

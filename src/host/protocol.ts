@@ -16,6 +16,11 @@ export interface CallMessage {
   entry: string;
   fn: string;
   args: unknown[];
+  /**
+   * The host's own call: list the names of the module's functions instead of running one. A flag
+   * beside `fn`, so no function of a part can be taken for it.
+   */
+  list?: boolean;
 }
 
 /** host → harness: the call's plain-data value. */
@@ -44,6 +49,8 @@ export interface ErrorMessage {
   message: string;
   /** The part's module failed to load in the host (ADR-0010 point 8): it's switched off at once. */
   loading?: boolean;
+  /** With `not-found`: the module loaded and has no such function. */
+  missing?: boolean;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

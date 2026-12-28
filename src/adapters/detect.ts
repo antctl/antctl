@@ -10,11 +10,15 @@ import type { LoadedPart, PartsLoader } from '../mods/loader.js';
 import { layerLabel } from '../mods/loader.js';
 import { instructionFilesOf, webToolsOff } from '../mods/manifest.js';
 import { allowedEnvironment } from '../proc/env.js';
+import { COMMAND } from '../name.js';
 import { resolveProgram } from '../proc/resolve.js';
 import { runProgram } from '../proc/run.js';
 import {
+  ADAPTER_FUNCTIONS,
   DetectPlanSchema,
   DetectResultSchema,
+  MOST_MISSED,
+  REQUIRED_FUNCTIONS,
   SupportsSchema,
   type CommandOutput,
   type DetectInput,
@@ -46,10 +50,16 @@ export interface ToolReport {
   pools: PoolInfo[];
   fix?: string;
   skipped?: { count: number; note: string };
+  /** Its adapter has no way to look whether it is logged in: `ready` says only that it's there. */
+  loginUnchecked?: true;
   /** Why its models may be short: its model list didn't answer (R05 m4). */
   partial?: string;
   /** What went wrong, for `error`. */
   message?: string;
+  /** The functions every adapter needs that this one lacks; then nothing of it was run. */
+  lacks?: string[];
+  /** The most missed optional functions its adapter lacks, and what the tool can't do without each. */
+  without?: { fn: string; means: string }[];
   ms: number;
   /**
    * The repo instruction files its tool loads of its own accord, when its adapter can't turn that
@@ -182,13 +192,28 @@ export async function detectTool(
   if (!instructions.skipped && instructions.names.length > 0) {
     report.loadsInstructionFiles = instructions.names;
   }
-  try {
+  /** The tool through its adapter's functions, filled into `report`. */
+  const detect = async (): Promise<void> => {
+    const has = new Set(await options.host.functions(part));
+    const lacks = REQUIRED_FUNCTIONS.filter((fn) => !has.has(fn));
+    if (lacks.length > 0) {
+      report.lacks = lacks;
+      report.message = `its adapter lacks ${lacks.join(', ')}, which every adapter needs`;
+      report.fix = `\`${COMMAND} check --tool ${name}\` shows all that's missing`;
+      return;
+    }
+    const without = MOST_MISSED.flatMap((fn) => {
+      const one = ADAPTER_FUNCTIONS[fn];
+      return 'without' in one && !has.has(fn) ? [{ fn, means: one.without }] : [];
+    });
+    if (without.length > 0) report.without = without;
     const plan = await callChecked(options.host, part, 'detect', [], DetectPlanSchema);
     const base = allowedEnvironment(options.baseEnvironment, options.env);
     const program = resolveProgram(plan.program, base);
     let input: DetectInput = { found: false };
     if (program) {
-      report.program = program.program;
+      // A tool started by node is its script, not node.
+      report.program = program.prefix[0] ?? program.program;
       input = {
         found: true,
         program: program.program,
@@ -209,6 +234,7 @@ export async function detectTool(
     if (result.fix !== undefined) report.fix = result.fix;
     if (result.skipped !== undefined) report.skipped = result.skipped;
     if (result.partial !== undefined) report.partial = result.partial;
+    if (result.status === 'ready' && result.loginUnchecked) report.loginUnchecked = true;
     if (!program && result.status !== 'not-installed') {
       report.status = 'error';
       report.message = `the adapter says ${result.status}, but its program wasn't found`;
@@ -220,6 +246,9 @@ export async function detectTool(
       report.supports = await callChecked(options.host, part, 'supports', [], SupportsSchema);
       if (!webToolsOff(part.manifest)) report.webAlwaysOn = true;
     }
+  };
+  try {
+    await detect();
   } catch (error) {
     if (!(error instanceof HostCallError)) throw error;
     report.status = 'error';

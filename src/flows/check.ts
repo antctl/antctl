@@ -1,5 +1,6 @@
 // The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
 // and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
+import { addToolHint } from '../adapters/facts.js';
 import { scheduleProblem } from '../agents/schedule.js';
 import { EFFORTS, isEffort } from '../lanes/effort.js';
 import { nearest } from '../files/nearest.js';
@@ -309,7 +310,9 @@ class Checker {
       key,
       `\`${name}\` ${UNKNOWN_ACTOR}`,
       close === undefined
-        ? `create it with \`${COMMAND} create person ${name}\`, or use a name from \`${COMMAND} lane list\``
+        ? name.includes('/')
+          ? `use a model from \`${COMMAND} status --lanes\`${addToolHint(name)}`
+          : `create it with \`${COMMAND} create person ${name}\`, or use a model from \`${COMMAND} status --lanes\``
         : `did you mean \`${close}\`? otherwise create it with \`${COMMAND} create person ${name}\``,
     );
   }
