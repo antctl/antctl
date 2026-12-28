@@ -63,7 +63,7 @@ Now ask your agent session for something, or give a job from a terminal:
 antctl assign "sum up notes.md in SUMMARY.md"
 ```
 
-See [Getting started](https://antctl.com/docs/getting-started/) for more.
+To see two models work together first, there is an [example that takes two minutes](https://antctl.com/docs/getting-started/#try-it-in-two-minutes): one writes, the tests run, the other reviews, and you decide. [Getting started](https://antctl.com/docs/getting-started/) has the rest.
 
 ## Agents with a name
 
