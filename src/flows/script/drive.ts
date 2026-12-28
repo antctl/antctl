@@ -94,10 +94,12 @@ export class ScriptDriver {
       });
     }
     if (!(await ledger.scriptsLive())) return;
+    // Under `stop --all` no script goes on: no call is entered, joined or started, no run ends.
+    const hold = await ledger.holdActive();
     for (const run of await ledger.flowRuns({ state: 'running' })) {
       if (run.driver !== 'script') continue;
       this.live.add(run.id);
-      if (this.busy.has(run.id)) continue;
+      if (hold !== undefined || this.busy.has(run.id)) continue;
       const mark = await this.mark(run);
       if (this.seen.get(run.id) === mark) continue;
       const work = this.move(run.id)

@@ -24,16 +24,23 @@ export function mayWrite(step: SnapStep, tools: ToolLevel | undefined): boolean 
 }
 
 /**
- * Why an agent's step doesn't start: its flow's `--budget` is used up. Commands go on. The run is
- * held once no agent of it works any more.
+ * Why an agent doesn't start: the `--budget` of the flow it works for is used up. A step of the flow
+ * never does then. A job an agent of the run handed out, or a wake of its goal (no `flowEntry`),
+ * still starts while an agent of the run works, so that nobody waits for it for ever. Commands go
+ * on. The run is held once no agent of it works any more, and then none of these starts until `go`.
  */
-export async function budgetWait(ledger: Ledger, task: TaskRow): Promise<string | undefined> {
-  if (task.flowEntry === null || task.lane === 'cmd/local') return undefined;
-  const entry = await ledger.flowEntry(task.flowEntry);
-  if (!entry) return undefined;
-  const spent = await ledger.scriptBudget(entry.run);
+export async function budgetWait(
+  ledger: Ledger,
+  work: Pick<TaskRow, 'flowEntry' | 'lane'> & { goal: string | null },
+): Promise<string | undefined> {
+  if (work.lane === 'cmd/local') return undefined;
+  const entry = work.flowEntry === null ? undefined : await ledger.flowEntry(work.flowEntry);
+  const run = entry?.run ?? (work.goal === null ? null : (await ledger.goal(work.goal))?.flow);
+  if (!run) return undefined;
+  const spent = await ledger.scriptBudget(run);
   if (spent === undefined || spent.used < spent.limit) return undefined;
   await ledger.holdForBudget(spent.run);
+  if (!entry && (await ledger.flowRun(spent.run))?.state !== 'held') return undefined;
   return `the budget of its flow is used up (${tokensText(spent.used)} tokens used)`;
 }
 

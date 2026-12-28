@@ -3,6 +3,7 @@
 // tasks, so a model step has its run (terminal, log) like any agent; a `cmd` step carries the
 // command and what it printed; a `you` step and the run row carry a short summary instead.
 import type { FlowSnapshot, SnapStep } from '../flows/engine.js';
+import { waitsUntil } from '../flows/script/calls.js';
 import type {
   FlowEntryRow,
   FlowOutputRow,
@@ -168,6 +169,9 @@ export function stepInfo(
     group: step?.call?.group ?? null,
     reached: null,
     of: null,
+    ...(step?.call?.kind === 'wait' && entry.answer === null && entry.dueAt !== null
+      ? { until: entry.dueAt }
+      : {}),
     // P42 point 4: set from the delivery record once the tree is built
     told: null,
     preview: previewOf(outputs.filter((one) => one.entry === entry.id)),
@@ -252,8 +256,8 @@ export function runWaiting(
   }
   const open = steps.filter((one) => one.flow?.answer === null);
   // Nothing else is at work: the run waits for a time, the earliest of them.
-  const waits = open.map((one) => one.why ?? '').filter((why) => why.startsWith('waits until'));
-  if (waits.length > 0 && waits.length === open.length) return waits.sort()[0]!;
+  const waits = open.flatMap((one) => one.flow?.until ?? []);
+  if (waits.length > 0 && waits.length === open.length) return waitsUntil(waits.sort()[0]!);
   const you = open.find((one) => one.flow?.question !== null && one.flow?.question !== undefined);
   if (you?.flow)
     return `you, at ${you.flow.step}: ${you.flow.answers?.join(' or ') || 'an answer'}`;

@@ -255,8 +255,9 @@ export function valueOf(one: FinishedCall): unknown {
       };
     }
     case 'wait':
-      // Never nothing, so that `first` takes it as a time limit.
-      return { waited: call.text };
+      // Never nothing, so that `first` takes it as a time limit; one stopped before its time waited
+      // for nothing, and wins no `first`.
+      return one.answer === 'done' ? { waited: call.text } : null;
     case 'ask':
       if (one.source === 'timeout') return { answer: one.answer, note: null, byItself: true };
       if (!went(one)) return null;
