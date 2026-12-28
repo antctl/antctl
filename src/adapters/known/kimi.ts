@@ -1,4 +1,4 @@
-import { EVENTS_IN, TEXT_OF } from './json.js';
+import { EVENTS_IN } from './json.js';
 import type { KnownTool } from './types.js';
 
 export const kimi: KnownTool = {
@@ -25,7 +25,7 @@ export const kimi: KnownTool = {
       'are no "don\'t ask" flags; deny rules in Kimi\'s own config still apply.',
     ],
     code: {
-      helpers: EVENTS_IN + TEXT_OF,
+      helpers: EVENTS_IN,
       turnArgs: String.raw`// The arguments of one turn; the prompt is written to the input of the program. -S goes on in a
 // session.
 function turnArgs({ model, prompt, session, dontAsk }) {
@@ -48,11 +48,6 @@ function turnArgs({ model, prompt, session, dontAsk }) {
       sessionIn: String.raw`function sessionIn(stdout) {
   const id = eventsIn(stdout).findLast((one) => one.type === 'session.resume_hint')?.session_id;
   return typeof id === 'string' && id ? id : undefined;
-}`,
-      errorIn: String.raw`function errorIn({ stdout }) {
-  const error = eventsIn(stdout).findLast((one) => one.type === 'error');
-  if (!error) return undefined;
-  return textOf(error.error) ?? textOf(error.message) ?? 'it reported an error';
 }`,
     },
   },

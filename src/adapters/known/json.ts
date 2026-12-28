@@ -3,7 +3,7 @@
 /** `eventsIn(stdout)`: every JSON object in what a tool printed. It never throws. */
 export const EVENTS_IN = String.raw`
 // The JSON objects in what it printed: the whole text as one value (an array gives its items),
-// else each line that parses to an object. Other lines are skipped.
+// else each line that is an object, or an array of them. Other lines are skipped.
 function eventsIn(stdout) {
   const objects = (values) =>
     values.filter((one) => one !== null && typeof one === 'object' && !Array.isArray(one));
@@ -16,7 +16,12 @@ function eventsIn(stdout) {
   };
   const all = parse(stdout);
   if (all !== undefined) return objects(Array.isArray(all) ? all : [all]);
-  return objects(stdout.split('\n').map(parse));
+  return objects(
+    stdout.split('\n').flatMap((line) => {
+      const one = parse(line);
+      return Array.isArray(one) ? one : [one];
+    }),
+  );
 }
 `;
 

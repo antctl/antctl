@@ -146,7 +146,7 @@ function reviewerLines(): string[] {
 function toolLines(): string[] {
   return [
     `${COMMAND} works with any agent tool that has a command line, not only those that come with it. When the owner names one that isn't there (e.g. "use my other agent tool for this"), offer to add it.`,
-    `Look in \`${COMMAND} create tool --list\` first: a ready adapter there is filled in from the tool's docs, not tried by us. For a tool that isn't in the list, read \`<tool> --help\` and fill the adapter in.`,
+    `Look in \`${COMMAND} create tool --list\` first: a ready adapter there is filled in from the tool's docs, not tried by us. For a tool with no ready adapter there, read \`<tool> --help\` and fill the adapter in.`,
     `\`${COMMAND} create tool <name>\` writes the adapter, \`${COMMAND} check --tool <name>\` says what to fix in its index.js (in a ready one too), then \`${COMMAND} assign --bare --lane <name>/<model> --task "…"\` uses it.`,
     `Only the owner can change its "don't ask" flags, with \`${COMMAND} lane flags <name>\`.`,
   ];

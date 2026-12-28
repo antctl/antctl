@@ -19,10 +19,15 @@ import { STAND_IN, STAND_IN_SESSION } from './known-tools/stand-in.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { 'stand-ins': { type: 'string' }, mode: { type: 'string', default: 'answer' } },
+  options: { 'stand-ins': { type: 'string' }, mode: { type: 'string' } },
 });
-if (!['answer', 'fail', 'logged-out'].includes(values.mode)) {
+const mode = values.mode ?? 'answer';
+if (!['answer', 'fail', 'logged-out'].includes(mode)) {
   console.error('--mode is answer, fail or logged-out');
+  process.exit(1);
+}
+if (values.mode !== undefined && values['stand-ins'] === undefined) {
+  console.error('--mode goes with --stand-ins <folder>');
   process.exit(1);
 }
 
@@ -42,7 +47,7 @@ const dataOf = (name) => import(pathToFileURL(dataFile(name)).href);
 /** A stand-in that `check --tool` finds on PATH, the way npm installs a command. */
 function writeStandIn(folder, tool) {
   const data = path.join(folder, 'stand-in-data', tool.name);
-  const call = JSON.stringify([tool.name, values.mode, data]);
+  const call = JSON.stringify([tool.name, mode, data]);
   const script =
     `import(${JSON.stringify(pathToFileURL(STAND_IN).href)}).then((one) =>\n` +
     `  one.main([...${call}, ...process.argv.slice(2)]),\n);\n`;
@@ -71,7 +76,7 @@ if (values['stand-ins'] !== undefined) {
       process.exit(1);
     }
     writeStandIn(folder, tool);
-    console.log(`${name}: stand-in "${tool.program}" (${values.mode}) in ${folder}`);
+    console.log(`${name}: stand-in "${tool.program}" (${mode}) in ${folder}`);
   }
   process.exit(0);
 }
