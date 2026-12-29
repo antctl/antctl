@@ -6,8 +6,8 @@ import path from 'node:path';
 import { declaredInstructionFiles } from '../context/build.js';
 import { repoOfFolder } from '../context/repo.js';
 import { findOwn, isAccount, type Found } from '../own/find.js';
-import { toolPlaces } from '../own/for-run.js';
-import { planOwn, type OwnToolPlaces } from '../own/plan.js';
+import { planWithLogins, toolPlaces } from '../own/for-run.js';
+import type { OwnToolPlaces } from '../own/plan.js';
 import { ownSetupOf, ownSetupSaying, ownSetupOption } from '../own/setting.js';
 import { allowedEnvironment } from '../proc/env.js';
 import type { CommandSpec, Context } from './context.js';
@@ -61,17 +61,15 @@ async function runOwn(ctx: Context, typed: string[] | undefined): Promise<void> 
     new Map(tools.flatMap((one) => (one.places ? [[one.adapter, one.places]] : []))),
     where,
   );
-  const plans = tools.map((tool: OwnToolPlaces) => ({
-    tool,
-    plan: planOwn({
-      setting,
-      tools,
-      adapter: tool.adapter,
-      level: 'full',
-      where,
-      instructionFiles,
-    }),
-  }));
+  const plans = await Promise.all(
+    tools.map(async (tool: OwnToolPlaces) => ({
+      tool,
+      plan: await planWithLogins(
+        { setting, tools, adapter: tool.adapter, level: 'full', where, instructionFiles },
+        ctx.io.env,
+      ),
+    })),
+  );
 
   if (ctx.json) {
     const shown = (one: Found): object => ({
@@ -126,17 +124,26 @@ async function runOwn(ctx: Context, typed: string[] | undefined): Promise<void> 
         plan.native.some((n) => n.path === one.path && n.name === one.name && n.kind === one.kind);
       const state = gets
         ? 'an agent here gets it'
-        : isAccount(one)
-          ? 'left out: an online account of yours, name it to give it'
-          : tool.places?.loads.all.includes(one.kind) === true
-            ? 'left out by this setting'
-            : tool.places?.moved === true || tool.places?.loads.project.includes(one.kind) !== true
-              ? `left out: ${PRODUCT_NAME} can't hand it to ${tool.title}`
-              : 'left out by this setting';
+        : one.kind === 'server' &&
+            plan.without.some((line) => line.startsWith(`${one.name}: it needs a login`))
+          ? 'left out: it needs a login'
+          : isAccount(one)
+            ? 'left out: an online account of yours, name it to give it'
+            : tool.places?.loads.all.includes(one.kind) === true
+              ? 'left out by this setting'
+              : tool.places?.moved === true ||
+                  tool.places?.loads.project.includes(one.kind) !== true
+                ? `left out: ${PRODUCT_NAME} can't hand it to ${tool.title}`
+                : 'left out by this setting';
       lines.push(`  ${KIND[one.kind]} ${one.name} (${whose(one)}): ${state}`);
     }
     if (own.length === 0) lines.push('  (nothing of its own found)');
     lines.push(`  ${plan.line}`);
+    if (plan.variables) {
+      lines.push(
+        `  your variables its tool servers name, passed on: ${Object.keys(plan.variables).sort().join(', ')}`,
+      );
+    }
     for (const one of plan.without) lines.push(`  ${one}`);
   }
   lines.push(

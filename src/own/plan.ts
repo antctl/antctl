@@ -30,6 +30,8 @@ export interface OwnInput {
   where: Where;
   /** The repo instruction file names every adapter declares. */
   instructionFiles: readonly string[];
+  /** Tool servers that would open a browser to log in: left out, as nobody watches the run. */
+  asks?: readonly string[];
   /** Why the project's own items may not reach this run's company, if they may not. */
   projectHidden?: string | undefined;
 }
@@ -54,6 +56,8 @@ export interface OwnPlan {
   loaded: boolean;
   /** It can reach things outside the machine through your servers or accounts. */
   outside: boolean;
+  /** Your variables that its tool servers name, beside the ones every run gets. */
+  variables?: Record<string, string>;
 }
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -166,12 +170,14 @@ export function planOwn(input: OwnInput): OwnPlan {
   );
   const inPlugin = (one: Found, plugin: Found): boolean =>
     plugin.dir !== undefined && one.path.startsWith(plugin.dir);
+  const asks = input.asks ?? [];
   const isOut = (one: Found): boolean =>
-    one.kind === 'hook'
+    (one.kind === 'server' && asks.includes(one.name)) ||
+    (one.kind === 'hook'
       ? minus.some((name) => same(name, 'hooks'))
       : one.kind !== 'instructions' &&
         (minus.some((name) => called(one, name)) ||
-          outPlugins.some((plugin) => inPlugin(one, plugin)));
+          outPlugins.some((plugin) => inPlugin(one, plugin))));
   for (const name of minus) {
     if (same(name, 'hooks') || same(name, ACCOUNTS)) continue;
     if (!all.some((one) => one.kind !== 'hook' && called(one, name))) {
@@ -278,6 +284,12 @@ export function planOwn(input: OwnInput): OwnPlan {
     );
   }
   native = native.filter((one) => !isOut(one) || stays.includes(one));
+  for (const one of asked) {
+    if (one.kind !== 'server' || !asks.includes(one.name) || stays.includes(one)) continue;
+    plan.without.push(
+      `${one.name}: it needs a login and would open a browser, so this job goes without it; log in once in your own ${title} session and the next job has it`,
+    );
+  }
   // A tool that can't turn one skill off loads none, and antctl lists the others itself.
   const listsSkills = places?.leavesByListing === true && asked.some((one) => one.kind === 'skill');
   if (listsSkills) native = native.filter((one) => one.kind !== 'skill');
@@ -303,7 +315,7 @@ export function planOwn(input: OwnInput): OwnPlan {
       off: servers
         .filter((one) => !full || (level === 'named' && !picked.includes(one)) || isOut(one))
         .map((one) => one.name),
-      ...(minus.length === 0
+      ...(minus.length === 0 && asks.length === 0
         ? {}
         : {
             out: {

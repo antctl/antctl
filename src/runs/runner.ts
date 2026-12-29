@@ -101,7 +101,12 @@ import { parentOfRun, sessionOfRun, spaceOfRun } from '../runtime/herdr/space.js
 import { NATIVE, type Handover, type LaunchRequest, type Runtime } from '../runtime/runtime.js';
 import { nativeFallback } from '../runtime/select.js';
 import type { Settings } from '../settings/settings.js';
-import { SECRET_PATTERNS, credentialPatterns, storedPatterns } from '../redact/patterns.js';
+import {
+  MIN_HIDDEN_LENGTH,
+  SECRET_PATTERNS,
+  credentialPatterns,
+  storedPatterns,
+} from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 import type { CheckRan } from './command.js';
 import { changedConfig, writeConfig, type ConfigFile } from './config.js';
@@ -364,6 +369,8 @@ export interface RunRequest {
   space?: string;
   /** Variables the harness sets for it besides the base list (P08 points 0.8–0.9). */
   env?: Record<string, string>;
+  /** Your variables that your own tool servers name; hidden in its log. */
+  ownVariables?: Record<string, string>;
   /**
    * As it ends, once its launcher and agent are gone and before its end is written and its
    * leftovers are looked at: e.g. the recipe's `[servers] stop` (ADR-0013 §7). What it returns goes
@@ -691,7 +698,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       (request.credentials?.given ?? []).map((one) => [one.env, one.value]),
     ),
     credentialNames: request.credentials?.known ?? [],
-    harness: request.env,
+    harness: { ...request.ownVariables, ...request.env },
     outputs,
   };
   // The owner's own "don't ask" flags, read once: the same on every turn of the run.
@@ -1148,6 +1155,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     const log = new RunLog({ home: deps.home, goal: request.goal, run: run.id });
     // Every known credential value, not only the run's own (ADR-0012 §6).
     log.hideCredentials(ledger.hiddenValues());
+    for (const [name, value] of Object.entries(request.ownVariables ?? {})) {
+      // A path or an address isn't hidden, only what its name says is a secret.
+      const secret = /key|token|secret|pass|pwd|auth|cred|(^|_)pat($|_)/i.test(name);
+      if (secret && value.length >= MIN_HIDDEN_LENGTH) log.hide(name, value);
+    }
     deps.watch?.follows(run, log.tracker);
     const yours = allowedEnvironment(settings.runs.baseEnvironment, deps.env);
     // A resumed session counts from its last totals, so this run counts only its own (R02 C8).

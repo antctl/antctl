@@ -158,7 +158,7 @@ async function trimWarnings(
   };
 }
 
-const collect = (value: string, previous: string[]): string[] => [...previous, value];
+const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 
 /** How `antctl assign` starts the daemon's work when none runs (FR-11.34). */
 export const START_DAEMON = `${COMMAND} daemon --detach`;

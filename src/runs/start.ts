@@ -922,6 +922,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       level: used.tools,
       homedir: deps.homedir,
       env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+      yours: deps.env,
+      credentials: given.credentials.known,
       repo,
       project,
       lane: lane!,
@@ -1378,6 +1380,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       needs: needs.prepared,
       credentials: given.credentials,
       own: own.run,
+      ...(own.variables ? { ownVariables: own.variables } : {}),
       ownOutside: own.outside,
       ...(look ? { look, review: reviewer !== null && reviewer !== undefined } : {}),
       tools: used.tools,
@@ -1813,6 +1816,8 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
     level: 'full',
     homedir: deps.homedir,
     env: allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+    yours: deps.env,
+    credentials: given.credentials.known,
     ...(folder === undefined ? {} : { repo: repoOfFolder(folder) }),
     project,
     lane,
@@ -1908,6 +1913,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       needs: needs.prepared,
       credentials: given.credentials,
       own: own.run,
+      ...(own.variables ? { ownVariables: own.variables } : {}),
       ownOutside: own.outside,
       started: async (run) => {
         started = run;

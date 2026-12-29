@@ -92,6 +92,21 @@ A job runs with nobody watching. The job's own rules win over a personal instruc
 
 Your hooks run in agents' sessions too. A hook that does something when a session starts, stops or reaches a limit does it for them as well.
 
+## Logins and variables of your tool servers
+
+A tool server works in a job with the login it has in your own session, and a job never asks for one.
+
+- **A server that would open a browser to log in isn't started.** The job goes on without it and says so, before it starts and on its page. Log in once in your own session, and the next job has the server. antctl can tell this for servers that log in through `mcp-remote`; one that opens a browser in a way of its own still does, and `--own-setup -<name>` leaves it out. OpenCode can't leave a server out.
+- **Variables that a server's settings name**, such as `${NOTES_TOKEN}`, reach the job with your values. The background helper takes them as they were when it started: after a change, run `antctl daemon stop` and `antctl daemon --detach`, which ends running jobs. A login to a model's company, such as `OPENAI_API_KEY`, is not passed on, and a credential kept in antctl still needs a grant.
+- **A variable that a server reads without naming it** you add yourself, in `~/.antctl/colonies/main/antctl.toml`:
+
+  ```toml
+  [runs]
+  extra_environment = ["NOTES_HOME"]
+  ```
+
+- **Git** never asks in a job either: it uses the login you saved. When it needs one, the job's git command fails, and you log in once by running `git fetch` yourself.
+
 ## What it costs
 
 Every part is read again in every turn. Tokens of a first turn that only answers "ok", measured on one computer with a handful of skills, subagents, plug-ins and tool servers:

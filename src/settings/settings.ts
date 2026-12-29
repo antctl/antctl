@@ -421,6 +421,7 @@ export const SettingsFileSchema = v.object({
       effort: v.optional(v.picklist(EFFORTS, `must be one of ${EFFORTS.join(', ')}`)),
       tools: v.optional(v.picklist(TOOL_LEVELS, `must be one of ${TOOL_LEVELS.join(', ')}`)),
       base_environment: v.optional(v.array(v.string())),
+      extra_environment: v.optional(v.array(v.string())),
       tool_start_rate: v.optional(positive),
       report_redos: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0, "can't be negative"))),
       turn_minutes: v.optional(positive),
@@ -588,7 +589,10 @@ export function settingsFrom(file: SettingsFile, defaults: Settings = DEFAULT_SE
     runs: {
       effort: file.runs?.effort ?? defaults.runs.effort,
       tools: file.runs?.tools ?? defaults.runs.tools,
-      baseEnvironment: file.runs?.base_environment ?? defaults.runs.baseEnvironment,
+      baseEnvironment: [
+        ...(file.runs?.base_environment ?? defaults.runs.baseEnvironment),
+        ...(file.runs?.extra_environment ?? []),
+      ],
       toolStartRate: file.runs?.tool_start_rate ?? defaults.runs.toolStartRate,
       reportRedos: file.runs?.report_redos ?? defaults.runs.reportRedos,
       turnTimeoutMs:

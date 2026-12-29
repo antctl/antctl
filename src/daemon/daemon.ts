@@ -1013,9 +1013,8 @@ export class Daemon {
     const nest = nestDir(env, homedir);
     this.checkingUpdate = import('../update/check.js')
       .then(async ({ checkForUpdate, colonyOfNest }) => {
-        // Only a colony of the nest it found writes there: on Windows a detached helper starts
-        // without its caller's variables, so a throwaway nest's helper (a test's) would otherwise
-        // write yours.
+        // Only a colony of the nest it found writes there: a helper started without its caller's
+        // variables for a throwaway nest (a test's) would otherwise write yours.
         if (!(await colonyOfNest(this.deps.home, nest))) return;
         const done = await checkForUpdate({ nest, env, enabled: settings.updateCheck });
         if (done.kind === 'checked') log(`npm's latest ${COMMAND} is ${done.latest}`);

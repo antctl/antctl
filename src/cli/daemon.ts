@@ -137,7 +137,10 @@ function startOutsideJob(ctx: Context, argv: readonly string[], file: string): n
   const quote = (word: string): string => `"${word.replace(/"/g, '""')}"`;
   const line = `cmd.exe /d /c "${argv.map(quote).join(' ')} >> ${quote(file)} 2>&1"`;
   const script = [
-    '$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }',
+    // The service knows only the variables saved in Windows; the helper gets this terminal's, as on
+    // the other systems.
+    `$vars = [string[]]@(Get-ChildItem Env: | Where-Object { $_.Name -notlike '${ENV_PREFIX}DETACH_*' } | ForEach-Object { $_.Name + '=' + $_.Value })`,
+    '$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = $vars }',
     `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:${ENV_PREFIX}DETACH_LINE; CurrentDirectory = $env:${ENV_PREFIX}DETACH_CWD; ProcessStartupInformation = $si }`,
     'exit $r.ReturnValue',
   ].join('; ');

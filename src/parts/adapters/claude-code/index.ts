@@ -546,6 +546,10 @@ function ownSettings(
     claudeMdExcludes: own.hide.map((one) => one.replace(/\\/g, '/')),
     ...(own.full && !own.out?.hooks ? {} : { disableAllHooks: true }),
     ...(own.accounts ? {} : { disableClaudeAiConnectors: true }),
+    // Denying a server's tools still starts it; on this list it doesn't start at all (2.1.354).
+    ...(own.off.length > 0
+      ? { deniedMcpServers: own.off.map((serverName) => ({ serverName })) }
+      : {}),
     // What `own_setup` leaves out: a skill or command turned off isn't listed at all (2.1.354).
     ...(own.out?.skills.length
       ? { skillOverrides: Object.fromEntries(own.out.skills.map((name) => [name, 'off'])) }

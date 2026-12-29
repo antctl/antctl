@@ -139,6 +139,9 @@ base_environment = [
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
   "{{colony_env}}", "{{nest_env}}",
 ]
+# More of your variables, added to the list above: e.g. one a tool server reads without naming it in its settings (the
+# ones its settings name, like ${NOTES_TOKEN}, reach it by themselves).
+# extra_environment = ["NOTES_HOME"]
 
 # Models that can take over from each other, of the same level. `{{command}} lane similar` shows the groups as
 # they stand. A group you write here replaces the shipped one of that name whole and stays as you wrote it; the
