@@ -29,6 +29,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
 import { addGoal, assign, core, fleet, liveRun, ok, withCore } from './goal-helpers.js';
 import { BIN } from './helpers.js';
+import { startFlow } from './p26-helpers.js';
 import { cli, folder, projectFolder } from './work-helpers.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -36,6 +37,7 @@ afterEach(async () => {
   for (const one of cleanups.splice(0).reverse()) await one();
 });
 
+const YOU_STEP = '[[step]]\nid = "a"\nwho = "you"\nask = "Go on?"\nanswers = ["yes", "no"]\n';
 const BRIEF = ['--task', 'Write the notes', '--done-when', 'notes.md exists'];
 
 /** A live `desk` run on `lane` and its session token's environment (ADR-0023 point 3). */
@@ -163,6 +165,15 @@ describe('ledger show and list (FR-12.21)', () => {
     expect(asked.code).not.toBe(0);
     expect(asked.stderr).toContain('hidden for project acme');
     expect(asked.stderr).not.toContain('asks');
+    // Nor does it answer a flow run there, or say who started it.
+    const flow = await withCore(home, async (ledger) => {
+      const { run } = await startFlow(ledger, YOU_STEP, { project: 'acme' });
+      return run.id;
+    });
+    const closed = await cli(home, ['answer', flow, 'yes'], desk);
+    expect(closed.code).not.toBe(0);
+    expect(closed.stderr).toContain('hidden for project acme');
+    expect(closed.stderr).not.toContain('starter');
     // From outside every run, everything shows.
     expect(await ok(home, ['ledger', 'show', task.slice(-8)])).toContain('Write the notes');
   });

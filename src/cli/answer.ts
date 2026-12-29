@@ -67,6 +67,7 @@ async function run(
       ) {
         const flow = await ledger.flowRun(idText.trim().toLowerCase());
         if (flow) {
+          await mustSee(await visibleFor(ledger, ctx.home.dir), flow.project);
           const done = await ledger.answerFlowStep(flow.id, answer!, undefined, options.note);
           return {
             // A run that goes on has work for the background helper (P42 point 6).
