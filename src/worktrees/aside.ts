@@ -238,7 +238,7 @@ export function keptWords(names: readonly string[]): string {
 /**
  * A fast-forward of the checkout in `root` from `old` to `made` that writes over nothing git
  * ignores: what is in the way is put aside, and put back over the new version. It fails when `main`
- * isn't checked out there any more: git would move the branch that is.
+ * isn't checked out there any more, since git would move the branch that is, or isn't at `old`.
  */
 export async function fastForward(
   deps: GitEnv,
@@ -291,11 +291,20 @@ export async function fastForward(
         // It can't be moved (a file held open): git below refuses rather than write over it.
       }
     }
-    const head = await git(deps, root, ['symbolic-ref', '--quiet', 'HEAD']);
+    const [head, tip] = [
+      await git(deps, root, ['symbolic-ref', '--quiet', 'HEAD']),
+      await git(deps, root, ['rev-parse', 'HEAD']),
+    ];
+    const moved =
+      head.stdout.trim() !== `refs/heads/${main}`
+        ? `it isn't on ${main} any more`
+        : tip.stdout.trim() !== old
+          ? `${main} moved meanwhile`
+          : undefined;
     ff =
-      head.stdout.trim() === `refs/heads/${main}`
+      moved === undefined
         ? await git(deps, root, ['merge', '--ff-only', '--no-overwrite-ignore', '--quiet', made])
-        : { ...head, code: 1, stderr: `it isn't on ${main} any more` };
+        : { ...head, code: 1, stderr: moved };
   } finally {
     said.push(...(await aside.back()));
   }

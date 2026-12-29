@@ -375,6 +375,20 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
     expect(readFileSync(path.join(repo, 'feature.txt'), 'utf8').trim()).toBe('old');
   });
 
+  it('leaves main where you put it back while the merge is made', async () => {
+    const { repo, old, commit } = localRepo();
+    writeFileSync(path.join(repo, 'other.txt'), 'other\n');
+    g(repo, 'add', '--all');
+    g(repo, 'commit', '--quiet', '-m', 'other');
+    const f = await setUp(repo);
+    const ledger = await opened(f.home);
+    const task = await handIn(f.home, f.goal, ledger, `commit feat ${commit}`);
+    meanwhile.does = () => void g(repo, 'reset', '--quiet', '--hard', old);
+    await run(f.home, ['merge', task.slice(-8)], fakeHost().gh);
+    expect(g(repo, 'rev-parse', 'main')).toBe(old);
+    expect(g(repo, 'status', '--porcelain')).toBe('');
+  });
+
   it('merges nothing on a conflict, and tells the assigner', async () => {
     const { repo, old, commit } = localRepo();
     // main changes the same line meanwhile.
