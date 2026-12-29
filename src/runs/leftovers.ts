@@ -183,9 +183,8 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
       (run.holder
         ? `the command running it (pid ${run.holder.pid}) is gone`
         : 'no command running it was recorded');
-    // A broken run's check may not have run: a report that says done isn't taken as checked.
+    // Its check may not have run to its end: a report that says done isn't taken as checked.
     const unchecked =
-      broken !== undefined &&
       stored?.status === 'done' &&
       run.task !== null &&
       (await ledger.checkCommand(run.task)) !== undefined;
@@ -212,7 +211,11 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
             }),
         detail: {
           ...handed,
-          why: lost ? `${why}; its report came, but not what it gives` : why,
+          why: lost
+            ? `${why}; its report came, but not what it gives`
+            : unchecked
+              ? `${why}; its report says done, but its check didn't end`
+              : why,
           found: 'left behind',
           ...(stored ? { report: 'stored' } : {}),
         },

@@ -398,6 +398,31 @@ describe('a run that had reported when its command went', () => {
     ]);
     expect(g(dir, 'show', '--name-only', '--format=', 'HEAD')).toBe('made.txt');
   });
+
+  it('is not called done when its check may not have ended', async () => {
+    const f = await fleet();
+    const id = await give(f, 'make it');
+    f.ledger.checkCommand = () => Promise.resolve('npm test');
+    const left = await f.ledger.startRun({
+      task: id,
+      lane: 'fake/env',
+      kind: 'task',
+      agent: 'person:ana',
+      why: 'test',
+      effort: 'low',
+      holder: { pid: 2_000_000_001, startedAt: 1 },
+    });
+    await recordReport(
+      f.ledger,
+      { run: left.id, task: id, runKind: 'task', turn: 1, agent: 'person:ana' },
+      { status: 'done', summary: 'made it', outputs: [], unsure: 'none', next: 'none' },
+      'command',
+    );
+    const isAlive = () => Promise.resolve(false);
+    await endLeftoverRuns({ ledger: f.ledger, home: f.home, isAlive });
+    expect((await f.ledger.task(id))!.state).toBe('awaiting-assigner');
+    expect((await f.ledger.runEnding(left.id))!.why).toContain("its check didn't end");
+  });
 });
 
 describe('removing a worktree (ADR-0013 §8, FR-14.10)', () => {
