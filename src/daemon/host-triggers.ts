@@ -56,6 +56,8 @@ export interface HostTriggerDeps extends HostDeps {
   /** Reads the processes, to tell whether one depends on a failing project; without it, one may. */
   loader?: PartsLoader | undefined;
   log: (line: string) => void;
+  /** The daemon stops: a call that waits on the network ends, and that is no failure. */
+  signal?: AbortSignal;
 }
 
 /** A pull request the trigger watches, linked to its task. */
@@ -156,6 +158,7 @@ async function runTrigger<S>(
   out: HostPoll,
   poll: (state: S | null) => Promise<Polled<S>>,
 ): Promise<void> {
+  if (deps.signal?.aborted) return;
   const kept = await keptTrigger(deps.ledger, name);
   if (kept.nextAt > now) {
     out.nextAt = Math.min(out.nextAt ?? Infinity, kept.nextAt);
@@ -171,6 +174,11 @@ async function runTrigger<S>(
     result = { state: kept.state as S, events: 0, failure: error.message };
   }
   out.events += result.events;
+  if (deps.signal?.aborted) {
+    // What it told already is kept, so it isn't told twice; the next daemon polls at once.
+    await keepTrigger(deps.ledger, name, { ...kept, state: result.state });
+    return;
+  }
   if (result.failure === undefined) {
     if (kept.failures > 0)
       deps.log(`trigger ${name} works again after ${kept.failures} failure(s)`);
@@ -217,12 +225,13 @@ async function pollRepos(
   const failed: string[] = [];
   for (const repo of await repos(deps)) {
     try {
-      await fetchOrigin(deps, repo);
+      await fetchOrigin(deps, repo, deps.signal);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       failure ??= error.message;
       failed.push(repo.name);
     }
+    if (deps.signal?.aborted) break;
     const refs = await readRefs(deps, repo);
     const main = mergeMain(deps.home, repo.name) ?? refs.remoteHead ?? refs.head;
     const tracked = new Map<string, { branch: string; task?: string; goal?: string | null }>();
@@ -447,6 +456,7 @@ async function pollPulls(
       failure ??= `${repo.name}: ${error.message}`;
       failed.push(repo.name);
     }
+    if (deps.signal?.aborted) break;
   }
   return { state, events, ...(failure === undefined ? {} : { failure, failed }) };
 }

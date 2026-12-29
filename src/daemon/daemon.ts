@@ -971,7 +971,10 @@ export class Daemon {
    */
   private pollHosts(deps: HostTriggerDeps, now: number): void {
     if (this.pollingHosts || this.stopping) return;
-    this.pollingHosts = pollHostTriggers(deps, now)
+    // A stop ends its calls: the daemon would wait minutes for a remote that doesn't answer.
+    const { signal } = this.abort;
+    const gh: Gh = (args, options) => deps.gh(args, { ...options, signal });
+    this.pollingHosts = pollHostTriggers({ ...deps, gh, signal }, now)
       .then((done) => {
         this.hostsNextAt = done.nextAt;
         if (done.polled.length === 0) return;

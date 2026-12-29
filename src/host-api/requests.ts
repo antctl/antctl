@@ -68,10 +68,15 @@ export async function hostCall(
 }
 
 /** `git fetch` of the project's `origin`; throws with what git said. */
-export async function fetchOrigin(deps: Pick<HostDeps, 'git'>, repo: ProjectRepo): Promise<void> {
+export async function fetchOrigin(
+  deps: Pick<HostDeps, 'git'>,
+  repo: ProjectRepo,
+  signal?: AbortSignal,
+): Promise<void> {
   if (repo.origin === undefined) return;
   const result = await gitFetch(deps.git, repo.path, ['--quiet', '--prune', 'origin'], {
     timeoutMs: 120_000,
+    signal,
   });
   if (result.code !== 0) throw new AppError(`git fetch in ${repo.name} failed: ${gitWhy(result)}`);
 }

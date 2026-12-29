@@ -237,8 +237,7 @@ describe('the cycle, pokes and stopping (ADR-0026, FR-11.26, FR-11.27)', () => {
     const { port } = remote.address() as AddressInfo;
     git(repo, 'remote', 'set-url', 'origin', `git://127.0.0.1:${port}/shop`);
     const id = await task(f, 'fake/print-report');
-    const { log } = await daemonHere(f, { slowMs: 0 });
-    // Before the daemon's stop, which waits for the poll.
+    const { daemon, log } = await daemonHere(f, { slowMs: 0 });
     cleanups.push(async () => {
       for (const call of calls) call.destroy();
       remote.close();
@@ -249,6 +248,9 @@ describe('the cycle, pokes and stopping (ADR-0026, FR-11.26, FR-11.27)', () => {
     await until('the log line', async () =>
       log.some((line) => /^note: a cycle took [\d.]+ s: .*starting work [\d.]+ s/.test(line)),
     );
+    // A stop doesn't wait for the remote, and that is no failure to tell you of.
+    await daemon.stop('the test');
+    expect(log.filter((line) => line.startsWith('trigger repos failed'))).toEqual([]);
   }, 60_000);
 
   it('stop <task> ends its run stopped and sends it to its assigner, recorded with who ran it', async () => {
