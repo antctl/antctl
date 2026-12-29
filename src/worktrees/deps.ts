@@ -7,7 +7,7 @@
 //   from `work/<project>/_deps/<tool>-<lockfile hash>/` when that exists for the current lockfile;
 //   after a run that ended with its report and made the folder, with no shared copy yet for the
 //   lockfile as it is then, the folder moves there and is linked back, so a changed lockfile makes a
-//   new shared copy;
+//   new shared copy; a folder a local file is copied into is never shared, as the file would be too;
 // - copied files: each `[[copy]]` whose `kind = "file"` credential the run was given is copied in;
 //   a copy left in a worktree whose run wasn't given it is removed;
 // - build servers: `[servers] env` goes into the run's environment, and `[servers] stop` runs in
@@ -142,6 +142,14 @@ function sharedFolder(input: DepsInput, dep: Dep, deps: string): SharedFolder | 
   }
   const shared = sharedCopy(dep.tool, lockfile, deps);
   const target = path.join(input.worktree, dep.folder!);
+  // The next copies would get the file, also for an agent that wasn't given it.
+  const holds = input.recipe.copy?.find(
+    (copy) => path.relative(dep.folder!, copy.to).split(path.sep)[0] !== '..',
+  );
+  if (holds !== undefined) {
+    if (isLink(target)) unlinkSync(target);
+    return `${dep.folder} isn't shared: ${holds.to} is copied into it`;
+  }
   // A link to the copy of another lockfile goes: the run installs afresh.
   if (isLink(target) && !same(path.resolve(path.dirname(target), readlinkSync(target)), shared)) {
     unlinkSync(target);

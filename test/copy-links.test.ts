@@ -1,9 +1,9 @@
 // A recipe's copied local file (FR-07.09) goes only to the file the recipe names: where the project has
 // a link on the way, nothing is copied, and the run is told why.
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { prepareDeps } from '../src/worktrees/deps.js';
+import { depsDir, prepareDeps, settleDeps } from '../src/worktrees/deps.js';
 import { tempDir } from './helpers.js';
 
 /** Copies `.env` in to `to`; what the run is told. */
@@ -39,5 +39,29 @@ describe('a copied local file and a link in the project (FR-07.09)', () => {
     expect(existsSync(path.join(worktree, 'real', '.env'))).toBe(false);
     expect(copyTo(worktree, 'real/.env').join('\n')).toContain('real/.env is a copy');
     expect(existsSync(path.join(worktree, 'real', '.env'))).toBe(true);
+  });
+
+  it('is never shared with the folder of packages it is copied into', () => {
+    const [home, worktree, repo] = [tempDir(), tempDir(), tempDir()];
+    writeFileSync(path.join(repo, '.env'), 'KEY=value\n');
+    writeFileSync(path.join(worktree, 'Gemfile.lock'), 'rake 13\n');
+    const prepared = prepareDeps({
+      home,
+      project: 'shop',
+      repo,
+      worktree,
+      recipe: {
+        deps: [{ tool: 'bundler', folder: 'vendor', lockfile: 'Gemfile.lock' }],
+        copy: [{ credential: 'dotenv', to: 'vendor/.env' }],
+      },
+      table: new Map(),
+      given: [{ name: 'dotenv', source: '.env' }],
+      sources: new Map([['dotenv', '.env']]),
+    });
+    expect(prepared.lines.join('\n')).toContain("vendor isn't shared: vendor/.env is copied into it");
+    expect(existsSync(path.join(worktree, 'vendor', '.env'))).toBe(true);
+    expect(settleDeps(prepared, true)).toEqual([]);
+    expect(lstatSync(path.join(worktree, 'vendor')).isSymbolicLink()).toBe(false);
+    expect(existsSync(depsDir(home, 'shop'))).toBe(false);
   });
 });
