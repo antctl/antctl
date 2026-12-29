@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { coreCaller } from '../src/cli/caller.js';
 import { dispatch } from '../src/daemon/dispatch.js';
+import { workGoesOn } from '../src/flows/run.js';
 import { valueOf, waitsUntil, type ScriptCall } from '../src/flows/script/calls.js';
 import { ScriptDriver } from '../src/flows/script/drive.js';
 import { readReply } from '../src/flows/script/reply.js';
@@ -798,6 +799,17 @@ describe('a wait (FR-18.52)', () => {
     await pass();
     await pass();
     expect(await p.result(id)).toBe('done');
+  });
+
+  it('is no work that limits are checked for; an agent beside it is', async () => {
+    const p = await play();
+    await p.start(`return wait('1d');`);
+    await p.pass();
+    expect(await p.ledger.tasksIn(['queued'])).toHaveLength(1);
+    expect(await workGoesOn(p.ledger)).toBe(false);
+    await p.start(`return ${agent('a')};`);
+    await p.pass();
+    expect(await workGoesOn(p.ledger)).toBe(true);
   });
 
   it('takes no turn in the folder and no place at work', async () => {

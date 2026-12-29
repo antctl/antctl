@@ -560,6 +560,14 @@ export async function isHarnessStep(ledger: Ledger, task: TaskRow): Promise<bool
   return flow.steps.find((one) => one.id === entry.step)?.actor.kind === 'harness';
 }
 
+/** True when a task is queued, waits for quota or runs that isn't antctl's own, such as a flow's `wait`. */
+export async function workGoesOn(ledger: Ledger): Promise<boolean> {
+  for (const task of await ledger.tasksIn(['queued', 'waiting-quota', 'running'])) {
+    if (!(await isHarnessStep(ledger, task))) return true;
+  }
+  return false;
+}
+
 /** True when a task is a flow's `cmd` step: the daemon runs it itself, with no lane or model. */
 export async function cmdStepOf(
   ledger: Ledger,

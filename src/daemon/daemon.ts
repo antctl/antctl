@@ -25,7 +25,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { appVersion } from '../app.js';
 import { AppError, RefusedError } from '../errors.js';
-import { installFlowLaneResolver } from '../flows/run.js';
+import { installFlowLaneResolver, workGoesOn } from '../flows/run.js';
 import type { ModHost } from '../host/client.js';
 import { LEDGER_DIR, nestDir } from '../home/home.js';
 import { localDate } from '../ledger/backups.js';
@@ -1004,7 +1004,8 @@ export class Daemon {
   private async limitsMatter(): Promise<boolean> {
     const { ledger, home } = this.deps;
     if ((await ledger.runningRuns()).length > 0) return true;
-    if ((await ledger.tasksIn(['queued', 'waiting-quota', 'running'])).length > 0) return true;
+    // A flow that only waits uses no limits, however long.
+    if (await workGoesOn(ledger)) return true;
     return anyUiOpen(home);
   }
 
