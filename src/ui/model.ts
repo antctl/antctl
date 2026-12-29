@@ -106,15 +106,49 @@ export interface Row {
   folded: boolean;
 }
 
-/** Children of each node in the order the tree gives them; roots under `null`. */
-export function childrenOf(data: TreeData): Map<string | null, TreeNode[]> {
-  const ids = new Set(data.nodes.map((n) => n.id));
+/** A tree's nodes by id, and the children of each. */
+interface NodeIndex {
+  byId: ReadonlyMap<string, TreeNode>;
+  kids: Map<string | null, TreeNode[]>;
+}
+
+// A tree never changes once read, so each is indexed once: every row asks for what is under it, and
+// indexing again for each made a click on a fold arrow wait.
+const indexes = new WeakMap<readonly TreeNode[], NodeIndex>();
+
+function indexOf(data: TreeData): NodeIndex {
+  const known = indexes.get(data.nodes);
+  if (known) return known;
+  const byId = new Map<string, TreeNode>();
+  for (const node of data.nodes) if (!byId.has(node.id)) byId.set(node.id, node);
   const kids = new Map<string | null, TreeNode[]>();
   for (const node of data.nodes) {
-    const up = node.parent !== null && ids.has(node.parent) ? node.parent : null;
-    kids.set(up, [...(kids.get(up) ?? []), node]);
+    const up = node.parent !== null && byId.has(node.parent) ? node.parent : null;
+    const list = kids.get(up);
+    if (list) list.push(node);
+    else kids.set(up, [node]);
   }
-  return kids;
+  const made = { byId, kids };
+  indexes.set(data.nodes, made);
+  return made;
+}
+
+/** Children of each node in the order the tree gives them; roots under `null`. */
+export const childrenOf = (data: TreeData): Map<string | null, TreeNode[]> => indexOf(data).kids;
+
+/** The node with this id. */
+export const nodeOf = (data: TreeData, id: string | null): TreeNode | undefined =>
+  id === null ? undefined : indexOf(data).byId.get(id);
+
+const everyRow = new WeakMap<TreeData, Row[]>();
+
+/** Every row of the tree with nothing folded or hidden, worked out once for each tree read. */
+export function allRows(data: TreeData): readonly Row[] {
+  const known = everyRow.get(data);
+  if (known) return known;
+  const rows = rowsOf(data, new Set());
+  everyRow.set(data, rows);
+  return rows;
 }
 
 /** The root a node hangs under; `known` is the roots that show. */
@@ -434,7 +468,7 @@ export const rowModel = (node: TreeNode): string =>
 export const rowTitle = (node: TreeNode): string => (node.kind === 'flow-step' ? '' : node.title);
 
 const nameOf = (data: TreeData, id: string | null): string => {
-  const node = data.nodes.find((n) => n.id === id);
+  const node = nodeOf(data, id);
   return node ? rowName(node) : 'an agent';
 };
 

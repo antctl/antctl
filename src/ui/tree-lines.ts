@@ -9,8 +9,10 @@ import type { TreeData } from '../tree/build.js';
 import { fit, fitLine, pad, padLeft, ruleLine } from './lines.js';
 import {
   GROUP_LABEL,
+  allRows,
   below,
   lookOf,
+  nodeOf,
   ownTokens,
   rootName,
   rootBadges,
@@ -18,7 +20,6 @@ import {
   rowModel,
   rowName,
   rowWho,
-  rowsOf,
   secondLine,
   tokenText,
   type Line,
@@ -69,7 +70,7 @@ export const arrowCol = (row: Row): number => row.depth * 2;
 
 /** Every row's natural widths decide the columns; what doesn't fit is cut with `…`. */
 function columnsOf(data: TreeData, width: number): Cols {
-  const every = rowsOf(data, new Set()).filter((r) => r.node !== undefined);
+  const every = allRows(data).filter((r) => r.node !== undefined);
   const longest = (list: readonly number[], cap: number): number =>
     Math.min(cap, Math.max(0, ...list));
   let whoW = longest(
@@ -249,13 +250,14 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
   }
   if (row.group !== undefined) {
     const g = row.group;
-    const tokens = g.items.reduce(
-      (sum, id) =>
+    const tokens = g.items.reduce((sum, id) => {
+      const own = nodeOf(data, id);
+      return (
         sum +
         below(data, id).reduce((s, n) => s + ownTokens(n), 0) +
-        data.nodes.filter((n) => n.id === id).reduce((s, n) => s + ownTokens(n), 0),
-      0,
-    );
+        (own === undefined ? 0 : ownTokens(own))
+      );
+    }, 0);
     return [
       span(
         [

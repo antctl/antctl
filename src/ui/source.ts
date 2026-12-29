@@ -12,6 +12,7 @@ import { ledgerFile, nestDir } from '../home/home.js';
 import { newerVersion, readUpdateState, updateCheckOffByEnv } from '../update/update.js';
 import { openLedger, type Ledger } from '../ledger/ledger.js';
 import { buildTree, type TreeData, type TreeNode } from '../tree/build.js';
+import { KeptEvents } from '../tree/events.js';
 import { readTimeline, type Timeline } from '../tree/timeline.js';
 import { attachTerminal, consoleCaller, listTerminals } from '../terminals/client.js';
 import { HerdrClient } from '../runtime/herdr/client.js';
@@ -27,6 +28,9 @@ import { COMMAND, PRODUCT_NAME } from '../name.js';
 
 /** How much of a `cmd` step's output file, while it runs or after, the UI reads. */
 const OUTPUT_BYTES = 64 * 1024;
+
+/** How long a read of the tree goes on before it lets the screen take keys and clicks. */
+const SLICE_MS = 8;
 
 /** How many agents' chats are kept in memory. */
 const CHATS_KEPT = 8;
@@ -137,6 +141,13 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       : {}),
   });
   const resolved = path.resolve(folder);
+  const events = new KeptEvents(ledger);
+  let slice = 0;
+  const pause = async (): Promise<void> => {
+    if (performance.now() - slice < SLICE_MS) return;
+    await new Promise((done) => setImmediate(done));
+    slice = performance.now();
+  };
   const timelines = new Map<string, { at: number; value: Timeline }>();
   const outputs = new Map<string, { mtime: number; size: number; text: string }>();
   // The chats looked at last, so going back to one reads only what was added.
@@ -261,7 +272,11 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       }
       throw new Error(`can't read ${file}`);
     },
-    read: () => buildTree(ledger, { home, folder: resolved, viewer }),
+    read: () =>
+      buildTree(ledger, {
+        ...{ home, folder: resolved, viewer, pause },
+        events: (since) => events.from(since),
+      }),
     async timeline(node, kids, hold) {
       const key = node.kind === 'task' ? node.id : (node.flow?.run ?? node.id);
       const at = await ledger.historyEnd();

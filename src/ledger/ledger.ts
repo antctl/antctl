@@ -2349,6 +2349,8 @@ export interface HistoryRow {
 
 export interface HistoryFilter {
   type?: string | undefined;
+  /** Only rows of one of these types. */
+  types?: readonly string[] | undefined;
   actor?: string | undefined;
   /** Rows at or after this time (ISO-8601). */
   since?: string | undefined;
@@ -3640,6 +3642,10 @@ export class Ledger {
     if (filter.type !== undefined) {
       where.push('type = ?');
       params.push(filter.type);
+    }
+    if (filter.types !== undefined) {
+      where.push(`type IN (${filter.types.map(() => '?').join(', ')})`);
+      params.push(...filter.types);
     }
     if (filter.actor !== undefined) {
       where.push('actor = ?');
@@ -7705,9 +7711,15 @@ export class Ledger {
     return raw && typeof raw.last === 'number' ? raw.last : 0;
   }
 
+  /** The id of the history row at `place`; undefined when none is there. */
+  async rowIdAt(place: number): Promise<string | undefined> {
+    const raw = this.db.prepare('SELECT id FROM history WHERE rowid = ?').get(place);
+    return raw === undefined ? undefined : String(raw.id);
+  }
+
   /**
    * The rows of `types` written after the place `after` (from `historyEnd`), in the order they
-   * were written, at most `limit`, each with its place.
+   * were written, at most `limit` (-1 for all), each with its place.
    */
   async rowsAfter(
     types: readonly string[],

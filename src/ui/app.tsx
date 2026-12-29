@@ -28,6 +28,7 @@ import { fitLine, lineWidth, pad, titleLine, wrapLine, wrapText } from './lines.
 import {
   HELP_LINES,
   GROUP_LABEL,
+  allRows,
   askerOf,
   below,
   edgeSelect,
@@ -47,6 +48,7 @@ import {
   lookOf,
   answerIn,
   moveSelect,
+  nodeOf,
   PAGE,
   pageSelect,
   rootSummary,
@@ -369,7 +371,7 @@ export function Ui(props: UiProps) {
   const seenFold = useRef(new Set<string>());
   useEffect(() => {
     if (!data) return;
-    const fresh = rowsOf(data, new Set())
+    const fresh = allRows(data)
       .filter((r) => r.foldByDefault === true && !seenFold.current.has(r.id))
       .map((r) => r.id);
     if (fresh.length === 0) return;
@@ -1472,16 +1474,14 @@ function agentRows(data: TreeData, node: TreeNode, width: number): Line[] {
 /** A group of rows: what is in it and what waits (P43). */
 function groupRows(data: TreeData, row: Row): { head: Line[]; lines: Line[] } {
   const ids = row.group?.items ?? row.flowGroup?.items ?? [];
-  const items = ids
-    .map((id) => data.nodes.find((n) => n.id === id))
-    .filter((n): n is TreeNode => n !== undefined);
+  const items = ids.map((id) => nodeOf(data, id)).filter((n): n is TreeNode => n !== undefined);
   const label = row.group
     ? `${GROUP_LABEL[row.group.state]} (${row.group.count})`
     : `flow ${row.flowGroup?.name ?? ''} ×${row.flowGroup?.count ?? 0}`;
-  const all = rowsOf(data, new Set());
+  const rows = new Map(allRows(data).map((r) => [r.id, r]));
   const lines: Line[] = [[{ t: ' ' }]];
   for (const n of items) {
-    const at = all.find((r) => r.id === n.id);
+    const at = rows.get(n.id);
     const look = at ? lookOf(data, at) : undefined;
     const what = n.kind === 'flow-run' ? (n.flow?.name ?? 'flow') : rowName(n);
     lines.push([

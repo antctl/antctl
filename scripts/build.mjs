@@ -87,6 +87,8 @@ execFileSync(
     format: 'esm',
     target: 'node24',
     sourcemap: true,
+    // The UI library in its production form: the one for development draws several times slower.
+    define: { 'process.env.NODE_ENV': '"production"' },
     // The UI library's CommonJS dependencies call require() on Node's modules.
     banner: {
       js: "import { createRequire as __antctlCreateRequire } from 'node:module'; const require = __antctlCreateRequire(import.meta.url);",

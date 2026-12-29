@@ -56,6 +56,7 @@ import {
   type FlowFacts,
 } from './flow-rows.js';
 import { waitsUntil } from '../flows/script/calls.js';
+import { TREE_EVENTS } from './events.js';
 
 export const NODE_STATES = [
   'working',
@@ -545,8 +546,18 @@ const GOING = new Set<NodeState>(['working', 'asking', 'queued']);
 /** The tree of the work of `folder` now; `viewer` is the session the UI was opened from, if any. */
 export async function buildTree(
   ledger: Ledger,
-  deps: { home: string; folder: string; now?: Date; viewer?: string | undefined },
+  deps: {
+    home: string;
+    folder: string;
+    now?: Date;
+    viewer?: string | undefined;
+    /** The `TREE_EVENTS` rows from a moment on, when the caller keeps them between reads. */
+    events?: (since: string) => Promise<HistoryRow[]>;
+    /** Called between the parts of the read, so a screen can take a click in the middle of it. */
+    pause?: () => Promise<void>;
+  },
 ): Promise<TreeData> {
+  const pause = deps.pause ?? (async () => undefined);
   const folder = path.resolve(deps.folder);
   const now = deps.now ?? new Date();
   const allSessions = await ledger.sessions();
@@ -573,7 +584,9 @@ export async function buildTree(
   );
   for (const name of names) if (await visible.hides(name)) names.delete(name);
   const projectPath = new Map(projects.map((one) => [one.name, one.path] as const));
+  await pause();
   const facts = await visibleFacts(visible, await readFlowFacts(ledger, names, mine));
+  await pause();
   const runById = new Map(facts.runs.map((one) => [one.id, one]));
   const allTasks = await ledger.tasks();
   const byTask = new Map(allTasks.map((task) => [task.id, task]));
@@ -588,7 +601,10 @@ export async function buildTree(
     ...facts.runs.map((run) => run.startedAt),
     ...sessions.map((one) => one.startedAt),
   ].sort()[0];
-  const rows = since === undefined ? [] : await ledger.history({ since });
+  const events = deps.events ?? ((from) => ledger.history({ since: from, types: TREE_EVENTS }));
+  await pause();
+  const rows = since === undefined ? [] : await events(since);
+  await pause();
   const stoppedOnPurpose = new Set<string>();
   /** The first model skipped for each run on a fallback, with why. */
   const skippedFor = new Map<string, { lane: string; why: string }>();
@@ -632,9 +648,11 @@ export async function buildTree(
     if (!ids.has(request.task)) continue;
     opens.set(request.task, [...(opens.get(request.task) ?? []), request]);
   }
-  const runsOf = new Map(
-    await Promise.all(tasks.map(async (task) => [task.id, await ledger.runs(task.id)] as const)),
-  );
+  const runsOf = new Map<string, RunRow[]>();
+  for (const task of tasks) {
+    runsOf.set(task.id, await ledger.runs(task.id));
+    await pause();
+  }
   // An older task's guessed parent is what its assigner's run worked on when the task was made,
   // never what that assigner works on now: yesterday's work doesn't hang under today's.
   const made = new Map(tasks.map((task) => [task.id, task.createdAt]));
@@ -666,6 +684,7 @@ export async function buildTree(
   /** A flow run's folder and branch: those of its latest step that had a worktree. */
   const runWorks = new Map<string, { path: string; branch: string; seq: number }>();
   for (const task of tasks) {
+    await pause();
     const runs = runsOf.get(task.id) ?? [];
     const run = runs.at(-1);
     const live = runs.find((one) => one.state === 'running');
@@ -1082,6 +1101,7 @@ export async function buildTree(
     workingAt: workingOn,
   });
   for (const node of keptRows) stamp.set(node.id, node.started ?? '');
+  await pause();
   const everyNode = [...nodes, ...runNodes, ...keptRows];
   const nodeById = new Map(everyNode.map((node) => [node.id, node]));
   const rootOfTop = (node: TreeNode): { id: string; guessed: boolean } => {
