@@ -247,7 +247,9 @@ async function taskOutcome(
       }
       return {
         outcome: 'needs-you',
-        why: first ? `it asks: ${first}` : 'it waits for a decision',
+        why: first
+          ? `it asks: ${first}; \`${COMMAND} answer ${shortId(open!.id)} "<answer>"\` answers it`
+          : 'it waits for a decision',
       };
     }
     case 'in-review':

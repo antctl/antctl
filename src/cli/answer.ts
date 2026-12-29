@@ -4,14 +4,39 @@
 // to the answerer's own parent instead (the session at the top), the asker unchanged and the
 // answerer added to the question's chain. `decide` stays for the items that wait for you.
 import { daemonAlive } from '../daemon/alive.js';
-import { UsageError } from '../errors.js';
+import { AppError, UsageError } from '../errors.js';
+import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
-import { resolveId, shortId } from './ids.js';
+import { MIN_PREFIX, resolveId, shortId } from './ids.js';
 import { startHelperFor } from './helper.js';
 import { withLedger } from './open.js';
 import { callingSession } from './session.js';
 import { noteOf } from './text-option.js';
+
+/**
+ * The question `text` names: by its own id, or by the id of the task that asked it, which is the
+ * one the UI shows, when that task has one open question.
+ */
+async function questionOf(ledger: Ledger, text: string): Promise<string> {
+  const end = text.trim().toLowerCase();
+  if (end.length < MIN_PREFIX || (await ledger.idsEndingWith('requests', end)).length > 0) {
+    return resolveId(ledger, 'request', text);
+  }
+  const [task, ...more] = await ledger.idsEndingWith('tasks', end);
+  if (task === undefined || more.length > 0) return resolveId(ledger, 'request', text);
+  const open = await ledger.requests({ task, state: 'open' });
+  if (open.length === 1) return open[0]!.id;
+  if (open.length === 0) {
+    throw new AppError(`task ${shortId(task)} asks nothing now`, {
+      fix: `\`${COMMAND} inbox\` shows what waits for an answer`,
+    });
+  }
+  throw new UsageError(
+    `task ${shortId(task)} asks ${open.length} things: ${open.map((one) => shortId(one.id)).join(', ')}`,
+    { fix: 'answer each by its own id' },
+  );
+}
 
 async function run(
   ctx: Context,
@@ -54,7 +79,7 @@ async function run(
           };
         }
       }
-      const id = await resolveId(ledger, 'request', idText);
+      const id = await questionOf(ledger, idText);
       if (options.up) {
         const passed = await ledger.passRequestUp(id);
         const where =
@@ -127,7 +152,10 @@ export const answerCommand: CommandSpec = {
   needsHome: true,
   configure(command) {
     command
-      .argument('<id>', "the question's id (6 or more of its last characters)")
+      .argument(
+        '<id>',
+        "the question's id, or that of the task that asks (6 or more of its last characters)",
+      )
       .argument('[answer]', 'the answer; leave it out with --up')
       .option('--up', 'pass the question on to the agent that started you (a session at the top)')
       .option('--why <text>', 'why, recorded with the answer')

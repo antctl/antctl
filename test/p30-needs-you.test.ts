@@ -82,6 +82,23 @@ describe('what "needs you" counts (FR-12.36, P30 point 2)', () => {
     expect(await needsYou(f.home)).toBe(0);
   });
 
+  it('answer takes the id of the task that asked, which is the one the UI shows', async () => {
+    const f = await finishedGit();
+    const asked = await askedQuestion(f.home, 'Which database?');
+    // What the task says names the command that answers.
+    const task = (await withGit(f.home, ['task', asked.short])).stdout;
+    expect(task).toContain(`antctl answer ${asked.request.slice(-8)} "<answer>"`);
+    const answered = await withGit(f.home, ['answer', asked.short, 'SQLite']);
+    expect(answered.code, answered.stderr).toBe(0);
+    expect(answered.stdout).toContain(`request ${asked.request.slice(-8)} is answered`);
+    const request = await withCore(f.home, (ledger) => ledger.request(asked.request));
+    expect(request?.answer).toBe('SQLite');
+    // Answered once: the task asks nothing now.
+    const again = await withGit(f.home, ['answer', asked.short, 'SQLite']);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain(`task ${asked.short} asks nothing now`);
+  });
+
   it('a waiting-decision task quotes the question as asked, and infers nothing about it (FR-12.36)', async () => {
     const f = await finishedGit();
     const question = 'ok?';
