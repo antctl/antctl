@@ -10,10 +10,7 @@ export const goose: KnownTool = {
   adapter: {
     companyOpen:
       'It depends on the provider you set up in Goose: fill in the company that gets your text.',
-    models: [
-      { id: 'default', tier: 'mid' },
-      { id: 'claude-4-sonnet', tier: 'mid', vendor: 'anthropic' },
-    ],
+    models: [{ id: 'default', tier: 'mid' }],
     dontAsk: [],
     session: 'chosen',
     printsAtEnd: true,

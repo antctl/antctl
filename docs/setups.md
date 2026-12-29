@@ -88,7 +88,7 @@ A plan with a second look, your go, then build, test and review.
 
 `antctl flow start plan-build-review --input "<what to change>"`
 
-**A real run used:** one small function, three times: 65k to 78k tokens, 39k to 54k of them re-read from the cache, in about 50 seconds without the wait for your go, on claude-code/haiku and codex/gpt-6-luna
+**A real run used:** one small function, three times: 65k to 78k tokens, 39k to 54k of them re-read from the cache, in about 50 seconds without the wait for your go, on Claude Haiku and GPT Luna
 
 More in [the guide](flows.md).
 
@@ -108,7 +108,7 @@ A reviewer that finds bugs and says how bad each one is.
 
 `antctl assign reviewer --task "Review <file>." --done-when "Every finding is in the summary, with its file and line and how bad it is."`
 
-**A real run used:** one short file: 20k tokens, 10k of them re-read from the cache, in 12 seconds, on codex/gpt-6-luna
+**A real run used:** one short file: 20k tokens, 10k of them re-read from the cache, in 12 seconds, on GPT Luna
 
 More in [the guide](guides/reusable-agents.md).
 
@@ -134,6 +134,6 @@ One model writes, your tests run, a model of another vendor reviews, you decide.
 
 `antctl flow start second-opinion --input "<what to change>"`
 
-**A real run used:** one small function: 35k tokens when it passed at once, 111k when the reviewer sent it back twice, on claude-code/haiku and codex/gpt-6-luna
+**A real run used:** one small function: 35k tokens when it passed at once, 111k when the reviewer sent it back twice, on Claude Haiku and GPT Luna
 
 More in [the guide](guides/review-with-another-model.md).

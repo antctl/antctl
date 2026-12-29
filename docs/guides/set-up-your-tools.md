@@ -14,9 +14,9 @@ antctl doctor
 `doctor` has a line for each tool:
 
 ```
-ok       Antigravity CLI 1.6.3: ready, 8 model(s): antigravity/gemini-4-neon, ...
+ok       Antigravity CLI 1.6.3: ready, 8 model(s): antigravity/<model>, ...
 ok       Claude Code 2.1.354: ready, 15 model(s): claude-code/opus, claude-code/fable, claude-code/sonnet, ...
-ok       Codex 0.172.0: ready, 2 model(s): codex/gpt-6-luna, codex/gpt-5.6-luna; 3 more aren't lanes: hidden in Codex's model picker; ...
+ok       Codex 0.172.0: ready, 2 model(s): codex/<model>, codex/<model>; 3 more aren't lanes: hidden in Codex's model picker; ...
 ok       OpenCode 2.2.6: ready, 10 model(s): opencode/opencode/big-pickle, ...
 ```
 
@@ -32,8 +32,8 @@ It gives each tool's cheapest model a tiny task:
 
 ```
 passed   claude-code/haiku: check passed in 14 s, low effort
-passed   codex/gpt-6-luna: check passed in 13 s, low effort
-passed   antigravity/gemini-4-neon: check passed in 22 s, low effort
+passed   codex/<model>: check passed in 13 s, low effort
+passed   antigravity/<model>: check passed in 22 s, low effort
 ```
 
 A tool whose quota is used up is skipped, with the time it comes back.

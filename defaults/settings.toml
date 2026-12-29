@@ -145,11 +145,12 @@ base_environment = [
 
 # Models that can take over from each other, of the same level. `{{command}} lane similar` shows the groups as
 # they stand. A group you write here replaces the shipped one of that name whole and stays as you wrote it; the
-# others get new models by themselves, each by its tier. Your own groups work too (`fallback = "pictures"`).
+# others get new models by themselves, each by its tier. A `*` is a version: the newest you have takes the place.
+# Your own groups work too (`fallback = "pictures"`).
 # [similar]
-# strong = ["claude-code/opus", "antigravity/gemini-4-neon", "antigravity/claude-opus-5-5", "antigravity/gemini-helium"]
-# mid = ["claude-code/sonnet", "antigravity/claude-sonnet-5-5", "antigravity/gemini-helium"]
-# cheap = ["claude-code/haiku", "antigravity/gemini-4-hydrogen", "codex/gpt-6-luna"]
+# strong = ["claude-code/opus", "antigravity/gemini-*-neon", "antigravity/claude-opus-*", "antigravity/gemini-helium"]
+# mid = ["claude-code/sonnet", "antigravity/claude-sonnet-*", "antigravity/gemini-helium"]
+# cheap = ["claude-code/haiku", "antigravity/gemini-*-hydrogen", "codex/gpt-*-luna"]
 
 [quota]
 # Minutes between checks for a used-up quota pool's reset when its agent tool doesn't say when: each failed check

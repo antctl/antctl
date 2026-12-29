@@ -22,7 +22,7 @@ export const sessionFlags = ['--session-id', '--resume'];
 export const promptFrom = { flag: '--prompt-file' };
 
 /** The named model of the expected turns, beside `default`. */
-export const named = 'grok-4.6';
+export const named = 'a-model';
 
 /**
  * The turns expected for `model`: `first` and `later` with the adapter's own flags, `own` and

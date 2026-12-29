@@ -99,8 +99,8 @@ const BUDGETS: { name: string; args: string[]; today: number; budget: number }[]
     budget: 154,
   },
   // P58: it checks the settings files for keys nothing reads, and hand-written limits. P74: it checks
-  // flows written as scripts too.
-  { name: 'doctor', args: ['doctor'], today: 198, budget: 206 },
+  // flows written as scripts too. The groups of equal models read a model's version from its name.
+  { name: 'doctor', args: ['doctor'], today: 207, budget: 210 },
   // The bundle counts as one module, so the UI's whole path is small.
   { name: 'ui (entry)', args: ['ui'], today: 49, budget: 55 },
 ];

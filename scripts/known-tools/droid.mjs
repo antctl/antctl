@@ -19,7 +19,7 @@ export const sessionFlags = ['-s'];
 export const promptFrom = 'stdin';
 
 /** The named model of the expected turns, beside `default`. */
-export const named = 'claude-opus-5-6';
+export const named = 'a-model';
 
 /**
  * The turns expected for `model`: `first` and `later` with the adapter's own flags, `own` and

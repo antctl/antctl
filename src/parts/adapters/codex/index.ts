@@ -61,8 +61,8 @@ export const MODELS: readonly Known[] = [
 /** The effort scale (ADR-0017); a level Codex lists outside it (e.g. `ultra`) isn't offered. */
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
-/** Offered when Codex lists nothing: its fast, cheap model (may change). */
-const FALLBACK = ['gpt-6-luna'];
+/** Its fast, cheap family: a test task's model, and the one offered when Codex lists nothing. */
+const CHEAP = /-luna$/;
 
 function known(model: string): Known | undefined {
   return (
@@ -122,6 +122,8 @@ export function detect(): DetectPlan {
       { id: 'version', args: ['--version'], timeoutSeconds: 20 },
       { id: 'login', args: ['login', 'status'], timeoutSeconds: 20 },
       { id: 'models', args: ['debug', 'models'], timeoutSeconds: 20 },
+      // The list that ships with it, for when the other one is empty (before its first run) or doesn't answer.
+      { id: 'bundled', args: ['debug', 'models', '--bundled'], timeoutSeconds: 20 },
     ],
   };
 }
@@ -168,7 +170,7 @@ export function modelsFrom(stdout: string): CodexModel[] | undefined {
 
 export function parseDetect(input: DetectInput): DetectResult {
   if (!input.found) return { status: 'not-installed', models: [], pools: [], fix: INSTALL };
-  const { version, login, models } = input.outputs;
+  const { version, login, models, bundled } = input.outputs;
   if (!ran(version) || version.code !== 0) {
     return {
       status: 'not-installed',
@@ -186,13 +188,21 @@ export function parseDetect(input: DetectInput): DetectResult {
   // Only the models Codex's picker shows; hidden ones are reviewers and special variants.
   const shown = (listed ?? []).filter((m) => !m.hidden);
   const hidden = (listed ?? []).length - shown.length;
-  result.models =
-    shown.length > 0
-      ? shown.map((m) => modelInfo(m.slug, m.name, m.efforts))
-      : FALLBACK.map((slug) => modelInfo(slug));
-  // A list that didn't answer is said plainly (R05 m4); an empty one is Codex before its first run.
+  // Nothing listed: only the newest cheap one of the list it ships with.
+  const shipped = ran(bundled) && bundled.code === 0 ? modelsFrom(bundled.stdout) : undefined;
+  const cheap = (shipped ?? [])
+    .filter((m) => !m.hidden && CHEAP.test(m.slug))
+    .sort((a, b) => b.slug.localeCompare(a.slug, 'en', { numeric: true }))
+    .slice(0, 1);
+  result.models = (shown.length > 0 ? shown : cheap).map((m) =>
+    modelInfo(m.slug, m.name, m.efforts),
+  );
+  // A list that didn't answer, or is empty (Codex before its first run), is said plainly (R05 m4).
+  const added = cheap[0] ? `only ${cheap[0].slug} was added` : 'none of its models were added';
   if (listed === undefined) {
-    result.partial = `its model list didn't answer (${why(models)}), so only ${FALLBACK.join(', ')} was added`;
+    result.partial = `its model list didn't answer (${why(models)}), so ${added}`;
+  } else if (shown.length === 0) {
+    result.partial = `it lists no models yet, so ${added}; start \`codex\` once`;
   }
   if (hidden > 0) {
     result.skipped = {
@@ -326,7 +336,7 @@ function setupArgs(run: RunSpec): string[] {
 
 /** The test model (ADR-0017): the first `*-luna` its list shows, its fast and cheap kind. */
 export function testModel(models: string[]): string | null {
-  return models.find((model) => /-luna$/.test(model)) ?? null;
+  return models.find((model) => CHEAP.test(model)) ?? null;
 }
 
 export function permissionFlags(): string[] {

@@ -10,10 +10,7 @@ export const qwenCode: KnownTool = {
   docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/features/headless',
   adapter: {
     company: 'alibaba',
-    models: [
-      { id: 'default', tier: 'mid' },
-      { id: 'qwen3-coder-plus', tier: 'mid', vendor: 'alibaba' },
-    ],
+    models: [{ id: 'default', tier: 'mid' }],
     dontAsk: ['--yolo'],
     session: 'printed',
     printsAtEnd: true,

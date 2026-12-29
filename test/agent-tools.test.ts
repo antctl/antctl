@@ -228,10 +228,29 @@ describe('Codex', () => {
     expect(result).toMatchObject({ status: 'not-logged-in', fix: 'log in with `codex login`' });
   });
 
-  it('falls back to its table when nothing is listed yet', () => {
+  it('takes the newest cheap model of the list it ships with when nothing is listed yet', () => {
     const empty = out('{"models":[]}');
-    const result = checked(codex.parseDetect(found({ version, login: loggedIn, models: empty })));
-    expect(result.models.map((m) => m.model)).toEqual(['gpt-6-luna']);
+    const bundled = out(
+      '{"models":[{"slug":"gpt-10-sol"},{"slug":"gpt-8-luna"},{"slug":"gpt-10-luna"},{"slug":"gpt-9-luna"}]}',
+    );
+    const result = checked(
+      codex.parseDetect(found({ version, login: loggedIn, models: empty, bundled })),
+    );
+    expect(result.models.map((m) => [m.model, m.tier])).toEqual([['gpt-10-luna', 'cheap']]);
+    expect(result.partial).toMatch(/lists no models yet, so only gpt-10-luna was added/);
+    // An older Codex can't print that list: no model is made up.
+    const older = checked(
+      codex.parseDetect(found({ version, login: loggedIn, models: empty, bundled: out('', 2) })),
+    );
+    expect(older).toMatchObject({ status: 'ready', models: [] });
+    // Said, so `doctor` names it and no model you have counts as gone.
+    expect(older.partial).toMatch(/lists no models yet/);
+  });
+
+  it('keeps to its own list when there is one', () => {
+    const bundled = out('{"models":[{"slug":"gpt-9-luna"}]}');
+    const result = checked(codex.parseDetect(found({ version, login: loggedIn, models, bundled })));
+    expect(result.models.map((m) => m.model)).not.toContain('gpt-9-luna');
   });
 });
 
@@ -351,16 +370,17 @@ describe("a model list that didn't answer (R05 m4)", () => {
     expect(claudeResult.partial).toBe(
       "its model list didn't answer (it timed out), so only opus, sonnet, haiku were added",
     );
-    const codexResult = checked(
-      codex.parseDetect(
-        found({
-          version: out(fixture('codex-version.txt')),
-          login: out('', 0, 'Logged in\n'),
-          models: timedOut,
-        }),
-      ),
-    );
-    expect(codexResult.partial).toMatch(/so only gpt-6-luna was added/);
+    const codexOutputs = {
+      version: out(fixture('codex-version.txt')),
+      login: out('', 0, 'Logged in\n'),
+      models: timedOut,
+    };
+    const bundled = out('{"models":[{"slug":"gpt-9-luna"}]}');
+    const codexResult = checked(codex.parseDetect(found({ ...codexOutputs, bundled })));
+    expect(codexResult.partial).toMatch(/so only gpt-9-luna was added/);
+    const codexAlone = checked(codex.parseDetect(found(codexOutputs)));
+    expect(codexAlone).toMatchObject({ status: 'ready', models: [] });
+    expect(codexAlone.partial).toMatch(/so none of its models were added/);
     // OpenCode: a list that timed out says nothing of the login, so the tool stays ready.
     const opencodeResult = checked(
       opencode.parseDetect(

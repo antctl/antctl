@@ -83,7 +83,7 @@ antctl later drop <id>                      # not any more
 
 ```sh
 antctl ask "is the login safe against replay?"
-antctl ask "which of these two designs?" --lanes claude-code/opus,codex/gpt-6-sol
+antctl ask "which of these two designs?" --lanes "claude-code/opus,codex/<model>"
 antctl ask "which of these two designs?" --judge claude-code/opus   # a model compares them
 ```
 
@@ -238,14 +238,14 @@ The limit covers what antctl hands to a model. It doesn't stop an agent with a s
 
 With nothing named, the job goes on by itself with an equal model on another plan, also another company's: only tools you set up, never against a project's limit, and it is said each time. Equal means of the same level, never up or down. When no equal model is free, the job waits and says until when.
 
-`antctl lane similar` shows the groups of equal models and whether each can be used now. `antctl lane similar mid add <model>`, `remove` and `reset` change a group; you can also write it in `antctl.toml` under `[similar]`. A group you wrote stays as you wrote it, the others get new models by themselves. Groups of your own work too.
+`antctl lane similar` shows the groups of equal models and whether each can be used now. `antctl lane similar mid add <model>`, `remove` and `reset` change a group; you can also write it in `antctl.toml` under `[similar]`, where `*` stands for a version: `codex/gpt-*-luna` is the newest Luna you have. `add` and `remove` take a `*` too, in quotes. A group you wrote stays as you wrote it, the others get new models by themselves. Groups of your own work too.
 
 To have it otherwise, name what takes over: models in order, a group, or `"none"` (wait for its own plan). What you name is never broken. The nearest saying wins:
 
 | Where               | How                                                                 |
 | ------------------- | ------------------------------------------------------------------- |
 | a job               | `antctl assign … --fallback <model, group or none>`                  |
-| a flow's step       | `fallback = ["codex/gpt-6-luna"]` in the step, or `agent(…, { fallback })` |
+| a flow's step       | `fallback = ["claude-code/sonnet"]` in the step, or `agent(…, { fallback })` |
 | a person or process | `antctl person set <name> --fallback <what>` (`--no-fallbacks` names nothing) |
 | a project           | `antctl project set <name> --fallback <what>`                        |
 | everything          | `fallback = …` under `[runs]` in `antctl.toml`                       |

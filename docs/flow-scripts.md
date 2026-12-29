@@ -21,7 +21,7 @@ await all(files.map((file) =>
 ));
 
 const review = await agent('Did these changes alter the meaning of anything? Say where.', {
-  who: 'codex/gpt-6-luna',
+  who: 'claude-code/sonnet',
   changes: true,
 });
 return review;

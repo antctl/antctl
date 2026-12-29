@@ -174,6 +174,11 @@ describe('the rules for models', () => {
     expect(titles(written)).toEqual(['group mid: add acme/sonnet-5-5?']);
     const own = findSuggestions(facts({ lanes, similar: { pictures: ['acme/sonnet-5'] } }));
     expect(titles(own)).toEqual(['group pictures: add acme/sonnet-5-5?']);
+    // A `*` holds the newest; the older one it fits is left out on purpose.
+    const star = findSuggestions(facts({ lanes, similar: { mid: ['acme/sonnet-*'] } }));
+    expect(titles(star)).toEqual([]);
+    const other = { mid: [], review: ['acme/sonnet-*'] };
+    expect(titles(findSuggestions(facts({ lanes, similar: other })))).toEqual([]);
   });
 
   it('drops fallbacks on the same plan only when another plan would take over', () => {

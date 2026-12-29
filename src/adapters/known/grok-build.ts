@@ -10,10 +10,7 @@ export const grokBuild: KnownTool = {
   docs: 'https://docs.x.ai/build/cli/headless-scripting',
   adapter: {
     company: 'xai',
-    models: [
-      { id: 'default', tier: 'mid' },
-      { id: 'grok-4.6', tier: 'mid', vendor: 'xai' },
-    ],
+    models: [{ id: 'default', tier: 'mid' }],
     dontAsk: ['--always-approve'],
     session: 'chosen',
     printsAtEnd: true,

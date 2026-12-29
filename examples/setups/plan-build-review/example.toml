@@ -11,7 +11,7 @@ description = "A plan with a second look, your go, then build, test and review"
 fits = "Bigger changes, where you want to see the plan before anything is built."
 needs = { vendors = 2, git = true }
 start = "{{command}} flow start {{name:plan-build-review}} --input \"<what to change>\""
-used = "one small function, three times: 65k to 78k tokens, 39k to 54k of them re-read from the cache, in about 50 seconds without the wait for your go, on claude-code/haiku and codex/gpt-6-luna"
+used = "one small function, three times: 65k to 78k tokens, 39k to 54k of them re-read from the cache, in about 50 seconds without the wait for your go, on Claude Haiku and GPT Luna"
 
 [setup.models.planner]
 tier = "strong"

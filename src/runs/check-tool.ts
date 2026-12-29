@@ -169,8 +169,10 @@ async function models(
     say(
       'models',
       'failed',
-      'parseDetect returned no model',
-      `it must return at least one for a ready tool: fix it in ${slashed(part.dir)}`,
+      report.partial ?? 'parseDetect returned no model',
+      report.partial === undefined
+        ? `it must return at least one for a ready tool: fix it in ${slashed(part.dir)}`
+        : `run \`${COMMAND} check --tool ${report.tool}\` again after that`,
     );
     return undefined;
   }

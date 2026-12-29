@@ -1,9 +1,11 @@
 // The models that can take over from each other: groups antctl ships, and yours under `[similar]`
 // in antctl.toml. A group you wrote replaces the shipped one of that name whole and stays as
 // written. In a group you haven't written, every model no group names is put by its tier, so new
-// models arrive by themselves; one with no tier confirmed stays out.
+// models arrive by themselves; one with no tier confirmed stays out. A `*` in a name is a version:
+// the newest model that fits takes the place, so no group names a version.
 import type { LanesFile, Tier } from './lanes-file.js';
 import { resolveLane } from './resolve.js';
+import { compareStamps, stampOf } from './versions.js';
 
 /** The groups named after a level. */
 export const LEVELS = ['strong', 'mid', 'cheap'] as const;
@@ -11,13 +13,13 @@ export const LEVELS = ['strong', 'mid', 'cheap'] as const;
 export const SHIPPED_SIMILAR: Readonly<Record<string, readonly string[]>> = {
   strong: [
     'claude-code/opus',
-    'antigravity/gemini-4-neon',
-    'antigravity/claude-opus-5-5',
+    'antigravity/gemini-*-neon',
+    'antigravity/claude-opus-*',
     'antigravity/gemini-helium',
   ],
   // Gemini Helium is strong, and here too: the list says who is similar, not the level.
-  mid: ['claude-code/sonnet', 'antigravity/claude-sonnet-5-5', 'antigravity/gemini-helium'],
-  cheap: ['claude-code/haiku', 'antigravity/gemini-4-hydrogen', 'codex/gpt-6-luna'],
+  mid: ['claude-code/sonnet', 'antigravity/claude-sonnet-*', 'antigravity/gemini-helium'],
+  cheap: ['claude-code/haiku', 'antigravity/gemini-*-hydrogen', 'codex/gpt-*-luna'],
 };
 
 export interface Group {
@@ -26,7 +28,44 @@ export interface Group {
   written: boolean;
 }
 
-const known = (lanes: LanesFile, text: string): string | undefined => {
+/** What each `*` of `pattern` stands for in this model's name; undefined when it doesn't fit. */
+function starsIn(lanes: LanesFile, pattern: string, name: string): string[] | undefined {
+  const parts = pattern.split('*').map((part) => part.replace(/[\\^$.|?+()[\]{}]/g, '\\$&'));
+  const fits = new RegExp(`^${parts.join('(\\d[\\d.-]*)')}$`);
+  // As with a whole name, its tool may be left out.
+  const lane = lanes.lanes[name]!;
+  const found =
+    fits.exec(name) ?? fits.exec(lane.model) ?? fits.exec(name.slice(lane.tool.length + 1));
+  return found?.slice(1);
+}
+
+/** Whether an entry of a group is a `*` that this model fits, be it the newest or not. */
+export const coveredBy = (lanes: LanesFile, entry: string, name: string): boolean =>
+  entry.includes('*') && starsIn(lanes, entry, name) !== undefined;
+
+/** The newest of your models that `pattern` fits; one with a confirmed tier goes first. */
+function newest(lanes: LanesFile, pattern: string): string | undefined {
+  return Object.keys(lanes.lanes)
+    .flatMap((name) => {
+      const stars = starsIn(lanes, pattern, name);
+      if (!stars) return [];
+      return [
+        { name, open: lanes.lanes[name]!.tier === 'unconfirmed', stamps: stars.map(stampOf) },
+      ];
+    })
+    .sort((a, b) => {
+      if (a.open !== b.open) return Number(a.open) - Number(b.open);
+      for (const [i, stamp] of a.stamps.entries()) {
+        const by = compareStamps(b.stamps[i]!, stamp);
+        if (by !== 0) return by;
+      }
+      return 0;
+    })[0]?.name;
+}
+
+/** The model of yours that a name in a group stands for; undefined when you have none. */
+export const known = (lanes: LanesFile, text: string): string | undefined => {
+  if (text.includes('*')) return newest(lanes, text);
   try {
     const name = resolveLane(lanes.lanes, text);
     return lanes.lanes[name] ? name : undefined;

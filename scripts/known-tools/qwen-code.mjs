@@ -19,7 +19,7 @@ export const sessionFlags = ['--resume'];
 export const promptFrom = 'stdin';
 
 /** The named model of the expected turns, beside `default`. */
-export const named = 'qwen3-coder-plus';
+export const named = 'a-model';
 
 /**
  * The turns expected for `model`: `first` and `later` with the adapter's own flags, `own` and

@@ -160,7 +160,8 @@ function constants(tool: ToolScaffold): string {
     "const VERSION_ARGS = ['--version'];",
     '',
     '// Its models. tier is cheap, mid or strong; the first of the cheapest tier is tried in tests.',
-    '// The id "default" means: name no model, the tool uses its own choice.',
+    '// The id "default" means: name no model, the tool uses its own choice. Add others by the name the',
+    "// tool gives them, e.g. { id: 'name', tier: 'cheap' }.",
     'const MODELS = [',
     ...modelsOf(tool).map(
       ({ id, tier, vendor }) =>

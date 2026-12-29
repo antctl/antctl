@@ -299,7 +299,7 @@ const tierCommand: CommandSpec = {
   needsHome: true,
   configure(command) {
     command
-      .argument('<lane>', 'a model, e.g. antigravity/gemini-4-hydrogen')
+      .argument('<lane>', 'a model, e.g. claude-code/haiku')
       .argument(
         '<tier>',
         'cheap or mid: it may get work nobody named a model for; strong: only when someone names it',

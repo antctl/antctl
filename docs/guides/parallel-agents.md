@@ -22,8 +22,8 @@ With the quick way, give each job to `parallel-builder` as shown above. Without 
 
 ```sh
 antctl assign --bare --lane claude-code/sonnet --worktree fresh --task "Add a function removeItem(items, name) to price.js, with a test."
-antctl assign --bare --lane codex/gpt-6-luna --worktree fresh --task "Write USAGE.md: how a shop uses price.js, with one example."
-antctl assign --bare --lane antigravity/gemini-4-hydrogen --worktree fresh --task "Make total() throw a clear error when an item has no price, with a test."
+antctl assign --bare --lane "codex/<model>" --worktree fresh --task "Write USAGE.md: how a shop uses price.js, with one example."
+antctl assign --bare --lane "antigravity/<model>" --worktree fresh --task "Make total() throw a clear error when an item has no price, with a test."
 ```
 
 Each command prints a task id and returns at once. Without `--worktree`, a job works in your folder itself.

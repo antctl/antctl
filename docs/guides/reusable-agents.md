@@ -21,7 +21,7 @@ The steps below make the same kind of reviewer by hand, with a model you choose 
 Use a model you have; `antctl status --lanes` lists them.
 
 ```sh
-antctl create person reviewer --lane antigravity/gemini-4-hydrogen --about "Finds bugs and says how bad each one is."
+antctl create person reviewer --lane claude-code/haiku --about "Finds bugs and says how bad each one is."
 antctl rule add reviewer "Report at most three findings, worst first."
 antctl rule add reviewer "Name the file and line of each finding."
 antctl person set reviewer --tools read
@@ -61,10 +61,10 @@ What must never happen belongs in tools or a limit, not in a rule.
 ## Change its model
 
 ```sh
-antctl handoff reviewer --lane claude-code/sonnet
+antctl handoff reviewer --lane "codex/<model>"
 ```
 
-It keeps its name, rules and limits, and its open tasks move too. That is handy when one plan runs out.
+It keeps its name, rules and limits, and its open tasks move too. That is handy when one plan runs out. `antctl status --lanes` lists the models you have.
 
 ## Good to know
 

@@ -19,7 +19,7 @@ tools = "read"
 
 [[step]]
 id = "build"
-who = "codex/gpt-6-luna"
+who = "codex/<model>"  # one you have: antctl status --lanes
 does = "Build the change as planned, with tests. If a review is given, fix what it names first."
 gets = ["plan", "review"]
 gives = ["work"]
@@ -33,7 +33,7 @@ loop = { max = 2 }
 
 [[step]]
 id = "review"
-who = "antigravity/gemini-4-hydrogen"
+who = "antigravity/<model>"  # one you have: antctl status --lanes
 does = "Review the changes against the plan. Answer pass when they do what the plan says; otherwise answer fail and name what to fix."
 gets = ["plan", "changes"]
 gives = ["review"]

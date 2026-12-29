@@ -7,9 +7,12 @@ import { saidOf, uselessList, type Said } from '../lanes/fallback.js';
 import type { LanesFile, Tier } from '../lanes/lanes-file.js';
 import { fallbackOrder, TIER_RANK } from '../lanes/pick.js';
 import { resolveLane } from '../lanes/resolve.js';
-import { groupsOf, LEVELS, similarGroups } from '../lanes/similar.js';
+import { coveredBy, groupsOf, LEVELS, similarGroups } from '../lanes/similar.js';
+import { compareVersions, familyOf } from '../lanes/versions.js';
 import type { StepJob } from '../ledger/ledger.js';
 import { COMMAND, SETTINGS_FILE } from '../name.js';
+
+export { familyOf };
 
 export const DAY_MS = 24 * 60 * 60_000;
 /** Measured suggestions count the jobs of this many days. */
@@ -108,37 +111,6 @@ export interface Suggestion {
 
 export const idOf = (key: string): string =>
   createHash('sha256').update(key).digest('hex').slice(0, 6);
-
-/**
- * A model's family and version from its id alone: the first run of numbers of up to three digits
- * is the version, dates are left out, and a provider's prefix stays with the family.
- */
-export function familyOf(model: string): { family: string; version: number[] } {
-  const slash = model.lastIndexOf('/');
-  const prefix = model.slice(0, slash + 1);
-  const words = model
-    .slice(slash + 1)
-    .toLowerCase()
-    .replace(/\d{4}-\d{2}-\d{2}|(?<!\d)\d{8}(?!\d)/g, '')
-    .split('-')
-    .filter((word) => word !== '');
-  const number = /^\d{1,3}(\.\d+)*$/;
-  const from = words.findIndex((word) => number.test(word));
-  let to = from;
-  while (from >= 0 && to < words.length && number.test(words[to]!)) to++;
-  return {
-    family: prefix + (from < 0 ? words : [...words.slice(0, from), ...words.slice(to)]).join('-'),
-    version: from < 0 ? [] : words.slice(from, to).join('.').split('.').map(Number),
-  };
-}
-
-export function compareVersions(a: readonly number[], b: readonly number[]): number {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const by = (a[i] ?? 0) - (b[i] ?? 0);
-    if (by !== 0) return by;
-  }
-  return 0;
-}
 
 const nameIn = (lanes: LanesFile, text: string): string => {
   try {
@@ -386,14 +358,20 @@ function newToYou(facts: Facts): Suggestion[] {
 function groupSuggestions(facts: Facts): Suggestion[] {
   const groups = similarGroups(facts.lanes, facts.similar);
   const grouped = new Set([...groups.values()].flatMap((g) => g.models));
+  // A `*` takes the newest it fits: an older one is left out on purpose.
+  const covered = (entries: readonly string[], model: string): boolean =>
+    entries.some((one) => coveredBy(facts.lanes, one, model));
+  const everyEntry = Object.values(facts.similar).flat();
   const out: Suggestion[] = [];
   for (const [name, written] of Object.entries(facts.similar)) {
     const members = groups.get(name)?.models ?? [];
     for (const [model, lane] of Object.entries(facts.lanes.lanes)) {
       if (members.includes(model) || !facts.eligible(model, undefined)) continue;
+      if (covered(written, model)) continue;
       let why: string | undefined;
       if ((LEVELS as readonly string[]).includes(name)) {
-        if (lane.tier === name && !grouped.has(model)) why = `a ${name} model that no group holds`;
+        if (lane.tier === name && !grouped.has(model) && !covered(everyEntry, model))
+          why = `a ${name} model that no group holds`;
       } else {
         const { family, version } = familyOf(lane.model);
         const older = members.find((one) => {

@@ -20,7 +20,7 @@ export const sessionFlags = ['--session-id'];
 export const promptFrom = 'stdin';
 
 /** The named model of the expected turns, beside `default`. */
-export const named = 'claude-haiku-5.5';
+export const named = 'a-model';
 
 /**
  * The turns expected for `model`: `first` and `later` with the adapter's own flags, `own` and

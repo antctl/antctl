@@ -9,7 +9,7 @@ description = "A reviewer that finds bugs and says how bad each one is"
 [setup]
 fits = "You often ask for a review and type the same instructions each time."
 start = "{{command}} assign {{name:reviewer}} --task \"Review <file>.\" --done-when \"Every finding is in the summary, with its file and line and how bad it is.\""
-used = "one short file: 20k tokens, 10k of them re-read from the cache, in 12 seconds, on codex/gpt-6-luna"
+used = "one short file: 20k tokens, 10k of them re-read from the cache, in 12 seconds, on GPT Luna"
 
 [setup.models.reviewer]
 tier = "cheap"

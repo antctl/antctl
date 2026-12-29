@@ -10,11 +10,7 @@ export const droid: KnownTool = {
   docs: 'https://docs.factory.ai/droid-exec/overview',
   adapter: {
     company: 'factory',
-    models: [
-      { id: 'default', tier: 'mid' },
-      { id: 'claude-opus-5-6', tier: 'strong', vendor: 'anthropic' },
-      { id: 'gpt-6.2-sol', tier: 'mid', vendor: 'openai' },
-    ],
+    models: [{ id: 'default', tier: 'mid' }],
     dontAsk: ['--skip-permissions-unsafe'],
     session: 'printed',
     printsAtEnd: true,

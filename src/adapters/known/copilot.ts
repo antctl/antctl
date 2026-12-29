@@ -9,12 +9,7 @@ export const copilot: KnownTool = {
   docs: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference',
   adapter: {
     company: 'github',
-    models: [
-      { id: 'default', tier: 'mid' },
-      { id: 'claude-haiku-5.5', tier: 'cheap', vendor: 'anthropic' },
-      { id: 'gpt-5.3-codex', tier: 'mid', vendor: 'openai' },
-      { id: 'claude-opus-5.5', tier: 'strong', vendor: 'anthropic' },
-    ],
+    models: [{ id: 'default', tier: 'mid' }],
     dontAsk: ['--allow-all', '--no-ask-user'],
     session: 'chosen',
     printsAtEnd: true,

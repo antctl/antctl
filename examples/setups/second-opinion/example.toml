@@ -11,7 +11,7 @@ description = "One model writes, your tests run, a model of another vendor revie
 fits = "Changes where a missed mistake is expensive."
 needs = { vendors = 2, git = true }
 start = "{{command}} flow start {{name:second-opinion}} --input \"<what to change>\""
-used = "one small function: 35k tokens when it passed at once, 111k when the reviewer sent it back twice, on claude-code/haiku and codex/gpt-6-luna"
+used = "one small function: 35k tokens when it passed at once, 111k when the reviewer sent it back twice, on Claude Haiku and GPT Luna"
 
 [setup.models.writer]
 tier = "mid"

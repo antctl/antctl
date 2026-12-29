@@ -5,9 +5,9 @@ import path from 'node:path';
 import type { Finding } from '../doctor/doctor.js';
 import { COMMAND } from '../name.js';
 import type { Settings } from '../settings/settings.js';
-import { agentFallback, fullName, uselessList } from './fallback.js';
+import { agentFallback, uselessList } from './fallback.js';
 import { readLanes } from './lanes-file.js';
-import { similarGroups } from './similar.js';
+import { known, similarGroups } from './similar.js';
 
 export async function fallbackFindings(home: string, settings: Settings): Promise<Finding[]> {
   let lanes;
@@ -23,7 +23,7 @@ export async function fallbackFindings(home: string, settings: Settings): Promis
     findings.push({ check: 'lanes', level: 'warning', message });
   };
   for (const [name, models] of Object.entries(settings.similar)) {
-    const gone = models.filter((one) => lanes.lanes[fullName(lanes, one)] === undefined);
+    const gone = models.filter((one) => known(lanes, one) === undefined);
     if (gone.length > 0) say(`the group ${name} names no model of yours: ${gone.join(', ')}`);
   }
   for (const [kind, folder] of [

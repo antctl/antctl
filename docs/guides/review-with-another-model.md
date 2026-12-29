@@ -84,7 +84,7 @@ loop = { max = 2 }
 
 [[step]]
 id = "review"
-who = "antigravity/gemini-4-hydrogen"
+who = "antigravity/<model>"  # one you have: antctl status --lanes
 does = "Review the changes. Answer fail if there is a bug, or if a function that others can call has no comment that says what it returns. Otherwise answer pass. Name each problem with its file and line."
 gets = ["input", "changes"]
 gives = ["review"]
@@ -110,7 +110,7 @@ Write your own house rules into the reviewer's `does`. Here it must fail a funct
 
 ## Run it
 
-If you made the flow by hand, not with the quick way, first create it. In your project's folder:
+If you made the flow by hand, not with the quick way, first put a model you have in place of `antigravity/<model>` (`antctl status --lanes` lists them). Then create it, in your project's folder:
 
 ```sh
 cat second-opinion.toml | antctl create flow second-opinion -f -

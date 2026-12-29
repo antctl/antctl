@@ -304,7 +304,7 @@ export const STEP_KEYS: readonly KeyDef[] = [
     default: "the actor's own, else the project's, else `[runs] fallback`, else any equal model",
     meaning:
       'What takes over when its model can\'t be used; "none" waits for its plan. Name it only when the owner asked for one.',
-    example: '["codex/gpt-6-luna"]',
+    example: '["claude-code/sonnet"]',
   },
   {
     name: 'paid_use',

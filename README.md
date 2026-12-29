@@ -11,7 +11,7 @@
 
 <p align="center"><a href="https://antctl.com">antctl.com</a></p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/flow.gif" width="900" alt="A request in Claude Code starts a flow in antctl: Claude Sonnet plans, GPT-6 Luna builds, the tests run, Gemini reviews, and it waits for a yes"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/flow.gif" width="900" alt="A request in Claude Code starts a flow in antctl: Claude plans, GPT builds, the tests run, Gemini reviews, and it waits for a yes"></p>
 
 <p align="center"><sub>A real run on a small sample project. Waiting is sped up.</sub></p>
 
@@ -70,7 +70,7 @@ To see two models work together first, there is an [example that takes two minut
 Give an agent a name, a model and its rules once. After that, a job is one line:
 
 ```sh
-antctl create person tester --lane codex/gpt-6-luna --about "Writes small, clear tests." --rules "Run the tests before you report."
+antctl create person tester --lane claude-code/haiku --about "Writes small, clear tests." --rules "Run the tests before you report."
 antctl assign tester --task "Add tests for an empty basket to price.test.js."
 ```
 
