@@ -140,7 +140,7 @@ async function noteUpdate(ctx: Context, ledger: Ledger): Promise<void> {
     const update = await noteAppVersion(ledger, ctx.home.dir, app);
     if (update) {
       const { closeNest } = await import('../home/private.js');
-      const closed = closeNest(ctx.io);
+      const closed = closeNest(ctx.io, ctx.home.dir);
       if (closed !== undefined) ctx.io.stderr(`${closed}\n`);
     }
     if (update && (update.overrides.length > 0 || update.copies.length > 0)) {

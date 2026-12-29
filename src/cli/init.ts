@@ -298,7 +298,7 @@ export const initCommand: CommandSpec = {
     }
 
     // Before anything is written there: the nest is made closed to other users.
-    const closed = closeNest(ctx.io);
+    const closed = closeNest(ctx.io, ctx.home.dir, { make: true });
     if (closed !== undefined) ctx.io.stderr(`${closed}\n`);
     write(`setting up ${ctx.home.dir}… `);
     const result = await setUpFolder(ctx.home.dir, ctx.caller(), {
