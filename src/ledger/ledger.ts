@@ -4750,7 +4750,8 @@ export class Ledger {
    * Closes a goal (FR-09.12, P06 point 0.2). `done`: by its planner or you, refused while a task
    * of it is open. `cancelled`: by its planner, its creator or you; its open tasks are cancelled,
    * except those with a live run, for which a `run.stop` row asks whoever serves the run to end it
-   * `cancelled`; its claim is released. All in one transaction.
+   * `cancelled`; its claim is released. The flows that are parts of its flow are cancelled with it.
+   * All in one transaction.
    */
   async closeGoal(
     id: string,
@@ -4776,10 +4777,17 @@ export class Ledger {
     await this.flowReady();
     await this.writeOrRefuse(`close goal ${id}`, () => {
       // A flow goal closed from outside ends its flow run first, so no cancelled task moves it on.
-      this.flowEndOfGoalInside(id, `goal ${to === 'done' ? 'done' : 'cancelled'}`);
-      const open = this.db
-        .prepare('SELECT id, state FROM tasks WHERE goal = ? ORDER BY created_at, id')
-        .all(id)
+      // Its parts come after it: one that ended first would answer a step of a run still going.
+      const parts = to === 'cancelled' ? this.flowPartGoalsInside(id) : [];
+      for (const each of [id, ...parts]) {
+        this.flowEndOfGoalInside(each, `goal ${to === 'done' ? 'done' : 'cancelled'}`);
+      }
+      const open = [id, ...parts]
+        .flatMap((each) =>
+          this.db
+            .prepare('SELECT id, state FROM tasks WHERE goal = ? ORDER BY created_at, id')
+            .all(each),
+        )
         .filter((raw) => !isFinalTask(String(raw.state)));
       if (to === 'done' && open.length > 0) {
         return new Refusal(
@@ -4818,14 +4826,20 @@ export class Ledger {
         if (moved instanceof Refusal) return moved;
         cancelled.push(task);
       }
-      const row = this.moveInside('goal', id, to, to === 'done' ? 'goal done' : 'goal cancelled', {
-        why,
-      });
-      if (row instanceof Refusal) return row;
-      this.withdrawInside('goal', id, `goal ${id} is ${to}`);
-      if (to === 'cancelled')
-        this.db.prepare('DELETE FROM leases WHERE name = ?').run(`goal:${id}`);
-      return row;
+      const close = (each: string): HistoryRow | Refusal => {
+        const cause = to === 'done' ? 'goal done' : 'goal cancelled';
+        const row = this.moveInside('goal', each, to, cause, { why });
+        if (row instanceof Refusal) return row;
+        this.withdrawInside('goal', each, `goal ${each} is ${to}`);
+        if (to === 'cancelled')
+          this.db.prepare('DELETE FROM leases WHERE name = ?').run(`goal:${each}`);
+        return row;
+      };
+      for (const each of parts) {
+        const closed = close(each);
+        if (closed instanceof Refusal) return closed;
+      }
+      return close(id);
     });
     return { goal: this.goalInside(id)!, cancelled, stopping };
   }
@@ -11504,6 +11518,19 @@ export class Ledger {
       (this.caller.kind === 'run' && this.caller.task !== null ? this.caller.task : undefined);
     if (snapshot !== undefined) flowSnapshots.set(`${input.flow}\n${hash}`, snapshot);
     this.db.write(`start flow ${input.flow}`, () => {
+      // Its step was dropped or its flow stopped just now: a part nobody waits for doesn't start.
+      if (
+        input.parentEntry !== undefined &&
+        !this.db
+          .prepare(
+            `SELECT 1 AS found FROM flow_entries e JOIN flow_runs r ON r.id = e.run
+             LEFT JOIN flow_answers a ON a.entry = e.id
+             WHERE e.id = ? AND r.state <> 'ended' AND a.entry IS NULL`,
+          )
+          .get(input.parentEntry)
+      ) {
+        throw new RefusedError(`the step that flow ${input.flow} is a part for is over`);
+      }
       if (
         project !== null &&
         !this.db.prepare('SELECT 1 AS found FROM projects WHERE name = ?').get(project)
@@ -12115,6 +12142,19 @@ export class Ledger {
     });
   }
 
+  /** The goals of the flow runs still going that are parts of a goal's flow, however deep. Inside a write. */
+  private flowPartGoalsInside(goal: string): string[] {
+    const run = this.db.prepare('SELECT id FROM flow_runs WHERE goal = ?').get(goal);
+    if (!run) return [];
+    return this.db
+      .prepare(
+        `${FLOW_TREE} SELECT tree.goal FROM tree JOIN flow_runs f ON f.id = tree.id
+         WHERE f.state <> 'ended' AND tree.goal <> ?`,
+      )
+      .all(String(run.id), goal)
+      .map((raw) => String(raw.goal));
+  }
+
   /** Ends the flow run of a goal closed from outside, so no cancelled task moves it on. Inside a write. */
   private flowEndOfGoalInside(goal: string, why: string): void {
     for (const raw of this.db
@@ -12288,10 +12328,13 @@ export class Ledger {
     const task = run.task!;
     const entryId = String(entry.id);
     const flowRun = this.flowRunInside(String(entry.run));
-    if (!flowRun || !flowTakesAnswers(flowRun)) return;
+    if (!flowRun) return;
     const answered = this.db
       .prepare('SELECT 1 AS found FROM flow_answers WHERE entry = ?')
       .get(entryId);
+    // Dropped while it ran: nobody waits for its task any more, also when the flow has ended since.
+    if (answered) this.flowSettleTaskInside(task, 'timeout', false);
+    if (!flowTakesAnswers(flowRun)) return;
     // A run stopped for a timeout: `timeoutEntry` writes that answer, not an error of the stop.
     const overdue = typeof entry.due_at === 'string' && entry.due_at <= new Date().toISOString();
     if (
@@ -12697,7 +12740,8 @@ export class Ledger {
   /**
    * `flow stop <run>`: the run ends (`why = stopped`) so no sweep moves it on, then its goal is
    * cancelled: its open entry tasks are cancelled, and a live run gets a `run.stop` row for whoever
-   * serves it (the daemon) to act on. Returns the tasks whose runs are being stopped.
+   * serves it (the daemon) to act on. The flows that are its parts are stopped with it. Returns the
+   * tasks whose runs are being stopped, theirs too.
    */
   async stopFlow(
     runRef: string,
@@ -13187,7 +13231,10 @@ export class Ledger {
     });
   }
 
-  /** A call its script no longer waits for: it is answered `dropped`, and its live run stopped (P74). */
+  /**
+   * A call its script no longer waits for: it is answered `dropped`, and its live run is stopped, or
+   * the flow run that is this part (P74).
+   */
   async scriptDrop(
     entryId: string,
     why: string,
@@ -13212,6 +13259,10 @@ export class Ledger {
       return String(entry.task);
     });
     if (task === undefined) return false;
+    const part = this.db
+      .prepare("SELECT goal FROM flow_runs WHERE parent_entry = ? AND state <> 'ended'")
+      .get(entryId);
+    if (part) await this.closeGoal(String(part.goal), 'cancelled', why);
     const now = await this.task(task);
     const live = (await this.runs(task)).some((one) => one.state === 'running');
     if (live) await this.stopTask(task, why);

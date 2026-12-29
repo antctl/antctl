@@ -110,7 +110,7 @@ antctl flow answer <run> <text>   # answer a step that is for you; --note "<text
 antctl flow output <run> [name]   # a run's latest output of that name
 antctl flow change <run> -f <file> # give a script's run a repaired script; what is done is kept
 antctl flow parts                 # flows and steps other work can take in
-antctl flow stop <run>            # stop a run
+antctl flow stop <run>            # stop a run, and the flows that are parts of it
 antctl flow schema                # a flow file's keys and what they mean
 ```
 

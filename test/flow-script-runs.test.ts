@@ -483,6 +483,55 @@ describe('parts of your flows in a script', () => {
     expect(await p.result(id)).toBe('done');
   });
 
+  /** A run whose script waits for a whole flow, and that flow's run with its open step. */
+  const withPart = async (p: Play, source: string) => {
+    mkdirSync(path.join(p.home, 'flows'), { recursive: true });
+    writeFileSync(path.join(p.home, 'flows', 'other.toml'), `[[step]]\nwho = "${LANE}"\n`);
+    const { id } = await p.start(source);
+    await p.pass();
+    const inner = (await p.ledger.flowRuns()).find((one) => one.parentEntry !== null)!;
+    return { id, inner, step: (await p.ledger.flowEntries(inner.id))[0]! };
+  };
+
+  it('stops with the run it is a part of, and none starts after that', async () => {
+    const p = await play();
+    const { id, inner, step } = await withPart(p, `return (await part('other')).answer;`);
+    const { cancelled } = await p.ledger.stopFlow(id);
+    expect(cancelled).toContain(step.task);
+    expect((await p.state(id)).state).toBe('ended');
+    expect((await p.state(inner.id)).state).toBe('ended');
+    expect((await p.ledger.task(step.task))!.state).toBe('cancelled');
+    await expect(
+      p.ledger.startFlow({
+        flow: 'late',
+        source: `return 1;`,
+        parentEntry: inner.parentEntry!,
+        script: { atOnce: 0 },
+      }),
+    ).rejects.toThrow(/is over/);
+  });
+
+  it('stops when another was first', async () => {
+    const p = await play();
+    const { id, inner, step } = await withPart(
+      p,
+      `const got = await first([part('other'), wait('30m')]); return got.waited;`,
+    );
+    const live = await p.ledger.startRun({
+      task: step.task,
+      kind: 'task',
+      lane: LANE,
+      why: 'test',
+      effort: 'low',
+      agent: 'bare',
+    });
+    await p.ledger.timeoutEntry((await p.call(id, 'wait')).entry);
+    await p.pass();
+    expect(await p.result(id)).toBe('30m');
+    expect((await p.state(inner.id)).state).toBe('ended');
+    expect((await p.ledger.pendingStops()).map((one) => one.run)).toEqual([live.id]);
+  });
+
   it('names a flow there is not', async () => {
     const p = await play();
     const { id } = await p.start(`return part('nothing/here');`);
@@ -666,6 +715,35 @@ describe('a wait (FR-18.52)', () => {
     expect(await p.result(slow.id)).toBe('10m');
     expect((await entryOf(p, slow.id, 'test')).answer).toBe('dropped');
   });
+
+  it.each([
+    { reason: 'stopped', task: 'awaiting-assigner' },
+    { reason: 'interrupted', task: 'queued' },
+  ] as const)(
+    'gives up the task of a command it stopped, whose run ends $reason after the flow did',
+    async ({ reason, task }) => {
+      const p = await play();
+      const { id } = await p.start(
+        `const got = await first([cmd('npm test', { label: 'test' }), wait('10m')]); return got.waited;`,
+      );
+      await p.pass();
+      const test = await entryOf(p, id, 'test');
+      const run = await p.ledger.startRun({
+        task: test.task,
+        kind: 'command',
+        lane: 'cmd/local',
+        why: 'test',
+        effort: 'low',
+        agent: 'bare',
+      });
+      await p.ledger.timeoutEntry((await entryOf(p, id, 'wait')).id);
+      await p.pass();
+      expect((await p.state(id)).state).toBe('ended');
+      await p.ledger.endRun(run.id, { reason, task });
+      expect((await p.ledger.task(test.task))!.state).toBe('dropped');
+      expect(await p.ledger.orphanedAssigners(-1000)).toEqual([]);
+    },
+  );
 
   it('works inside `all` and in a loop, each wait a step of its own', async () => {
     const p = await play();
