@@ -10,7 +10,7 @@ import path from 'node:path';
 import { AppError, RefusedError, UsageError } from '../errors.js';
 import { writeTextFile } from '../files/write.js';
 import { diffLines, unifiedDiff } from '../history/diff.js';
-import { chatRunOf, folderHolder } from '../history/project.js';
+import { chatRunOf, folderHolder, isGitOwn } from '../history/project.js';
 import {
   asText,
   isLeftOut,
@@ -357,6 +357,8 @@ async function undoProjectFile(
   overEdits: boolean,
 ): Promise<Undone> {
   const { project, rel } = parseProjectPath(file)!;
+  // Recorded by an older version: putting it back would move a branch or drop commits.
+  if (isGitOwn(rel)) throw new AppError(`${file} is git's own, so it isn't undone`);
   const folder = (await ledger.project(project))?.path;
   if (!folder) throw new AppError(`project ${project} has no folder to undo ${rel} in`);
   const holder = await folderHolder(ledger, project);

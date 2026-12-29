@@ -66,6 +66,22 @@ export async function git(
   });
 }
 
+/**
+ * `git fetch <args>`, once more when another fetch of the same repository got in its way: the
+ * daemon polls it beside the runs it starts there.
+ */
+export async function gitFetch(
+  deps: GitEnv,
+  cwd: string,
+  args: readonly string[],
+  options: { timeoutMs?: number } = {},
+): Promise<RunResult> {
+  const fetched = await git(deps, cwd, ['fetch', ...args], options);
+  const held = /cannot lock ref|unable to update local ref|\.lock'|FETCH_HEAD/i;
+  if (fetched.code === 0 || !held.test(fetched.stderr)) return fetched;
+  return git(deps, cwd, ['fetch', ...args], options);
+}
+
 /** The first line git said about a failed call. */
 export function gitWhy(result: RunResult): string {
   const text = (result.stderr.trim() || result.stdout.trim() || result.error) ?? '';

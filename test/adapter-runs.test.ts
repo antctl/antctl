@@ -293,6 +293,9 @@ describe('reading a turn: session, actions, refusals (FR-08.12, ADR-0021)', () =
     ).toBe('adapter');
     const notLoggedIn = `${JSON.stringify({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' })}\n`;
     expect(claude.parseTurn(out(notLoggedIn, { code: 1 })).failure?.kind).toBe('login');
+    // A turn that went well may write about it.
+    const about = `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'The guide covers the case not logged in.' })}\n`;
+    expect(claude.parseTurn(out(about)).failure).toBeUndefined();
   });
 });
 

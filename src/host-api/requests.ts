@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import * as v from 'valibot';
 import { AppError } from '../errors.js';
 import type { Ledger } from '../ledger/ledger.js';
-import { git, gitWhy, type GitEnv } from '../worktrees/git.js';
+import { git, gitFetch, gitWhy, type GitEnv } from '../worktrees/git.js';
 import {
   HOST_CALLS,
   checkInfos,
@@ -70,7 +70,7 @@ export async function hostCall(
 /** `git fetch` of the project's `origin`; throws with what git said. */
 export async function fetchOrigin(deps: Pick<HostDeps, 'git'>, repo: ProjectRepo): Promise<void> {
   if (repo.origin === undefined) return;
-  const result = await git(deps.git, repo.path, ['fetch', '--quiet', '--prune', 'origin'], {
+  const result = await gitFetch(deps.git, repo.path, ['--quiet', '--prune', 'origin'], {
     timeoutMs: 120_000,
   });
   if (result.code !== 0) throw new AppError(`git fetch in ${repo.name} failed: ${gitWhy(result)}`);

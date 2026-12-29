@@ -19,6 +19,7 @@ import {
   folderHolder,
   hasSecret,
   hasVersionControl,
+  isAsSeen,
   projectLeftOut,
   walkFolder,
   type Found,
@@ -27,10 +28,13 @@ import {
 import {
   hasBlob,
   hashFile,
+  keepSeen,
   projectFilePath,
   putBlob,
+  readSeen,
   sha256,
   storeBytes,
+  type SeenFile,
 } from '../history/store.js';
 import type { FileChange, Ledger, RunFile } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
@@ -216,9 +220,13 @@ export class ChatHistory {
   }
 
   private async takeBaseline(): Promise<Map<string, Seen>> {
+    const { home, space } = this.deps;
+    const since = Date.now();
     const project = await this.projectOf();
     const found = await this.list(await this.leftOut(project?.name, project?.folder ?? null));
-    return (await this.scan(found, undefined)).files;
+    const { files } = await this.scan(found, undefined, await readSeen(home, space));
+    await keepSeen(home, space, files, since);
+    return files;
   }
 
   private async lookNow(turn: number): Promise<void> {
@@ -247,11 +255,13 @@ export class ChatHistory {
   /**
    * Reads the files whose size or time differ from `old`, copies new versions into the store
    * (leaving out secrets and files over the cap; nothing new when the disk budget would go over),
-   * and lists what changed. With no `old` it's a baseline: nothing is a change.
+   * and lists what changed. With no `old` it's a baseline: nothing is a change, and only the files
+   * not as `known` from the last one are read.
    */
   private async scan(
     found: ReadonlyMap<string, Found>,
     old: ReadonlyMap<string, Seen> | undefined,
+    known?: ReadonlyMap<string, SeenFile>,
   ): Promise<{ files: Map<string, Seen>; changes: Change[] }> {
     const { home } = this.deps;
     const { history, disk } = this.deps.settings();
@@ -263,6 +273,11 @@ export class ChatHistory {
       const was = old?.get(rel);
       if (was && was.size === file.size && was.mtimeMs === file.mtimeMs) {
         files.set(rel, was);
+        continue;
+      }
+      const kept = known?.get(rel);
+      if (isAsSeen(home, kept, file)) {
+        files.set(rel, kept);
         continue;
       }
       let seen: Seen;

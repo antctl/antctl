@@ -2,10 +2,11 @@
 // "Folder layout"; P16 phase 2): `history/blobs/` in your colony holds the content of files in
 // project folders without version control, named by its sha256, each content stored once. The
 // ledger's `file.changed` rows name a version by that hash. A project folder's file is named in
-// file history `project:<project>/<path>`, which no file in your colony can be.
+// file history `project:<project>/<path>`, which no file in your colony can be. `history/seen/` holds
+// a list per folder of its files as the last start found them, so the next one reads only the rest.
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 
@@ -14,6 +15,9 @@ export const HISTORY_DIR = 'history';
 
 /** Inside it: each stored content, by its hash. */
 export const BLOBS_DIR = 'blobs';
+
+/** Inside it: each folder's files as a run or main session last found them at its start. */
+export const SEEN_DIR = 'seen';
 
 /** How a project folder's file is named in file history. */
 export const PROJECT_PREFIX = 'project:';
@@ -56,7 +60,11 @@ export function hasBlob(home: string, hash: string): boolean {
 export async function putBlob(home: string, bytes: Uint8Array): Promise<string> {
   const hash = sha256(bytes);
   const file = blobFile(home, hash);
-  if (existsSync(file)) return hash;
+  if (existsSync(file)) {
+    // Wanted again: the cleanup leaves what is new here.
+    await utimes(file, new Date(), new Date()).catch(() => undefined);
+    return hash;
+  }
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(temp, bytes);
@@ -68,6 +76,120 @@ export async function putBlob(home: string, bytes: Uint8Array): Promise<string> 
     if (!existsSync(file)) throw error;
   }
   return hash;
+}
+
+/** A file as a start found it: its hash is its place in the store. */
+export interface SeenFile {
+  size: number;
+  mtimeMs: number;
+  hash: string;
+}
+
+/** A file changed this shortly before it was read may change again with the same time. */
+const JUST_CHANGED_MS = 2_000;
+
+/** Where a folder's list is kept. */
+function seenFile(home: string, folder: string): string {
+  const at = path.resolve(folder);
+  const key = sha256(Buffer.from(process.platform === 'win32' ? at.toLowerCase() : at));
+  return path.join(home, HISTORY_DIR, SEEN_DIR, `${key.slice(0, 16)}.json`);
+}
+
+/**
+ * The folder's files as the last start found them, by path: none when nothing is kept, or it can't
+ * be read. One of the same size and time is unchanged (ADR-0029 point 11).
+ */
+export function readSeen(home: string, folder: string): Promise<Map<string, SeenFile>> {
+  return readList(seenFile(home, folder));
+}
+
+async function readList(file: string): Promise<Map<string, SeenFile>> {
+  const seen = new Map<string, SeenFile>();
+  try {
+    const kept = JSON.parse(await readFile(file, 'utf8')) as {
+      files: Record<string, [number, number, string]>;
+    };
+    for (const [rel, [size, mtimeMs, hash]] of Object.entries(kept.files)) {
+      if (/^[0-9a-f]{64}$/.test(hash)) seen.set(rel, { size, mtimeMs, hash });
+    }
+  } catch {
+    // Everything is read again.
+  }
+  return seen;
+}
+
+/** Keeps the folder's files as a start at `since` (ms) found them: those the store has. */
+export async function keepSeen(
+  home: string,
+  folder: string,
+  files: ReadonlyMap<string, { size: number; mtimeMs: number; hash?: string }>,
+  since: number,
+): Promise<void> {
+  const kept: Record<string, [number, number, string]> = {};
+  for (const [rel, { size, mtimeMs, hash }] of files) {
+    if (hash === undefined || mtimeMs > since - JUST_CHANGED_MS || !hasBlob(home, hash)) continue;
+    kept[rel] = [size, mtimeMs, hash];
+  }
+  const file = seenFile(home, folder);
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(temp, JSON.stringify({ folder, files: kept }));
+    await rename(temp, file);
+  } catch {
+    // Only a help for the next start, which reads everything then.
+    await rm(temp, { force: true }).catch(() => undefined);
+  }
+}
+
+/** Every content the folders' lists name; undefined when there is no list yet. */
+async function seenHashes(home: string): Promise<Set<string> | undefined> {
+  const dir = path.join(home, HISTORY_DIR, SEEN_DIR);
+  const lists = (await readdir(dir).catch(() => [])).filter((name) => name.endsWith('.json'));
+  if (lists.length === 0) return undefined;
+  const hashes = new Set<string>();
+  for (const list of lists) {
+    for (const { hash } of (await readList(path.join(dir, list))).values()) hashes.add(hash);
+  }
+  return hashes;
+}
+
+/** At most this many contents are deleted in one pass, so it never holds the daemon for long. */
+const DROP_AT_ONCE = 2_000;
+/** A content this new may be of a change that is being recorded. */
+const NEW_MS = 60 * 60_000;
+
+/**
+ * Deletes the contents no history row and no folder's latest files name (ADR-0029 point 11); how
+ * many. None while a run works, whose start is known only to the process serving it: `busy` is
+ * asked again all along. None either before the first list, when what the folders hold isn't known.
+ */
+export async function dropUnnamed(
+  home: string,
+  named: ReadonlySet<string>,
+  busy: () => Promise<boolean>,
+  now: number,
+): Promise<number> {
+  const latest = await seenHashes(home);
+  if (latest === undefined) return 0;
+  let dropped = 0;
+  let looked = 0;
+  for (const part of await readdir(blobsDir(home)).catch(() => [])) {
+    for (const hash of await readdir(path.join(blobsDir(home), part)).catch(() => [])) {
+      if (!/^[0-9a-f]{64}$/.test(hash) || named.has(hash) || latest.has(hash)) continue;
+      if (dropped >= DROP_AT_ONCE || (looked++ % 20 === 0 && (await busy()))) return dropped;
+      const file = blobFile(home, hash);
+      const stat = await lstat(file).catch(() => undefined);
+      if (!stat || now - stat.mtimeMs < NEW_MS) continue;
+      try {
+        await rm(file);
+        dropped++;
+      } catch {
+        // Held open: a later pass tries again.
+      }
+    }
+  }
+  return dropped;
 }
 
 /** The content with `hash`; undefined when the store doesn't have it. */

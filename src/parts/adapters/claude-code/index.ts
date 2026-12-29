@@ -844,7 +844,11 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
   if (gone) {
     turn.sessionGone = true;
     turn.failure = { kind: 'other', message: 'the session to resume is gone' };
-  } else if (auth || /not logged in/i.test(result?.result ?? '')) {
+  } else if (
+    auth ||
+    // Only a failed turn's text: a report about logins may hold these words too.
+    (result?.is_error === true && /not logged in/i.test(result.result ?? ''))
+  ) {
     turn.failure = { kind: 'login', message: result?.result ?? 'not logged in' };
   } else if (all.length === 0 && /not logged in|run \/login|auth login/i.test(output.stderr)) {
     turn.failure = { kind: 'login', message: lastLine(output.stderr) };

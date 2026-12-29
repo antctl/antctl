@@ -589,7 +589,10 @@ function parts(command: string): string[][] {
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 /** Words a shell puts in front of the command they run: `do antctl wait …`. */
 const BEFORE_COMMAND = /^(?:do|then|else|if|elif|while|until|time|!|\{|\()$/;
-const SETTING = /^(?:cd|pushd|set-location|export|set|\$.*)$/i;
+/** What only prepares the command after it, or shows the time beside it. */
+const SETTING = /^(?:cd|pushd|set-location|export|set|date|source|\.|\$.*|#.*)$/i;
+/** A loop or a function: many commands, none of which names the whole. */
+const MANY = /^(?:for|foreach|while|until|function|[\w-]+\(\).*)$/i;
 
 /** A part's words from its program on: none for `cd …` or a variable setting. */
 function invocation(words: string[]): string[] {
@@ -614,18 +617,44 @@ function options(words: string[], valued?: string): string[] {
   return words.slice(at);
 }
 
-/** A command's program and subcommand: `vitest run`, `pnpm build`. */
+/** `command` with each `$( … )` in it emptied: what is inside is no command of its own. */
+function withoutInner(command: string): string {
+  let out = '';
+  // The quote open at each level: the command itself, then every bracket inside a `$(`.
+  const quotes = [''];
+  for (let at = 0; at < command.length; at++) {
+    let text = command[at]!;
+    const quote = quotes.at(-1)!;
+    const inner = quotes.length > 1;
+    if (quote !== "'" && (text === '\\' || (text === '$' && command[at + 1] === '('))) {
+      text += command[++at] ?? '';
+      if (text === '$(') quotes.push('');
+    } else if (quote === '' && inner && text === '(') quotes.push('');
+    else if (quote === '' && inner && text === ')') quotes.pop();
+    else if (quote === '' && /["']/.test(text)) quotes[quotes.length - 1] = text;
+    else if (quote === text) quotes[quotes.length - 1] = '';
+    if (!inner || quotes.length === 1) out += text;
+  }
+  return out;
+}
+
+/**
+ * A command's program and subcommand: `vitest run`, `pnpm build`. Empty when that doesn't tell
+ * what runs: a loop, a function, or a program that takes it from a file, a variable or its input.
+ */
 function programOf(command: string): string {
-  for (const words of parts(command)) {
+  for (const words of parts(withoutInner(command))) {
+    if (MANY.test(words[0]!)) return '';
     const [first, ...args] = invocation(words);
     if (first === undefined) continue;
     const program = baseName(first);
-    let rest = args.filter((word) => !word.startsWith('-'));
-    if ((program === 'pnpm' || program === 'npm') && rest[0] === 'run' && rest.length > 1) {
-      rest = rest.slice(1);
-      return `pnpm ${rest[0]}`;
-    }
-    return rest[0] === undefined ? program : `${program} ${rest[0]}`;
+    const rest = args.filter((word) => !word.startsWith('-'));
+    const script =
+      (program === 'pnpm' || program === 'npm') && rest[0] === 'run' && rest.length > 1;
+    const next = script ? rest[1] : rest[0];
+    if (next === undefined) return program;
+    if (/^[<>$]/.test(next)) return '';
+    return `${script ? 'pnpm' : program} ${next}`;
   }
   return '';
 }

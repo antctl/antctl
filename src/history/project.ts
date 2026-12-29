@@ -22,7 +22,17 @@ import { asText } from './recorder.js';
 import { COMMAND } from '../name.js';
 import { repoRoot } from '../runs/guard.js';
 import { folderWithin } from '../sync/proposals.js';
-import { hasBlob, hashFile, projectFilePath, putBlob, sha256, storeBytes } from './store.js';
+import {
+  hasBlob,
+  hashFile,
+  keepSeen,
+  projectFilePath,
+  putBlob,
+  readSeen,
+  sha256,
+  storeBytes,
+  type SeenFile,
+} from './store.js';
 
 /** Paths on Windows compare without case. */
 const FOLD = process.platform === 'win32';
@@ -130,7 +140,28 @@ export interface Found {
   mtimeMs: number;
 }
 
-/** Every regular file of `folder` outside the left-out folders and `skip`; links aren't followed. */
+/** True for a file the last start found as it is now, its content still in the store. */
+export function isAsSeen(home: string, was: SeenFile | undefined, now: Found): was is SeenFile {
+  return (
+    was !== undefined &&
+    was.size === now.size &&
+    was.mtimeMs === now.mtimeMs &&
+    hasBlob(home, was.hash)
+  );
+}
+
+/** Git's own folder (a file in a worktree): a repository inside the folder keeps its own history. */
+const GIT_OWN = '.git';
+
+/** True for a path in a folder that is git's own. */
+export function isGitOwn(rel: string): boolean {
+  return rel.split('/').some((part) => fold(part) === GIT_OWN);
+}
+
+/**
+ * Every regular file of `folder` outside the left-out folders, `skip` and git's own files; links
+ * aren't followed.
+ */
 export async function walkFolder(
   folder: string,
   leftOut: LeftOut,
@@ -150,7 +181,7 @@ export async function walkFolder(
     for (const entry of entries) {
       const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
       const abs = path.join(dir, entry.name);
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || fold(entry.name) === GIT_OWN) continue;
       if (entry.isDirectory()) {
         if (names.has(fold(entry.name)) || paths.has(fold(rel))) continue;
         if (skipped.has(fold(path.resolve(abs)))) continue;
@@ -198,13 +229,16 @@ export interface StartInput {
 
 /**
  * Looks at the folder as a run starts and copies its files into the store (P16 phase 2), unless a
- * set disk budget would go over: then nothing new is copied and a notice says so.
+ * set disk budget would go over: then nothing new is copied and a notice says so. Reads only the
+ * files that changed since the last start.
  */
 export async function startFolder(
   home: string,
   input: StartInput,
 ): Promise<{ start: FolderStart; notice?: string }> {
   const skip = [home];
+  const since = Date.now();
+  const known = await readSeen(home, input.folder);
   const found = await walkFolder(input.folder, input.leftOut, skip);
   const files = new Map<string, Seen>();
   const budgeted = input.budgetBytes !== null;
@@ -213,6 +247,11 @@ export async function startFolder(
     const file = found.get(rel)!;
     if (file.size > input.capBytes) {
       files.set(rel, { size: file.size, mtimeMs: file.mtimeMs });
+      continue;
+    }
+    const was = known.get(rel);
+    if (isAsSeen(home, was, file)) {
+      files.set(rel, was);
       continue;
     }
     let bytes: Buffer;
@@ -250,6 +289,7 @@ export async function startFolder(
       }
     }
   }
+  await keepSeen(home, input.folder, files, since);
   return {
     start: {
       project: input.project,
