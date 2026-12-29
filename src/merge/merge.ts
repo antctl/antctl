@@ -429,14 +429,15 @@ const samePath = (a: string, b: string): boolean =>
   path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 /**
- * Removes the temporary worktree; `worktree remove` already forgets it, so `prune` runs only when the
- * folder had to be deleted by hand (P19 point 9).
+ * Removes the temporary worktree; `worktree remove` already forgets it, so it runs again only when
+ * the folder had to be deleted by hand (P19 point 9).
  */
 async function removeTemp(deps: HostDeps, repo: string, temp: string): Promise<void> {
-  await git(deps.git, repo, ['worktree', 'remove', '--force', temp]).catch(() => undefined);
+  const forget = ['worktree', 'remove', '--force', temp.replace(/\\/g, '/')];
+  await git(deps.git, repo, forget).catch(() => undefined);
   if (!existsSync(temp)) return;
   await rm(temp, { recursive: true, force: true }).catch(() => undefined);
-  await git(deps.git, repo, ['worktree', 'prune']).catch(() => undefined);
+  await git(deps.git, repo, forget).catch(() => undefined);
 }
 
 /** The local merge (ADR-0014 §2): a temporary worktree, then `update-ref` or a fast-forward. */

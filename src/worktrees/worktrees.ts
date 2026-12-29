@@ -15,6 +15,7 @@ import { parse as parseToml } from 'smol-toml';
 import { PROJECT_FILE, projectDir } from '../agents/files.js';
 import { parseAgentRef, type AgentRef } from '../agents/names.js';
 import { shortId } from '../cli/ids.js';
+import { realPath } from '../files/write.js';
 import { WORKTREE_EVENTS, type Ledger, type WorktreeRow } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import { BRANCH_PREFIX } from '../name.js';
@@ -574,9 +575,9 @@ export async function keptCopies(
 
 /**
  * Removes a worktree (ADR-0013 §8): `git worktree remove --force`, retried with a growing wait on a
- * failure (a file held open, e.g. `EBUSY`), at most `tries` times; then `git worktree prune`. Its
- * branch stays: the branches are the only traces in the repo (FR-06.04). A removal that fails is
- * left to the cleanup job. A copy with unsaved work isn't tried at all, unless `evenIfUnsaved`.
+ * failure (a file held open, e.g. `EBUSY`), at most `tries` times; then git forgets it. Its branch
+ * stays: the branches are the only traces in the repo (FR-06.04). A removal that fails is left to
+ * the cleanup job. A copy with unsaved work isn't tried at all, unless `evenIfUnsaved`.
  */
 export async function removeWorktree(
   deps: WorktreeDeps,
@@ -612,11 +613,11 @@ export async function removeWorktree(
     if (attempt < tries) await (deps.wait ?? sleep)(200 * 2 ** (attempt - 1));
   }
   if (why !== undefined) return { removed: false, tries, why };
-  // A folder git left behind (e.g. ignored files) goes too; then git forgets it.
+  // A folder git left behind (e.g. ignored files) goes too; then git forgets it, and no other one.
   await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(
     () => undefined,
   );
-  await git(deps.git, row.repo, ['worktree', 'prune']);
+  await git(deps.git, row.repo, ['worktree', 'remove', '--force', dir.replace(/\\/g, '/')]);
   await deps.ledger.recordWorktree(WORKTREE_EVENTS.removed, {
     path: row.path,
     task: row.task,
@@ -657,18 +658,35 @@ export async function removableWorktrees(ledger: Ledger): Promise<WorktreeRow[]>
 }
 
 /**
- * `git worktree prune` in every project's repository (ADR-0013: after a crash), after putting back
- * what a process that died had put aside there.
+ * Makes git forget the worktrees made here whose folder is gone, in every project's repository
+ * (ADR-0013: after a crash), after putting back what a process that died had put aside there. Never
+ * `git worktree prune`: it forgets yours too, when one is on a drive that isn't there just now.
  */
 export async function pruneWorktrees(deps: WorktreeDeps): Promise<string[]> {
   const pruned: string[] = [];
   const { restoreAside } = await import('./aside.js');
+  const place = (dir: string): string => path.resolve(dir).toLowerCase();
+  const own = new Set<string>();
+  for (const row of await deps.ledger.worktrees({ all: true })) {
+    const dir = worktreeDir(deps.home, row.path);
+    // Git names it with links resolved.
+    if (!existsSync(dir)) own.add(place(dir)).add(place(realPath(dir)));
+  }
   for (const project of await deps.ledger.projects()) {
     if (project.path === null || !existsSync(project.path)) continue;
     // A folder with no version control has nothing aside; git says so below.
     await restoreAside(deps.git, project.path).catch(() => []);
-    const result = await git(deps.git, project.path, ['worktree', 'prune']);
-    if (result.code === 0) pruned.push(project.name);
+    const listed = await git(deps.git, project.path, ['worktree', 'list', '--porcelain']);
+    if (listed.code !== 0) continue;
+    for (const line of listed.stdout.split(/\r?\n/)) {
+      const at = line.startsWith('worktree ') ? line.slice('worktree '.length) : undefined;
+      if (at === undefined || existsSync(at)) continue;
+      // The ones a merge is made in are in no row of the ledger.
+      const merging = at.replace(/\\/g, '/').includes(`/${WORK_DIR}/${project.name}/_merge/`);
+      if (!merging && !own.has(place(at))) continue;
+      await git(deps.git, project.path, ['worktree', 'remove', '--force', at]);
+    }
+    pruned.push(project.name);
   }
   return pruned;
 }

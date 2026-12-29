@@ -5,7 +5,7 @@
 // the person's one task at a time; another task's uncommitted changes refuse the start; a final
 // task's worktree is removed, an `EBUSY` retried and then left to the cleanup job. Every repository
 // here is a scratch one the test makes, with a bare repository as its `origin`.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -26,6 +26,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import {
   choiceOf,
+  pruneWorktrees,
   removableWorktrees,
   removeWorktree,
   worktreeWait,
@@ -388,6 +389,35 @@ describe('removing a worktree (ADR-0013 §8, FR-14.10)', () => {
     expect(removed.removed).toBe(true);
     expect(existsSync(path.join(f.home, row.path))).toBe(false);
     expect(g(f.repo, 'worktree', 'list')).not.toContain(id.slice(-8));
+  });
+
+  it('makes git forget its own whose folder is gone, never one of yours', async () => {
+    const f = await fleet();
+    // Yours, on a drive that isn't there for a while, with a staged file.
+    const mine = path.join(tempDir(), 'mine');
+    g(f.repo, 'worktree', 'add', '--quiet', '--detach', mine);
+    writeFileSync(path.join(mine, 'staged.txt'), 'x\n');
+    g(mine, 'add', '-A');
+    renameSync(mine, `${mine}-away`);
+    const pruned = await give(f, 'go fake:status=failed');
+    const removed = await give(f, 'go fake:status=failed');
+    for (const id of [pruned, removed]) await run(f, id);
+    const row = (await f.ledger.worktreeOf(removed))!;
+    const merging = path.join(f.home, 'work', 'shop', '_merge', 'ab12');
+    g(f.repo, 'worktree', 'add', '--quiet', '--detach', merging);
+    const copyOf = (id: string): string => path.join(f.home, 'work', 'shop', 't', id.slice(-8));
+    for (const dir of [merging, copyOf(pruned), copyOf(removed)]) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const deps: WorktreeDeps = { ledger: f.ledger, home: f.home, git: f.git };
+    expect((await removeWorktree(deps, row, { why: 'gone' })).removed).toBe(true);
+    expect(g(f.repo, 'worktree', 'list')).not.toContain(removed.slice(-8));
+    expect(g(f.repo, 'worktree', 'list')).toContain(pruned.slice(-8));
+    expect(await pruneWorktrees(deps)).toEqual(['shop']);
+    // Only your checkout and yours are left.
+    expect(g(f.repo, 'worktree', 'list').split('\n')).toHaveLength(2);
+    renameSync(`${mine}-away`, mine);
+    expect(g(mine, 'status', '--porcelain')).toBe('A  staged.txt');
   });
 
   it("lists a retired person's reused worktree once its task is final", async () => {
