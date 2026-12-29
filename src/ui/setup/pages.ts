@@ -1,7 +1,7 @@
 // The right side of the Setup screen (P56): every line of an agent, a flow, a flow's step, a job, and
 // of the models and plans. Pure functions from facts to lines whose names and `▸` lines a click finds.
 import { COMMAND, PRODUCT_NAME } from '../../name.js';
-import { fit, lineWidth, pad, wrapParts, wrapText } from '../lines.js';
+import { fit, lineWidth, pad, textWidth as len, wrapParts, wrapText } from '../lines.js';
 import { clockText, type Line } from '../model.js';
 import { tokensText } from '../../scorecard/tokens.js';
 import {
@@ -32,7 +32,6 @@ import type {
   SetupSuggest,
 } from './types.js';
 
-const len = (text: string): number => [...text].length;
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** Lines put under each other, with one blank between blocks at most. */

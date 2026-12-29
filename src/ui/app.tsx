@@ -24,7 +24,16 @@ import { chatLines, textLines, type ChatLines } from './chat.js';
 import { copiedText, type Copied } from './clipboard.js';
 import type { ColorDepth } from './color.js';
 import { Lines } from './draw-lines.js';
-import { fitLine, lineWidth, pad, titleLine, wrapLine, wrapText } from './lines.js';
+import {
+  fitLine,
+  lineWidth,
+  pad,
+  takeCols,
+  textWidth,
+  titleLine,
+  wrapLine,
+  wrapText,
+} from './lines.js';
 import {
   HELP_LINES,
   GROUP_LABEL,
@@ -44,6 +53,7 @@ import {
   hiddenScope,
   hideKey,
   isLive,
+  helpHints,
   keyHints,
   lookOf,
   answerIn,
@@ -56,6 +66,7 @@ import {
   rowsOf,
   rowTitle,
   startedBy,
+  STATE_W,
   STATE_WORDS,
   stopScope,
   type Geometry,
@@ -135,18 +146,19 @@ function keyAreas(line: Line, width: number): KeyArea[] {
   let at = 0;
   line.forEach((seg, i) => {
     const from = at;
-    at += [...seg.t].length;
+    at += textWidth(seg.t);
     if (seg.tone !== 'accent' || at > width) return;
     const pair = PAIRS[seg.t];
     if (pair) {
       let x = from;
       for (const [text, input, key] of pair) {
-        areas.push({ from: x, to: x + text.length, input, key });
-        x += text.length;
+        const w = textWidth(text);
+        areas.push({ from: x, to: x + w, input, key });
+        x += w;
       }
       return;
     }
-    const to = at + (line[i + 1]?.t.trimEnd().length ?? 0);
+    const to = at + textWidth(line[i + 1]?.t.trimEnd() ?? '');
     const named = NAMED_KEYS[seg.t];
     areas.push({ from, to, input: named ? '' : seg.t, key: named ?? {} });
   });
@@ -161,11 +173,14 @@ function keyLine(
   selectedHidden = false,
   setup = false,
   tools = false,
+  help = false,
 ): Line {
-  let hints = keyHints(zoom, canStop, hiddenCount, selectedHidden, setup, tools);
+  let hints = help
+    ? helpHints(setup)
+    : keyHints(zoom, canStop, hiddenCount, selectedHidden, setup, tools);
   // The last hint's two spaces may fall off the end.
   const tooWide = (): boolean =>
-    hints.reduce((n, h) => n + [...h.key, ...h.label].length + 3, -2) > width;
+    hints.reduce((n, h) => n + textWidth(h.key) + textWidth(h.label) + 3, -2) > width;
   const drop = (keys: string[]): void => {
     for (const key of keys) if (tooWide()) hints = hints.filter((h) => h.key !== key);
   };
@@ -209,9 +224,9 @@ function logLines(lines: readonly string[], width: number): Line[] {
     const indent = /^\s*/.exec(text)![0];
     const body = text.slice(indent.length);
     // A tab takes more than one column, and a very deep indent leaves no room for the words.
-    const lead = indent.replace(/\t/g, '  ').slice(0, Math.max(0, width - 10));
+    const lead = takeCols(indent.replace(/\t/g, '  '), Math.max(0, width - 10));
     if (body === '') return [[{ t: '' }]];
-    return wrapText(body, Math.max(10, width - lead.length), {
+    return wrapText(body, Math.max(10, width - textWidth(lead)), {
       tone,
       indent: '  ',
       first: lead === '' ? [] : [{ t: lead }],
@@ -303,6 +318,9 @@ export function Ui(props: UiProps) {
   const [zoom, setZoom] = useState(false);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [help, setHelp] = useState(false);
+  // How far the help is scrolled, how far it can be, and a page of it.
+  const [helpTop, setHelpTop] = useState(0);
+  const helpEnd = useRef({ most: 0, page: 1 });
   // The Setup screen is open: this one rests behind it, and comes back as it was left.
   const [inSetup, setInSetup] = useState(false);
   // The row Setup opens on, and whether Work has the button that leads to Suggest flows (P68).
@@ -643,6 +661,15 @@ export function Ui(props: UiProps) {
     [],
   );
 
+  const scrollHelp = useCallback(
+    (by: number) =>
+      setHelpTop((t) => {
+        const { most } = helpEnd.current;
+        return Math.max(0, Math.min(most, Math.min(t, most) + by));
+      }),
+    [],
+  );
+
   // Shows the next page of older roots in place and selects the first one shown (P45).
   const showMore = useCallback(() => {
     if (!data) return;
@@ -744,7 +771,14 @@ export function Ui(props: UiProps) {
     }
     if (key.tab && source.setup && data) return openSetup();
     if (help) {
+      const { page } = helpEnd.current;
       if (key.escape || input === '?' || input === 'q') setHelp(false);
+      else if (key.upArrow) scrollHelp(-1);
+      else if (key.downArrow) scrollHelp(1);
+      else if (key.pageUp || input === '[') scrollHelp(-page);
+      else if (key.pageDown || input === ']') scrollHelp(page);
+      else if (key.home || input === 'g') scrollHelp(-Infinity);
+      else if (key.end || input === 'G') scrollHelp(Infinity);
       return;
     }
     if (key.downArrow) return select(moveSelect(treeRows, sel, 1));
@@ -780,7 +814,10 @@ export function Ui(props: UiProps) {
     if (input === 'x') return toggleHide();
     if (input === 'X') return setShowHidden((v) => !v);
     if (input === 'f' && source.setup && data) return openSetup(SUGGEST);
-    if (input === '?') return setHelp(true);
+    if (input === '?') {
+      setHelpTop(0);
+      return setHelp(true);
+    }
     if (input === 'q') return exit();
   };
   // With text selected, `ctrl+c` copies it and `esc` only lets go of it; other keys do both (P64).
@@ -810,6 +847,7 @@ export function Ui(props: UiProps) {
     showMore,
     askStop,
     confirm,
+    help,
     inSetup,
     press,
   });
@@ -826,6 +864,7 @@ export function Ui(props: UiProps) {
     showMore,
     askStop,
     confirm,
+    help,
     inSetup,
     press,
   };
@@ -880,12 +919,16 @@ export function Ui(props: UiProps) {
         const { foot } = drawn.current;
         const on = (word: string): boolean => {
           const at = foot.lastIndexOf(word);
-          return at >= 0 && x >= from + at && x < from + at + word.length;
+          if (at < 0) return false;
+          const col = textWidth(foot.slice(0, at));
+          return x >= from + col && x < from + col + textWidth(word);
         };
         if (on(YES)) return () => live.current.press('y', {});
         if (on(NO)) return () => live.current.press('n', {});
         return undefined;
       }
+      // Under the help there is no Stop to click, and its question wouldn't show.
+      if (c.help) return undefined;
       if (y === footY && x >= c.g.live.x + c.g.live.w - 12) return () => live.current.askStop();
       const group = x >= c.g.live.x ? drawn.current.groups[y - drawn.current.y] : undefined;
       return group === undefined ? undefined : () => toggleTools(group);
@@ -895,17 +938,18 @@ export function Ui(props: UiProps) {
       const { x, y, button } = event.event;
       const c = live.current;
       if (!isWheel(button)) return marking.handle(event.event);
-      if (c.zoom) return;
+      if (c.zoom && !c.help) return;
       const by = button === 'wheelDown' ? 3 : -3;
       const onSide = c.g.stacked ? y >= c.g.live.y : x > c.g.tree.w;
-      if (onSide) c.scrollSide(by);
+      if (onSide && c.help) scrollHelp(by);
+      else if (onSide) c.scrollSide(by);
       else c.scrollTree(by);
     };
     return mouse.on((event) => {
       // Looked at now, not later: the click that leaves Setup must not also act here.
       if (!live.current.inSetup) queueMicrotask(() => handle(event));
     });
-  }, [props.mouse, marking, select, toggleFold, toggleTools, openSetup]);
+  }, [props.mouse, marking, select, toggleFold, toggleTools, openSetup, scrollHelp]);
 
   if (inSetup && source.setup && data && facts) {
     return (
@@ -1057,10 +1101,26 @@ export function Ui(props: UiProps) {
   }
   const head = itemBody.head.map((line, i) => marked(line, 'head', i));
   const shown: (Line | string)[] = [...head, ...rows, liveBody.foot];
-  const helpText = help ? helpLines(liveW, g.live.h) : undefined;
-  const overlay = helpText?.map((line, i) => marked(line, 'help', i));
-  if (overlay && copied !== undefined) {
-    overlay[overlay.length - 1] = fitLine([{ t: copied, tone: 'muted' }], liveW);
+  // The help scrolls over its last line, which says how to close it and whether there is more.
+  const helpText = help ? helpLines(liveW) : undefined;
+  const helpRoom = Math.max(1, g.live.h - 1);
+  let helpFrom = 0;
+  let overlay: Line[] | undefined;
+  if (helpText) {
+    const most = Math.max(0, helpText.length - helpRoom);
+    helpEnd.current = { most, page: Math.max(1, helpRoom - 1) };
+    helpFrom = Math.min(helpTop, most);
+    const more = helpFrom < most ? 'more below: ↓ · ' : most > 0 ? 'more above: ↑ · ' : '';
+    overlay = [
+      ...fill(
+        helpText
+          .slice(helpFrom, helpFrom + helpRoom)
+          .map((line, i) => fitLine(marked(line, 'help', helpFrom + i), liveW)),
+        helpRoom,
+        blank(liveW),
+      ),
+      fitLine([{ t: copied ?? `${more}esc or ? closes this help`, tone: 'muted' }], liveW),
+    ];
   }
   // Where text can be selected: each side, the lines at the top of the right one apart.
   const item = { x: g.live.x + (padLeft1 ? 1 : 0), w: liveW };
@@ -1087,10 +1147,11 @@ export function Ui(props: UiProps) {
     ...(helpText
       ? [
           {
-            ...{ id: 'help', ...item, y: g.live.y, h: g.live.h },
+            ...{ id: 'help', ...item, y: g.live.y, h: helpRoom },
             lines: helpText,
-            from: 0,
+            from: helpFrom,
             view: { kind: 'help' as const },
+            scroll: scrollHelp,
           },
         ]
       : [
@@ -1117,6 +1178,7 @@ export function Ui(props: UiProps) {
     treeRows.find((r) => r.id === sel)?.hidden === true,
     source.setup !== undefined,
     hasTools,
+    help,
   );
   drawn.current = {
     y: bodyY,
@@ -1161,54 +1223,44 @@ export function Ui(props: UiProps) {
   );
 }
 
-function helpLines(width: number, height: number): Line[] {
-  const lines: Line[] = [
+/** Every line of the help, wrapped to `width`: what the UI is, each state's icon, each key. */
+function helpLines(width: number): Line[] {
+  const item = (first: Line, text: string, tone?: Tone): Line[] =>
+    wrapText(text, Math.max(10, width - lineWidth(first)), { first, tone });
+  return [
     [{ t: 'antctl UI', tone: 'accent', bold: true }],
-    [
-      {
-        t: 'It shows who is working under your sessions, what each agent is doing, and what',
-        tone: 'text',
-      },
-    ],
-    [
-      {
-        t: 'has happened. You only watch here; you talk to agents through your sessions.',
-        tone: 'text',
-      },
-    ],
+    ...wrapText(
+      'It shows who is working under your sessions, what each agent is doing, and what has happened. You only watch here; you talk to agents through your sessions.',
+      width,
+      { tone: 'text' },
+    ),
     [{ t: ' ' }],
-    ...STATE_WORDS.map(({ icon, word, tone, means }): Line => [
-      { t: `${icon} `, tone, bold: tone === 'wait' },
-      { t: pad(word, 8), tone },
-      { t: means, tone: 'muted' },
-    ]),
-    [
-      {
-        t: '◆ ◇  a session: open (◆, green) or closed (◇); the one this UI was opened from is bold',
-        tone: 'muted',
-      },
-    ],
+    ...STATE_WORDS.flatMap(({ icon, word, tone, means }) =>
+      item(
+        [
+          { t: `${icon} `, tone, bold: tone === 'wait' },
+          { t: pad(word, STATE_W), tone },
+        ],
+        means,
+        'muted',
+      ),
+    ),
+    ...item(
+      [{ t: '◆ ◇  ', tone: 'muted' }],
+      'a session: open (◆, green) or closed (◇); the one this UI was opened from is bold',
+      'muted',
+    ),
     [{ t: ' ' }],
-    ...HELP_LINES.map(([key, what]): Line => [
-      { t: pad(key, 10), tone: 'accent', bold: true },
-      { t: what },
-    ]),
+    ...HELP_LINES.flatMap(([key, what]) =>
+      item([{ t: pad(key, 10), tone: 'accent', bold: true }], what),
+    ),
     [{ t: ' ' }],
-    [
-      {
-        t: 'An agent with a question asks the one that started it. What nobody above can answer',
-        tone: 'muted',
-      },
-    ],
-    [{ t: 'reaches the session its work came from.', tone: 'muted' }],
-    [{ t: ' ' }],
-    [{ t: 'esc or ? closes this help', tone: 'dim' }],
+    ...wrapText(
+      'An agent with a question asks the one that started it. What nobody above can answer reaches the session its work came from.',
+      width,
+      { tone: 'muted' },
+    ),
   ];
-  return fill(
-    lines.map((l) => fitLine(l, width)),
-    height,
-    blank(width),
-  );
 }
 
 /** The answers to `Stop …?`, as drawn and clicked. */
@@ -1370,7 +1422,7 @@ function promptLines(command: string, width: number, most: number): Line[] {
   const kept = all.slice(0, most);
   if (all.length > most) {
     const text = kept[most - 1]!.at(-1)!;
-    text.t = `${[...text.t].slice(0, room - 1).join('')}…`;
+    text.t = `${takeCols(text.t, Math.max(0, room - 1))}…`;
   }
   return kept;
 }
@@ -1485,7 +1537,11 @@ function groupRows(data: TreeData, row: Row): { head: Line[]; lines: Line[] } {
     const look = at ? lookOf(data, at) : undefined;
     const what = n.kind === 'flow-run' ? (n.flow?.name ?? 'flow') : rowName(n);
     lines.push([
-      { t: pad(look?.word ?? '', 8), tone: look?.tone ?? 'muted', bold: look?.tone === 'wait' },
+      {
+        t: pad(look?.word ?? '', STATE_W),
+        tone: look?.tone ?? 'muted',
+        bold: look?.tone === 'wait',
+      },
       { t: `${what}  ${n.title}` },
     ]);
   }
@@ -1558,16 +1614,20 @@ function liveOf(a: LiveArgs): LiveBody {
     const p = a.row.pager;
     const waits =
       p.waits > 0
-        ? `${p.waits} of them have something waiting for you`
+        ? `${p.waits} of them ${p.waits === 1 ? 'has' : 'have'} something waiting for you`
         : 'none has anything waiting for you';
     return scrolled(
       [
-        fitLine([{ t: `${p.left} older sessions`, bold: true }], width),
+        fitLine([{ t: `${p.left} older session${p.left === 1 ? '' : 's'}`, bold: true }], width),
         fitLine([{ t: 'not shown yet', tone: 'muted' }], width),
       ],
       [
         [{ t: ' ' }],
-        [{ t: `${p.left} older roots are behind this row; ${waits}.` }],
+        [
+          {
+            t: `${p.left} older ${p.left === 1 ? 'root is' : 'roots are'} behind this row; ${waits}.`,
+          },
+        ],
         [{ t: `enter, → or a click shows ${p.more} more.`, tone: 'muted' }],
       ],
       watchOnly,

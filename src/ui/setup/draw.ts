@@ -1,8 +1,8 @@
 // Draws the Setup screen (P56): the list, the short messages, the help, and both sides in their frame.
 // Pure functions from facts to lines of coloured pieces, each with the columns a click finds. What
 // the right side shows of a picked item is in pages.ts.
-import { fit, fitLine, lineWidth, pad } from '../lines.js';
-import { NARROW, type Line } from '../model.js';
+import { fit, fitLine, lineWidth, pad, splitLetters, textWidth as len } from '../lines.js';
+import { NARROW, waitsText, type Line } from '../model.js';
 import { othersOf, spotsOf } from './move.js';
 import { clean, drawn, hang, oneLine, paragraphs } from './text.js';
 import {
@@ -17,8 +17,6 @@ import {
   type SetupRow,
   type SetupView,
 } from './types.js';
-
-const len = (text: string): number => [...text].length;
 
 /** Where the two sides are. */
 export function setupGeometry(cols: number, rows: number): SetupGeometry {
@@ -37,24 +35,32 @@ export function setupGeometry(cols: number, rows: number): SetupGeometry {
 }
 
 /** The part of a line from column `from` up to `to` marked as picked. */
-const picked = (line: Line, from: number, to: number): Line => {
+export const picked = (line: Line, from: number, to: number): Line => {
   const out: Line = [];
   let at = 0;
   for (const seg of line) {
-    const chars = [...seg.t];
-    const [a, b] = [from - at, to - at].map((n) => Math.max(0, Math.min(chars.length, n))) as [
-      number,
-      number,
-    ];
-    at += chars.length;
-    for (const [part, is] of [
-      [chars.slice(0, a), false],
-      [chars.slice(a, b), true],
-      [chars.slice(b), false],
-    ] as const) {
-      if (part.length > 0)
-        out.push({ ...seg, t: part.join(''), ...(is ? { selected: true } : {}) });
+    const w = len(seg.t);
+    if (at >= to || at + w <= from) {
+      if (seg.t !== '') out.push(seg);
+    } else if (at >= from && at + w <= to) {
+      if (seg.t !== '') out.push({ ...seg, selected: true });
+    } else {
+      let col = at;
+      let before = '';
+      let inside = '';
+      let after = '';
+      for (const segment of splitLetters(seg.t)) {
+        const gw = len(segment);
+        if (col + gw <= from) before += segment;
+        else if (col < to) inside += segment;
+        else after += segment;
+        col += gw;
+      }
+      if (before !== '') out.push({ ...seg, t: before });
+      if (inside !== '') out.push({ ...seg, t: inside, selected: true });
+      if (after !== '') out.push({ ...seg, t: after });
     }
+    at += w;
   }
   return out;
 };
@@ -223,10 +229,7 @@ function header(view: SetupView, narrow: boolean): DrawnLine {
 
   const { working, waiting } = view.facts;
   const busy: Line = working > 0 ? [{ t: `● ${working} working`, tone: 'run' }] : [];
-  const waits: Line =
-    waiting > 0
-      ? [{ t: `${waiting} wait${waiting === 1 ? 's' : ''} for you`, tone: 'wait', bold: true }]
-      : [];
+  const waits: Line = waiting > 0 ? [{ t: waitsText(waiting), tone: 'wait', bold: true }] : [];
   let right: Line =
     working > 0 && waiting > 0
       ? [...busy, { t: ' · ', tone: 'dim' }, ...waits]

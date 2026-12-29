@@ -4,6 +4,7 @@
 // the UI opens, src/UI/theme.ts), and the keys typed as the program asked for them.
 import chalk, { type ChalkInstance } from 'chalk';
 import type { CellColor, CellRun, CellStyle, ScreenCopy } from '../terminals/kit.js';
+import { textWidth } from './lines.js';
 
 function withColor(paint: ChalkInstance, color: CellColor, back: boolean): ChalkInstance {
   if (color.mode === 'default') return paint;
@@ -24,7 +25,7 @@ function drawRun(text: string, style: CellStyle, cursor: boolean): string {
   if (style.strike) paint = paint.strikethrough;
   // The cursor is the cell drawn the other way round.
   if (style.inverse !== cursor) paint = paint.inverse;
-  const shown = style.invisible ? ' '.repeat([...text].length) : text;
+  const shown = style.invisible ? ' '.repeat(textWidth(text)) : text;
   return paint === chalk ? shown : paint(shown);
 }
 

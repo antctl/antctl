@@ -3,9 +3,21 @@
 // Covers FR-09.37, FR-10.28, FR-17.16, FR-17.19, FR-17.22, FR-17.25, FR-17.32.
 import { describe, expect, it } from 'vitest';
 import { runCaller } from '../src/cli/caller.js';
+import { questionLine } from '../src/cli/here.js';
 import { tokenCount, tokensPhrase, tokensText } from '../src/scorecard/tokens.js';
 import type { TreeData, TreeNode, TreeRoot } from '../src/tree/build.js';
-import { below, herdrStateOf, lookOf, rowsOf, secondLine, stopScope } from '../src/ui/model.js';
+import {
+  below,
+  headerFacts,
+  headerLine,
+  herdrStateOf,
+  lookOf,
+  rootBadges,
+  rootSummary,
+  rowsOf,
+  secondLine,
+  stopScope,
+} from '../src/ui/model.js';
 import { treeLines } from '../src/ui/tree-lines.js';
 import { assign, fleet, liveRun, ok, withCore } from './goal-helpers.js';
 
@@ -235,6 +247,72 @@ describe('how ended agents and steps read in the tree', () => {
     expect(lines[at]).toContain('rewrite');
     expect(lines[at]).not.toContain('abcd1234');
     expect(lines[at + 1]).toContain('abcd1234');
+  });
+
+  it('counts work that waits for its turn as queued, on a session as in the header', () => {
+    const queued = { state: 'queued' as const, running: false };
+    const tree = data([
+      node('run', null, { kind: 'flow-run', running: false, flow: flowInfo() }),
+      node('s1', 'run', { kind: 'flow-step', flow: flowInfo(), ...queued }),
+      node('a', null, queued),
+      node('b', null),
+      node('b1', 'b', queued),
+    ]);
+    expect(headerFacts(tree)).toMatchObject({ working: 1, queued: 3 });
+    expect(rootBadges(tree, ROOT.id)).toMatchObject({ working: 1, queued: 2, total: 3 });
+    expect(secondLine(tree, rowsOf(tree, new Set())[0]!)).toContain('1 working · 2 queued');
+  });
+
+  it('writes one as one: `1 waits for you`, `1 agent`', () => {
+    const asks = { state: 'asking' as const, running: false, waitsForYou: true };
+    const words = (nodes: TreeNode[]): string => {
+      const tree = data(nodes);
+      const root = rowsOf(tree, new Set())[0]!;
+      const header = headerLine(tree, '/work', new Date(), 200, true).line;
+      return [
+        secondLine(tree, root),
+        header.map((seg) => seg.t).join(''),
+        rootSummary(tree, ROOT).find((kv) => kv.label === 'under it')!.value,
+      ].join('\n');
+    };
+    const one = words([node('a', null, asks)]);
+    expect(one.match(/1 waits for you/g)).toHaveLength(2);
+    expect(one).toContain('1 agent: 1 asking');
+    const two = words([node('a', null, asks), node('b', null, asks)]);
+    expect(two.match(/2 wait for you/g)).toHaveLength(2);
+    expect(two).toContain('2 agents: 2 asking');
+  });
+
+  it('names the command that starts a stopped helper in the header, where there is room (FR-17.11)', () => {
+    const header = (width: number, daemon: boolean): string =>
+      headerLine(data([node('a', null)]), '/work', new Date(), width, daemon, undefined, true)
+        .line.map((seg) => seg.t)
+        .join('');
+    expect(header(140, false)).toContain('⚠ helper off: antctl daemon --detach');
+    expect(header(60, false)).toMatch(/⚠ helper off {2}\[ Setup \]/);
+    expect(header(140, true)).not.toContain('helper');
+  });
+
+  it('names who asks a question: an agent, a step of a flow, or a held flow', () => {
+    const asked = (id: string, from: string): TreeData['questions'][number] => ({
+      ...{ id, from, to: 'you', session: null, text: '', chain: [], options: null, asked: '' },
+    });
+    const tree = data(
+      [
+        node('run', null, { kind: 'flow-run', agent: 'flow ship', flow: flowInfo() }),
+        node('s1', 'run', { kind: 'flow-step', agent: 'you', title: 'check', flow: flowInfo() }),
+        node('ana', null),
+      ],
+      { questions: [asked('q-held', 'run'), asked('q-step', 's1'), asked('q-ana', 'ana')] },
+    );
+    const line = (id: string, task: string | null): string =>
+      questionLine(
+        { request: { id, task, question: 'Go on?' } } as Parameters<typeof questionLine>[0],
+        tree,
+      );
+    expect(line('q-held', null)).toMatch(/^q-held from flow ship: Go on\?/);
+    expect(line('q-step', 's1')).toMatch(/^q-step from step check of flow ship: Go on\?/);
+    expect(line('q-ana', 'ana')).toMatch(/^q-ana from ana: Go on\?/);
   });
 
   it('colours a bad end red and a good one green', () => {

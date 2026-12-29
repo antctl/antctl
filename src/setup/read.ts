@@ -26,7 +26,7 @@ import type { Context } from '../cli/context.js';
 import { nextFiring } from '../daemon/fire.js';
 import { AppError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
-import { checkFlow, type Known } from '../flows/check.js';
+import { blocking, checkFlow, unreadTimes, type Known } from '../flows/check.js';
 import type { Finding } from '../flows/schema.js';
 import { knownActors } from '../flows/load.js';
 import { checkScript } from '../flows/script/header.js';
@@ -74,6 +74,7 @@ import { suggester } from './suggest.js';
 import {
   dayText,
   firstSentence,
+  flowProblemWords,
   jobAbout,
   limitWords,
   modelWords,
@@ -135,6 +136,17 @@ async function textOf(file: string): Promise<string> {
     }
     throw error;
   }
+}
+
+/**
+ * The findings a flow can't run with; a watcher that doesn't exist stops nothing, and a flow that
+ * starts by its schedule runs with 24 hours for a time limit that can't be read.
+ */
+function stopping(findings: readonly Finding[], bySchedule: boolean): Finding[] {
+  const passed = bySchedule ? unreadTimes(findings) : [];
+  return blocking(findings).filter(
+    (one) => (one.level === 'error' || one.step !== undefined) && !passed.includes(one),
+  );
 }
 
 /** Whether `who` of a flow step names `name`: itself, or one of a `pick`. */
@@ -308,7 +320,7 @@ export function setupReader(
         id: `flow:${name}`,
         name,
         note: parsed.syntax ? '' : itself ? scheduleWords(itself.schedule).short : count,
-        wrong: findings(known).some((one) => one.level === 'error'),
+        wrong: stopping(findings(known), itself !== undefined).length > 0,
       };
       if (itself && !row.wrong) {
         const at = await nextFlowStart(ledger, name, itself);
@@ -325,6 +337,7 @@ export function setupReader(
     for (const rows of [out.agents, out.flows, out.jobs, out.others]) rows.sort(order);
     // Compared, not subtracted: two without a next time are equal.
     out.byItself.sort((a, b) => {
+      if (a.wrong !== b.wrong) return a.wrong ? -1 : 1;
       const [one, other] = [next.get(a) ?? Infinity, next.get(b) ?? Infinity];
       return one < other ? -1 : one > other ? 1 : byName(a, b);
     });
@@ -535,7 +548,8 @@ export function setupReader(
     const known = await knownActors(ctx, ledger);
     const names: FlowNames = { known, lanes, models };
     const linesOf = await modelsOf(lanes);
-    const errors = found.findings(known).filter((one) => one.level === 'error');
+    const itself = parsed.syntax ? undefined : flowSchedule(parsed.flow['when']);
+    const errors = stopping(found.findings(known), itself !== undefined);
     const said = errors.slice(0, 3).map((one): SetupNotice => {
       const at = [
         ...(one.step === undefined ? [] : [`step ${one.step}`]),
@@ -543,14 +557,20 @@ export function setupReader(
       ].join(', ');
       return {
         kind: 'wrong',
-        text: `It can't run: ${one.what.replace(/`/g, '')}${at === '' ? '' : ` (${at})`}.`,
+        text: `It can't run: ${flowProblemWords(one)}${at === '' ? '' : ` (${at})`}.`,
         tell: `fix the flow ${name}`,
       };
     });
     const more = errors.length - said.length;
     if (more > 0) said.at(-1)!.text += ` And ${more} more.`;
+    for (const one of itself ? unreadTimes(found.findings(known)) : []) {
+      said.push({
+        kind: 'wrong',
+        text: `It waits 24 hours at step ${one.step}: ${one.what.replace(/`/g, '')}.`,
+        tell: `fix the time limit in the flow ${name}`,
+      });
+    }
     const runs = await ledger.flowRuns({ flow: name });
-    const itself = parsed.syntax ? undefined : flowSchedule(parsed.flow['when']);
     const facts: SetupFact[] = [];
     if (itself) {
       const at = errors.length > 0 ? undefined : await nextFlowStart(ledger, name, itself);

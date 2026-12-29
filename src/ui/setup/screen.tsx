@@ -5,7 +5,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { copiedText } from '../clipboard.js';
 import { Lines } from '../draw-lines.js';
 import { isWheel, type TerminalEvent } from '../mouse.js';
-import { charsAt, markedLine, plainText, Selection, type Side } from '../select.js';
+import { charsInPart, markedLine, plainText, Selection, type Side } from '../select.js';
 import {
   drawSetup,
   emptyLines,
@@ -612,10 +612,7 @@ export function Setup(props: SetupProps) {
       from,
       view: lines,
       columns: id === 'list',
-      columnAt: (x, y) => {
-        const { from: a, to: b } = charsAt(plainText(screen.current[y - 1]?.line ?? []), x - 1);
-        return { from: a - area.x, to: b - area.x };
-      },
+      columnAt: (x, y) => charsInPart(plainText(screen.current[y - 1]?.line ?? []), x - 1, area.x),
       scroll: (by) => {
         const now = state.current;
         if (id === 'list') update({ listTop: now.listTop + by });

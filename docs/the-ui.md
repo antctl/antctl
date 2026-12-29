@@ -14,7 +14,7 @@ The UI is for watching. It starts nothing. Closing it stops nothing, and opening
 
 The UI shows the work of one folder's project: the tree of agents, tasks and flow runs on the left, and the one you select on the right.
 
-**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
+**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running and, where there is room, names the command that starts it. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
 
 **The tree** starts with sessions: the agent sessions you work in. Work hangs under the session that started it. Work started from a terminal with no session shows under `started without a session`.
 
@@ -73,7 +73,7 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `X`           | Show or hide the hidden items.                                             |
 | `tab`         | Open Setup, and go back. A click on `[ Setup ]` opens it too.              |
 | `f`           | Open `Suggest flows` on Setup.                                             |
-| `?`           | Show the icons and keys.                                                   |
+| `?`           | Show the icons and keys. The arrows, page keys and the wheel scroll them.  |
 | `q`           | Close the UI. The work goes on.                                            |
 
 In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all. A click on a key in the bar does the same as pressing it, on Setup too.

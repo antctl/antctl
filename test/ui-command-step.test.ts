@@ -7,6 +7,8 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TreeData, TreeNode, TreeRoot } from '../src/tree/build.js';
 import { Ui } from '../src/ui/app.js';
+import { HELP_LINES, NARROW, STATE_WORDS } from '../src/ui/model.js';
+import type { TerminalEvent, UiMouse } from '../src/ui/mouse.js';
 import type { RunScreenState } from '../src/ui/run-screen.js';
 import type { UiSource } from '../src/ui/source.js';
 
@@ -117,16 +119,22 @@ afterEach(() => {
   open = undefined;
 });
 
-/** Draws the UI at 120x40 and moves down to the last row, until `ready` sees it. */
+/** Draws the UI, at 120x40 unless told, and moves down to the last row, until `ready` sees it. */
 async function show(
   tree: TreeData,
   liveOutput: () => string | undefined = () => undefined,
   {
     watch = { kind: 'log', lines: [], note: '' },
     ready = (line: string) => line.startsWith('$ '),
+    columns = 120,
+    rows = 40,
+    mouse,
   }: {
     watch?: Awaited<ReturnType<UiSource['watch']>>;
     ready?: (line: string) => boolean;
+    columns?: number;
+    rows?: number;
+    mouse?: UiMouse;
   } = {},
 ): Promise<{ right: () => string[]; untrimmed: () => string[]; press: (key: string) => void }> {
   let frame = '';
@@ -139,7 +147,7 @@ async function show(
         done();
       },
     }),
-    { columns: 120, rows: 40, isTTY: true },
+    { columns, rows, isTTY: true },
   );
   const stdin = Object.assign(new PassThrough(), {
     isTTY: true,
@@ -162,20 +170,28 @@ async function show(
       follow: () => undefined,
     } as unknown as UiSource['screen'],
   };
-  open = render(createElement(Ui, { source, folder: '/work', depth: 'none', refreshMs: 100 }), {
-    stdout: stdout as unknown as NodeJS.WriteStream,
-    stdin: stdin as unknown as NodeJS.ReadStream,
-    exitOnCtrlC: false,
-    patchConsole: false,
-    interactive: true,
-    debug: true,
-  });
-  /** The right side's lines as drawn: what is after the divider, its indent kept. */
-  const untrimmed = (): string[] =>
-    frame
-      .split('\n')
+  open = render(
+    createElement(Ui, { source, mouse, folder: '/work', depth: 'none', refreshMs: 100 }),
+    {
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      exitOnCtrlC: false,
+      patchConsole: false,
+      interactive: true,
+      debug: true,
+    },
+  );
+  /**
+   * The right side's lines as drawn: what is after the divider, its indent kept. Every line of a
+   * narrow window, where it stands under the tree.
+   */
+  const untrimmed = (): string[] => {
+    const all = frame.split('\n');
+    if (columns < NARROW) return all.map((line) => line.trimEnd());
+    return all
       .filter((line) => line.includes('│'))
       .map((line) => line.slice(line.indexOf('│') + 1).trimEnd());
+  };
   /** The right side's lines, trimmed. */
   const right = (): string[] => untrimmed().map((line) => line.trim());
   const press = (key: string): void => {
@@ -253,6 +269,72 @@ describe('a command step on the right side of the UI (FR-17.18)', () => {
     expect(lines[from + 2]).toMatch(/…$/);
     expect(lines[from + 3]).toBe('');
     expect(lines.join('\n')).not.toContain('the-very-end');
+  });
+});
+
+describe('the help (FR-17.17)', () => {
+  const words = (lines: readonly string[]): string => lines.join(' ').replace(/\s+/g, ' ');
+  const plain = (text: string): string => text.replace(/\s+/g, ' ');
+
+  it('scrolls to every key in a small window, and says that there is more', async () => {
+    const { right, press } = await show(treeOf({}, {}), undefined, { columns: 80, rows: 24 });
+    press('?');
+    await vi.waitFor(() => expect(words(right())).toContain('more below: ↓'), WAIT);
+    const seen: string[] = [];
+    await vi.waitFor(() => {
+      seen.push(...right());
+      if (words(right()).includes('more below')) {
+        press(DOWN);
+        throw new Error('not at its end yet');
+      }
+    }, WAIT);
+    const all = words(seen);
+    for (const [key] of HELP_LINES) expect(all).toContain(` ${plain(key)} `);
+    expect(all).toContain('more above: ↑ · esc or ? closes this help');
+    expect(words(right())).toContain('reaches the session its work came from.');
+
+    // The keys of the bar are the help's while it is open.
+    expect(right().filter((line) => /^↑↓ scroll .*\? close help$/.test(line))).toHaveLength(1);
+    press('?');
+    await vi.waitFor(() => expect(words(right())).not.toContain('closes this help'), WAIT);
+  }, 30_000);
+
+  it('takes no click for the Stop it covers', async () => {
+    let report: ((event: TerminalEvent) => void) | undefined;
+    const mouse = {
+      on: (told: (event: TerminalEvent) => void) => {
+        report = told;
+        return () => undefined;
+      },
+    } as unknown as UiMouse;
+    const { right, press } = await show(treeOf({}, {}), undefined, { rows: 40, mouse });
+    const click = (y: number): void => {
+      for (const action of ['press', 'release'] as const) {
+        const at = { x: 116, y, shift: false, alt: false, ctrl: false };
+        report!({ kind: 'mouse', event: { button: 'left', action, ...at } });
+      }
+    };
+    press('?');
+    await vi.waitFor(() => expect(words(right())).toContain('closes this help'), WAIT);
+    // Where Stop is: the last line above the bar.
+    for (const y of [38, 39]) click(y);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    press('?');
+    await vi.waitFor(() => expect(words(right())).not.toContain('closes this help'), WAIT);
+    expect(words(right())).not.toContain('Keep running');
+    // Without the help the same click asks.
+    for (const y of [38, 39]) click(y);
+    await vi.waitFor(() => expect(words(right())).toContain('Keep running'), WAIT);
+  }, 30_000);
+
+  it('is there whole in a big one, wrapped and not cut', async () => {
+    const { right, press } = await show(treeOf({}, {}), undefined, { columns: 200, rows: 60 });
+    press('?');
+    await vi.waitFor(() => expect(right()).toContain('esc or ? closes this help'), WAIT);
+    const all = words(right());
+    for (const [key, what] of HELP_LINES) expect(all).toContain(plain(`${key} ${what}`));
+    for (const { word, means } of STATE_WORDS) expect(all).toContain(`${word} ${means}`);
+    expect(all).not.toContain('…');
   });
 });
 

@@ -212,4 +212,65 @@ describe("a colony's setup (P56)", () => {
       expect(await setup.item('agent:nobody')).toBeUndefined();
     });
   });
+
+  it("puts a flow whose model or agent doesn't exist first, marked, and says why (FR-17.46)", async () => {
+    const home = await fleet(['ana']);
+    const web = projectFolder(home, 'web');
+    mkdirSync(path.join(home, 'flows'), { recursive: true });
+    const flow = (name: string, who: string, top = ''): void =>
+      writeFileSync(
+        path.join(home, 'flows', `${name}.toml`),
+        `${top}[[step]]\nid = "look"\nwho = "${who}"\ndoes = "Look."\n`,
+      );
+    flow('a-good-one', 'ana');
+    const daily = (hour: number): string =>
+      `when = { schedule = "0 ${hour} * * *", project = "web" }\n`;
+    await ok(home, ['project', 'add', 'web', web]);
+    flow('early', 'ana', daily(1));
+    flow('gone', 'claude-code/claude-haiku-3', daily(2));
+    flow('soon', 'ana', daily(3));
+    appendFileSync(
+      path.join(home, 'flows', 'soon.toml'),
+      'timeout = { after = "soon", then = "end" }\n',
+    );
+    flow('b-watched', 'ana', 'watchers = ["nobody"]\n');
+    flow('x-model', 'claude-code/claude-haiku-3');
+    flow('y-agent', 'nobody');
+    await withCore(home, async (ledger) => {
+      const ctx = {
+        home: { dir: home },
+        safe: false,
+        settings: () => Promise.resolve(DEFAULT_SETTINGS),
+        io: { env: {} },
+      } as unknown as Context;
+      const setup = setupReader(ctx, ledger, web);
+      expect((await setup.list()).flows.map((one) => [one.name, one.wrong])).toEqual([
+        ['x-model', true],
+        ['y-agent', true],
+        ['a-good-one', false],
+        ['b-watched', false],
+      ]);
+      // One that can't run stands first among those that start by themselves too; one with a time
+      // limit that can't be read runs, and says how long it waits.
+      const byItself = (await setup.list()).byItself.map((one) => [one.name, one.wrong]);
+      expect(byItself[0]).toEqual(['gone', true]);
+      expect(byItself.slice(1).sort()).toEqual([
+        ['early', false],
+        ['soon', false],
+      ]);
+      const page = async (id: string): Promise<string> =>
+        text(itemLines((await setup.item(id))!, undefined, new Set(), 120)).join('\n');
+      expect(await page('flow:soon')).toContain(
+        '! It waits 24 hours at step look: timeout.after = "soon" is no time.',
+      );
+      expect(await page('flow:soon')).not.toContain("can't run");
+      expect(await page('flow:soon')).toMatch(/Next /);
+      expect(await page('flow:x-model')).toContain(
+        "! It can't run: the model claude-code/claude-haiku-3 doesn't exist (step look, line 3).",
+      );
+      expect(await page('flow:x-model')).toContain('"fix the flow x-model"');
+      expect(await page('flow:y-agent')).toContain("there's no agent or job named nobody");
+      expect(await page('flow:b-watched')).not.toContain("can't run");
+    });
+  });
 });

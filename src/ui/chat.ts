@@ -5,7 +5,7 @@ import { open, stat } from 'node:fs/promises';
 import { SECRET_PATTERNS } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 import { plainText, resultText, toolCall } from '../runs/doing.js';
-import { fit, wrapText } from './lines.js';
+import { fit, takeCols, textWidth, wrapText } from './lines.js';
 import type { Line, Tone } from './model.js';
 
 /** One use of a tool: `ok` is undefined while it runs, null when the tool didn't say. */
@@ -457,12 +457,13 @@ export function textLines(text: string, width: number, tone?: Tone): Line[] {
     const body = raw.slice(indent.length);
     if (body === '') return [[{ t: ' ' }]];
     const flat = raw.replace(/\t/g, '  ');
-    if ([...flat].length <= width) return [[tone ? { t: flat, tone } : { t: flat }]];
+    if (textWidth(flat) <= width) return [[tone ? { t: flat, tone } : { t: flat }]];
     // A tab takes more than one column, and a very deep indent leaves no room for the words.
-    const lead = indent.replace(/\t/g, '  ').slice(0, Math.max(0, width - 10));
-    // The text of a list item stays beside its mark.
-    const hang = ' '.repeat(/^(?:[-*•]|\d+[.)])\s+/.exec(body)?.[0].length ?? 0);
-    return wrapText(body, Math.max(10, width - lead.length), {
+    const lead = takeCols(indent.replace(/\t/g, '  '), Math.max(0, width - 10));
+    // The text of a list item stays beside its mark, as wide as `wrapParts` draws the gap after it.
+    const mark = /^(?:[-*•]|\d+[.)])\s+/.exec(body)?.[0] ?? '';
+    const hang = ' '.repeat(Math.min(mark.replace(/\t/g, '  ').length, Math.max(0, width - 10)));
+    return wrapText(body, Math.max(10, width - textWidth(lead)), {
       tone,
       indent: hang,
       first: lead === '' ? [] : [{ t: lead }],
@@ -509,10 +510,17 @@ export function chatLines(
       );
       if (!opened) continue;
       for (const use of item.uses) {
-        push([[{ t: fit(`  ${use.text}`, width), tone: 'text' }]]);
+        push([[{ t: fit(`  ${use.text.replace(/\t/g, '  ')}`, width), tone: 'text' }]]);
         const result =
           use.ok === undefined ? '    …' : `    ${use.ok === false ? '✗' : '←'} ${use.result}`;
-        push([[{ t: fit(result.trimEnd(), width), tone: use.ok === false ? 'bad' : 'dim' }]]);
+        push([
+          [
+            {
+              t: fit(result.trimEnd().replace(/\t/g, '  '), width),
+              tone: use.ok === false ? 'bad' : 'dim',
+            },
+          ],
+        ]);
       }
     }
   }

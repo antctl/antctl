@@ -1,6 +1,6 @@
 // `antctl ui [folder]`, and `antctl` with no subcommand in a terminal (P38 point 6; FR-17; DESIGN
-// A10): opens the UI, which shows one folder's agents, the selected agent's terminal and the
-// history. Loaded only then, so every other command starts without the renderer.
+// A10): opens the UI, which shows one folder's agents, the selected one's chat, and Setup. Loaded
+// only then, so every other command starts without the renderer.
 import { existsSync } from 'node:fs';
 import { COMMAND, ENV_PREFIX, PRODUCT_NAME } from '../name.js';
 import { foundSession } from '../sessions/outside.js';
@@ -51,7 +51,7 @@ export const uiCommand: CommandSpec = {
   name: 'ui',
   yours: true,
   terminal: { kind: 'holds', hint: 'this is the UI' },
-  summary: `open the UI (also \`${COMMAND}\` alone in a terminal): the agents under your sessions, the selected one's terminal and the history`,
+  summary: `open the UI (also \`${COMMAND}\` alone in a terminal): the agents under your sessions, what the selected one says and does, and your setup`,
   needsHome: true,
   configure(command) {
     command

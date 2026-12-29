@@ -1,6 +1,6 @@
 // Text for the Setup screen (P56): taken clean from files, wrapped, and drawn as lines whose parts a
 // click finds.
-import { fitLine, lineWidth, wrapLine, wrapText } from '../lines.js';
+import { fitLine, lineWidth, textWidth, wrapLine, wrapText } from '../lines.js';
 import type { Line, Seg, Tone } from '../model.js';
 import type { ClickArea, ClickTarget, DrawnLine, Piece } from './types.js';
 
@@ -49,7 +49,7 @@ export const drawn = (line: Span[], width: number, target?: ClickTarget): DrawnL
   let at = 0;
   for (const { t, to } of line) {
     const from = at;
-    at += [...t].length;
+    at += textWidth(t);
     const last = areas.at(-1);
     if (to === undefined || from >= width) continue;
     // One name in several pieces is one area.

@@ -3,7 +3,7 @@
 // started on, letting go copies it. What is copied is the text as it was written: a line that was
 // only wrapped is joined again, and padding, indents and borders stay out. While something is
 // selected, its side keeps the lines it had, so nothing moves under the mouse.
-import stringWidth from 'string-width';
+import { textWidth } from './lines.js';
 import type { Line, Seg } from './model.js';
 import { isWheel, type MouseEvent } from './mouse.js';
 
@@ -66,11 +66,22 @@ export function charsAt(text: string, x: number): { from: number; to: number } {
   let from = 0;
   for (const { segment } of letters.segment(text)) {
     const to = from + [...segment].length;
-    column += stringWidth(segment);
+    column += textWidth(segment);
     if (x < column) return { from, to };
     from = to;
   }
   return { from, to: from };
+}
+
+/**
+ * `charsAt` for a part of `text` that starts at column `start`, counted from the part's own first
+ * character: what stands before it may take more columns than it has characters.
+ */
+export function charsInPart(text: string, x: number, start: number): { from: number; to: number } {
+  // Where the column before it ends, so an invisible character at its start belongs to the part.
+  const before = start > 0 ? charsAt(text, start - 1).to : 0;
+  const { from, to } = charsAt(text, x);
+  return { from: from - before, to: to - before };
 }
 
 /** The piece a line's text starts with, when the line only goes on from the one before. */

@@ -6,7 +6,7 @@
 // full colour (names, who, model, answer by meaning); only the second is dim.
 import { shortId } from '../cli/ids.js';
 import type { TreeData } from '../tree/build.js';
-import { fit, fitLine, pad, padLeft, ruleLine } from './lines.js';
+import { fit, fitLine, pad, padLeft, ruleLine, textWidth } from './lines.js';
 import {
   GROUP_LABEL,
   allRows,
@@ -22,6 +22,7 @@ import {
   rowWho,
   secondLine,
   tokenText,
+  waitsText,
   type Line,
   type Row,
   type Tone,
@@ -74,15 +75,15 @@ function columnsOf(data: TreeData, width: number): Cols {
   const longest = (list: readonly number[], cap: number): number =>
     Math.min(cap, Math.max(0, ...list));
   let whoW = longest(
-    every.map((r) => [...rowWho(r.node!)].length),
+    every.map((r) => textWidth(rowWho(r.node!))),
     WHO_MAX,
   );
   let modelW = longest(
-    every.map((r) => [...rowModel(r.node!)].length),
+    every.map((r) => textWidth(rowModel(r.node!))),
     MODEL_MAX,
   );
   let answerW = longest(
-    every.map((r) => [...lookOf(data, r).text].length),
+    every.map((r) => textWidth(lookOf(data, r).text)),
     ANSWER_MAX,
   );
   const fixed = (): number =>
@@ -223,7 +224,7 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
       main || row.root.session?.alive === true ? 'this' : closed ? 'muted' : 'accent';
     const text = secondLine(data, row);
     const waits = rootBadges(data, row.id).waits;
-    const waitText = `${waits} wait for you`;
+    const waitText = waitsText(waits);
     const at = closed && waits > 0 ? text.indexOf(waitText) : -1;
     return [
       span(
@@ -294,8 +295,8 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
   const title = node.title.replace(/^goal:\s*/i, '');
   const id = shortId(node.id);
   const named = `${rowName(node)} ${id}${title === '' ? '' : `  ${title}`}`;
-  const lead = [...indent, ...icon].reduce((n, seg) => n + [...seg.t].length, 0);
-  const noId = agent && lead + [...named].length > nameW;
+  const lead = [...indent, ...icon].reduce((n, seg) => n + textWidth(seg.t), 0);
+  const noId = agent && lead + textWidth(named) > nameW;
   const main: Line =
     node.kind === 'flow-step'
       ? seq === undefined || seq === null

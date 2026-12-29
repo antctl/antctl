@@ -120,7 +120,7 @@ describe('the header after `stop --all`', () => {
     expect(drawn(160, true, false)).not.toContain('⚠');
     // Resuming comes first, so it is said before that the helper is off.
     expect(drawn(160, false, true)).toContain('everything is stopped');
-    expect(drawn(160, false, false)).toContain('background helper stopped');
+    expect(drawn(160, false, false)).toContain('helper off: antctl daemon --detach');
   });
 });
 

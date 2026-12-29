@@ -182,6 +182,15 @@ export function jobAbout(steps: string): string {
   return `${first} ${next}`.trim();
 }
 
+/** Why a flow can't run, from the check's finding; who or what doesn't exist in plain words. */
+export function flowProblemWords(finding: { what: string }): string {
+  const missing = /^`(.+)` is no known person, process or lane$/.exec(finding.what)?.[1];
+  if (missing === undefined) return finding.what.replace(/`/g, '');
+  return missing.includes('/')
+    ? `the model ${missing} doesn't exist`
+    : `there's no agent or job named ${missing}`;
+}
+
 /** A problem as the screen says it, with what to tell your session. */
 export function problemWords(
   name: string,

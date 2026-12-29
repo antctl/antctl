@@ -19,7 +19,7 @@ import {
   type TreeRoot,
 } from '../tree/build.js';
 import { COMMAND, WORDMARK } from '../name.js';
-import { fitLine, lineWidth } from './lines.js';
+import { fitLine, lineWidth, textWidth } from './lines.js';
 
 /** The pager row's id, and how many older roots a page shows (P45). */
 export const PAGER = 'pager:roots';
@@ -264,7 +264,7 @@ export function rowsOf(
   const withTops = data.roots.filter((r) => open(r) || topOf(r.id).length > 0);
   const busy = (r: TreeRoot): boolean => {
     const b = rootBadges(data, r.id);
-    return b.waits > 0 || b.working > 0 || b.on > 0;
+    return b.waits > 0 || b.working > 0 || b.queued > 0 || b.on > 0;
   };
   const rest = withTops.filter((r) => !open(r) && !busy(r));
   const ordered = [
@@ -345,7 +345,7 @@ export function rowsOf(
         more: Math.min(PAGE, left.length),
         left: left.length,
         waits: badges.filter((b) => b.waits > 0).length,
-        working: badges.filter((b) => b.working > 0).length,
+        working: badges.filter((b) => b.working + b.queued > 0).length,
       },
       depth: 0,
       up: null,
@@ -556,6 +556,9 @@ export const STATE_WORDS: { icon: string; word: string; tone: Tone; means: strin
   { icon: '■', word: 'stopped', tone: 'stopped', means: 'stopped by you or an agent' },
 ];
 
+/** The width of a column of state words: the longest and a space. */
+export const STATE_W = Math.max(...STATE_WORDS.map((one) => one.word.length)) + 1;
+
 const ICON: Record<string, { icon: string; iconTone: Tone }> = Object.fromEntries(
   STATE_WORDS.map((w) => [w.word, { icon: w.icon, iconTone: w.tone }]),
 );
@@ -669,18 +672,35 @@ export function rootTokens(data: TreeData, id: string): number {
 export const ownTokens = (n: TreeNode): number =>
   n.kind === 'flow-run' ? 0 : (n.kept?.own ?? n.tokens);
 
-/** What a root has waiting for you, working, and under it, counted by top row (P41 point 5). */
+/**
+ * What a root has waiting for you, working, queued, and under it, counted by top row (P41 point 5).
+ * Of the rows of `working now`, one that only waits for its turn is queued, as in the header.
+ */
 export function rootBadges(
   data: TreeData,
   id: string,
-): { waits: number; working: number; on: number; total: number } {
+): { waits: number; working: number; queued: number; on: number; total: number } {
   const kids = childrenOf(data);
   const known = new Set(data.roots.map((r) => r.id));
   const tops = (kids.get(null) ?? []).filter((n) => rootIdOf(known, n) === id);
-  const by = (state: GroupState): number =>
-    tops.filter((top) => groupOfBranch(top, kids) === state).length;
-  return { waits: by('waits'), working: by('working'), on: by('on'), total: tops.length };
+  const by = (state: GroupState): TreeNode[] =>
+    tops.filter((top) => groupOfBranch(top, kids) === state);
+  const live = by('working');
+  const queued = live.filter((top) => {
+    const branch = [top, ...below(data, top.id)];
+    return !branch.some((n) => n.running) && branch.some((n) => n.state === 'queued');
+  }).length;
+  return {
+    waits: by('waits').length,
+    working: live.length - queued,
+    queued,
+    on: by('on').length,
+    total: tops.length,
+  };
 }
+
+/** `1 waits for you`, `5 wait for you`. */
+export const waitsText = (n: number): string => `${n} wait${n === 1 ? 's' : ''} for you`;
 
 /**
  * A root's name as the tree shows it (P41 point 2, P46 point 4): a session by its name and whether
@@ -720,10 +740,11 @@ export function secondLine(data: TreeData, row: Row): string {
         : s.ended === null
           ? [s.left === null ? 'closed' : `left ${at(s.left)}`]
           : []),
-      ...(badges.waits > 0 ? [`${badges.waits} wait for you`] : []),
+      ...(badges.waits > 0 ? [waitsText(badges.waits)] : []),
       ...(badges.working > 0 ? [`${badges.working} working`] : []),
+      ...(badges.queued > 0 ? [`${badges.queued} queued`] : []),
       ...(badges.on > 0 ? [`${badges.on} on`] : []),
-      ...(row.folded || s === null || (badges.waits === 0 && badges.working === 0)
+      ...(row.folded || s === null || badges.waits + badges.working + badges.queued === 0
         ? [`${badges.total} in all`]
         : []),
     ];
@@ -911,7 +932,7 @@ export function headerLine(
           },
         ]
       : daemon === false
-        ? [{ t: gone < 6 ? '  ⚠ background helper stopped' : '  ⚠ helper off', tone: 'bad' }]
+        ? [{ t: `  ⚠ helper off${gone < 6 ? `: ${COMMAND} daemon --detach` : ''}`, tone: 'bad' }]
         : [];
     // `N working` is what really runs; `N wait for you` what needs you now, answered in the session
     // each went to (P41 point 1, P42 point 3, P46 point 3).
@@ -926,7 +947,7 @@ export function headerLine(
       // With the session count gone, the warning moves behind what waits.
       ...(gone >= 4 ? [] : warning),
       ...(gone >= 8 ? [] : [{ t: `  ${f.working} working${queued}`, tone: 'run' as const }]),
-      { t: `  ${f.waiting} wait for you${answer}`, tone: f.waiting > 0 ? 'wait' : 'muted' },
+      { t: `  ${waitsText(f.waiting)}${answer}`, tone: f.waiting > 0 ? 'wait' : 'muted' },
       ...(gone >= 4 ? warning : []),
       ...(gone >= 2 ? [] : [{ t: `  ${tokensText(f.tokens)} tokens`, tone: 'muted' as const }]),
       ...(update === undefined || gone >= 1
@@ -953,7 +974,7 @@ export function headerLine(
   const place = (text: string): { from: number; to: number } | undefined => {
     const at = right.findIndex((s) => s.t === text);
     const from = room + 1 + lineWidth(right.slice(0, at));
-    return at < 0 ? undefined : { from, to: from + text.length };
+    return at < 0 ? undefined : { from, to: from + textWidth(text) };
   };
   const first = place(SUGGEST_BUTTON);
   return { line, button: place(SETUP_BUTTON)!, ...(first ? { suggest: first } : {}) };
@@ -1017,7 +1038,7 @@ function underText(nodes: readonly TreeNode[]): string {
     .map(([what, n]) => `${n} ${what}`);
   if (agents.length === 0 && runs === 0) return 'no agents yet';
   const flows = runs === 0 ? [] : [`${runs} flow run${runs === 1 ? '' : 's'}`];
-  return `${agents.length} agents: ${[...parts, ...flows].join(', ')}`;
+  return `${agents.length} agent${agents.length === 1 ? '' : 's'}: ${[...parts, ...flows].join(', ')}`;
 }
 
 /** A root: who it is, what is under it, what waits, and for a session what it must answer (P40 point 1, P46). */
@@ -1198,6 +1219,16 @@ export function keyHints(
     ...(setup ? [{ key: 'tab', label: 'setup', right: true }] : []),
     { key: '?', label: 'icons', right: true },
     { key: 'q', label: 'close', right: true },
+  ];
+}
+
+/** The keys in the bar while the help is open. */
+export function helpHints(setup: boolean): { key: string; label: string; right?: boolean }[] {
+  return [
+    { key: '↑↓', label: 'scroll' },
+    { key: 'pgup/dn', label: 'page' },
+    ...(setup ? [{ key: 'tab', label: 'setup', right: true }] : []),
+    { key: '?', label: 'close help', right: true },
   ];
 }
 

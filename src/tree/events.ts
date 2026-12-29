@@ -45,10 +45,14 @@ export class KeptEvents {
 
   /** The rows from `since` on, oldest first: the same as `ledger.history` gives. */
   async from(since: string): Promise<HistoryRow[]> {
-    // Another row at that place, or none: the ledger was restored from a snapshot.
-    if (this.last && (await this.ledger.rowIdAt(this.last.place)) !== this.last.id) this.forget();
     let added = await this.added();
-    if (this.last && added.some(({ row }) => REWRITES.includes(row.type))) {
+    // Another row at the last one's place, or none: the ledger was restored from a snapshot. Looked at
+    // after the read, so a restore just before it isn't missed.
+    if (
+      this.last &&
+      ((await this.ledger.rowIdAt(this.last.place)) !== this.last.id ||
+        added.some(({ row }) => REWRITES.includes(row.type)))
+    ) {
       this.forget();
       added = await this.added();
     }
