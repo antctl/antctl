@@ -3894,6 +3894,18 @@ export class Ledger {
     });
   }
 
+  /** The contents in file history's store that a change names, before it or after it. */
+  async storedVersions(): Promise<Set<string>> {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.store.before') AS was, json_extract(body, '$.store.after') AS became
+         FROM history WHERE type = ? AND json_extract(body, '$.store') IS NOT NULL`,
+      )
+      .all(FILE_CHANGED);
+    const named = rows.flatMap((row) => [row.was, row.became]);
+    return new Set(named.filter((hash): hash is string => typeof hash === 'string'));
+  }
+
   /** A file's recorded changes, oldest first. */
   async fileChanges(file: string): Promise<HistoryRow[]> {
     return this.db

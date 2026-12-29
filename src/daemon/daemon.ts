@@ -220,6 +220,9 @@ function cleanedLines(cleaned: Cleaned): string[] {
     ...(cleaned.output.length > 0
       ? [`disk cleanup deleted stale build output: ${cleaned.output.join(', ')}`]
       : []),
+    ...(cleaned.versions > 0
+      ? [`disk cleanup deleted ${cleaned.versions} file version(s) no change needs`]
+      : []),
     ...cleaned.failed.map((one) => `disk cleanup couldn't remove ${one.path}: ${one.why}`),
     ...cleaned.told.map((one) => `told ${one.to} that ${one.path} couldn't be removed`),
   ];
