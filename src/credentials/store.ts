@@ -11,7 +11,7 @@
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { CREDENTIAL_TARGET_PREFIX, LOCAL_DATA_FOLDER, COMMAND } from '../name.js';
-import { envValue } from '../proc/env.js';
+import { envValue, systemProgram } from '../proc/env.js';
 import { resolveProgram } from '../proc/resolve.js';
 import { runProgram, type RunResult } from '../proc/run.js';
 
@@ -72,12 +72,6 @@ function failed(what: string, result: RunResult): AppError {
   return new AppError(`${what} failed: ${why || `exit code ${String(result.code)}`}`);
 }
 
-/** Windows PowerShell 5.1, always installed (ADR-0012 §1). */
-function powershell(env: NodeJS.ProcessEnv): string {
-  const root = envValue(env, 'SystemRoot') ?? envValue(env, 'windir') ?? 'C:\\Windows';
-  return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-}
-
 /** The environment a store's helper runs in: yours, as the harness's own call. */
 function helperEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
@@ -95,7 +89,8 @@ export async function runPowerShell(
   env: NodeJS.ProcessEnv,
 ): Promise<Record<string, unknown>> {
   const result = await runProgram({
-    program: powershell(env),
+    // Windows PowerShell 5.1, always installed (ADR-0012 §1).
+    program: systemProgram('powershell.exe', env),
     args: [
       '-NoProfile',
       '-NonInteractive',
@@ -115,7 +110,8 @@ export async function runPowerShell(
   try {
     return JSON.parse(result.stdout.trim() || '{}') as Record<string, unknown>;
   } catch {
-    throw new AppError(`the credential store's answer wasn't JSON: ${result.stdout.slice(0, 200)}`);
+    // The answer itself isn't shown: it can hold a stored value.
+    throw new AppError("the credential store's answer wasn't JSON");
   }
 }
 

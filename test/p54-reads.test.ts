@@ -3,6 +3,7 @@
 // can't be fetched reaches the inbox only when something depends on it (FR-11.29); `status` lists
 // the ten latest finished goals (FR-12.17); `create person` says who won't remember (FR-14.06).
 // Covers FR-17.05.
+import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli/main.js';
@@ -73,6 +74,29 @@ describe('an alert is a note (FR-12.36, FR-12.20)', () => {
 });
 
 describe('a repository that can’t be fetched (FR-11.29)', () => {
+  it('is polled less often also while lanes.toml has a mistake', async () => {
+    const home = await fleet([]);
+    const { repo } = makeRepo();
+    git(repo, ['remote', 'add', 'origin', path.join(tempDir(), 'nowhere.git')]);
+    await ok(home, ['project', 'add', 'shop', repo]);
+    appendFileSync(path.join(home, 'lanes.toml'), '\n[lanes');
+    await withCore(home, async (ledger) => {
+      const gitEnv = gitEnvOf({ home, env: process.env, settings: DEFAULT_SETTINGS });
+      const deps = {
+        ledger,
+        home,
+        git: gitEnv,
+        gh: ghRunner(gitEnv.env),
+        settings: DEFAULT_SETTINGS,
+        log: () => undefined,
+        loader: new PartsLoader({ home }),
+      };
+      const now = Date.now();
+      expect((await pollHostTriggers(deps, now)).failed).toEqual(['repos']);
+      expect((await pollHostTriggers(deps, now + 1000)).polled).toEqual([]);
+    });
+  });
+
   it('is doctor’s to say while nothing depends on it, then one note once a task is open', async () => {
     const home = await fleet(['ana']);
     const { repo } = makeRepo();

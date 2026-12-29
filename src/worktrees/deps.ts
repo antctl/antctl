@@ -5,8 +5,9 @@
 //   from one store;
 // - shared folders: a tool that can't share a store gets its folder linked (a junction on Windows)
 //   from `work/<project>/_deps/<tool>-<lockfile hash>/` when that exists for the current lockfile;
-//   after a run that made the folder with no shared copy yet, the folder moves there and is linked
-//   back, so a changed lockfile makes a new shared copy;
+//   after a run that ended with its report and made the folder, with no shared copy yet for the
+//   lockfile as it is then, the folder moves there and is linked back, so a changed lockfile makes a
+//   new shared copy; a folder a local file is copied into is never shared, as the file would be too;
 // - copied files: each `[[copy]]` whose `kind = "file"` credential the run was given is copied in;
 //   a copy left in a worktree whose run wasn't given it is removed;
 // - build servers: `[servers] env` goes into the run's environment, and `[servers] stop` runs in
@@ -59,8 +60,9 @@ interface SharedFolder {
   tool: string;
   /** The folder in the worktree. */
   target: string;
-  /** Its shared copy for the current lockfile. */
-  shared: string;
+  lockfile: string;
+  /** Where the project's shared folders are. */
+  deps: string;
 }
 
 export interface PreparedDeps {
@@ -126,21 +128,42 @@ export function prepareDeps(input: DepsInput): PreparedDeps {
   return out;
 }
 
+/** The shared copy of a tool's folder for the lockfile as it is now. */
+function sharedCopy(tool: string, lockfile: string, deps: string): string {
+  const hash = createHash('sha256').update(readFileSync(lockfile)).digest('hex').slice(0, 12);
+  return path.join(deps, `${tool}-${hash}`);
+}
+
 /** One shared folder before the run: linked when a copy exists for the lockfile, or why not. */
 function sharedFolder(input: DepsInput, dep: Dep, deps: string): SharedFolder | string {
   const lockfile = path.join(input.worktree, dep.lockfile!);
   if (!existsSync(lockfile)) {
     return `${dep.folder} isn't shared: its lockfile ${dep.lockfile} isn't in the worktree`;
   }
-  const hash = createHash('sha256').update(readFileSync(lockfile)).digest('hex').slice(0, 12);
-  const shared = path.join(deps, `${dep.tool}-${hash}`);
+  const shared = sharedCopy(dep.tool, lockfile, deps);
   const target = path.join(input.worktree, dep.folder!);
+  // The next copies would get the file, also for an agent that wasn't given it.
+  const holds = input.recipe.copy?.find(
+    (copy) => path.relative(dep.folder!, copy.to).split(path.sep)[0] !== '..',
+  );
+  if (holds !== undefined) {
+    if (isLink(target)) unlinkSync(target);
+    return `${dep.folder} isn't shared: ${holds.to} is copied into it`;
+  }
   // A link to the copy of another lockfile goes: the run installs afresh.
   if (isLink(target) && !same(path.resolve(path.dirname(target), readlinkSync(target)), shared)) {
     unlinkSync(target);
   }
   if (!existsSync(target) && existsSync(shared)) linkFolder(shared, target);
-  return { tool: dep.tool, target, shared };
+  return { tool: dep.tool, target, lockfile, deps };
+}
+
+/** The first part of the path `to` in `worktree` that is a link, from the worktree's top. */
+function linkOnTheWay(worktree: string, to: string): string | undefined {
+  const parts = path.normalize(to).split(path.sep);
+  return parts
+    .map((_, at) => path.join(...parts.slice(0, at + 1)))
+    .find((part) => isLink(path.join(worktree, part)));
 }
 
 /** The recipe's copies: in for a run given the file, out when a copy of it was left behind. */
@@ -151,6 +174,17 @@ function copyFiles(input: DepsInput): string[] {
     const given = input.given.find((one) => one.name === copy.credential);
     const known = input.sources.get(copy.credential);
     const source = known === undefined ? undefined : sourcePath(input.repo, known);
+    // A copy goes to the very file the recipe names, the one no commit takes: never through a link,
+    // which could lead to a file that is committed, or out of the worktree.
+    const link = linkOnTheWay(input.worktree, copy.to);
+    if (link !== undefined) {
+      if (given) {
+        lines.push(
+          `${copy.to} isn't copied: ${link.replaceAll('\\', '/')} is a link in this project, and a local file isn't copied through one. If you need the file, say so in your report.`,
+        );
+      }
+      continue;
+    }
     if (
       copy.from !== undefined &&
       source !== undefined &&
@@ -193,17 +227,22 @@ function copyFiles(input: DepsInput): string[] {
 }
 
 /**
- * After the run: a shared folder it made, with no shared copy for its lockfile yet, moves there and
- * is linked back. Returns a line for each that couldn't.
+ * After the run: a shared folder it made, with no shared copy yet for the lockfile it left, moves
+ * there and is linked back. Not after a run that didn't end with its report (`reported`): it may
+ * have been cut off in the middle of an install. Returns a line for each that couldn't.
  */
-export function settleDeps(prepared: PreparedDeps): string[] {
+export function settleDeps(prepared: PreparedDeps, reported: boolean): string[] {
   const lines: string[] = [];
+  if (!reported) return lines;
   for (const folder of prepared.folders) {
-    if (isLink(folder.target) || !existsSync(folder.target) || existsSync(folder.shared)) continue;
+    if (isLink(folder.target) || !existsSync(folder.target) || !existsSync(folder.lockfile))
+      continue;
     try {
-      mkdirSync(path.dirname(folder.shared), { recursive: true });
-      renameSync(folder.target, folder.shared);
-      linkFolder(folder.shared, folder.target);
+      const shared = sharedCopy(folder.tool, folder.lockfile, folder.deps);
+      if (existsSync(shared)) continue;
+      mkdirSync(folder.deps, { recursive: true });
+      renameSync(folder.target, shared);
+      linkFolder(shared, folder.target);
     } catch (error) {
       lines.push(
         `${folder.tool}'s folder wasn't shared: ${error instanceof Error ? error.message : String(error)}`,

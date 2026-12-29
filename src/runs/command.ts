@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { COMMAND } from '../name.js';
 import { killTree } from '../proc/kill.js';
+import { systemProgram } from '../proc/env.js';
 import { splitCommand } from './script-lines.js';
 
 /** Output kept in memory from the command, in bytes: the tail past this is what failures show. */
@@ -21,7 +22,10 @@ const LAST_OUTPUT_MS = 2000;
 /** The program and arguments that run a script with the platform's shell. */
 function shellCommand(script: string, env: NodeJS.ProcessEnv): { program: string; args: string[] } {
   return process.platform === 'win32'
-    ? { program: env['ComSpec'] ?? env['COMSPEC'] ?? 'cmd.exe', args: ['/d', '/c', script] }
+    ? {
+        program: env['ComSpec'] ?? env['COMSPEC'] ?? systemProgram('cmd.exe', env),
+        args: ['/d', '/c', script],
+      }
     : { program: '/bin/sh', args: [script] };
 }
 

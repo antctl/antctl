@@ -15,6 +15,7 @@ export async function endLeftovers(ctx: Context, ledger: Ledger, by: string): Pr
     ledger: ledger.as(coreCaller()),
     home: ctx.home.dir,
     env: ctx.io.env,
+    settings: await ctx.settings(),
     by,
   });
   for (const run of done.ended) {

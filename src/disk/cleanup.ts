@@ -2,17 +2,19 @@
 // with no model. Each cycle it removes the worktrees the job may remove (a final task's own, and a
 // retired person's reused one once its task moved) and the browser copies of final tasks; at most
 // hourly, or when a budget is used up, it also deletes stale build output (the recipe's
-// `build_output` folders untouched for `[disk] stale_output_days`) and runs `git worktree prune` in
-// each project, and deletes the files of flow runs that ended `[disk] flow_files_days` ago
-// (`runs/flows/<run>/`). A worktree it can't remove is tried again later, and the first time it's told to a
-// person with the `disk-cleanup` ability who works in that project, else to you. It only ever
-// deletes inside `work/`, `browser/_tmp/` and `runs/flows/` of your colony.
+// `build_output` folders untouched for `[disk] stale_output_days`), makes git forget its own copies
+// whose folder is gone in each project, and deletes the files of flow runs that ended `[disk] flow_files_days` ago
+// (`runs/flows/<run>/`) and the file versions in file history's store that nothing names. A
+// worktree it can't remove is tried again later, and the first time it's told to a person with the
+// `disk-cleanup` ability who works in that project, else to you. It only ever deletes inside
+// `work/`, `browser/_tmp/`, `runs/flows/` and `history/blobs/` of your colony.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { agentDir, SETTINGS_FILES } from '../agents/files.js';
 import { parsePersonToml } from '../agents/files.js';
 import { shortId } from '../cli/ids.js';
+import { dropUnnamed } from '../history/store.js';
 import { DISK_EVENTS, type Ledger, type Recipient, type WorktreeRow } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import type { Settings } from '../settings/settings.js';
@@ -60,6 +62,8 @@ export interface Cleaned {
   output: string[];
   /** Flow runs whose files were deleted. */
   flows: string[];
+  /** How many contents in file history's store were deleted, which nothing names. */
+  versions: number;
   /** Projects whose repository's worktree entries were pruned. */
   pruned: string[];
   /** Worktrees it couldn't remove, with why. */
@@ -237,6 +241,7 @@ export async function cleanUpDisk(
     browser: [],
     output: [],
     flows: [],
+    versions: 0,
     pruned: [],
     failed: [],
     told: [],
@@ -314,6 +319,11 @@ export async function cleanUpDisk(
     state.full = now;
     await staleOutput(deps, now, out);
     await oldFlowFiles(deps, now, out);
+    const busy = async (): Promise<boolean> => (await ledger.runningRuns()).length > 0;
+    if (!(await busy())) {
+      const named = await ledger.storedVersions();
+      out.versions = await dropUnnamed(deps.home, named, busy, now).catch(() => 0);
+    }
     out.pruned = await pruneWorktrees({ ledger, home: deps.home, git: deps.git }).catch(() => []);
   }
   if (JSON.stringify(state) !== before) await ledger.setCursor(CURSOR, JSON.stringify(state));

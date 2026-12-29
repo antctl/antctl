@@ -44,6 +44,16 @@ export async function writeState(ledger: Ledger, state: CheckupState): Promise<v
   await ledger.as(coreCaller()).setCursor(CURSOR, JSON.stringify(state));
 }
 
+/** One key a yes changed. */
+export interface Change {
+  file: string;
+  path: (string | number)[];
+  before: unknown;
+  after: unknown;
+  /** For a key of a flow's step: which step (`stepKey`), wherever it stands later. */
+  step?: string;
+}
+
 /** Your yes, no or undo to one suggestion, as history holds it. */
 export interface Answered {
   id: string;
@@ -53,7 +63,7 @@ export interface Answered {
   title: string;
   at: string;
   /** Per file, each key with its value before and after; null for a key that wasn't there. */
-  changes?: { file: string; path: (string | number)[]; before: unknown; after: unknown }[];
+  changes?: Change[];
   /** For added models: their names, and the blocks written for them and their plans. */
   added?: { label: string; lanes: Record<string, string>; pools: Record<string, string> };
 }

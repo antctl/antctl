@@ -5,6 +5,7 @@
 // for the same event show as one item (R05 M8); `--json` gives each item's actions for a screen's
 // buttons and words without commands to type (R05 M10), and the command line's own in `command`.
 import { RefusedError, UsageError } from '../errors.js';
+import { plainText } from '../files/text.js';
 import {
   CHOICES_IN,
   GOAL_EVENTS,
@@ -470,7 +471,7 @@ async function list(ctx: Context): Promise<void> {
     const id = 'decideId' in item && item.decideId ? item.decideId : item.id;
     return [
       `${shortId(id)}  ${item.priority.padEnd(6)}  ${item.kind} from ${item.sender}${item.kind === 'message' && item.byRun ? ` (run ${shortId(item.byRun)})` : ''}${about.length > 0 ? ` (${about.join(', ')})` : ''}`,
-      `  ${firstLine(item.text)}`,
+      `  ${firstLine(plainText(item.text))}`,
       `  ${item.standing === 'needs-you' || item.standing === 'to-decide' ? 'answer' : 'next'}: ${item.command}`,
     ];
   };
@@ -507,7 +508,7 @@ async function list(ctx: Context): Promise<void> {
     }
   }
   lines.push(...out.hidden, ...review);
-  ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+  ctx.io.stdout(lines.map((line) => `${plainText(line)}\n`).join(''));
 }
 
 async function dismiss(ctx: Context, idText: string): Promise<void> {

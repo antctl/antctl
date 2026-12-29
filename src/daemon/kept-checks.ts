@@ -9,7 +9,7 @@ import path from 'node:path';
 import { shortId } from '../cli/ids.js';
 import { KEPT_EVENTS, type KeptRow, type Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
-import { allowedEnvironment } from '../proc/env.js';
+import { allowedEnvironment, systemProgram } from '../proc/env.js';
 import { runProgram } from '../proc/run.js';
 import { projectFolder } from '../history/project.js';
 import { dayStart, keptTokens, nextOwn } from '../runs/kept-own.js';
@@ -45,7 +45,7 @@ async function somethingNew(
     const script = path.join(dir, windows ? 'check.cmd' : 'check.sh');
     writeFileSync(script, windows ? `@echo off\r\n${command}\r\n` : `${command}\n`, 'utf8');
     const ran = await runProgram({
-      program: windows ? (process.env['ComSpec'] ?? 'cmd.exe') : '/bin/sh',
+      program: windows ? (process.env['ComSpec'] ?? systemProgram('cmd.exe')) : '/bin/sh',
       args: windows ? ['/d', '/c', script] : [script],
       env,
       cwd,

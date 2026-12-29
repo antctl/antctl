@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statfsSync } from 'node:fs';
 import path from 'node:path';
+import { systemProgram } from '../proc/env.js';
 
 /** How long one OS query may take before it counts as failed. */
 const QUERY_TIMEOUT_MS = 15_000;
@@ -27,7 +28,7 @@ export interface LocationDeps {
 function runProgram(file: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
-      file,
+      systemProgram(file),
       args,
       { encoding: 'utf8', windowsHide: true, timeout: QUERY_TIMEOUT_MS, maxBuffer: 8 << 20 },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),

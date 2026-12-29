@@ -6,6 +6,7 @@ import { WORK_EVENTS, type Ledger, type RunRow } from '../ledger/ledger.js';
 import type { ProcessId } from '../proc/start-time.js';
 import type { TerminalCleared } from '../runtime/herdr/runtime.js';
 import { Runtimes } from '../runtime/select.js';
+import type { Settings } from '../settings/settings.js';
 import { endLeftoverRuns } from './leftovers.js';
 
 export interface ReconcileColonyDeps {
@@ -18,6 +19,8 @@ export interface ReconcileColonyDeps {
   by: string;
   /** `[runs] interruptions_in_a_row`; the default when absent. */
   interruptionsInARow?: number;
+  /** For the git calls that hand in what a run left; the defaults when absent. */
+  settings?: Settings;
   /** How a process's liveness is judged (ADR-0028); the daemon gives its cheaper one. */
   isAlive?: (process: ProcessId) => Promise<boolean>;
   /** Runs left alone: the daemon's own, which it serves itself. */
@@ -49,6 +52,8 @@ export async function reconcileColony(deps: ReconcileColonyDeps): Promise<Colony
   const ended = await endLeftoverRuns({
     ledger,
     home: deps.home,
+    env: deps.env,
+    ...(deps.settings ? { settings: deps.settings } : {}),
     ...(deps.interruptionsInARow === undefined
       ? {}
       : { interruptionsInARow: deps.interruptionsInARow }),

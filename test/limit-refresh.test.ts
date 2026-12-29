@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DetectPlanSchema } from '../src/adapters/contract.js';
 import { coreCaller } from '../src/cli/caller.js';
+import { limitLines } from '../src/daemon/daemon.js';
 import { callChecked, ModHost } from '../src/host/client.js';
 import { ledgerFile } from '../src/home/home.js';
 import { QUOTA_EVENTS, openLedger, type Ledger } from '../src/ledger/ledger.js';
@@ -52,6 +53,24 @@ describe('when a check is due (P32)', () => {
     expect(DEFAULT_SETTINGS.quota.turnCheckMinutes).toBe(30);
     expect(checkDue({ now: T0, reportedAt: T0 - 29 * MINUTE, everyMs: turnMs })).toBe(false);
     expect(checkDue({ now: T0, reportedAt: T0 - 31 * MINUTE, everyMs: turnMs })).toBe(true);
+  });
+});
+
+describe('what the log says of the checks', () => {
+  it('is said again only when the outcome changed', () => {
+    const said = new Map<string, string>();
+    const check = (windows: number, failed?: string): string[] =>
+      limitLines(
+        [{ tool: 'codex', via: 'report', pools: ['p'], windows, ...(failed ? { failed } : {}) }],
+        said,
+      );
+    expect(check(2)).toEqual([
+      "limits of codex checked through the tool's own report: 2 window(s)",
+    ]);
+    expect(check(2)).toEqual([]);
+    expect(check(0, 'no file')).toHaveLength(1);
+    expect(check(0, 'no file')).toEqual([]);
+    expect(check(2)).toHaveLength(1);
   });
 });
 

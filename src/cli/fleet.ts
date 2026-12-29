@@ -14,7 +14,15 @@ import {
   type FleetPlan,
 } from '../fleets/apply.js';
 import { parseFleet } from '../fleets/file.js';
-import { applyLines, fleetHash, harmLines, isLink, readLink, toldLines } from '../fleets/link.js';
+import {
+  applyLines,
+  fleetHash,
+  harmLines,
+  harmShown,
+  isLink,
+  readLink,
+  toldLines,
+} from '../fleets/link.js';
 import { buildFleet, saveFleet } from '../fleets/save.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { COMMAND } from '../name.js';
@@ -114,7 +122,7 @@ async function runApply(
       `${JSON.stringify(
         {
           ...planJson(plan),
-          ...(harm ? { harm, hash } : {}),
+          ...(harm ? { harm, told: toldLines(fleet).filter((line) => line !== ''), hash } : {}),
           dryRun,
           ...(applied
             ? { applied: { wrote: applied.wrote, limits: applied.limits } }
@@ -132,7 +140,7 @@ async function runApply(
             harm.length > 0
               ? 'what in it can do harm:'
               : 'nothing in it runs a command or starts by itself',
-            ...harm.map((one) => `  ! ${one}`),
+            ...harm.flatMap(harmShown).map(([head, text]) => head + text),
             '',
             ...planLines(plan),
             ...toldLines(fleet),

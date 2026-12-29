@@ -328,6 +328,8 @@ export function ownSetup(): OwnPlaces {
     // `--tools` and `--strict-mcp-config` hold there, and hooks are turned off.
     belowFull: ['subagent', 'command', 'instructions'],
     skillsNeedFull: true,
+    // Its settings files also hold helper commands and variables, and load as one with the rest.
+    projectNeedsFull: true,
     accounts: true,
     leaves: ['skill', 'command', 'subagent', 'server', 'plugin', 'hook'],
   };
@@ -418,12 +420,15 @@ function baseOf(run: RunSpec): string {
 /** On the slim base (P22) the run's whole system prompt is `baseText`, from a file of the task folder. */
 const slim = (run: RunSpec): boolean => run.base === 'slim' && run.baseText !== undefined;
 
-/** The settings Claude Code reads at each level of your own setup; none without one. */
-const SOURCES: Record<OwnRun['level'], string> = {
-  all: 'user,project,local',
-  project: 'project',
-  named: '',
-};
+/**
+ * The settings Claude Code reads at each level of your own setup; none without one. A settings file
+ * can name programs that Claude Code starts itself, outside the tools it gives the model. So below
+ * the `full` tool level a run reads yours only, never the project's.
+ */
+function sources(own: OwnRun | undefined): string {
+  if (own?.level === 'all') return own.full ? 'user,project,local' : 'user';
+  return own?.level === 'project' && own.full ? 'project' : '';
+}
 
 /** A server's tools as the deny list names them: `claude.ai Gmail` is `mcp__claude_ai_Gmail`. */
 const denied = (server: string): string => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, '_')}`;
@@ -499,7 +504,7 @@ function turnArgs(run: RunSpec): string[] {
     ...(run.effort ? ['--effort', run.effort] : []),
     ...(run.dontAskFlags ?? DONT_ASK),
     '--setting-sources',
-    run.own ? SOURCES[run.own.level] : '',
+    sources(run.own),
     ...servers(run),
     '--settings',
     join(run, 'claude', 'settings.json'),
@@ -844,7 +849,11 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
   if (gone) {
     turn.sessionGone = true;
     turn.failure = { kind: 'other', message: 'the session to resume is gone' };
-  } else if (auth || /not logged in/i.test(result?.result ?? '')) {
+  } else if (
+    auth ||
+    // Only a failed turn's text: a report about logins may hold these words too.
+    (result?.is_error === true && /not logged in/i.test(result.result ?? ''))
+  ) {
     turn.failure = { kind: 'login', message: result?.result ?? 'not logged in' };
   } else if (all.length === 0 && /not logged in|run \/login|auth login/i.test(output.stderr)) {
     turn.failure = { kind: 'login', message: lastLine(output.stderr) };

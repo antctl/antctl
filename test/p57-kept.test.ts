@@ -2,6 +2,7 @@
 // one thing at a time and nothing asleep, its end with its goal or its person, and the commands.
 // Covers FR-09.38, FR-09.39.
 import { describe, expect, it } from 'vitest';
+import { QUOTA_EVENTS } from '../src/ledger/ledger.js';
 import * as claude from '../src/parts/adapters/claude-code/index.js';
 import { endKept, keptOfTask, keptWait } from '../src/runs/kept.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
@@ -113,6 +114,46 @@ describe('its end (P57)', () => {
     expect(await end()).toEqual(['person:ana: its goal ended']);
     await ok(home, ['retire', 'person', 'bo']);
     expect(await end()).toEqual(['person:bo: the person is retired']);
+  });
+});
+
+describe('the totals a resumed session counts from (FR-18.47)', () => {
+  it('are the newest of its conversation, whichever run left them', async () => {
+    const home = await fleet(['ana']);
+    await withCore(home, async (ledger) => {
+      const turn = async (session: string, input?: number): Promise<string> => {
+        const lane = 'claude-code/haiku';
+        const run = await ledger.startRun({
+          kind: 'wake',
+          lane,
+          why: 'test',
+          effort: 'low',
+          agent: ANA,
+        });
+        await ledger.setRunSession(run.id, session);
+        await ledger.append({
+          type: QUOTA_EVENTS.usage,
+          body: {
+            run: run.id,
+            lane,
+            pool: 'claude-plan',
+            unit: 'tokens',
+            source: input === undefined ? 'estimated' : 'reported',
+            amounts: { input: input ?? 1 },
+            ...(input === undefined ? {} : { totals: { input } }),
+          },
+        });
+        await ledger.endRun(run.id, { reason: 'finished' });
+        return run.id;
+      };
+      const first = await turn('one', 100);
+      await turn('one', 150);
+      await turn('two', 900);
+      // Stopped before its tool said what it used.
+      const stopped = await turn('one');
+      expect(await ledger.usageTotals(first)).toEqual({ input: 150 });
+      expect(await ledger.usageTotals(stopped)).toEqual({ input: 150 });
+    });
   });
 });
 

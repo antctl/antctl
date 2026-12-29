@@ -30,6 +30,36 @@ lane = "claude-code/haiku"
 text = "Look at the logs."
 `;
 
+const STEPS = `name = "steps"
+
+[[flow]]
+name = "work"
+
+[[flow.step]]
+id = "plain"
+who = "claude-code/haiku"
+does = "Look.\\u001b[2K"
+
+[[flow.step]]
+id = "paid"
+who = "claude-code/haiku"
+tools = ["Bash"]
+paid_use = true
+own_setup = ["all", "accounts"]
+does = "Go on."
+
+[[flow.step]]
+id = "check"
+cmd = "echo one\\necho two"
+
+[[flow]]
+name = "morning"
+script = '''
+// starts: 0 7 * * *
+await agent('Say hello.', { who: 'claude-code/haiku' });
+'''
+`;
+
 const answers =
   (text: string, init: ResponseInit = {}): typeof fetch =>
   () =>
@@ -71,6 +101,28 @@ describe('a fleet from a link (P55 C)', () => {
     expect((await withCore(home, (ledger) => ledger.agents())).map((one) => one.name)).toContain(
       'helper',
     );
+  });
+
+  it('says what each step can do, and shows every line and character of the file as the file’s', async () => {
+    const home = await fleet([]);
+    const link = ['fleet', 'apply', '-f', LINK, '--dry-run'];
+    const { stdout } = await run(home, link, answers(STEPS));
+    const harm = stdout.slice(0, stdout.indexOf('fleet steps, from'));
+    expect(harm).toContain('agents that can do anything you can: flow work, step plain (by your');
+    expect(harm).toContain('an agent with a shell: flow work, step paid');
+    expect(harm).toContain('asks for your own setup: flow work, step paid, all, accounts');
+    expect(harm).toContain('may spend money when a plan is used up: flow work, step paid');
+    expect(harm).toContain('starts by itself: flow morning, 0 7 * * *');
+    expect(stdout).toContain('  | Look.\\u{1b}[2K');
+    // eslint-disable-next-line no-control-regex -- none of the file's reaches the terminal
+    expect(stdout).not.toMatch(/\u001b/);
+    for (const line of stdout.split('\n').filter((one) => one.includes('echo two'))) {
+      expect(line).toMatch(/^ +\| echo two$/);
+    }
+    const json = JSON.parse((await run(home, [...link, '--json'], answers(STEPS))).stdout) as {
+      told: string[];
+    };
+    expect(json.told).toContain('  | Go on.');
   });
 
   it("isn't applied by an agent", async () => {

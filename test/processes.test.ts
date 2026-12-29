@@ -256,6 +256,12 @@ describe('messages and events (FR-01.08, FR-11.17)', () => {
       effort: 'medium',
     });
     await f.ledger.endRun(run.id, { reason: 'report', task: 'done' });
+    // A mistake in lanes.toml at that moment loses no event.
+    const lanes = path.join(f.home, 'lanes.toml');
+    const good = readFileSync(lanes, 'utf8');
+    writeFileSync(lanes, `${good}\n[lanes`);
+    await expect(fireProcesses(f.deps, Date.now())).rejects.toThrow('lanes.toml');
+    writeFileSync(lanes, good);
     const fired = await fireProcesses(f.deps, Date.now());
     expect(fired.fired).toEqual([expect.objectContaining({ process: 'watcher', cause: 'event' })]);
     const own = fired.fired[0]!.task!;
@@ -275,6 +281,25 @@ describe('messages and events (FR-01.08, FR-11.17)', () => {
     });
     await f.ledger.endRun(ownRun.id, { reason: 'report', task: 'done' });
     expect((await fireProcesses(f.deps, Date.now())).fired).toEqual([]);
+  });
+});
+
+describe('a process with no model it may use', () => {
+  it('keeps no other one from firing, and you are told once', async () => {
+    const f = await fleet();
+    await makeProcess(f, 'audit', ['--mode', 'ongoing', '--messages']);
+    await makeProcess(f, 'tidy', ['--mode', 'ongoing', '--messages', '--lane', 'fake/report']);
+    const lanes = path.join(f.home, 'lanes.toml');
+    const strong = readFileSync(lanes, 'utf8').replace(/tier = "(cheap|mid)"/g, 'tier = "strong"');
+    writeFileSync(lanes, strong);
+    for (const name of ['audit', 'tidy']) await ok(f.home, ['message', name, 'go']);
+    const fired = await fireProcesses(f.deps, Date.now());
+    expect(fired.fired).toEqual([expect.objectContaining({ process: 'tidy' })]);
+    expect((await fireProcesses(f.deps, Date.now())).fired).toEqual([]);
+    expect(f.log.filter((line) => line.startsWith("process audit didn't fire"))).toHaveLength(1);
+    expect(await f.ledger.history({ type: PROCESS_EVENTS.notFired })).toHaveLength(1);
+    // Its message waits for a model.
+    expect((await f.ledger.pendingItems()).map((one) => one.recipient)).toContain('process:audit');
   });
 });
 

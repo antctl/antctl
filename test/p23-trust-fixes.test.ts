@@ -95,6 +95,24 @@ describe('the core’s commit is the one trusted (P23 point 1, FR-06.21)', () =>
       commit_output: `feat ${head}`,
     });
   });
+
+  it('commits nothing for a copy whose .git is gone, also when it lies in a repository of yours', async () => {
+    const { repo, first } = scratchRepo();
+    const dir = path.join(repo, 'copies', 'one');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'f.txt'), 'x\n');
+    const home = await folder();
+    const deps = {
+      ledger: await opened(home),
+      home,
+      env: process.env,
+      settings: DEFAULT_SETTINGS,
+    };
+    const worktree = { dir, row: { branch: 'feat', base: first } } as never;
+    const task = { id: 'task-x', title: 'make it' } as never;
+    await expect(handInWork(deps, worktree, task, 'run-1')).rejects.toThrow('.git is gone');
+    expect(g(repo, 'rev-parse', 'HEAD')).toBe(first);
+  });
 });
 
 // A project in a local repo with a branch `feat` holding one commit, handed in as a task's work.

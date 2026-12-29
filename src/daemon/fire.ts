@@ -27,6 +27,7 @@ import { AppError, RefusedError } from '../errors.js';
 import { callChecked, HostCallError, type ModHost } from '../host/client.js';
 import { readPickFacts, type PickFacts } from '../lanes/pick.js';
 import {
+  PROCESS_EVENTS,
   TRIGGER_EVENTS,
   WORK_EVENTS,
   type HistoryRow,
@@ -86,6 +87,9 @@ const EVENTS_CURSOR = 'events:processes';
 /** A check's saved state, per process (bookkeeping). */
 const checkCursor = (process: string): string => `check:${process}`;
 
+/** Why a process couldn't fire the last time, so it is told once (bookkeeping). */
+const problemCursor = (process: string): string => `fire.problem:${process}`;
+
 /** What a check returns (ADR-0026): whether to skip, why, and its state for next time. */
 const CheckResultSchema = v.object({
   skip: v.boolean(),
@@ -95,13 +99,16 @@ const CheckResultSchema = v.object({
 
 /**
  * The events written since the last scan (FR-11.17): a task becoming `done` or `failed`, a goal
- * becoming `done`, and the events triggers returned. The first scan starts from now.
+ * becoming `done`, and the events triggers returned. The first scan starts from now. The next one
+ * brings them again until `seen` is called.
  */
-export async function newEvents(ledger: Ledger): Promise<FireEvent[]> {
+export async function newEvents(
+  ledger: Ledger,
+): Promise<{ events: FireEvent[]; seen: () => Promise<void> }> {
   const saved = await ledger.cursor(EVENTS_CURSOR);
   if (saved === undefined) {
     await ledger.setCursor(EVENTS_CURSOR, String(await ledger.historyEnd()));
-    return [];
+    return { events: [], seen: () => Promise.resolve() };
   }
   let after = Number(saved);
   const events: FireEvent[] = [];
@@ -114,8 +121,10 @@ export async function newEvents(ledger: Ledger): Promise<FireEvent[]> {
     }
     if (rows.length < 500) break;
   }
-  if (String(after) !== saved) await ledger.setCursor(EVENTS_CURSOR, String(after));
-  return events;
+  const seen = async (): Promise<void> => {
+    if (String(after) !== saved) await ledger.setCursor(EVENTS_CURSOR, String(after));
+  };
+  return { events, seen };
 }
 
 async function eventOf(ledger: Ledger, row: HistoryRow): Promise<FireEvent | undefined> {
@@ -269,7 +278,7 @@ export async function fireProcesses(deps: FireDeps, now: number): Promise<FireRe
   const result: FireResult = { fired: [] };
   // Under a hold nothing fires; the events written meanwhile wait for `resume` (FR-11.14).
   if (await ledger.holdActive()) return result;
-  const events = await newEvents(ledger);
+  const { events, seen } = await newEvents(ledger);
   const facts = await readPickFacts(ledger, deps.home);
   const registry = await ledger.agents();
   const agents = await loadAgents({
@@ -287,6 +296,9 @@ export async function fireProcesses(deps: FireDeps, now: number): Promise<FireRe
     pending.push(item);
   }
   const pauses = await ledger.pauses();
+  // Not before the files above were read: one with a mistake would lose these events. Not after a
+  // firing: it would come twice.
+  await seen();
   for (const info of agents) {
     if (info.kind !== 'process' || info.state !== 'ready' || !info.process) continue;
     const settings = info.process;
@@ -352,17 +364,44 @@ export async function fireProcesses(deps: FireDeps, now: number): Promise<FireRe
         });
       }
     }
-    for (const firing of once ? firings.slice(0, 1) : firings) {
-      const done = await fireOne(deps, info, firing, riding, facts);
-      if (done.task) riding = [];
-      result.fired.push({ process: info.name, cause: firing.cause, ...done });
-      log(
-        `process ${info.name} fired (${firing.cause}): ${done.skipped ? `skipped, ${done.skipped}` : `task ${shortId(done.task ?? '')}`}`,
-      );
-      if (once && done.task) break;
+    try {
+      for (const firing of once ? firings.slice(0, 1) : firings) {
+        const done = await fireOne(deps, info, firing, riding, facts);
+        if (done.task) riding = [];
+        result.fired.push({ process: info.name, cause: firing.cause, ...done });
+        log(
+          `process ${info.name} fired (${firing.cause}): ${done.skipped ? `skipped, ${done.skipped}` : `task ${shortId(done.task ?? '')}`}`,
+        );
+        if (once && done.task) break;
+      }
+      if (firings.length > 0 && (await ledger.cursor(problemCursor(info.name)))) {
+        await ledger.setCursor(problemCursor(info.name), '');
+      }
+    } catch (error) {
+      // One that can't fire keeps none of the others from it.
+      await tellNotFired(deps, info.name, error);
     }
   }
   return result;
+}
+
+/** Says why a process didn't fire: you are told once a reason, not at every pass that tries again. */
+async function tellNotFired(deps: FireDeps, name: string, error: unknown): Promise<void> {
+  const { ledger, log } = deps;
+  const problem = error instanceof Error ? error.message : String(error);
+  if ((await ledger.cursor(problemCursor(name))) === problem) return;
+  log(`process ${name} didn't fire: ${problem}`);
+  // A fault of ours is for the log only.
+  if (!(error instanceof AppError)) return;
+  await ledger.setCursor(problemCursor(name), problem);
+  await ledger.recordHarness(
+    PROCESS_EVENTS.notFired,
+    {
+      process: name,
+      why: `process ${name} didn't fire: ${problem}${error.fix === undefined ? '' : `; ${error.fix}`}`,
+    },
+    { project: null, tell: 'you', kind: 'alert' },
+  );
 }
 
 /**
@@ -509,6 +548,14 @@ async function fireOne(
     settings.report_to === undefined || settings.report_to === REPORT_TO_YOU
       ? 'you'
       : (`person:${settings.report_to}` as CreatorRef);
+  // Before its goal is made: a one-time process that has one never fires again.
+  const lane = processLane(info, facts);
+  if (!lane) {
+    throw new AppError(
+      `process ${info.name} names no model, and there is no cheap or mid one it may use`,
+      { fix: 'name one with `lane` in its process.toml' },
+    );
+  }
   const flow = flowOf(deps.home, info.name);
   let goal = await ledger.processGoal(info.name);
   if (!goal || goal.state === 'done' || goal.state === 'cancelled') {
@@ -520,8 +567,6 @@ async function fireOne(
       text: `Process ${info.name}: ${firstLine(flow) || 'its flow'}`,
     });
   }
-  const lane = processLane(info, facts);
-  if (!lane) throw new Error(`process ${info.name} has no lane: lanes.toml names none`);
   // A process of no project that is given something of a limited one works for it there, so the
   // project's companies hold for every model that reads it.
   let project = scope ?? firing.project ?? null;

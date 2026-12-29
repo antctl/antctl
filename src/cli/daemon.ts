@@ -21,6 +21,7 @@ import { guardedLoader, withLedger } from './open.js';
 import { stopPipe } from '../pipe/client.js';
 import { withoutControlVariables } from '../runtime/herdr/client.js';
 import { killTree } from '../proc/kill.js';
+import { systemProgram } from '../proc/env.js';
 
 /** The app's own entry, which a detached daemon runs with this Node. */
 const BIN = path.join(APP_DIR, 'dist', 'bin.js');
@@ -142,7 +143,7 @@ function startOutsideJob(ctx: Context, argv: readonly string[], file: string): n
   ].join('; ');
   const since = Date.now();
   const result = spawnSync(
-    'powershell.exe',
+    systemProgram('powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', script],
     {
       env: {

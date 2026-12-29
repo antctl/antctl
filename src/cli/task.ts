@@ -7,6 +7,7 @@
 // and, while its latest run is running, what that run does now and did last.
 import { UsageError } from '../errors.js';
 import { effortOfTask } from '../agents/effort.js';
+import { plainText } from '../files/text.js';
 import { isEffort, EFFORTS, type Effort } from '../lanes/effort.js';
 import { readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import { resolveLane } from '../lanes/resolve.js';
@@ -269,7 +270,7 @@ async function run(
   ctx.io.stdout(
     ctx.json
       ? `${JSON.stringify(out.json, null, 2)}\n`
-      : out.lines.map((line) => `${line}\n`).join(''),
+      : out.lines.map((line) => `${plainText(line)}\n`).join(''),
   );
 }
 

@@ -59,7 +59,7 @@ What the lines mean:
 | `cmd`              | A command instead of a model. It passes when it ends with exit code 0 and fails with 1. With several lines, each one has to work (see below). |
 | `does`             | The job, in your words.                                                                            |
 | `gets`, `gives`    | What the step reads and what it hands on. `input` is your request, `changes` is the diff so far.   |
-| `tools`            | What the agent may do: `none`, `read`, `edit`, `shell` or `full`, as far as its tool allows.       |
+| `tools`            | What the agent may do: `none`, `read`, `edit`, `shell` or `full`, as far as its tool allows. A list of tools, such as `["Read", "Grep"]`, becomes the smallest level that covers it. |
 | `effort`           | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. Without it, the agent's own, else your default. |
 | `fallback`         | What takes over when the model can't be used: models, a group or `"none"` (wait). Without it, an equal model. |
 | `own_setup`        | How much of your agent tools' setup the step gets: `all` (the default), `project`, `skills`, `none` or names. See [Your own setup](your-own-setup.md). |
@@ -110,7 +110,7 @@ antctl flow answer <run> <text>   # answer a step that is for you; --note "<text
 antctl flow output <run> [name]   # a run's latest output of that name
 antctl flow change <run> -f <file> # give a script's run a repaired script; what is done is kept
 antctl flow parts                 # flows and steps other work can take in
-antctl flow stop <run>            # stop a run
+antctl flow stop <run>            # stop a run, and the flows that are parts of it
 antctl flow schema                # a flow file's keys and what they mean
 ```
 

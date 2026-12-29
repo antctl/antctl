@@ -7,7 +7,7 @@ import { APP_DIR } from '../app.js';
 import { RefusedError } from '../errors.js';
 
 /** The real path of `file`, resolving links in the part of it that exists. */
-function realPath(file: string): string {
+export function realPath(file: string): string {
   let existing = path.resolve(file);
   const rest: string[] = [];
   while (!existsSync(existing)) {

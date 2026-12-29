@@ -16,7 +16,7 @@ import { CHECKUP_EVENTS } from '../ledger/ledger.js';
 import { COMMAND, SETTINGS_FILE } from '../name.js';
 import { sameValue, setKey, valueAt } from './edit.js';
 import type { Suggestion } from './find.js';
-import { answers, readState, visible, type Answered } from './kept.js';
+import { answers, readState, visible, type Answered, type Change } from './kept.js';
 import { checkText, refresh, type CheckupDeps } from './run.js';
 
 const at = (home: string, file: string): string => path.join(home, ...file.split('/'));
@@ -70,6 +70,25 @@ async function addModels(deps: CheckupDeps, one: Suggestion): Promise<Answered['
   return added;
 }
 
+/** What a flow's step is known by: its id, or without one all it says but its models. */
+function stepKey(step: Record<string, unknown>): string {
+  if (typeof step.id === 'string') return step.id;
+  return JSON.stringify({ ...step, who: undefined, lane: undefined, fallback: undefined });
+}
+
+const stepKeys = (text: string, file: string): string[] => {
+  const steps = valueAt(text, ['step'], file);
+  return Array.isArray(steps) ? steps.map(stepKey) : [];
+};
+
+/** Where a change's key is now: its step may have others before it since. Undefined when it is gone. */
+function pathNow(text: string, { path: was, step, file }: Change): Change['path'] | undefined {
+  if (step === undefined) return was;
+  const keys = stepKeys(text, file);
+  const index = keys[Number(was[1])] === step ? Number(was[1]) : keys.indexOf(step);
+  return index < 0 ? undefined : ['step', index, ...was.slice(2)];
+}
+
 /** Makes a suggestion's change; returns the line to say. */
 export async function sayYes(deps: CheckupDeps, id: string): Promise<string> {
   const { ledger, home } = deps;
@@ -82,7 +101,7 @@ export async function sayYes(deps: CheckupDeps, id: string): Promise<string> {
   if (one.add) {
     await record(deps, { ...base, added: await addModels(deps, one) });
   } else {
-    const changes: NonNullable<Answered['changes']> = [];
+    const changes: Change[] = [];
     await writeRecorded(ledger, home, async () => {
       const lanes = (await readLanes(home)).file;
       const files = [...new Set(one.edits!.map((edit) => edit.file))];
@@ -92,7 +111,15 @@ export async function sayYes(deps: CheckupDeps, id: string): Promise<string> {
         let text = before;
         for (const edit of one.edits!.filter((e) => e.file === file)) {
           const was = valueAt(text, edit.path, file);
-          changes.push({ file, path: edit.path, before: was ?? null, after: edit.value });
+          const step =
+            edit.path[0] === 'step' ? stepKeys(text, file)[Number(edit.path[1])] : undefined;
+          changes.push({
+            file,
+            path: edit.path,
+            before: was ?? null,
+            after: edit.value,
+            ...(step === undefined ? {} : { step }),
+          });
           text = setKey(text, edit.path, edit.value, file);
         }
         checkText(before, text, file, lanes);
@@ -216,12 +243,13 @@ export async function takeBack(deps: CheckupDeps, id: string): Promise<string> {
       for (const file of files) {
         let text = await readTextFile(at(home, file));
         for (const change of changes.filter((c) => c.file === file).reverse()) {
-          if (!sameValue(valueAt(text, change.path, file), change.after)) {
+          const place = pathNow(text, change);
+          if (place === undefined || !sameValue(valueAt(text, place, file), change.after)) {
             throw new RefusedError(
               `can't take it back: ${change.path.join('.')} in ${file} was changed since; \`${COMMAND} history ${file}\` shows it`,
             );
           }
-          text = setKey(text, change.path, change.before ?? undefined, file);
+          text = setKey(text, place, change.before ?? undefined, file);
         }
         written.push([file, text]);
       }

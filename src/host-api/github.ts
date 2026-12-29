@@ -59,7 +59,10 @@ export class HostError extends AppError {
 }
 
 /** Runs `gh <args>`; `token` is a run's host credential, else your `gh` login is used. */
-export type Gh = (args: readonly string[], options?: { token?: string }) => Promise<RunResult>;
+export type Gh = (
+  args: readonly string[],
+  options?: { token?: string; signal?: AbortSignal },
+) => Promise<RunResult>;
 
 /**
  * `gh` found on the PATH of `env` (your allow-listed environment), or the program given (tests
@@ -93,6 +96,7 @@ export function ghRunner(env: Record<string, string>, program?: ResolvedProgram 
       },
       cwd: process.cwd(),
       timeoutMs: GH_TIMEOUT_MS,
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   };
 }

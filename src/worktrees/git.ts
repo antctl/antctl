@@ -42,7 +42,7 @@ export async function git(
   deps: GitEnv,
   cwd: string,
   args: readonly string[],
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; signal?: AbortSignal | undefined } = {},
 ): Promise<RunResult> {
   const program = gitProgram(deps.env);
   if (!program) {
@@ -63,7 +63,24 @@ export async function git(
     env: { ...deps.env, GIT_TERMINAL_PROMPT: '0' },
     cwd,
     timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
+}
+
+/**
+ * `git fetch <args>`, once more when another fetch of the same repository got in its way: the
+ * daemon polls it beside the runs it starts there.
+ */
+export async function gitFetch(
+  deps: GitEnv,
+  cwd: string,
+  args: readonly string[],
+  options: { timeoutMs?: number; signal?: AbortSignal | undefined } = {},
+): Promise<RunResult> {
+  const fetched = await git(deps, cwd, ['fetch', ...args], options);
+  const held = /cannot lock ref|unable to update local ref|\.lock'|FETCH_HEAD/i;
+  if (fetched.code === 0 || !held.test(fetched.stderr)) return fetched;
+  return git(deps, cwd, ['fetch', ...args], options);
 }
 
 /** The first line git said about a failed call. */

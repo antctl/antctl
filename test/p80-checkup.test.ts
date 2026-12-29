@@ -580,8 +580,11 @@ answers = ["pass", "fail"]
     const id = /^([0-9a-f]{6}) {2}flow f/m.exec(listed)![1]!;
     await ok(home, ['checkup', 'yes', id]);
     expect(read(file)).toBe(source.replace('acme/sonnet-5-5', 'acme/mini'));
+    // A step put before it since, with the same model, is left alone.
+    const first = '[[step]]\nid = "first"\nwho = "acme/mini"\n\n';
+    writeFileSync(file, first + read(file));
     await ok(home, ['checkup', 'undo', id]);
-    expect(read(file)).toBe(source);
+    expect(read(file)).toBe(first + source);
   });
 });
 

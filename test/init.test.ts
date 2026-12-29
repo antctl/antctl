@@ -199,7 +199,9 @@ describe('init on a clean machine', () => {
     expect(code).toBe(EXIT.ok);
     expect(readdirSync(homedir)).toEqual([NEST_FOLDER]);
     const nest = path.join(homedir, NEST_FOLDER);
-    expect(readdirSync(nest).sort()).toEqual([COLONIES_FOLDER, COLONIES_FILE]);
+    // Elsewhere than on Windows a file says that the nest was closed to other users.
+    const seen = readdirSync(nest).filter((name) => name !== '.closed-to-others');
+    expect(seen.sort()).toEqual([COLONIES_FOLDER, COLONIES_FILE]);
     expect(readdirSync(path.join(nest, COLONIES_FOLDER))).toEqual([DEFAULT_COLONY]);
     expect(tree(path.join(nest, COLONIES_FOLDER, DEFAULT_COLONY))).toEqual(LAYOUT);
   });

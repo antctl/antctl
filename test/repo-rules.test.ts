@@ -1,5 +1,5 @@
 // Phase 1 rules the build enforces (ADR-0003, ADR-0028; NFR-10, NFR-11, NFR-12, NFR-16).
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
@@ -254,5 +254,22 @@ describe('the package', () => {
     const result = runNode(['--version'], { script: BIN });
     expect(result.stdout.trim()).toBe(pkg.version);
     expect(result.code).toBe(0);
+  });
+});
+
+describe('the workflows on GitHub', () => {
+  it('name each action by its commit, and only a job that builds nothing may publish', () => {
+    const dir = path.join(REPO_DIR, '.github', 'workflows');
+    for (const file of readdirSync(dir)) {
+      const text = readFileSync(path.join(dir, file), 'utf8');
+      for (const [, action] of text.matchAll(/\buses:\s*(\S+)/g)) {
+        expect(action, file).toMatch(/@[0-9a-f]{40}$/);
+      }
+      // Each job, from its name to the next one's.
+      const jobs = text.slice(text.indexOf('\njobs:')).split(/\n(?= {2}[a-z]+:\n)/);
+      for (const job of jobs.filter((one) => one.includes('id-token: write'))) {
+        expect(job, file).not.toMatch(/checkout@|pnpm |npm pack|cache: pnpm/);
+      }
+    }
   });
 });

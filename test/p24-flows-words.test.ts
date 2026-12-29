@@ -9,8 +9,10 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { checkFlow, summary, type Known } from '../src/flows/check.js';
+import { explainFlow } from '../src/flows/explain.js';
 import { parseFlow } from '../src/flows/parse.js';
 import { FLOW_KEYS, STEP_KEYS, schemaJson, type Finding } from '../src/flows/schema.js';
+import { snapshotOf } from '../src/flows/version.js';
 import { LANES, core, ok } from './goal-helpers.js';
 import { REPO_DIR, tempDir } from './helpers.js';
 import { noStore } from './fake-store.js';
@@ -368,6 +370,29 @@ describe('warnings never fail a check (P24 point 4)', () => {
     expect(found!.fix.length).toBeGreaterThan(0);
     if (key !== undefined) expect(found!.key).toBe(key);
     expect(found!.line).toBeGreaterThan(0);
+  });
+
+  it('a list of tools is said and run as the smallest level that covers it; an unknown name is an error', () => {
+    const flow = (tools: string): string =>
+      `[[step]]\nwho = "ana"\ntools = ${tools}\ngets = ["input"]\n`;
+    const listed = flow('["Read", "Grep"]');
+    expect(check(listed)).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        key: 'tools',
+        line: 3,
+        fix: 'write `tools = "read"`',
+      }),
+    ]);
+    expect(explainFlow(parseFlow(listed, 'test.toml')).steps[0]!.tools.value).toBe('read');
+    expect(snapshotOf(listed, 'test').steps[0]!.tools).toBe('read');
+    expect(check(flow('["Read", "WebFetch"]'))).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        key: 'tools',
+        what: expect.stringContaining('`WebFetch`') as string,
+      }),
+    ]);
   });
 
   it('does not warn about a cmd step or tools = "full" (they are listed by --dry-run instead)', () => {

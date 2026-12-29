@@ -1,5 +1,6 @@
 // `flow explain`: a flow in words (P24 point 5). A default that applied is marked, in the fields and in
 // the text. Pure: it reads only the parsed flow.
+import { levelOfTools } from '../adapters/contract.js';
 import { scheduleWords } from '../setup/starts.js';
 import { answersOf, nextEdges } from './check.js';
 import { flowSchedule } from './when.js';
@@ -120,7 +121,9 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
   const raw = step.raw;
   const tools = raw['tools'];
   const base = str(raw['base']);
-  const toolsText = Array.isArray(tools) ? strs(tools).join(', ') : str(tools);
+  const toolsText = Array.isArray(tools)
+    ? (levelOfTools(tools) ?? strs(tools).join(', '))
+    : str(tools);
   const toolsValue = toolsText ?? "the actor's own setting";
   const answers = Array.isArray(raw['answers']) ? strs(raw['answers']) : undefined;
   const next = raw['next'];
@@ -145,7 +148,11 @@ function explainStep(step: ParsedStep, ids: string[], backEntered: boolean): Exp
       // With no tools set the actor's own level decides: slim below full, full at full.
       value:
         base ??
-        (tools === 'full' ? 'full' : tools === undefined ? 'slim below full, else full' : 'slim'),
+        (toolsText === 'full'
+          ? 'full'
+          : tools === undefined
+            ? 'slim below full, else full'
+            : 'slim'),
       default: base === undefined,
     },
     answers: { value: answersOf(raw), default: answers === undefined },

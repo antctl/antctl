@@ -5,10 +5,11 @@
 // the fake tool; a daemon a test starts is stopped (or killed) by the test.
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Daemon } from '../src/daemon/daemon.js';
+import { Daemon, type DaemonDeps } from '../src/daemon/daemon.js';
 import { ModHost } from '../src/host/client.js';
 import { DAEMON_EVENTS, Ledger, type RunRow } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
@@ -19,6 +20,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
 import { addGoal, assign, core, liveRun, ok } from './goal-helpers.js';
 import { BIN, identify, processesGone } from './helpers.js';
+import { git, scratchRepo } from './repo-helpers.js';
 import { cli, folder } from './work-helpers.js';
 
 /** Settings for a daemon in this process: only pokes and run ends wake it, never the clock. */
@@ -64,7 +66,10 @@ async function fleet(lane = 'fake/wait-go'): Promise<Fleet> {
 }
 
 /** A daemon in this process, stopped after the test; its log lines. */
-async function daemonHere(f: Fleet): Promise<{ daemon: Daemon; log: string[] }> {
+async function daemonHere(
+  f: Fleet,
+  extra: Partial<DaemonDeps> = {},
+): Promise<{ daemon: Daemon; log: string[] }> {
   const log: string[] = [];
   const host = new ModHost({ env: { ...process.env } });
   const daemon = await Daemon.start({
@@ -76,6 +81,7 @@ async function daemonHere(f: Fleet): Promise<{ daemon: Daemon; log: string[] }> 
     loader: new PartsLoader({ home: f.home }),
     settings: () => Promise.resolve(SETTINGS),
     log: (line) => log.push(line),
+    ...extra,
   });
   cleanups.push(async () => {
     await daemon.stop('the test ended');
@@ -216,6 +222,35 @@ describe('the cycle, pokes and stopping (ADR-0026, FR-11.26, FR-11.27)', () => {
     // The new run resumes the session, and the fake tool reports when resumed.
     expect((await ended(f, second.id)).endReason).toBe('report');
     expect((await f.ledger.task(id))?.state).toBe('done');
+  }, 60_000);
+
+  it("starts work while a project's remote doesn't answer, and logs what took long in a pass", async () => {
+    const f = await fleet('fake/print-report');
+    const { repo } = scratchRepo();
+    await ok(f.home, ['project', 'add', 'shop', repo]);
+    // It takes the fetch's call and never says a word.
+    const calls: Socket[] = [];
+    const remote = createServer((socket) => {
+      calls.push(socket.on('error', () => undefined));
+    });
+    await new Promise<void>((resolve) => remote.listen(0, '127.0.0.1', resolve));
+    const { port } = remote.address() as AddressInfo;
+    git(repo, 'remote', 'set-url', 'origin', `git://127.0.0.1:${port}/shop`);
+    const id = await task(f, 'fake/print-report');
+    const { daemon, log } = await daemonHere(f, { slowMs: 0 });
+    cleanups.push(async () => {
+      for (const call of calls) call.destroy();
+      remote.close();
+    });
+    await until('the fetch', async () => calls.length > 0);
+    await until('the task', async () => (await f.ledger.task(id))?.state === 'done');
+    expect(calls.map((call) => call.destroyed)).toEqual([false]);
+    await until('the log line', async () =>
+      log.some((line) => /^note: a cycle took [\d.]+ s: .*starting work [\d.]+ s/.test(line)),
+    );
+    // A stop doesn't wait for the remote, and that is no failure to tell you of.
+    await daemon.stop('the test');
+    expect(log.filter((line) => line.startsWith('trigger repos failed'))).toEqual([]);
   }, 60_000);
 
   it('stop <task> ends its run stopped and sends it to its assigner, recorded with who ran it', async () => {

@@ -3,8 +3,15 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { onlyNarrows, ownSetupOption, ownSetupValue, type OwnSetup } from '../src/own/setting.js';
-import { planOwn, type OwnPlan } from '../src/own/plan.js';
+import type { RunSpec, ToolLevel } from '../src/adapters/contract.js';
+import {
+  onlyNarrows,
+  ownSetupOption,
+  ownSetupValue,
+  staysWithin,
+  type OwnSetup,
+} from '../src/own/setting.js';
+import { beyond, planOwn, type OwnPlan } from '../src/own/plan.js';
 import * as claude from '../src/parts/adapters/claude-code/index.js';
 import * as codex from '../src/parts/adapters/codex/index.js';
 import { reviewAsk, reviewLine, reviewReply, saying, type Look } from '../src/review/builtin.js';
@@ -40,6 +47,7 @@ function plan(
   adapter = 'claude-code',
   projectHidden?: string,
   made = machine(),
+  level: ToolLevel = 'full',
 ): OwnPlan {
   return planOwn({
     setting,
@@ -48,7 +56,7 @@ function plan(
       { adapter: 'codex', title: 'Codex', places: codex.ownSetup() },
     ],
     adapter,
-    level: 'full',
+    level,
     where: {
       homedir: made.home,
       env: {},
@@ -75,6 +83,21 @@ describe('own_setup', () => {
     expect(onlyNarrows(['-mine'])).toBe(false);
   });
 
+  it('tells what goes beyond the setting in force', () => {
+    expect(staysWithin('all', 'all')).toBe(true);
+    expect(staysWithin(['project', '-hooks'], 'all')).toBe(true);
+    expect(staysWithin(['all', 'accounts'], 'all')).toBe(false);
+    expect(staysWithin(['Mail'], 'all')).toBe(false);
+    expect(staysWithin('all', 'skills')).toBe(false);
+    expect(staysWithin('all', ['-notes'])).toBe(false);
+    const made = machine();
+    const of = (setting: OwnSetup): OwnPlan => plan(setting, 'claude-code', undefined, made);
+    // By name it gets less than all; an online account is more, and so is what was left out.
+    expect(beyond(of(['notes', 'mine']), of('all'))).toEqual([]);
+    expect(beyond(of(['all', 'Mail']), of('all'))).toEqual(['your online accounts']);
+    expect(beyond(of('all'), of(['-notes']))).toEqual(['notes']);
+  });
+
   it('is nothing at all with "none"', () => {
     const got = plan('none');
     expect(got.run).toBeUndefined();
@@ -98,6 +121,32 @@ describe('own_setup', () => {
     expect(names(got.native)).not.toContain('notes');
     expect(got.run?.off).toContain('notes');
     expect(got.without.join('\n')).toContain('-nothing: nothing is set up by that name');
+  });
+
+  it('below the full tool level Claude Code reads your settings and not the project’s', () => {
+    const made = machine();
+    put(made.home, '.claude/agents/helper.md', skill('helper'));
+    put(made.repo, '.claude/agents/local.md', skill('local'));
+    const sources = (own: OwnPlan): string | undefined => {
+      const { args } = claude.startCommand({
+        dir: made.home,
+        model: 'haiku',
+        own: own.run,
+      } as RunSpec);
+      return args[args.indexOf('--setting-sources') + 1];
+    };
+    for (const level of ['read', 'edit', 'shell'] as const) {
+      const all = plan('all', 'claude-code', undefined, made, level);
+      expect(sources(all), level).toBe('user');
+      expect(names(all.native), level).toEqual(['helper']);
+      expect(all.without.join('\n'), level).toContain("the project's settings");
+      // The project's skills still come, listed by antctl.
+      expect(names(all.skills), level).toContain('ours');
+      const project = plan('project', 'claude-code', undefined, made, level);
+      expect(sources(project), level).toBe('');
+    }
+    expect(sources(plan('all', 'claude-code', undefined, made))).toBe('user,project,local');
+    expect(sources(plan('project', 'claude-code', undefined, made))).toBe('project');
   });
 
   it('gets exactly the names given, and says what the tool goes without', () => {

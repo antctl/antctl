@@ -506,7 +506,8 @@ async function startRun(
     options.mayChange === true ? true : options.keepPlan === true ? false : undefined;
   const { startFlowRun, installFlowLaneResolver } = await import('../flows/run.js');
   const { oneOffProject } = await import('./assign.js');
-  const { daemonAlive } = await import('../daemon/alive.js');
+  const { daemonAlive, helperRuns } = await import('../daemon/alive.js');
+  const { startHelperFor } = await import('./helper.js');
   const { withLedger } = await import('./open.js');
   const { callingSession } = await import('./session.js');
   const { openUiNow, uiToOpen } = await import('../ui/auto-open.js');
@@ -549,7 +550,7 @@ async function startRun(
         },
         project,
       );
-      const alive = (await daemonAlive(ctx.home.dir, ledger)).alive;
+      const alive = await helperRuns(ctx, ledger);
       // A session starting work with no UI open for its project opens it, as `assign` does (FR-17.08).
       const uiFolder = started.task
         ? await uiToOpen(ctx, ledger, noted?.session, started.task)
@@ -580,7 +581,6 @@ async function startRun(
   // A queued first step waits for the background helper: start it, as `assign` does (P42 point 6).
   const scripted = started.run.driver === 'script';
   if (!alive && (scripted || started.task?.state === 'queued')) {
-    const { startHelperFor } = await import('./helper.js');
     await startHelperFor(ctx, { running: false, work: true });
     alive = (
       await withLedger(ctx, (ledger) => daemonAlive(ctx.home.dir, ledger), { snapshot: false })

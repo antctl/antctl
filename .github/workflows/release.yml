@@ -2,6 +2,7 @@ name: Release
 
 # Pushing a tag vX.Y.Z publishes that version: the checks and the test suite run, then the package
 # goes to npm (trusted publishing, with provenance; no token) and a GitHub Release is created.
+# Each action is named by its commit, with its version beside it: to update one, change both.
 # Running it by hand (workflow_dispatch) is a dry run: everything runs, the publish is
 # `npm publish --dry-run` under a throwaway version, and no release is created.
 
@@ -27,7 +28,7 @@ jobs:
     name: version matches the tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: package.json version is the tag without its v
         shell: bash
         run: |
@@ -49,9 +50,9 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -68,9 +69,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -85,38 +86,69 @@ jobs:
           # GitHub's machines are slower than a developer's: each test gets three times as long.
           ANTCTL_TEST_TIMEOUT_SCALE: 3
 
-  publish:
-    name: publish to npm
-    needs: [checks, tests]
+  # Builds the package, with no right to publish and no cache another job wrote.
+  pack:
+    name: pack
+    needs: version
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
-      - name: npm new enough for trusted publishing (11.5.1 or later)
-        shell: bash
-        run: |
-          if [ "$(printf '%s\n' 11.5.1 "$(npm -v)" | sort -V | head -1)" != 11.5.1 ]; then
-            npm install -g npm@11
-          fi
-          npm -v
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: publish
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        run: npm publish --provenance --access public
-      - name: publish (dry run, under a throwaway version)
+      - name: a throwaway version for a dry run
         if: github.event_name != 'push' || github.ref_type != 'tag'
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
           npm version "$version-dryrun.$GITHUB_RUN_NUMBER" --no-git-tag-version
-          npm publish --provenance --access public --dry-run --tag dryrun
+      - name: build and pack
+        shell: bash
+        run: |
+          mkdir packed
+          npm pack --pack-destination packed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: packed/*.tgz
+          if-no-files-found: error
+
+  # The only job that may publish: it takes the packed file and runs none of the project's code, nor
+  # any package's.
+  publish:
+    name: publish to npm
+    needs: [checks, tests, pack]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: packed
+      - name: npm new enough for trusted publishing (11.5.1 or later)
+        shell: bash
+        run: |
+          if [ "$(printf '%s\n' 11.5.1 "$(npm -v)" | sort -V | head -1)" != 11.5.1 ]; then
+            npm install -g npm@11.5.1
+          fi
+          npm -v
+      - name: publish
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        run: npm publish ./packed/*.tgz --provenance --access public
+      - name: publish (dry run, under a throwaway version)
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        shell: bash
+        run: npm publish ./packed/*.tgz --provenance --access public --dry-run --tag dryrun
 
   release:
     name: GitHub Release

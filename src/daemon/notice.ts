@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { agentName } from '../tree/build.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { ENV_PREFIX, PRODUCT_NAME } from '../name.js';
+import { systemProgram } from '../proc/env.js';
 import { sessionName } from '../sessions/names.js';
 import { routedQuestions } from '../sessions/route.js';
 
@@ -71,7 +72,12 @@ export function showNotice(notice: Notice, platform: NodeJS.Platform = process.p
     args = [notice.title, notice.text];
   }
   try {
-    const child = spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true, env });
+    const child = spawn(systemProgram(program), args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env,
+    });
     // A program that isn't there is no notice, not a crash.
     child.on('error', () => undefined);
     child.unref();

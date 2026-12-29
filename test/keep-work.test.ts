@@ -123,7 +123,7 @@ describe('your ignored files stay', () => {
     const made = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'checkout', '--quiet', 'main');
     put(repo, '.env', 'mine\n');
-    const done = await fastForward(deps(), repo, first, made);
+    const done = await fastForward(deps(), repo, 'main', first, made);
     expect(done.ff.code, done.ff.stderr).toBe(0);
     expect(done.kept).toEqual(['.env']);
     expect(done.said).toEqual([]);

@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Ledger } from '../ledger/ledger.js';
+import { systemProgram } from '../proc/env.js';
 import type { PoolView } from '../quota/windows.js';
 
 /** A job that waits for quota counts when a plan gets room within this time: the night's work. */
@@ -94,7 +95,10 @@ export class KeepAwake {
     if (this.child) return;
     const command = awakeCommand(process.platform, process.pid);
     if (!command) return;
-    const child = spawn(command.program, command.args, { stdio: 'ignore', windowsHide: true });
+    const child = spawn(systemProgram(command.program), command.args, {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
     this.child = child;
     this.log('keeps the computer awake while jobs for later can run (on mains power)');
     child.once('error', (error) => this.log(`can't keep the computer awake: ${error.message}`));

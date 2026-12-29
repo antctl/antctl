@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { stripVTControlCharacters } from 'node:util';
 import { FileError } from './file-error.js';
 
 // PowerShell 5.1's `>` and Out-File write UTF-16 or UTF-8 with a BOM, and agents on Windows use it
@@ -38,6 +39,36 @@ export function decodeText(bytes: Uint8Array, file: string): string {
     throw new FileError(file, "the file isn't valid UTF-8", { fix: ENCODING_FIX });
   }
   return text.replace(/\r\n/g, '\n');
+}
+
+/**
+ * Text antctl didn't write (an agent's, a flow's), as it may be typed into a session or printed to a
+ * terminal: no escape codes, no control characters but line breaks, and none that turn the reading
+ * direction. A lone carriage return is a line break too, so every line shows as one.
+ */
+export function plainText(text: string): string {
+  return stripVTControlCharacters(text.replace(/\r\n?|[\u2028\u2029]/g, '\n'))
+    .replace(/\t/g, '  ')
+    .replace(/(?!\n)\p{Cc}|[\u202a-\u202e\u2066-\u2069]/gu, '');
+}
+
+/**
+ * Text of a file somebody else wrote, as one line to look at: a character that can't be seen, or that
+ * changes what a terminal shows, stands as its code, so nothing in the text is hidden.
+ */
+export function visibleText(text: string): string {
+  return text.replace(
+    /(?!\t)\p{Cc}|(?![\u200c\u200d])\p{Cf}|[\u2028\u2029]/gu,
+    (one) => `\\u{${one.codePointAt(0)!.toString(16)}}`,
+  );
+}
+
+/** Such a text of several lines: each one behind `| `, so none looks like antctl's own. */
+export function markedLines(text: string): string[] {
+  return text
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => `| ${visibleText(line)}`);
 }
 
 /** The largest file read at once, holding everything else for that moment. */

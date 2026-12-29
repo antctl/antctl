@@ -23,6 +23,7 @@ import {
   type HiddenValue,
   type SecretPattern,
 } from '../redact/patterns.js';
+import { resolveProgram } from '../proc/resolve.js';
 import { redactText } from '../redact/redact.js';
 import type { Settings } from '../settings/settings.js';
 import {
@@ -277,10 +278,12 @@ function sessionOf(session: ToolSession, vendor: string | undefined): SyncSessio
 }
 
 function git(folder: string, args: string[]): Promise<string | undefined> {
+  const program = resolveProgram({ command: 'git' }, process.env);
+  if (!program) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     execFile(
-      'git',
-      ['-C', folder, ...args],
+      program.program,
+      [...program.prefix, '-C', folder, ...args],
       { timeout: 30_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
       (error, stdout) => resolve(error ? undefined : stdout),
     );

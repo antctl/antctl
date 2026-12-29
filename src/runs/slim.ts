@@ -10,6 +10,7 @@ import {
   type Base,
   type ToolLevel,
   type Trim,
+  levelOfTools,
 } from '../adapters/contract.js';
 import { UsageError } from '../errors.js';
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
@@ -38,15 +39,21 @@ export interface Asked {
   baseFile?: string;
 }
 
-/** A task's `task.created` body read back as what it asked for. */
+/**
+ * A task's `task.created` body read back as what it asked for. A `tools` that stands for no level is
+ * refused: dropping it would give the run its person's or the settings' level, which may be more.
+ */
 export function askedOf(created: Record<string, unknown>): Asked {
-  const tools = created.tools;
+  const tools = levelOfTools(created.tools);
+  if (created.tools !== undefined && created.tools !== null && tools === undefined) {
+    throw new UsageError(`its tools, ${JSON.stringify(created.tools)}, are no tool level`, {
+      fix: `use one of ${TOOL_LEVELS.join(', ')}`,
+    });
+  }
   const base = created.base;
   const baseFile = created.base_file;
   return {
-    ...(typeof tools === 'string' && (TOOL_LEVELS as readonly string[]).includes(tools)
-      ? { tools: tools as ToolLevel }
-      : {}),
+    ...(tools === undefined ? {} : { tools }),
     ...(base === 'slim' || base === 'full' || base === 'file' ? { base } : {}),
     ...(typeof baseFile === 'string' ? { baseFile } : {}),
   };

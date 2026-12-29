@@ -22,6 +22,8 @@ import { dispatch, type DispatchDeps } from '../src/daemon/dispatch.js';
 import { diskWaits } from '../src/disk/budget.js';
 import { cleanUpDisk } from '../src/disk/cleanup.js';
 import { diskUse, measureNow } from '../src/disk/measure.js';
+import { startFolder } from '../src/history/project.js';
+import { blobFile, projectFilePath, putBlob } from '../src/history/store.js';
 import { ModHost } from '../src/host/client.js';
 import { DISK_EVENTS, WORKTREE_EVENTS, type Ledger } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
@@ -33,6 +35,7 @@ import { SETTINGS_FILE } from '../src/name.js';
 import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import { addFakeTool } from './fake-adapter.js';
 import { addGoal, assign, core, ok } from './goal-helpers.js';
+import { tempDir } from './helpers.js';
 import { answerReport, endEntry, startFlow } from './p26-helpers.js';
 import { scratchRepo } from './repo-helpers.js';
 import { folder } from './work-helpers.js';
@@ -244,6 +247,58 @@ describe('the files of ended flow runs', () => {
     expect(cleaned.flows).toEqual([path.basename(old)]);
     expect(existsSync(old)).toBe(false);
     for (const dir of [kept, running, unknown]) expect(existsSync(dir), dir).toBe(true);
+  });
+});
+
+describe("file history's store", () => {
+  it('loses what no change and no folder names any more, never while a run is on', async () => {
+    const f = await fleet();
+    const put = (text: string) => putBlob(f.home, Buffer.from(text));
+    const nobody = await put('nobody\n');
+    const before = await put('before\n');
+    await f.ledger.recordFiles([
+      {
+        path: projectFilePath('shop', 'x.txt'),
+        hash: null,
+        text: null,
+        stat: null,
+        kind: 'deleted',
+        store: { before, after: null },
+        project: 'shop',
+      },
+    ]);
+    const hour = 3600_000;
+    const pass = async (hours: number): Promise<number> => {
+      const now = Date.now() + hours * hour;
+      return (await cleanUpDisk({ ...f, settings: SETTINGS, now }, { full: true })).versions;
+    };
+    // What the folders hold isn't known before a start has listed one.
+    expect(await pass(2)).toBe(0);
+    const notes = tempDir();
+    writeFileSync(path.join(notes, 'a.txt'), 'now\n');
+    utimesSync(path.join(notes, 'a.txt'), new Date(0), new Date(0));
+    const { start } = await startFolder(f.home, {
+      project: 'notes',
+      folder: notes,
+      leftOut: { names: [], paths: [] },
+      capBytes: 1024,
+      budgetBytes: null,
+      used: () => Promise.resolve(0),
+    });
+    const run = await f.ledger.startRun({
+      kind: 'wake',
+      lane: 'fake/env',
+      why: 'test',
+      effort: 'low',
+      agent: 'person:ana',
+    });
+    expect(await pass(4)).toBe(0);
+    await f.ledger.endRun(run.id, { reason: 'finished' });
+    expect(await pass(6)).toBe(1);
+    const there = [nobody, before, start.files.get('a.txt')!.hash!].map((hash) =>
+      existsSync(blobFile(f.home, hash)),
+    );
+    expect(there).toEqual([false, true, true]);
   });
 });
 

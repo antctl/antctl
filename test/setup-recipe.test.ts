@@ -4,6 +4,7 @@
 // environment, so a second worktree's install links from the store; a tool's folder shared per
 // lockfile; copied local files only for agents granted them, their values hidden; `[servers] env`
 // in the run's environment and `[servers] stop` run as it ends. Every repository is a scratch one.
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -24,11 +25,12 @@ import { PartsLoader } from '../src/mods/loader.js';
 import { PipeServer } from '../src/pipe/server.js';
 import { startTask, type StartDeps, type StartOutcome } from '../src/runs/start.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
+import { prepareDeps, settleDeps } from '../src/worktrees/deps.js';
 import { readRecipe } from '../src/worktrees/recipe.js';
 import { addFakeTool } from './fake-adapter.js';
 import { FakeStore } from './fake-store.js';
 import { addGoal, assign, core, ok } from './goal-helpers.js';
-import { REPO_DIR } from './helpers.js';
+import { REPO_DIR, tempDir } from './helpers.js';
 import { git as g, scratchRepo } from './repo-helpers.js';
 import { folder } from './work-helpers.js';
 
@@ -192,6 +194,33 @@ describe('shared dependency stores (FR-06.06)', () => {
     expect((await f.ledger.task(done))?.state).toBe('done');
     expect(existsSync(path.join(copy, 'x.txt'))).toBe(true);
   }, 60_000);
+});
+
+describe('a shared folder after the run (FR-06.07)', () => {
+  it('goes under the lockfile the run left, and not after a run that was cut off', () => {
+    const home = tempDir();
+    const worktree = tempDir();
+    const lockfile = path.join(worktree, 'Gemfile.lock');
+    const input = {
+      home,
+      project: 'shop',
+      repo: worktree,
+      worktree,
+      recipe: { deps: [{ tool: 'bundler', folder: 'vendor', lockfile: 'Gemfile.lock' }] },
+      table: new Map(),
+      given: [],
+      sources: new Map(),
+    };
+    writeFileSync(lockfile, 'rake 13\n');
+    const prepared = prepareDeps(input);
+    mkdirSync(path.join(worktree, 'vendor'));
+    writeFileSync(lockfile, 'rake 14\n');
+    expect(settleDeps(prepared, false)).toEqual([]);
+    expect(existsSync(deps(home))).toBe(false);
+    expect(settleDeps(prepared, true)).toEqual([]);
+    const hash = createHash('sha256').update('rake 14\n').digest('hex').slice(0, 12);
+    expect(readdirSync(deps(home))).toEqual([`bundler-${hash}`]);
+  });
 });
 
 describe('copied local files (FR-07.09, ADR-0012 §5)', () => {
