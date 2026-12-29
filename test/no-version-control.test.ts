@@ -222,6 +222,22 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     expect(listed).toMatch(/changed {2}project:notes\/a\.txt {2}\+1 −1/);
     expect(listed).toMatch(/created {2}project:notes\/docs\/x\.txt {2}\+1 −0/);
     expect(listed).toMatch(/deleted {2}project:notes\/b\.txt {2}\+0 −1/);
+    // `diff <task>` shows the lines, the same as `diff --run` of its one run.
+    const diff = await ok(f.home, ['diff', id.slice(-8)]);
+    expect(diff).toContain('-first a\n');
+    expect(diff).toContain('-first b\n');
+    expect(diff).toContain('+++ b/docs/x.txt');
+    expect(diff).toBe(await ok(f.home, ['diff', '--run', runId.slice(-8)]));
+    const json = JSON.parse(await ok(f.home, ['diff', id.slice(-8), '--json'])) as unknown;
+    expect(json).toMatchObject({
+      kind: 'files',
+      task: id,
+      files: [
+        { path: 'project:notes/a.txt', added: 1, removed: 1 },
+        { path: 'project:notes/b.txt', added: 0, removed: 1 },
+        { path: 'project:notes/docs/x.txt', added: 1, removed: 0 },
+      ],
+    });
     // A file's own history, by its name in file history or its path in the folder.
     expect(await ok(f.home, ['history', 'project:notes/a.txt'])).toMatch(/changed {2}\+1 −1/);
     const fromFolder = await cliIn(f.home, f.notes, [

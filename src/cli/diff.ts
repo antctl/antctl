@@ -77,29 +77,13 @@ async function taskDiff(ctx: Context, ledger: Ledger, id: string) {
       };
     }
   }
-  // Fallback: file-history rows recorded for this task's runs (non-git folder).
-  const runs = await ledger.runs(id);
-  const files: DiffFileStat[] = [];
-  const lines: string[] = [];
-  for (const run of runs) {
-    const changes = await seenChanges(visible, await ledger.runFileChanges(run.id));
-    for (const one of changes) {
-      const body = one.body as { path?: string; added?: number; removed?: number };
-      const file = body.path ?? '';
-      const added = body.added ?? 0;
-      const removed = body.removed ?? 0;
-      if (!file) continue;
-      files.push({ path: file, added, removed });
-      lines.push(`${file} (+${added}/-${removed})`);
-    }
+  // Fallback: what file history recorded for its runs, which worked in the folder itself.
+  const changes: HistoryRow[] = [];
+  for (const run of await ledger.runs(id)) {
+    changes.push(...(await seenChanges(visible, await ledger.runFileChanges(run.id))));
   }
-  return {
-    kind: 'files' as const,
-    task: id,
-    project: task.project,
-    files,
-    diff: lines.join('\n'),
-  };
+  const { files, diff } = await recordedDiff(ledger, ctx.home.dir, changes);
+  return { kind: 'files' as const, task: id, project: task.project, files, diff };
 }
 
 /** What a recorded change's version holds: its text, null for no file, or why it can't be shown. */
@@ -125,12 +109,12 @@ async function versionText(
   return typeof text === 'string' ? text : { why: `its ${side} version was scrubbed` };
 }
 
-/** A file of a run's recorded changes, net over the run. */
+/** A file of the recorded changes of a run, or of a task's runs, net over them. */
 export interface RunDiffFile extends DiffFileStat {
   change: 'created' | 'changed' | 'deleted';
 }
 
-/** The slice of a file.changed row `diff --run` reads. */
+/** The slice of a file.changed row `diff` reads. */
 interface ChangeBody {
   path: string;
   change: 'created' | 'changed' | 'deleted';
@@ -140,10 +124,14 @@ interface ChangeBody {
 }
 
 /**
- * The unified diff of the file changes recorded for a run, from the store: each file from the
- * version before the run's first change to it to the version after its last.
+ * The unified diff of the file changes recorded for a run, or for a task's runs in their order, from
+ * the store: each file from the version before the first change to it to the version after the last.
  */
-async function recordedDiff(ledger: Ledger, home: string, run: string, changes: HistoryRow[]) {
+async function recordedDiff(
+  ledger: Ledger,
+  home: string,
+  changes: readonly HistoryRow[],
+): Promise<{ files: RunDiffFile[]; diff: string }> {
   const bodies = new Map<string, ChangeBody[]>();
   for (const row of changes) {
     const body = row.body as ChangeBody;
@@ -189,7 +177,7 @@ async function recordedDiff(ledger: Ledger, home: string, run: string, changes: 
       ].join('\n'),
     );
   }
-  return { kind: 'files' as const, run, files, diff: parts.join('\n') };
+  return { files, diff: parts.join('\n') };
 }
 
 export const diffCommand: CommandSpec = {
@@ -221,10 +209,14 @@ export const diffCommand: CommandSpec = {
       const row = await ledger.run(run);
       if (row && !visible.all) await mustSee(visible, await projectOfRun(ledger, row));
       const changes = await seenChanges(visible, await ledger.runFileChanges(run));
-      if (changes.length > 0) return recordedDiff(ledger, ctx.home.dir, run, changes);
       // A worktree run records no file changes: its task's handed-in commit is its diff.
       const task = row?.task;
-      return task ? taskDiff(ctx, ledger, task) : recordedDiff(ledger, ctx.home.dir, run, []);
+      if (changes.length === 0 && task) return taskDiff(ctx, ledger, task);
+      return {
+        kind: 'files' as const,
+        run,
+        ...(await recordedDiff(ledger, ctx.home.dir, changes)),
+      };
     });
     if (ctx.json) {
       ctx.io.stdout(`${JSON.stringify(out, null, 2)}\n`);
