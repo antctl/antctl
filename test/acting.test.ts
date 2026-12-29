@@ -289,8 +289,11 @@ describe('the parent chain (P05 point 0.2)', () => {
       copyFileSync(path.join(system32, 'whoami.exe'), path.join(dir, 'powershell.exe'));
       const tree = pathToFileURL(path.join(path.dirname(BIN), 'proc', 'tree.js')).href;
       const env = envWith({});
-      // Some agent tools set this for their commands; a plain terminal doesn't.
-      delete env.NoDefaultCurrentDirectoryInExePath;
+      // Some agent tools set this for their commands; a plain terminal doesn't. The test runner
+      // writes its name in capitals.
+      for (const name of Object.keys(env)) {
+        if (/^NoDefaultCurrentDirectoryInExePath$/i.test(name)) delete env[name];
+      }
       const ran = spawnSync(
         process.execPath,
         [
