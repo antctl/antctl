@@ -12198,14 +12198,20 @@ export class Ledger {
     });
   }
 
-  /** The goals of the flow runs still going that are parts of a goal's flow, however deep. Inside a write. */
+  /**
+   * The goals of the flow runs still going that are parts of a goal's flow, however deep, each after
+   * the one it is a part of. Inside a write.
+   */
   private flowPartGoalsInside(goal: string): string[] {
     const run = this.db.prepare('SELECT id FROM flow_runs WHERE goal = ?').get(goal);
     if (!run) return [];
     return this.db
       .prepare(
-        `${FLOW_TREE} SELECT tree.goal FROM tree JOIN flow_runs f ON f.id = tree.id
-         WHERE f.state <> 'ended' AND tree.goal <> ?`,
+        `WITH RECURSIVE tree(id, goal, state, depth) AS (
+           SELECT id, goal, state, 0 FROM flow_runs WHERE id = ?
+           UNION SELECT r.id, r.goal, r.state, tree.depth + 1 FROM flow_runs r
+             JOIN flow_entries e ON e.id = r.parent_entry JOIN tree ON e.run = tree.id)
+         SELECT goal FROM tree WHERE state <> 'ended' AND goal <> ? ORDER BY depth, id`,
       )
       .all(String(run.id), goal)
       .map((raw) => String(raw.goal));
@@ -13520,6 +13526,7 @@ export class Ledger {
             to: hash,
             ...(change.why === undefined ? {} : { why: change.why }),
             ...(change.lead === undefined ? {} : { lead: change.lead }),
+            ...(change.lead !== undefined || this.caller.kind === 'run' ? { byAgent: true } : {}),
           },
         },
         run.project,

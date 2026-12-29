@@ -25,7 +25,7 @@ import { PartsLoader } from '../src/mods/loader.js';
 import { endTask } from '../src/runs/end.js';
 import { endLeftoverRuns } from '../src/runs/leftovers.js';
 import { recordReport } from '../src/runs/runner.js';
-import { agentOfOwner } from '../src/runs/start.js';
+import { agentOfOwner, scriptByAgent } from '../src/runs/start.js';
 import { ledgerFile } from '../src/home/home.js';
 import type { TreeNode } from '../src/tree/build.js';
 import { runWaiting } from '../src/tree/flow-rows.js';
@@ -86,7 +86,10 @@ async function play(names: string[] = []): Promise<Play> {
       start: async (name, project, part) => {
         const started = await ledger.startFlow({
           flow: name,
-          source: `[[step]]\nid = "only"\nwho = "${LANE}"\n`,
+          // A flow named middle is a script with a part of its own.
+          ...(name === 'middle'
+            ? { source: `return (await part('other')).answer;`, script: { atOnce: 0 } }
+            : { source: `[[step]]\nid = "only"\nwho = "${LANE}"\n` }),
           input: part.input,
           project,
           parentEntry: part.parentEntry,
@@ -544,6 +547,23 @@ describe('parts of your flows in a script', () => {
         script: { atOnce: 0 },
       }),
     ).rejects.toThrow(/is over/);
+  });
+
+  it('stops with one that is a part of a part, the outer one first', async () => {
+    const p = await play();
+    mkdirSync(path.join(p.home, 'flows'), { recursive: true });
+    writeFileSync(path.join(p.home, 'flows', 'middle.js'), `return (await part('other')).answer;`);
+    const { id, inner: middle } = await withPart(p, `return (await part('middle')).answer;`);
+    for (let n = 0; n < 5 && (await p.ledger.flowRuns()).length < 3; n += 1) await p.pass();
+    const runs = await p.ledger.flowRuns();
+    expect(runs, JSON.stringify(await p.state(middle.id))).toHaveLength(3);
+    const inner = runs.find((one) => one.id !== id && one.id !== middle.id)!;
+    await p.ledger.stopFlow(id);
+    for (const one of [id, middle.id, inner.id]) expect((await p.state(one)).state).toBe('ended');
+    // Nothing of an inner one moved an outer one on.
+    expect(await p.ledger.flowEntries(middle.id)).toHaveLength(1);
+    expect((await p.ledger.flowRun(middle.id))!.why).toContain('cancelled');
+    for (const one of runs) expect((await p.ledger.goal(one.goal))!.state).toBe('cancelled');
   });
 
   it('stops when another was first', async () => {
@@ -1286,4 +1306,19 @@ describe('a ledger that has read no flow yet', () => {
     closers.push(() => ledger.close());
     expect((await ledger.scriptGoOn(id, 'go', 'you')).state).toBe('running');
   });
+});
+
+it('an agent’s change of a script makes it the agent’s, yours makes it yours again', async () => {
+  const p = await play();
+  const { id } = await p.start(`return ${agent('a')};`);
+  await p.pass();
+  const byAgent = async (label: string): Promise<boolean> => {
+    await p.pass();
+    return scriptByAgent(p.ledger, (await p.ledger.task((await p.call(id, label)).task))!);
+  };
+  expect(await byAgent('a')).toBe(false);
+  await p.ledger.changeScript(id, { source: `return ${agent('b')};`, how: 'goOn', lead: 'x' });
+  expect(await byAgent('b')).toBe(true);
+  await p.ledger.changeScript(id, { source: `return ${agent('c')};`, how: 'goOn' });
+  expect(await byAgent('c')).toBe(false);
 });

@@ -185,10 +185,12 @@ export async function refuseStart(
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-/** True for a call of a flow script that an agent gave with its start. */
-async function scriptByAgent(ledger: Ledger, task: TaskRow): Promise<boolean> {
+/** True for a call of a flow script that an agent wrote: with its start, or as its latest change. */
+export async function scriptByAgent(ledger: Ledger, task: TaskRow): Promise<boolean> {
   const entry = task.flowEntry === null ? undefined : await ledger.flowEntry(task.flowEntry);
-  return entry !== undefined && (await ledger.scriptState(entry.run))?.options.byAgent === true;
+  const state = entry === undefined ? undefined : await ledger.scriptState(entry.run);
+  const changed = state?.edits.findLast((one) => one.patch.to !== undefined);
+  return (changed ? changed.patch.byAgent : state?.options.byAgent) === true;
 }
 
 /** The run's agent and kind from a task's owner (FR-09.08, FR-09.20). */

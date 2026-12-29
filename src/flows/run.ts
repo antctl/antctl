@@ -191,7 +191,7 @@ async function onlyWithinYours(
     if (raw['paid_use'] === true) ledger.onlyYou('flow start with paid_use');
     const own = ownSetupValue(raw['own_setup']);
     if (own === undefined) continue;
-    const who = typeof raw['who'] === 'string' ? raw['who'].replace(/^person:/, '') : '';
+    const who = typeof raw['who'] === 'string' ? raw['who'].replace(/^(person|process):/, '') : '';
     const agent = actors.persons.includes(who)
       ? `person:${who}`
       : actors.processes.includes(who)
