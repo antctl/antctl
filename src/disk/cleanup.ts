@@ -2,8 +2,8 @@
 // with no model. Each cycle it removes the worktrees the job may remove (a final task's own, and a
 // retired person's reused one once its task moved) and the browser copies of final tasks; at most
 // hourly, or when a budget is used up, it also deletes stale build output (the recipe's
-// `build_output` folders untouched for `[disk] stale_output_days`) and runs `git worktree prune` in
-// each project, and deletes the files of flow runs that ended `[disk] flow_files_days` ago
+// `build_output` folders untouched for `[disk] stale_output_days`), makes git forget its own copies
+// whose folder is gone in each project, and deletes the files of flow runs that ended `[disk] flow_files_days` ago
 // (`runs/flows/<run>/`) and the file versions in file history's store that nothing names. A
 // worktree it can't remove is tried again later, and the first time it's told to a person with the
 // `disk-cleanup` ability who works in that project, else to you. It only ever deletes inside

@@ -359,6 +359,8 @@ export async function handInWork(
 ): Promise<Record<string, unknown>> {
   const git = gitEnvOf(deps);
   const dir = worktree.dir;
+  // Without it git takes a repository the copy lies in for it, such as your own checkout.
+  if (!existsSync(path.join(dir, '.git'))) throw new AppError('its .git is gone');
   const branch =
     (await gitOut(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'])) || worktree.row.branch;
   const title = task.title.trim() || `Task ${shortId(task.id)}`;
