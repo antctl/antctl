@@ -370,7 +370,8 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
     // From another one to main: your checkout goes with it.
     meanwhile.does = () => void g(repo, 'checkout', '--quiet', 'main');
     expect(await merge('--undo')).not.toBe(merged);
-    expect(g(repo, 'status', '--porcelain')).toBe('');
+    // Written as your checkout's own line-ending setting says, which `g` turns off: not an edit.
+    expect(g(repo, '-c', 'core.autocrlf=true', 'status', '--porcelain')).toBe('');
     expect(readFileSync(path.join(repo, 'feature.txt'), 'utf8').trim()).toBe('old');
   });
 
