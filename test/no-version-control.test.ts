@@ -283,7 +283,7 @@ describe('file history of a run in a folder without version control (FR-12.29, F
   it('reads at a start only the files not as the last start found them', async () => {
     const [home, notes] = [tempDir(), tempDir()];
     const file = path.join(notes, 'a.txt');
-    // The same size and time whatever is in it, so only a look inside tells.
+    // The same size and time whatever is in it, as a copy that keeps a file's time has.
     const write = (text: string): void => {
       writeFileSync(file, text);
       utimesSync(file, new Date('2030-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
@@ -303,11 +303,17 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     write('one\n');
     expect(await found()).toBe(one);
     write('two\n');
-    expect(await found()).toBe(one);
-    // Nothing is trusted whose content isn't there to go back to.
-    rmSync(blobFile(home, one!));
     expect(await found()).toBe(two);
-    expect(existsSync(blobFile(home, two!))).toBe(true);
+    // What the last start noted is taken as it is: here the other content's name.
+    write('one\n');
+    expect(await found()).toBe(one);
+    const lists = path.join(home, 'history', 'seen');
+    const list = path.join(lists, readdirSync(lists)[0]!);
+    writeFileSync(list, readFileSync(list, 'utf8').replace(one!, two!));
+    expect(await found()).toBe(two);
+    // Nothing is trusted whose content isn't there to go back to.
+    rmSync(blobFile(home, two!));
+    expect(await found()).toBe(one);
   });
 
   it('undoes one file of a run, then the whole run, yours only, each undo a change', async () => {

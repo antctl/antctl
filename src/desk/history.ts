@@ -35,6 +35,7 @@ import {
   sha256,
   storeBytes,
   type SeenFile,
+  wantBlob,
 } from '../history/store.js';
 import type { FileChange, Ledger, RunFile } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
@@ -64,6 +65,7 @@ export interface ChatHistoryDeps {
 interface Seen {
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
   hash?: string;
 }
 
@@ -184,7 +186,9 @@ export class ChatHistory {
               const abs = path.join(space, ...rel.split('/'));
               if (inColony && folderWithin(abs, home)) return;
               const stat = await lstat(abs).catch(() => undefined);
-              if (stat?.isFile()) found.set(rel, { abs, size: stat.size, mtimeMs: stat.mtimeMs });
+              if (!stat?.isFile()) return;
+              const { size, mtimeMs, ctimeMs } = stat;
+              found.set(rel, { abs, size, mtimeMs, ctimeMs });
             }),
           );
         }
@@ -271,7 +275,8 @@ export class ChatHistory {
     for (const rel of [...found.keys()].sort()) {
       const file = found.get(rel)!;
       const was = old?.get(rel);
-      if (was && was.size === file.size && was.mtimeMs === file.mtimeMs) {
+      const { size, mtimeMs, ctimeMs } = file;
+      if (was?.size === size && was.mtimeMs === mtimeMs && was.ctimeMs === ctimeMs) {
         files.set(rel, was);
         continue;
       }
@@ -286,13 +291,14 @@ export class ChatHistory {
           // Listed, not copied; read only for a change, to tell a touch from an edit.
           seen =
             old === undefined
-              ? { size: file.size, mtimeMs: file.mtimeMs }
-              : { size: file.size, mtimeMs: file.mtimeMs, hash: await hashFile(file.abs) };
+              ? { size, mtimeMs, ctimeMs }
+              : { size, mtimeMs, ctimeMs, hash: await hashFile(file.abs) };
         } else {
           const bytes = await readFile(file.abs);
           const hash = sha256(bytes);
-          seen = { size: file.size, mtimeMs: file.mtimeMs, hash };
-          if (was?.hash !== hash && !hasBlob(home, hash) && !hasSecret(bytes)) {
+          seen = { size, mtimeMs, ctimeMs, hash };
+          if (hasBlob(home, hash)) await wantBlob(home, hash);
+          else if (was?.hash !== hash && !hasSecret(bytes)) {
             if (disk.budgetBytes === null) await putBlob(home, bytes);
             else pending.push({ abs: file.abs, hash, size: bytes.length });
           }

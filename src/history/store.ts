@@ -56,13 +56,17 @@ export function hasBlob(home: string, hash: string): boolean {
   return existsSync(blobFile(home, hash));
 }
 
+/** A content the store has is wanted again: the cleanup leaves what is new here. */
+export async function wantBlob(home: string, hash: string): Promise<void> {
+  await utimes(blobFile(home, hash), new Date(), new Date()).catch(() => undefined);
+}
+
 /** Stores `bytes` once (a content already there is kept); its hash. */
 export async function putBlob(home: string, bytes: Uint8Array): Promise<string> {
   const hash = sha256(bytes);
   const file = blobFile(home, hash);
   if (existsSync(file)) {
-    // Wanted again: the cleanup leaves what is new here.
-    await utimes(file, new Date(), new Date()).catch(() => undefined);
+    await wantBlob(home, hash);
     return hash;
   }
   await mkdir(path.dirname(file), { recursive: true });
@@ -82,6 +86,8 @@ export async function putBlob(home: string, bytes: Uint8Array): Promise<string> 
 export interface SeenFile {
   size: number;
   mtimeMs: number;
+  /** When anything of it last changed: a copy that keeps a file's time can't keep this one. */
+  ctimeMs: number;
   hash: string;
 }
 
@@ -107,10 +113,10 @@ async function readList(file: string): Promise<Map<string, SeenFile>> {
   const seen = new Map<string, SeenFile>();
   try {
     const kept = JSON.parse(await readFile(file, 'utf8')) as {
-      files: Record<string, [number, number, string]>;
+      files: Record<string, [number, number, string, number]>;
     };
-    for (const [rel, [size, mtimeMs, hash]] of Object.entries(kept.files)) {
-      if (/^[0-9a-f]{64}$/.test(hash)) seen.set(rel, { size, mtimeMs, hash });
+    for (const [rel, [size, mtimeMs, hash, ctimeMs]] of Object.entries(kept.files)) {
+      if (/^[0-9a-f]{64}$/.test(hash)) seen.set(rel, { size, mtimeMs, ctimeMs, hash });
     }
   } catch {
     // Everything is read again.
@@ -122,13 +128,13 @@ async function readList(file: string): Promise<Map<string, SeenFile>> {
 export async function keepSeen(
   home: string,
   folder: string,
-  files: ReadonlyMap<string, { size: number; mtimeMs: number; hash?: string }>,
+  files: ReadonlyMap<string, { size: number; mtimeMs: number; ctimeMs: number; hash?: string }>,
   since: number,
 ): Promise<void> {
-  const kept: Record<string, [number, number, string]> = {};
-  for (const [rel, { size, mtimeMs, hash }] of files) {
+  const kept: Record<string, [number, number, string, number]> = {};
+  for (const [rel, { size, mtimeMs, ctimeMs, hash }] of files) {
     if (hash === undefined || mtimeMs > since - JUST_CHANGED_MS || !hasBlob(home, hash)) continue;
-    kept[rel] = [size, mtimeMs, hash];
+    kept[rel] = [size, mtimeMs, hash, ctimeMs];
   }
   const file = seenFile(home, folder);
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;

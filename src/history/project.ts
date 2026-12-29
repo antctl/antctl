@@ -32,6 +32,7 @@ import {
   sha256,
   storeBytes,
   type SeenFile,
+  wantBlob,
 } from './store.js';
 
 /** Paths on Windows compare without case. */
@@ -138,6 +139,7 @@ export interface Found {
   abs: string;
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
 }
 
 /** True for a file the last start found as it is now, its content still in the store. */
@@ -146,6 +148,7 @@ export function isAsSeen(home: string, was: SeenFile | undefined, now: Found): w
     was !== undefined &&
     was.size === now.size &&
     was.mtimeMs === now.mtimeMs &&
+    was.ctimeMs === now.ctimeMs &&
     hasBlob(home, was.hash)
   );
 }
@@ -188,7 +191,10 @@ export async function walkFolder(
         await walk(abs, rel);
       } else if (entry.isFile()) {
         const stat = await lstat(abs).catch(() => undefined);
-        if (stat?.isFile()) found.set(rel, { abs, size: stat.size, mtimeMs: stat.mtimeMs });
+        if (stat?.isFile()) {
+          const { size, mtimeMs, ctimeMs } = stat;
+          found.set(rel, { abs, size, mtimeMs, ctimeMs });
+        }
       }
     }
   };
@@ -200,6 +206,7 @@ export async function walkFolder(
 interface Seen {
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
   hash?: string;
 }
 
@@ -246,7 +253,7 @@ export async function startFolder(
   for (const rel of [...found.keys()].sort()) {
     const file = found.get(rel)!;
     if (file.size > input.capBytes) {
-      files.set(rel, { size: file.size, mtimeMs: file.mtimeMs });
+      files.set(rel, { size: file.size, mtimeMs: file.mtimeMs, ctimeMs: file.ctimeMs });
       continue;
     }
     const was = known.get(rel);
@@ -261,8 +268,12 @@ export async function startFolder(
       continue; // gone, or locked: left out, as if it weren't there
     }
     const hash = sha256(bytes);
-    files.set(rel, { size: file.size, mtimeMs: file.mtimeMs, hash });
-    if (hasBlob(home, hash) || hasSecret(bytes)) continue;
+    files.set(rel, { size: file.size, mtimeMs: file.mtimeMs, ctimeMs: file.ctimeMs, hash });
+    if (hasBlob(home, hash)) {
+      await wantBlob(home, hash);
+      continue;
+    }
+    if (hasSecret(bytes)) continue;
     if (budgeted) pending.push({ rel, abs: file.abs, hash, size: bytes.length });
     else await putBlob(home, bytes);
   }
@@ -337,7 +348,9 @@ export async function endFolder(
   for (const rel of [...found.keys()].sort()) {
     const file = found.get(rel)!;
     const old = start.files.get(rel);
-    if (old && old.size === file.size && old.mtimeMs === file.mtimeMs) continue;
+    if (old?.size === file.size && old.mtimeMs === file.mtimeMs && old.ctimeMs === file.ctimeMs) {
+      continue;
+    }
     let hash: string;
     let after: string | false;
     try {
