@@ -5,7 +5,7 @@
 // the person's one task at a time; another task's uncommitted changes refuse the start; a final
 // task's worktree is removed, an `EBUSY` retried and then left to the cleanup job. Every repository
 // here is a scratch one the test makes, with a bare repository as its `origin`.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -388,6 +388,47 @@ describe('removing a worktree (ADR-0013 §8, FR-14.10)', () => {
     expect(removed.removed).toBe(true);
     expect(existsSync(path.join(f.home, row.path))).toBe(false);
     expect(g(f.repo, 'worktree', 'list')).not.toContain(id.slice(-8));
+  });
+
+  it("deletes what git leaves of a copy after it took the copy's .git, never what a link in it points to", async () => {
+    const f = await fleet();
+    const id = await give(f, 'go fake:status=failed');
+    await run(f, id);
+    const row = (await f.ledger.worktreeOf(id))!;
+    const dir = path.join(f.home, row.path);
+    // Deeper than the shared folders' links, as pnpm's are.
+    const deep = path.join(dir, 'node_modules', '.pnpm', 'b', 'node_modules');
+    const target = path.join(dir, 'node_modules', '.pnpm', 'a');
+    const outside = tempDir();
+    writeFileSync(path.join(outside, 'kept.txt'), 'kept');
+    mkdirSync(deep, { recursive: true });
+    mkdirSync(target);
+    symlinkSync(target, path.join(deep, 'gone'), 'junction');
+    symlinkSync(outside, path.join(deep, 'outside'), 'junction');
+    const deps: WorktreeDeps = {
+      ledger: f.ledger,
+      home: f.home,
+      git: f.git,
+      wait: () => Promise.resolve(),
+      // As git 2.36 on Windows: it stops at the link whose target it deleted, its `.git` gone.
+      remove: () => {
+        rmSync(target, { recursive: true });
+        rmSync(path.join(dir, '.git'));
+        return Promise.resolve({
+          code: 255,
+          signal: null,
+          stdout: '',
+          stderr: `error: failed to delete '${dir}': Directory not empty`,
+          timedOut: false,
+          ms: 1,
+        });
+      },
+    };
+    const removal = await removeWorktree(deps, row, { why: 'test', evenIfUnsaved: true });
+    expect(removal.removed, removal.why).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    expect(readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('kept');
+    expect(await f.ledger.worktreeOf(id)).toBeUndefined();
   });
 
   it("lists a retired person's reused worktree once its task is final", async () => {

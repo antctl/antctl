@@ -604,11 +604,21 @@ export async function removeWorktree(
       break;
     }
     const result = await remove(row.repo, dir);
-    if (result.code === 0 && !existsSync(dir)) {
+    // Git on Windows stops at a link whose target it has deleted before (pnpm's packages), with
+    // the copy's `.git` gone already, and never takes the rest for a copy again: it's deleted here.
+    const left =
+      existsSync(dir) && !existsSync(path.join(dir, '.git'))
+        ? await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).then(
+            () => undefined,
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+          )
+        : undefined;
+    if (!existsSync(dir)) {
       why = undefined;
       break;
     }
-    why = result.code === 0 ? 'its folder is still there' : gitWhy(result);
+    // The first try's reason: what git says of a half-removed copy after it explains nothing.
+    why ??= left ?? (result.code === 0 ? 'its folder is still there' : gitWhy(result));
     if (attempt < tries) await (deps.wait ?? sleep)(200 * 2 ** (attempt - 1));
   }
   if (why !== undefined) return { removed: false, tries, why };
