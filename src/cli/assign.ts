@@ -42,6 +42,7 @@ import { COMMAND, NO_AUTO_DAEMON_ENV, PRODUCT_NAME } from '../name.js';
 import { hasVersionControl, projectFolder } from '../history/project.js';
 import { parseAgentRef } from '../agents/names.js';
 import { firstJobLines, toolsRunInWords } from '../agents/reach.js';
+import { helperRuns } from '../daemon/alive.js';
 import { daemonStartedLine } from '../daemon/idle.js';
 import { isCapped } from '../lanes/caps.js';
 import { resolveLane } from '../lanes/resolve.js';
@@ -59,7 +60,6 @@ import { callingSession } from './session.js';
 import { openUiNow, uiToOpen, type UiOpen } from '../ui/auto-open.js';
 import type { KeptRow } from '../ledger/ledger.js';
 import type { CommandSpec, Context } from './context.js';
-import { helperRuns } from './helper.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
 

@@ -504,8 +504,8 @@ async function startRun(
     options.mayChange === true ? true : options.keepPlan === true ? false : undefined;
   const { startFlowRun, installFlowLaneResolver } = await import('../flows/run.js');
   const { oneOffProject } = await import('./assign.js');
-  const { daemonAlive } = await import('../daemon/alive.js');
-  const { helperRuns, startHelperFor } = await import('./helper.js');
+  const { daemonAlive, helperRuns } = await import('../daemon/alive.js');
+  const { startHelperFor } = await import('./helper.js');
   const { withLedger } = await import('./open.js');
   const { callingSession } = await import('./session.js');
   const { openUiNow, uiToOpen } = await import('../ui/auto-open.js');

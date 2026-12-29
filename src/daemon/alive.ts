@@ -4,12 +4,17 @@
 // so a daemon from an older build (no daemon file) is still seen and a colony that never started
 // one skips the walk.
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { Context } from '../cli/context.js';
 import type { Ledger } from '../ledger/ledger.js';
+import { NO_AUTO_DAEMON_ENV } from '../name.js';
 import { pingPipe } from '../pipe/raw.js';
 import { readDaemonFile } from './daemon-file.js';
 
 /** How long the connection and the answer may each take. */
 export const PING_MS = 100;
+
+/** How long one that is stopping is waited for: it usually ends within about 3 seconds. */
+const STOPPING_MS = 5_000;
 
 export interface DaemonAlive {
   alive: boolean;
@@ -45,4 +50,13 @@ export async function daemonAlive(
       return { alive: true, pid: daemon.holder.pid, via: 'process' };
     }
   }
+}
+
+/**
+ * Whether the background helper runs, asked for new work that it starts. One that is just stopping
+ * won't start it, so it is waited for where another can be started after it.
+ */
+export async function helperRuns(ctx: Context, ledger: Ledger): Promise<boolean> {
+  const starts = ctx.io.startDaemon !== undefined && !ctx.io.env[NO_AUTO_DAEMON_ENV];
+  return (await daemonAlive(ctx.home.dir, ledger, starts ? { stoppingMs: STOPPING_MS } : {})).alive;
 }
