@@ -761,6 +761,8 @@ export type ToldHow = 'delivered' | 'seen';
 export const PROCESS_EVENTS = {
   fired: 'process.fired',
   skipped: 'process.skipped',
+  /** One that couldn't fire, told once a reason. */
+  notFired: 'process.not-fired',
 } as const;
 
 /**
@@ -1513,6 +1515,7 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [FLOW_EVENTS.side]: ['run'],
   [FLOW_EVENTS.driver]: ['run', 'driver', 'epoch', 'version'],
   [FLOW_EVENTS.notStarted]: ['flow', 'why'],
+  [PROCESS_EVENTS.notFired]: ['process', 'why'],
   [FLOW_EVENTS.told]: ['flow', 'run', 'why'],
   [RUN_RESTS]: ['run', 'task', 'on'],
   [BACKLOG_FIRST]: ['task', 'by'],

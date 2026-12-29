@@ -108,6 +108,22 @@ describe('a schedule in a flow (P63)', () => {
     expect(inbox.split('no project "shop"')).toHaveLength(2);
   });
 
+  it('starts the others beside a file that can’t be read, and tells you once', async () => {
+    const home = await fleet([]);
+    flow(home, 'tick', '"* * * * *"');
+    // Saved as Windows-1252, and read before the good one.
+    const bad = Buffer.from('# caf\xe9\nwhen = "* * * * *"\n', 'latin1');
+    writeFileSync(path.join(home, 'flows', 'bad.toml'), bad);
+    await withCore(home, async (ledger) => {
+      const { started, at } = scheduler(ledger, home);
+      expect((await at(T0)).nextAt).toBe(T0 + MINUTE);
+      await at(T0 + MINUTE);
+      expect(started).toEqual([['tick', null]]);
+    });
+    const inbox = await ok(home, ['inbox']);
+    expect(inbox.split("isn't valid UTF-8")).toHaveLength(2);
+  });
+
   it('starts nothing while everything is held', async () => {
     const home = await fleet([]);
     flow(home, 'tick', '"* * * * *"');

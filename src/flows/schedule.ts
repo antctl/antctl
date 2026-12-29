@@ -71,7 +71,27 @@ export async function startScheduledFlows(
   for (const file of readdirSync(folder)) {
     if (!/\.(toml|js)$/.test(file) || file.startsWith('.')) continue;
     const name = file.replace(/\.(toml|js)$/, '');
-    const text = await readTextFile(path.join(folder, file));
+    let text: string;
+    try {
+      text = await readTextFile(path.join(folder, file));
+    } catch (error) {
+      // One that can't be read keeps none of the others from starting; its own schedule stays.
+      const problem = error instanceof Error ? error.message : String(error);
+      const state = await kept(ledger, name);
+      if (problem === state?.problem) continue;
+      const from = new Date(now).toISOString();
+      await ledger.setCursor(cursorOf(name), JSON.stringify({ key: '', from, ...state, problem }));
+      log(`flow ${name} can't be read: ${problem}`);
+      // Gone since the folder was listed, or held open for a moment: nothing to tell.
+      if (error instanceof AppError && existsSync(path.join(folder, file))) {
+        await ledger.recordHarness(
+          FLOW_EVENTS.notStarted,
+          { flow: name, why: `flow ${name} can't be read, so no schedule starts it: ${problem}` },
+          { project: null, tell: 'you', kind: 'alert' },
+        );
+      }
+      continue;
+    }
     // A script says it at its top: `// starts: 0 7 * * 1-5 in shop` (P74).
     const one = flowSchedule(
       file.endsWith('.js') ? headerOf(text).header.starts : parseFlow(text, file).flow['when'],
