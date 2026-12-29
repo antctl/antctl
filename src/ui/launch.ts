@@ -144,7 +144,7 @@ export async function openUiWindow(options: {
   if (platform === 'win32') {
     // Start-Process of a new PowerShell window; the script travels encoded, so no quoting reaches it.
     const encoded = Buffer.from(powershellScript(argv), 'utf16le').toString('base64');
-    const outer = `Start-Process -FilePath powershell.exe -WorkingDirectory ${psQuote(folder)} -ArgumentList '-NoLogo','-EncodedCommand','${encoded}'`;
+    const outer = `Start-Process -FilePath ${psQuote(systemProgram('powershell.exe', env))} -WorkingDirectory ${psQuote(folder)} -ArgumentList '-NoLogo','-EncodedCommand','${encoded}'`;
     const ok = await detached(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', outer],

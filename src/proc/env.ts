@@ -39,6 +39,10 @@ const IN_SYSTEM32: Record<string, readonly string[]> = {
 export function systemProgram(name: string, env: NodeJS.ProcessEnv = process.env): string {
   const parts = process.platform === 'win32' ? IN_SYSTEM32[name] : undefined;
   if (parts === undefined) return name;
-  const root = envValue(env, 'SystemRoot') ?? envValue(env, 'windir') ?? 'C:\\Windows';
+  // Only a full path: an empty or a relative one would lead back to the folder it works in.
+  const root =
+    [envValue(env, 'SystemRoot'), envValue(env, 'windir')].find((one) =>
+      /^[a-z]:[\\/]/i.test(one ?? ''),
+    ) ?? 'C:\\Windows';
   return path.join(root, 'System32', ...parts);
 }

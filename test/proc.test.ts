@@ -1,5 +1,6 @@
 // Phase 5: process liveness without native modules (FR-11.21; ADR-0028 "Leases"; P01 check 0.4).
 import { describe, expect, it } from 'vitest';
+import { systemProgram } from '../src/proc/env.js';
 import {
   START_TIME_TOLERANCE_MS,
   isAlive,
@@ -160,4 +161,13 @@ describe('liveness: pid running and the same start time within ±2 s', () => {
     expect(await isAlive({ pid: process.pid, startedAt: ownStartTime() })).toBe(true);
     expect(await isAlive({ pid: process.pid, startedAt: ownStartTime() - 60_000 })).toBe(false);
   });
+});
+
+it.runIf(process.platform === 'win32')("finds Windows' own programs from a full path only", () => {
+  const usual = 'C:\\Windows\\System32\\clip.exe';
+  for (const SystemRoot of ['', 'Windows', 'C:', '.\\Windows']) {
+    expect(systemProgram('clip.exe', { SystemRoot, windir: 'C:\\Windows' })).toBe(usual);
+    expect(systemProgram('clip.exe', { SystemRoot })).toBe(usual);
+  }
+  expect(systemProgram('clip.exe', { SystemRoot: 'D:\\Win' })).toBe('D:\\Win\\System32\\clip.exe');
 });
