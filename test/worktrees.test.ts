@@ -5,7 +5,15 @@
 // the person's one task at a time; another task's uncommitted changes refuse the start; a final
 // task's worktree is removed, an `EBUSY` retried and then left to the cleanup job. Every repository
 // here is a scratch one the test makes, with a bare repository as its `origin`.
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,9 +31,11 @@ import { parseOutputs } from '../src/reports/report.js';
 import { loadOutputTypes } from '../src/reports/types.js';
 import { agentOfOwner, startTask, type StartDeps, type StartOutcome } from '../src/runs/start.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
-import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
+import { gitFetch, noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import {
   choiceOf,
+  halfCursor,
+  keptCopies,
   removableWorktrees,
   removeWorktree,
   worktreeWait,
@@ -392,6 +402,7 @@ describe('removing a worktree (ADR-0013 §8, FR-14.10)', () => {
 
   it("deletes what git leaves of a copy after it took the copy's .git, never what a link in it points to", async () => {
     const f = await fleet();
+    appendFileSync(path.join(f.repo, '.git', 'info', 'exclude'), 'node_modules/\n');
     const id = await give(f, 'go fake:status=failed');
     await run(f, id);
     const row = (await f.ledger.worktreeOf(id))!;
@@ -424,11 +435,43 @@ describe('removing a worktree (ADR-0013 §8, FR-14.10)', () => {
         });
       },
     };
-    const removal = await removeWorktree(deps, row, { why: 'test', evenIfUnsaved: true });
+    const removal = await removeWorktree(deps, row, { why: 'test' });
     expect(removal.removed, removal.why).toBe(true);
     expect(existsSync(dir)).toBe(false);
     expect(readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('kept');
     expect(await f.ledger.worktreeOf(id)).toBeUndefined();
+  });
+
+  it('keeps and names a copy whose .git was gone before, until you remove it or its own half removal is noted', async () => {
+    const f = await fleet();
+    const deps: WorktreeDeps = { ledger: f.ledger, home: f.home, git: f.git };
+    const copy = async () => {
+      const id = await give(f, 'go fake:status=failed');
+      await run(f, id);
+      const row = (await f.ledger.worktreeOf(id))!;
+      const dir = path.join(f.home, row.path);
+      rmSync(path.join(dir, '.git'));
+      writeFileSync(path.join(dir, 'mine.txt'), 'mine\n');
+      return { row, dir };
+    };
+    const [yours, noted] = [await copy(), await copy()];
+    for (const { row, dir } of [yours, noted]) {
+      const kept = await removeWorktree(deps, row, { why: 'its task is final' });
+      expect(kept).toMatchObject({ removed: false, kept: true, tries: 0 });
+      expect(kept.why).toContain('its .git is gone');
+      expect(readFileSync(path.join(dir, 'mine.txt'), 'utf8')).toBe('mine\n');
+    }
+    expect((await keptCopies(f.ledger, f.home)).map((one) => one.path)).toEqual(
+      expect.arrayContaining([yours.row.path, noted.row.path]),
+    );
+    const byYou = await removeWorktree(deps, yours.row, { why: 'you', evenIfUnsaved: true });
+    expect(byYou.removed, byYou.why).toBe(true);
+    // A note of an earlier copy in the same place counts for nothing.
+    await f.ledger.setCursor(halfCursor(noted.row.path), '2020-01-01T00:00:00.000Z');
+    expect((await removeWorktree(deps, noted.row, { why: 'again' })).kept).toBe(true);
+    await f.ledger.setCursor(halfCursor(noted.row.path), noted.row.createdAt);
+    expect((await removeWorktree(deps, noted.row, { why: 'again' })).removed).toBe(true);
+    expect(existsSync(noted.dir)).toBe(false);
   });
 
   it("lists a retired person's reused worktree once its task is final", async () => {
@@ -443,6 +486,28 @@ describe('removing a worktree (ADR-0013 §8, FR-14.10)', () => {
     expect(retired.code, retired.stderr).toBe(0);
     expect(retired.stdout).toContain('work/shop/ana');
     expect(existsSync(path.join(f.home, 'work', 'shop', 'ana'))).toBe(false);
+  });
+});
+
+describe('a fetch beside another one of the same repository', () => {
+  it('is made once more when a lock was in its way', async () => {
+    const { repo, first } = scratchRepo();
+    g(repo, 'commit', '--quiet', '--allow-empty', '-m', 'second');
+    g(repo, 'push', '--quiet');
+    const head = g(repo, 'rev-parse', 'HEAD');
+    g(repo, 'update-ref', 'refs/remotes/origin/main', first);
+    // The first fetch finds the ref locked, the second takes the lock away.
+    const lock = path.join(repo, '.git/refs/remotes/origin/main.lock').replace(/\\/g, '/');
+    g(
+      repo,
+      'config',
+      'remote.origin.uploadpack',
+      `f() { if [ -e '${lock}' ]; then rm '${lock}'; else : > '${lock}'; fi; git upload-pack "$@"; }; f`,
+    );
+    const env = allowedEnvironment(SETTINGS.runs.baseEnvironment, process.env);
+    const fetched = await gitFetch({ env, noHooks: tempDir() }, repo, ['--quiet', 'origin']);
+    expect(fetched.code, fetched.stderr).toBe(0);
+    expect(g(repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(head);
   });
 });
 

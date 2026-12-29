@@ -487,6 +487,12 @@ export interface Removal {
 /** Where why a copy is kept is noted, for `status`; empty once it may go. */
 export const keptCursor = (rel: string): string => `worktree:kept:${rel}`;
 
+/**
+ * Where it's noted that git took a copy's `.git` and stopped, after nothing unsaved was found in
+ * it: when the copy was made, so the note is never taken for a later copy in the same place.
+ */
+export const halfCursor = (rel: string): string => `worktree:half-removed:${rel}`;
+
 /** The folders of files git tracks in `dir` that have a repository of their own, pointers too. */
 async function innerRepos(deps: GitEnv, dir: string): Promise<string[]> {
   const staged = await gitOut(deps, dir, ['ls-files', '-s', '-z']);
@@ -513,8 +519,10 @@ async function innerRepos(deps: GitEnv, dir: string): Promise<string[]> {
  * can't look, it counts as holding work.
  */
 export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | undefined> {
-  // Without it git doesn't take the folder for a copy, and `worktree remove` refuses it.
-  if (!existsSync(path.join(dir, '.git'))) return undefined;
+  if (!existsSync(dir)) return undefined;
+  if (!existsSync(path.join(dir, '.git'))) {
+    return "its .git is gone, so nobody can tell whether it holds unsaved work";
+  }
   try {
     // What antctl copied in itself is no work: it goes with the copy.
     const { heldBack } = await import('./copied.js');
@@ -584,7 +592,12 @@ export async function removeWorktree(
   options: { tries?: number; why: string; evenIfUnsaved?: boolean },
 ): Promise<Removal> {
   const dir = worktreeDir(deps.home, row.path);
-  const held = options.evenIfUnsaved === true ? undefined : await unsavedWork(deps.git, dir);
+  const dotGit = path.join(dir, '.git');
+  // Only what this function left half removed itself, or you said to remove, goes without its `.git`.
+  let half =
+    !existsSync(dotGit) && (await deps.ledger.cursor(halfCursor(row.path))) === row.createdAt;
+  const held =
+    options.evenIfUnsaved === true || half ? undefined : await unsavedWork(deps.git, dir);
   if (held !== undefined || (await deps.ledger.cursor(keptCursor(row.path)))) {
     await deps.ledger.setCursor(keptCursor(row.path), held ?? '');
   }
@@ -603,11 +616,18 @@ export async function removeWorktree(
       why = undefined;
       break;
     }
+    const whole = existsSync(dotGit);
     const result = await remove(row.repo, dir);
     // Git on Windows stops at a link whose target it has deleted before (pnpm's packages), with
     // the copy's `.git` gone already, and never takes the rest for a copy again: it's deleted here.
+    if (whole && existsSync(dir) && !existsSync(dotGit)) {
+      half = true;
+      if (options.evenIfUnsaved !== true) {
+        await deps.ledger.setCursor(halfCursor(row.path), row.createdAt);
+      }
+    }
     const left =
-      existsSync(dir) && !existsSync(path.join(dir, '.git'))
+      existsSync(dir) && !existsSync(dotGit) && (half || options.evenIfUnsaved === true)
         ? await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).then(
             () => undefined,
             (error: unknown) => (error instanceof Error ? error.message : String(error)),
