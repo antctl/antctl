@@ -367,7 +367,7 @@ ${text}`
 }
 
 /** Commander's "Did you mean" for `word` among `candidates` (its suggestSimilar, as the message adds it). */
-function suggestions(word: string, candidates: readonly string[]): string {
+export function suggestions(word: string, candidates: readonly string[]): string {
   const maxDistance = 3;
   const distance = (a: string, b: string): number => {
     if (Math.abs(a.length - b.length) > maxDistance) return Math.max(a.length, b.length);

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { Command, CommanderError, Help, type Option } from 'commander';
-import { HELP_ALL, asksHelpAll } from './help-table.js';
+import { HELP_ALL, asksHelpAll, suggestions } from './help-table.js';
 import { appVersion } from '../app.js';
 import { EXIT, AppError, QuietExit, UsageError, errorLine, type ExitCode } from '../errors.js';
 import { useColony } from '../adapters/facts.js';
@@ -319,14 +319,37 @@ export function buildProgram(io: Io, commands: CommandSpec[], loadInit?: InitLoa
   return program;
 }
 
+/**
+ * The error for a word that is none of a command's subcommands (`antctl flow lst`): it says so,
+ * names the nearest one when there is one, and lists the subcommands there are. Exit 2, as any
+ * usage error; it is raised before anything is set up, so no colony is made by it.
+ */
+function notASubcommand(command: Command, word: string): UsageError {
+  const path: string[] = [];
+  for (let at: Command | null = command; at?.parent; at = at.parent) path.unshift(at.name());
+  const names = command.commands.flatMap((child) => [child.name(), ...child.aliases()]);
+  const near = suggestions(word, names).replace(/^\n/, ' ');
+  const list = command.commands.map((child) => child.name()).join(', ');
+  const where = path.join(' ');
+  return new UsageError(`'${word}' isn't one of ${where}'s commands${near}: ${list}`, {
+    fix: `see \`${COMMAND} ${where} --help\``,
+  });
+}
+
 /** Adds `spec` and its own subcommands under `parent`. */
 function addCommand(parent: Command, spec: CommandSpec, io: Io, loadInit?: InitLoader): Command {
   const sub = parent.command(spec.name).description(spec.summary);
   spec.configure?.(sub);
-  for (const child of spec.subcommands ?? []) addCommand(sub, child, io, loadInit);
+  const children = spec.subcommands ?? [];
+  for (const child of children) addCommand(sub, child, io, loadInit);
+  // A command with only subcommands takes no word of its own: a word that is none of them is
+  // answered as a wrong subcommand (notASubcommand), not as too many arguments.
+  const onlySubcommands = children.length > 0 && sub.registeredArguments.length === 0;
+  if (onlySubcommands) sub.allowExcessArguments(true);
   sub.action(async (...actionArgs: unknown[]) => {
     const command = actionArgs.at(-1) as Command;
     const args = actionArgs.slice(0, -2);
+    if (onlySubcommands && command.args.length > 0) throw notASubcommand(command, command.args[0]!);
     const options = command.optsWithGlobals<GlobalOptions>();
     await setUpOnFirstRun(spec, options, io, loadInit);
     const need =

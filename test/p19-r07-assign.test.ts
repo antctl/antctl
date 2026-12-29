@@ -110,6 +110,18 @@ describe('antctl assign "<job>" with plain text (FR-09.33, P19 point 3)', () => 
     });
   });
 
+  it('names the model a mistyped one was meant to be, not a tool to add', async () => {
+    const home = await fleet(['ana']);
+    const job = ['assign', 'sum up the notes folder', '--lane'];
+    const typo = await cli(home, [...job, 'claude/haiku']);
+    expect(typo.code).not.toBe(0);
+    expect(typo.stderr).toContain('did you mean `claude-code/haiku`?');
+    expect(typo.stderr).not.toContain('create tool');
+    // Nothing like it: it may be a tool that was never added.
+    const other = await cli(home, [...job, 'quill/pen']);
+    expect(other.stderr).toContain('create tool quill');
+  });
+
   it("with the cheapest lane's vendor not allowed in the project, takes the next lane that passes (P19 point 13)", async () => {
     const home = await fleet(['ana']);
     await ok(home, ['project', 'add', 'shop', projectFolder(home, 'shop')]);

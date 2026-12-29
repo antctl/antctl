@@ -1,6 +1,7 @@
 // `lane similar` (which models can take over from each other, and changing the groups) and
 // `lane other-companies` (whether another company's models may).
 import path from 'node:path';
+import { modelHint } from '../adapters/facts.js';
 import { RefusedError, UsageError } from '../errors.js';
 import { editTomlFile } from '../files/toml-edit.js';
 import { writeRecorded } from '../history/recorder.js';
@@ -134,8 +135,9 @@ export const similarCommand: CommandSpec = {
     const facts = await withReadLedger(ctx, (ledger) => readPickFacts(ledger, ctx.home.dir));
     const lane = resolveLane(facts.lanes.lanes, model);
     if (action === 'add' && facts.lanes.lanes[lane] === undefined) {
+      const hint = await modelHint(model, Object.keys(facts.lanes.lanes));
       throw new UsageError(`there's no model "${model}" in lanes.toml`, {
-        fix: `\`${COMMAND} status\` lists the models`,
+        fix: `\`${COMMAND} status\` lists the models${hint}`,
       });
     }
     // The group as it stands is written, so nothing in it is lost.

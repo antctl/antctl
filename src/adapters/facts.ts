@@ -200,3 +200,10 @@ export function addToolHint(lane: string): string {
   if (!NAME.test(tool) || factsOf(tool) !== undefined) return '';
   return `; if ${tool} is an agent tool, add it with \`${COMMAND} create tool ${tool}\``;
 }
+
+/** What to do about a model that isn't there: the one of `models` it was meant to be, else `addToolHint`. */
+export async function modelHint(name: string, models: readonly string[]): Promise<string> {
+  const { nearestModel } = await import('../files/nearest.js');
+  const near = nearestModel(name, models);
+  return near === undefined ? addToolHint(name) : `; did you mean \`${near}\`?`;
+}

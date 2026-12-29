@@ -140,10 +140,14 @@ export class PartCache {
   }
 }
 
-/** Why `lane` can't be used: not in lanes.toml. */
-export function laneProblem(lanes: LanesFile, lane: string): string | undefined {
+/** Why `lane` can't be used: not in lanes.toml; `hint` says what to do about it. */
+export function laneProblem(
+  lanes: LanesFile,
+  lane: string,
+  hint = addToolHint(lane),
+): string | undefined {
   return lanes.lanes[lane] === undefined
-    ? `there's no lane "${lane}" in lanes.toml${addToolHint(lane)}`
+    ? `there's no lane "${lane}" in lanes.toml${hint}`
     : undefined;
 }
 

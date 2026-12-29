@@ -11,7 +11,8 @@ import { namesNoCommand, processIo, runMain } from './run.js';
 
 type CommandLoader = () => Promise<CommandSpec>;
 
-const LOADERS: Readonly<Record<string, CommandLoader>> = {
+/** Every subcommand by name, the same ones as `COMMANDS` in `main.ts` (a test keeps them equal). */
+export const LOADERS: Readonly<Record<string, CommandLoader>> = {
   init: () => import('./init.js').then((m) => m.initCommand),
   doctor: () => import('./doctor.js').then((m) => m.doctorCommand),
   ledger: () => import('./ledger.js').then((m) => m.ledgerCommand),
@@ -77,16 +78,17 @@ const LOADERS: Readonly<Record<string, CommandLoader>> = {
   flow: () => import('./flow.js').then((m) => m.flowCommand),
   guide: () => import('./guide.js').then((m) => m.guideCommand),
   fleet: () => import('./fleet.js').then((m) => m.fleetCommand),
+  setup: () => import('./setup-own.js').then((m) => m.setupCommand),
   setups: () => import('./setups.js').then((m) => m.setupsCommand),
   update: () => import('./update.js').then((m) => m.updateCommand),
 };
 
-/** The first positional token in `argv` (skipping global options), or undefined. */
 /** One command's spec, loading only its module (the daemon's reads, P25); undefined for none. */
 export async function loadCommand(name: string): Promise<CommandSpec | undefined> {
   return LOADERS[name]?.();
 }
 
+/** The first positional token in `argv` (skipping global options), or undefined. */
 function firstCommand(argv: readonly string[]): string | undefined {
   for (let at = 0; at < argv.length; at++) {
     const arg = argv[at]!;

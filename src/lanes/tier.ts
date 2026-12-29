@@ -1,6 +1,7 @@
 // A lane's tier, set by you (FR-08.06): kept in lanes.toml as a recorded change, with the lane's
 // `capped` fact moved to match its tool's cap. And what tiers keep from getting work: the ready
 // lanes with no confirmed tier, and the plans work with no lane named never reaches (FR-13.21).
+import { modelHint } from '../adapters/facts.js';
 import { AppError, RefusedError } from '../errors.js';
 import { editTomlFile } from '../files/toml-edit.js';
 import { writeRecorded } from '../history/recorder.js';
@@ -48,8 +49,9 @@ export async function setLaneTier(
   const { file } = await readLanes(home);
   const entry = file.lanes[lane];
   if (!entry) {
+    const hint = await modelHint(lane, Object.keys(file.lanes));
     throw new AppError(`there's no model named "${lane}" in ${LANES_FILE}`, {
-      fix: `see the models with \`${COMMAND} status --lanes\``,
+      fix: `see the models with \`${COMMAND} status --lanes\`${hint}`,
     });
   }
   const recorded =

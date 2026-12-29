@@ -255,7 +255,7 @@ describe('antctl lane pause|resume and status (FR-08.08)', () => {
 
     const status = await run(home, 'status', '--lanes');
     expect(status.stdout.split('\n')).toEqual([
-      'daemon: not running; work waits in the ledger until `antctl daemon` starts it',
+      'daemon: not running; work waits in the ledger until `antctl daemon --detach` starts it',
       'lane                              state      tier  vendor     pool         can_trim    why',
       'claude-code/sonnet                paused     mid   anthropic  claude-plan  base+tools  paused by you',
       'opencode/anthropic/claude-sonnet  unchecked  mid   anthropic  openrouter   tools       doctor has not looked yet',
@@ -352,6 +352,9 @@ describe('antctl lane pause|resume and status (FR-08.08)', () => {
     const unknown = await run(home, 'lane', 'pause', 'nope/nothing');
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toMatch(/there's no model or tool named "nope\/nothing" in lanes\.toml/);
+    const typo = await run(home, 'lane', 'pause', 'claude/sonnet');
+    expect(typo.stderr).toContain('did you mean `claude-code/sonnet`?');
+    expect(typo.stderr).not.toContain('create tool');
     expect((await run(home, 'lane')).code).toBe(2);
   });
 

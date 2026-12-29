@@ -43,6 +43,7 @@ import { startingGrants, type CreationGrants, type StartingGrants } from '../gra
 import { giverText, grantLines, holds } from '../grants/grants.js';
 import { treeLimits } from '../limits/limits.js';
 import { effortAboveLimit } from './effort.js';
+import { modelHint } from '../adapters/facts.js';
 import { abilityProblem, laneProblem } from './load.js';
 import { badName, type AgentKind } from './names.js';
 import { exampleOfFiles, filesHash, partFoldersIn } from '../example/manifest.js';
@@ -413,7 +414,7 @@ export async function checkPerson(
 ): Promise<Map<string, 'file' | 'folder'>> {
   const problems: string[] = [];
   for (const lane of [spec.lane, ...(spec.fallbacks ?? [])]) {
-    const why = laneProblem(env.lanes, lane);
+    const why = laneProblem(env.lanes, lane, await modelHint(lane, Object.keys(env.lanes.lanes)));
     if (why) problems.push(why);
   }
   const abilities = await env.loader.effective('ability');
@@ -576,7 +577,8 @@ export async function checkProcess(env: CreateEnv, spec: ProcessSpec): Promise<v
   if (spec.lane !== undefined && spec.tier !== undefined)
     problems.push('give --lane or --tier, not both');
   if (spec.lane !== undefined) {
-    const why = laneProblem(env.lanes, spec.lane);
+    const hint = await modelHint(spec.lane, Object.keys(env.lanes.lanes));
+    const why = laneProblem(env.lanes, spec.lane, hint);
     if (why) problems.push(why);
   }
   if (spec.tier !== undefined && !(PROCESS_TIERS as readonly string[]).includes(spec.tier)) {

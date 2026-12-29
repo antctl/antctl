@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveCaller } from '../src/cli/caller.js';
 import type { CommandSpec, Context, Io } from '../src/cli/context.js';
+import { LOADERS } from '../src/cli/dispatch.js';
 import { COMMANDS, main } from '../src/cli/main.js';
 import { EXIT, RefusedError, UsageError } from '../src/errors.js';
 import { homeIsSetUp, resolveHome } from '../src/home/home.js';
@@ -87,6 +88,17 @@ function setUpHome(dir: string): string {
   return dir;
 }
 
+describe('the two lists of commands', () => {
+  it('are the same, so no command has to load every other one first', async () => {
+    const byName = (specs: readonly CommandSpec[]) => new Map(specs.map((one) => [one.name, one]));
+    const loaded = await Promise.all(Object.values(LOADERS).map((load) => load()));
+    expect([...byName(loaded).keys()].sort()).toEqual([...byName(COMMANDS).keys()].sort());
+    for (const [name, load] of Object.entries(LOADERS)) {
+      expect(await load(), name).toBe(byName(COMMANDS).get(name));
+    }
+  });
+});
+
 describe('--version and --help', () => {
   it('prints the version', async () => {
     const result = await run(['--version']);
@@ -141,6 +153,42 @@ describe('wrong usage exits 2 with one line and a suggestion', () => {
 
   it('rejects extra arguments', async () => {
     expect((await run(['init', 'extra'])).code).toBe(EXIT.usage);
+  });
+
+  it('answers a word that is none of a command-group subcommands as the top does, with the list', async () => {
+    const homedir = tempDir();
+    const result = await run(['person', 'list'], { homedir });
+    expect(result.code).toBe(EXIT.usage);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe(
+      `error: 'list' isn't one of person's commands: show, set, add-project, remove-project, everywhere; see \`${COMMAND} person --help\`\n`,
+    );
+    expect(existsSync(mainColony(homedir))).toBe(false);
+  });
+
+  it('suggests the nearest subcommand when there is one', async () => {
+    const result = await run(['flow', 'lst']);
+    expect(result.code).toBe(EXIT.usage);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toMatch(
+      /^error: 'lst' isn't one of flow's commands \(Did you mean list\?\): schema, check, .*, list, .*; see `antctl flow --help`\n$/,
+    );
+  });
+
+  it('answers a wrong word for a nested command group too, and leaves no colony made', async () => {
+    const homedir = tempDir();
+    const result = await run(['lane', 'zzz'], { homedir });
+    expect(result.code).toBe(EXIT.usage);
+    expect(result.stderr).toBe(
+      `error: 'zzz' isn't one of lane's commands: pause, resume, toggle, tier, cap, flags, similar, other-companies; see \`${COMMAND} lane --help\`\n`,
+    );
+    expect(existsSync(mainColony(homedir))).toBe(false);
+  });
+
+  it('answers the same under --json, as one JSON error object', async () => {
+    const result = await run(['process', 'nope', '--json']);
+    expect(result.code).toBe(EXIT.usage);
+    expect(JSON.parse(result.stdout)).toMatchObject({ error: 'usage', exit: EXIT.usage });
   });
 });
 

@@ -268,6 +268,9 @@ describe('antctl create person (FR-14.06, FR-01.01, FR-01.02)', () => {
     const unknownLane = await cli(home, ['create', 'person', 'bo', '--lane', 'x/y']);
     expect(unknownLane.code).toBe(EXIT.usage);
     expect(unknownLane.stderr).toMatch(/no lane "x\/y" in lanes.toml/);
+    const typo = await cli(home, ['create', 'person', 'bo', '--lane', 'claude/haiku']);
+    expect(typo.stderr).toContain('did you mean `claude-code/haiku`?');
+    expect(typo.stderr).not.toContain('create tool');
     const ability = await cli(home, ['create', 'person', 'bo', ...lane, '--ability', 'web']);
     expect(ability.stderr).toMatch(/no ability "web"/);
     const settingsFile = await cli(home, [
