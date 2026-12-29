@@ -143,6 +143,14 @@ function sharedFolder(input: DepsInput, dep: Dep, deps: string): SharedFolder | 
   return { tool: dep.tool, target, shared };
 }
 
+/** The first part of the path `to` in `worktree` that is a link, from the worktree's top. */
+function linkOnTheWay(worktree: string, to: string): string | undefined {
+  const parts = path.normalize(to).split(path.sep);
+  return parts
+    .map((_, at) => path.join(...parts.slice(0, at + 1)))
+    .find((part) => isLink(path.join(worktree, part)));
+}
+
 /** The recipe's copies: in for a run given the file, out when a copy of it was left behind. */
 function copyFiles(input: DepsInput): string[] {
   const lines: string[] = [];
@@ -151,6 +159,17 @@ function copyFiles(input: DepsInput): string[] {
     const given = input.given.find((one) => one.name === copy.credential);
     const known = input.sources.get(copy.credential);
     const source = known === undefined ? undefined : sourcePath(input.repo, known);
+    // A copy goes to the very file the recipe names, the one no commit takes: never through a link,
+    // which could lead to a file that is committed, or out of the worktree.
+    const link = linkOnTheWay(input.worktree, copy.to);
+    if (link !== undefined) {
+      if (given) {
+        lines.push(
+          `${copy.to} isn't copied: ${link.replaceAll('\\', '/')} is a link in this project, and a local file isn't copied through one. If you need the file, say so in your report.`,
+        );
+      }
+      continue;
+    }
     if (
       copy.from !== undefined &&
       source !== undefined &&
