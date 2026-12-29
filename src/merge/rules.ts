@@ -18,6 +18,7 @@ import {
   type MergeMethod,
 } from '../host-api/github.js';
 import { hostCall, readRefs, type HostDeps, type ProjectRepo } from '../host-api/requests.js';
+import { localMinute } from '../ui/ago.js';
 import { mergeMain } from '../worktrees/worktrees.js';
 
 /** The `[merge]` keys (ADR-0014 §1). */
@@ -170,7 +171,7 @@ export async function readRules(
 /** The `[merge]` rules as lines, for `antctl merge rules`. */
 export function rulesText(project: string, rules: MergeRules): string {
   return [
-    `merge rules of ${project}, read ${rules.read_at}, written to its project.toml:`,
+    `merge rules of ${project}, read ${localMinute(rules.read_at)}, written to its project.toml:`,
     `  main: ${rules.main}`,
     `  required checks: ${rules.required_checks.join(', ') || 'none'}`,
     `  required reviews: ${rules.required_reviews}`,

@@ -9,6 +9,7 @@ import {
   existsSync,
   lstatSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   rmdirSync,
   writeFileSync,
@@ -137,11 +138,33 @@ const fileAt = (root: string, name: string): boolean => {
   }
 };
 
-/** The names that go, so that one that only changes its case isn't taken for a file that is there. */
-const goneNames = (changes: ReadonlyMap<string, { after: Blob | undefined }>): Set<string> =>
-  new Set(
-    [...changes].filter(([, one]) => one.after === undefined).map(([name]) => name.toLowerCase()),
+/** The names that go, by their lower case: one that only changes its case isn't a file that is there. */
+const goneNames = (
+  changes: ReadonlyMap<string, { after: Blob | undefined }>,
+): Map<string, string> =>
+  new Map(
+    [...changes]
+      .filter(([, one]) => one.after === undefined)
+      .map(([name]) => [name.toLowerCase(), name]),
   );
+
+/**
+ * Whether what is at `name` is only the file that goes, under another case: one and the same on the
+ * disk. In a folder that tells case apart it is a file of its own.
+ */
+const renamedCase = (root: string, name: string, leaving: ReadonlyMap<string, string>): boolean => {
+  const old = leaving.get(name.toLowerCase());
+  if (old === undefined || !fileAt(root, old) || !fileAt(root, name)) return false;
+  // Both are found: wherever their paths part, by one entry of that folder or by two.
+  const [was, now] = [old.split('/'), name.split('/')];
+  return was.every((one, i) => {
+    if (one === now[i]) return true;
+    const entries = readdirSync(path.join(root, ...was.slice(0, i))).map((at) =>
+      at.normalize('NFC'),
+    );
+    return ![one, now[i]!].every((at) => entries.includes(at.normalize('NFC')));
+  });
+};
 
 const same = (a: Blob | undefined, b: Blob | undefined): boolean =>
   a?.sha === b?.sha && a?.mode === b?.mode;
@@ -186,6 +209,10 @@ async function joinOne(
     const how: string[] = [];
     const kept = new Set<string>();
     const leaving = goneNames(their);
+    // One the folder dropped already goes nowhere: what is there under its name is another file.
+    for (const [lower, name] of leaving) {
+      if (mine.has(name) && mine.get(name)!.after === undefined) leaving.delete(lower);
+    }
     const clash = (name: string, what: string): void => {
       conflicts.push(name);
       how.push(`${name}: ${what}`);
@@ -210,7 +237,7 @@ async function joinOne(
           );
           continue;
         }
-        if (change.before === undefined && !leaving.has(name.toLowerCase())) {
+        if (change.before === undefined && !renamedCase(root, name, leaving)) {
           // Git ignores what is there, so nobody would have it back: yours stays.
           const { ignoredInTheWay } = await import('./aside.js');
           const yours = await ignoredInTheWay(deps, root, name);
@@ -319,7 +346,7 @@ async function writeOut(
     const leaving = goneNames(changes);
     const there = [...changes].filter(
       ([name, one]) =>
-        fileAt(root, name) && !(one.before === undefined && leaving.has(name.toLowerCase())),
+        fileAt(root, name) && !(one.before === undefined && renamedCase(root, name, leaving)),
     );
     if (there.some(([, one]) => one.before === undefined)) return false;
     if (there.length !== [...changes].filter(([, one]) => one.before !== undefined).length) {

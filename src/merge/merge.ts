@@ -13,7 +13,7 @@
 //   `merge.conflict` event for the task's assigner. Its git calls run no hooks, sign nothing, and
 //   never touch your checkout's files otherwise.
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { shortId } from '../cli/ids.js';
@@ -31,6 +31,7 @@ import { fullCommit, handedIn, type HandedIn } from '../host-api/handed-in.js';
 import { hostCall, projectRepo, type HostDeps, type ProjectRepo } from '../host-api/requests.js';
 import { MERGE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
+import { sameFolder } from '../tool-history/places.js';
 import { git, gitOut, gitWhy } from '../worktrees/git.js';
 import { WORK_DIR } from '../worktrees/worktrees.js';
 import { copyBase, joinTask } from './join.js';
@@ -413,6 +414,20 @@ function dirtyPaths(porcelain: string): Set<string> {
   return out;
 }
 
+/**
+ * Whether two paths are one checkout: the same folder on the disk, which knows better than their
+ * names whether case, a space at the end or a link makes a difference.
+ */
+export function sameCheckout(a: string, b: string): boolean {
+  try {
+    const [one, other] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
+    if (one.ino !== 0n && other.ino !== 0n) return one.dev === other.dev && one.ino === other.ino;
+  } catch {
+    // One is gone: their names then.
+  }
+  return sameFolder(path.resolve(a), path.resolve(b));
+}
+
 /** Where `branch` is checked out: the worktrees `git worktree list` names on it. */
 async function checkedOut(deps: HostDeps, repo: string, branch: string): Promise<string[]> {
   const listed = await gitOut(deps.git, repo, ['worktree', 'list', '--porcelain']);
@@ -424,9 +439,6 @@ async function checkedOut(deps: HostDeps, repo: string, branch: string): Promise
   }
   return out;
 }
-
-const samePath = (a: string, b: string): boolean =>
-  path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 /**
  * Removes the temporary worktree; `worktree remove` already forgets it, so it runs again only when
@@ -529,7 +541,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
     const moved = await git(deps.git, repo.path, ['update-ref', `refs/heads/${main}`, made, old]);
     if (moved.code !== 0)
       return refused(ledger, task, by, `${main} moved meanwhile: ${gitWhy(moved)}`, { commit });
-  } else if (holders.length === 1 && samePath(holders[0]!, repo.path)) {
+  } else if (holders.length === 1 && sameCheckout(holders[0]!, repo.path)) {
     // Your checkout is on the main branch: a fast-forward there, only with no unsaved edit in its way.
     const touched = (await gitOut(deps.git, repo.path, ['diff', '--name-only', old, made]))
       .split(/\r?\n/)
@@ -698,7 +710,7 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
     if (moved.code !== 0) {
       throw new AppError(`${main} moved meanwhile: ${gitWhy(moved)}`);
     }
-  } else if (holders.length === 1 && samePath(holders[0]!, repo.path)) {
+  } else if (holders.length === 1 && sameCheckout(holders[0]!, repo.path)) {
     const touched = (await gitOut(deps.git, repo.path, ['diff', '--name-only', old, reverted]))
       .split(/\r?\n/)
       .filter(Boolean);

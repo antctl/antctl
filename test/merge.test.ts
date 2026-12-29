@@ -5,7 +5,14 @@
 // request; a conflict is an event for the assigner; only you or a run with `pull-requests` may
 // merge; a merge started before `stop --all` finishes. Every host is the fake `gh`, every
 // repository a scratch one in the test's own temporary folder.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { coreCaller } from '../src/cli/caller.js';
@@ -13,7 +20,7 @@ import { main } from '../src/cli/main.js';
 import type { Gh } from '../src/host-api/github.js';
 import { MERGE_EVENTS, type Ledger } from '../src/ledger/ledger.js';
 import type { EndReason } from '../src/ledger/states.js';
-import { mergeLease, mergeTask } from '../src/merge/merge.js';
+import { mergeLease, mergeTask, sameCheckout } from '../src/merge/merge.js';
 import { serveMerge } from '../src/merge/serve.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { PIPE_ENV } from '../src/name.js';
@@ -23,6 +30,7 @@ import { loadOutputTypes } from '../src/reports/types.js';
 import { endTask } from '../src/runs/end.js';
 import { fillPullHeads } from '../src/host-api/handed-in.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
+import { caseless } from '../src/tool-history/places.js';
 import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import { noStore } from './fake-store.js';
 import { addGoal, assign, core, fleet, liveRun, ok, type LiveRun } from './goal-helpers.js';
@@ -373,6 +381,41 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
     // Written as your checkout's own line-ending setting says, which `g` turns off: not an edit.
     expect(g(repo, '-c', 'core.autocrlf=true', 'status', '--porcelain')).toBe('');
     expect(readFileSync(path.join(repo, 'feature.txt'), 'utf8').trim()).toBe('old');
+  });
+
+  it('knows a checkout by its folder on the disk, not by how its path is written', () => {
+    const dir = tempDir();
+    const [one, other, link] = ['one', 'other', 'link'].map((name) => path.join(dir, name)) as [
+      string,
+      string,
+      string,
+    ];
+    mkdirSync(one);
+    mkdirSync(other);
+    symlinkSync(one, link, 'junction');
+    expect(sameCheckout(one, link)).toBe(true);
+    expect(sameCheckout(one, path.relative(process.cwd(), one))).toBe(true);
+    expect(sameCheckout(one, other)).toBe(false);
+    expect(sameCheckout(one, one.toUpperCase())).toBe(caseless());
+    // Neither is there: their names.
+    expect(sameCheckout(path.join(dir, 'gone'), path.join(dir, 'x', '..', 'gone'))).toBe(true);
+  });
+
+  it.skipIf(caseless())('tells a checkout from one whose path differs only in case', async () => {
+    const { repo, old, commit } = localRepo();
+    const f = await setUp(repo);
+    const ledger = await opened(f.home);
+    const task = await handIn(f.home, f.goal, ledger, `commit feat ${commit}`);
+    // The project's folder is on another branch, with edits; the main branch is in its near namesake.
+    const other = path.join(path.dirname(repo), path.basename(repo).toUpperCase());
+    expect(other).not.toBe(repo);
+    g(repo, 'checkout', '--quiet', '-b', 'mine');
+    g(repo, 'worktree', 'add', '--quiet', other, 'main');
+    writeFileSync(path.join(repo, 'feature.txt'), 'my unsaved edit\n');
+    const handed = await run(f.home, ['merge', task.slice(-8)], fakeHost().gh);
+    expect(handed.code, handed.stderr).toBe(0);
+    expect(handed.stdout).toContain(`main is checked out in ${other}`);
+    expect(g(repo, 'rev-parse', 'main')).toBe(old);
   });
 
   it('leaves main where you put it back while the merge is made', async () => {

@@ -1,8 +1,18 @@
 // Copies of the folder as it is now, and joining their work back into it (FR-18.59, FR-06.02, ADR-0035
 // point 25): the git part, on scratch repositories. Who joins and when is in flow-script-runs.test.ts.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { caseless } from '../src/tool-history/places.js';
 import { commitOfNow, joinCopies, type CopyToJoin } from '../src/worktrees/copies.js';
 import type { GitEnv } from '../src/worktrees/git.js';
 import { envWith, tempDir, TIMEOUT_SCALE } from './helpers.js';
@@ -175,5 +185,102 @@ describe('joining copies into the folder', () => {
     expect(out.files).toEqual(['new.txt']);
     expect(out.kept).toEqual(['.env']);
     expect(read('.env')).toBe('yours');
+  });
+
+  it('joins a file a copy renames by its case, also when you did the same', async () => {
+    const root = tempDir();
+    const repo = path.join(root, 'shop');
+    git(root, 'init', '--quiet', '--initial-branch=main', repo);
+    git(repo, 'config', 'core.autocrlf', 'false');
+    writeFileSync(path.join(repo, 'Notes.txt'), 'tracked\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '--quiet', '-m', 'first');
+    const now = await commitOfNow(deps(), repo);
+    const one = path.join(tempDir(), 'one');
+    git(repo, 'worktree', 'add', '--quiet', '-b', 'one', one, now);
+    git(one, 'mv', 'Notes.txt', 'tmp');
+    git(one, 'mv', 'tmp', 'notes.txt');
+    git(one, 'commit', '--quiet', '-m', 'work');
+    // Where names don't tell case apart, git doesn't see yours.
+    renameSync(path.join(repo, 'Notes.txt'), path.join(repo, 'notes.txt'));
+    const out = await joinCopies(deps(), repo, [
+      { id: 'one', dir: one, base: now, head: git(one, 'rev-parse', 'HEAD') },
+    ]);
+    expect(out.conflicts).toEqual([]);
+    expect(readdirSync(repo).filter((name) => /^notes/i.test(name))).toEqual(['notes.txt']);
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('tracked\n');
+  });
+
+  it.skipIf(!caseless())(
+    'keeps a file you took out of git and ignore, which a copy renamed by case',
+    async () => {
+      const root = tempDir();
+      const repo = path.join(root, 'shop');
+      git(root, 'init', '--quiet', '--initial-branch=main', repo);
+      git(repo, 'config', 'core.autocrlf', 'false');
+      writeFileSync(path.join(repo, 'Notes.txt'), 'tracked\n');
+      writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '--quiet', '-m', 'first');
+      const now = await commitOfNow(deps(), repo);
+      const one = path.join(tempDir(), 'one');
+      git(repo, 'worktree', 'add', '--quiet', '-b', 'one', one, now);
+      git(one, 'mv', 'Notes.txt', 'tmp');
+      git(one, 'mv', 'tmp', 'notes.txt');
+      writeFileSync(path.join(one, 'a.txt'), 'b\n');
+      git(one, 'commit', '--quiet', '-am', 'work');
+      writeFileSync(path.join(repo, '.gitignore'), 'notes.txt\n');
+      git(repo, 'rm', '--quiet', '--cached', 'Notes.txt');
+      writeFileSync(path.join(repo, 'Notes.txt'), 'yours\n');
+      const out = await joinCopies(deps(), repo, [
+        { id: 'one', dir: one, base: now, head: git(one, 'rev-parse', 'HEAD') },
+      ]);
+      // Said once as a conflict, where it was tried again and again for nothing.
+      expect(out.conflicts.map((one) => one.files)).toEqual([['notes.txt']]);
+      expect(readFileSync(path.join(repo, 'Notes.txt'), 'utf8')).toBe('yours\n');
+    },
+  );
+
+  it('keeps an ignored file of the new case when a copy renames a file by case in a case-sensitive folder', async () => {
+    const root = tempDir();
+    const origin = path.join(root, 'origin.git');
+    const repo = path.join(root, 'shop');
+    mkdirSync(repo);
+    if (process.platform === 'win32') {
+      const enabled = spawnSync('fsutil', ['file', 'setCaseSensitiveInfo', repo, 'enable'], {
+        encoding: 'utf8',
+      });
+      if (enabled.status !== 0) return;
+    }
+    git(root, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
+    git(root, 'clone', '--quiet', origin, repo);
+    git(repo, 'config', 'core.autocrlf', 'false');
+    git(repo, 'checkout', '--quiet', '-B', 'main');
+    writeFileSync(path.join(repo, '.gitignore'), 'notes.txt\n');
+    writeFileSync(path.join(repo, 'Notes.txt'), 'tracked\n');
+    writeFileSync(path.join(repo, 'Other.txt'), 'other\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '--quiet', '-m', 'first');
+    writeFileSync(path.join(repo, 'notes.txt'), 'yours\n');
+
+    const now = await commitOfNow(deps(), repo);
+    const one = path.join(tempDir(), 'one');
+    git(repo, 'worktree', 'add', '--quiet', '-b', 'one', one, now);
+    git(one, 'mv', 'Notes.txt', 'tmp');
+    git(one, 'mv', 'tmp', 'notes.txt');
+    git(one, 'mv', 'Other.txt', 'tmp');
+    git(one, 'mv', 'tmp', 'other.txt');
+    git(one, 'add', '-A');
+    git(one, 'commit', '--quiet', '-m', 'work');
+
+    const out = await joinCopies(deps(), repo, [
+      { id: 'one', dir: one, base: now, head: git(one, 'rev-parse', 'HEAD') },
+    ]);
+    expect(out.conflicts).toEqual([]);
+    expect(out.kept).toEqual(['notes.txt']);
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('yours\n');
+    expect(existsSync(path.join(repo, 'Notes.txt'))).toBe(false);
+    expect(existsSync(path.join(repo, 'Other.txt'))).toBe(false);
+    expect(readFileSync(path.join(repo, 'other.txt'), 'utf8')).toBe('other\n');
   });
 });
