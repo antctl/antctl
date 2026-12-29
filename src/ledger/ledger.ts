@@ -7621,11 +7621,20 @@ export class Ledger {
     };
   }
 
-  /** A run's session totals as its usage row recorded them (ADR-0030 point 1), if any. */
+  /**
+   * The totals of a run's session as the newest usage row that has them recorded them (ADR-0030
+   * point 1), if any: another run may have gone on in it since, and a stopped one records none.
+   */
   async usageTotals(run: string): Promise<Record<string, number> | null> {
     const raw = this.db
-      .prepare('SELECT h.body FROM usage u JOIN history h ON h.id = u.history_id WHERE u.run = ?')
-      .get(run);
+      .prepare(
+        `SELECT h.body FROM usage u JOIN history h ON h.id = u.history_id
+         WHERE (u.run = ? OR u.run IN (
+             SELECT id FROM runs WHERE session = (SELECT session FROM runs WHERE id = ?)))
+           AND json_extract(h.body, '$.totals') IS NOT NULL
+         ORDER BY h.id DESC LIMIT 1`,
+      )
+      .get(run, run);
     if (!raw) return null;
     const totals = (JSON.parse(String(raw.body)) as { totals?: unknown }).totals;
     if (typeof totals !== 'object' || totals === null) return null;
