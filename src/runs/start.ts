@@ -101,6 +101,7 @@ import {
   trimOf,
   usedOf,
   wantedOf,
+  type Asked,
 } from './slim.js';
 import { partsFor, partsSection } from '../flows/script/parts.js';
 import type { Settings } from '../settings/settings.js';
@@ -676,8 +677,15 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   const credentials = named('credentials');
   // The tool level and base (P22): the task's own, else its person's, else the settings'; then
   // what the lane's tool can trim. `used` is what the run gets, `honoured` whether it was honoured.
+  // A list no level covers is refused, never run with more than was asked.
+  let asked: Asked;
+  try {
+    asked = askedOf(created);
+  } catch (error) {
+    return refuse(error instanceof Error ? error.message : String(error));
+  }
   let wanted = wantedOf(
-    askedOf(created),
+    asked,
     agents.find((one) => one.ref === agent)?.person?.tools,
     settings.runs.tools,
   );

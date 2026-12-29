@@ -35,7 +35,8 @@ import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';
 import { toolsRunInWords } from '../agents/reach.js';
 import { readTextFile } from '../files/text.js';
-import { TOOL_LEVELS, type ToolLevel } from '../adapters/contract.js';
+import type { ToolLevel } from '../adapters/contract.js';
+import { levelOfTools } from '../adapters/tool-list.js';
 
 /**
  * What a task's or goal's state means for whoever waits on it: `done`; `failed` (failed, dropped
@@ -378,10 +379,8 @@ function runResult(
 /** The tools level a task's runs get: its own, else its person's, else the settings'. */
 async function toolsLevelOf(deps: ResultDeps, task: TaskRow): Promise<ToolLevel> {
   const created = ((await deps.ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
-  const own = created.tools;
-  if (typeof own === 'string' && (TOOL_LEVELS as readonly string[]).includes(own)) {
-    return own as ToolLevel;
-  }
+  const own = levelOfTools(created.tools);
+  if (own !== undefined) return own;
   const ref = task.owner ? parseAgentRef(task.owner) : undefined;
   if (ref?.kind === 'person') {
     try {

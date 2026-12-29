@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { declareLoadedKeys } from '../abilities/load.js';
+import { levelOfTools } from '../adapters/tool-list.js';
 import {
   NO_COPIES,
   checkPerson,
@@ -819,7 +820,7 @@ async function planFlows(
           text: step.raw['cmd'],
         });
       }
-      const tools = step.raw['tools'];
+      const tools = levelOfTools(step.raw['tools']);
       if (tools === 'full' || tools === 'shell') {
         listed.push({
           section: flow.section,
