@@ -67,7 +67,9 @@ function replayOnce(input: ReplayInput): Promise<ReplayOutput | CutOff> {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (late) {
-        resolve({ cutOff: `the script ran longer than ${REPLAY_MS / 1000} seconds without a call` });
+        resolve({
+          cutOff: `the script ran longer than ${REPLAY_MS / 1000} seconds without a call`,
+        });
         return;
       }
       try {

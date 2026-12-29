@@ -522,7 +522,7 @@ async function innerRepos(deps: GitEnv, dir: string): Promise<string[]> {
 export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | undefined> {
   if (!existsSync(dir)) return undefined;
   if (!existsSync(path.join(dir, '.git'))) {
-    return "its .git is gone, so nobody can tell whether it holds unsaved work";
+    return 'its .git is gone, so nobody can tell whether it holds unsaved work';
   }
   try {
     // What antctl copied in itself is no work: it goes with the copy.

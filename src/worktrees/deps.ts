@@ -235,7 +235,8 @@ export function settleDeps(prepared: PreparedDeps, reported: boolean): string[] 
   const lines: string[] = [];
   if (!reported) return lines;
   for (const folder of prepared.folders) {
-    if (isLink(folder.target) || !existsSync(folder.target) || !existsSync(folder.lockfile)) continue;
+    if (isLink(folder.target) || !existsSync(folder.target) || !existsSync(folder.lockfile))
+      continue;
     try {
       const shared = sharedCopy(folder.tool, folder.lockfile, folder.deps);
       if (existsSync(shared)) continue;

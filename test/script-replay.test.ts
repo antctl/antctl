@@ -43,5 +43,8 @@ it('runs a replay that was cut off once more, and takes one cut off twice for br
   printed.push(undefined, undefined);
   const never = replayScript(INPUT);
   await vi.advanceTimersByTimeAsync(40_000);
-  expect(await never).toMatchObject({ state: 'failed', why: expect.stringContaining('20 seconds') });
+  expect(await never).toMatchObject({
+    state: 'failed',
+    why: expect.stringContaining('20 seconds'),
+  });
 });

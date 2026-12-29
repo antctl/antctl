@@ -58,7 +58,9 @@ describe('a copied local file and a link in the project (FR-07.09)', () => {
       given: [{ name: 'dotenv', source: '.env' }],
       sources: new Map([['dotenv', '.env']]),
     });
-    expect(prepared.lines.join('\n')).toContain("vendor isn't shared: vendor/.env is copied into it");
+    expect(prepared.lines.join('\n')).toContain(
+      "vendor isn't shared: vendor/.env is copied into it",
+    );
     expect(existsSync(path.join(worktree, 'vendor', '.env'))).toBe(true);
     expect(settleDeps(prepared, true)).toEqual([]);
     expect(lstatSync(path.join(worktree, 'vendor')).isSymbolicLink()).toBe(false);

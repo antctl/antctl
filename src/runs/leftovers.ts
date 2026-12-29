@@ -202,14 +202,14 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
         task: lost
           ? 'awaiting-assigner'
           : await endTask(ledger, run, reason, {
-          ...(stored
-            ? { report: { status: stored.status as ReportStatus, outputs: stored.outputs } }
-            : {}),
-          interruptionsInARow:
-            deps.interruptionsInARow ?? DEFAULT_SETTINGS.runs.interruptionsInARow,
-          broke: broken !== undefined,
-          checkFailed: unchecked,
-        }),
+              ...(stored
+                ? { report: { status: stored.status as ReportStatus, outputs: stored.outputs } }
+                : {}),
+              interruptionsInARow:
+                deps.interruptionsInARow ?? DEFAULT_SETTINGS.runs.interruptionsInARow,
+              broke: broken !== undefined,
+              checkFailed: unchecked,
+            }),
         detail: {
           ...handed,
           why: lost ? `${why}; its report came, but not what it gives` : why,
