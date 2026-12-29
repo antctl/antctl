@@ -248,6 +248,8 @@ describe('can_create_mods holds at load time (FR-04.21, FR-03.12, ADR-0010 point
     const ledger = await core(home);
     try {
       await ledger.endRun(boss.run, { reason: 'report' });
+      // Not in the same millisecond as the run's end, which still counts as while it was live.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       await recordFolder(ledger, home);
     } finally {
       await ledger.close();
