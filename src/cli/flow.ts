@@ -591,7 +591,8 @@ async function startRun(
   }
   const { run, entry, task } = started;
   const counts = summary(started.findings);
-  const wait = `${COMMAND} flow wait ${shortId(run.id)} --until done`;
+  // `you` also comes back when the run ends; `done` would sit still while a step waits for you.
+  const wait = `${COMMAND} flow wait ${shortId(run.id)} --until you`;
   if (ctx.json) {
     ctx.io.stdout(
       `${JSON.stringify({

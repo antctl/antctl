@@ -2,7 +2,7 @@
 // FR-18.22–FR-18.25, FR-18.27, FR-18.28, FR-18.30–FR-18.35, FR-18.38; ADR-0035 points 5, 9–11 and
 // 13–15, ADR-0036). Flow runs are started and their entries' runs ended on the ledger as the harness
 // does, with no model; `cmd` steps go through `startCmd`. The pure engine is in p26-flow-engine.test.ts.
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { coreCaller, runCaller } from '../src/cli/caller.js';
@@ -470,6 +470,15 @@ who = "${LANE}"
       const flow = await ledger.flowSnapshot(run.id);
       expect(await ledger.flowNote(next, flow), by).toBe('make it blue');
     }
+  });
+
+  it('`flow start` prints the wait that also comes back when a step waits for you', async () => {
+    const home = await fleet(['ana']);
+    const file = path.join(home, 'flows', 'job.toml');
+    writeFileSync(file, '[[step]]\nwho = "ana"\ndoes = "Look."\n');
+    expect(await ok(home, ['flow', 'start', '-f', file])).toMatch(
+      /wait: {4}antctl flow wait [0-9a-f]{8} --until you$/m,
+    );
   });
 
   it('`flow wait --until you` returns at once while the run waits for you', async () => {
