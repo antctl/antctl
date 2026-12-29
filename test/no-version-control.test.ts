@@ -6,13 +6,21 @@
 // output folders and files over the size cap left out), `history --run` lists them, and undoing one
 // file or the whole run (yours) brings them back; the run's report gets the list; there's nothing
 // to merge. Every project folder here is a scratch one the test makes.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { dispatch, type DispatchDeps } from '../src/daemon/dispatch.js';
-import { projectLeftOut } from '../src/history/project.js';
+import { projectLeftOut, startFolder } from '../src/history/project.js';
 import { recordFolder } from '../src/history/recorder.js';
 import { blobFile, projectFilePath, sha256 } from '../src/history/store.js';
 import { answerRequest } from '../src/host-api/requests.js';
@@ -270,6 +278,36 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     expect(undo.code).toBe(1);
     expect(undo.stderr).toContain("is git's own");
     expect(existsSync(head)).toBe(true);
+  });
+
+  it('reads at a start only the files not as the last start found them', async () => {
+    const [home, notes] = [tempDir(), tempDir()];
+    const file = path.join(notes, 'a.txt');
+    // The same size and time whatever is in it, so only a look inside tells.
+    const write = (text: string): void => {
+      writeFileSync(file, text);
+      utimesSync(file, new Date('2030-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+    };
+    const found = async (): Promise<string | undefined> => {
+      const { start } = await startFolder(home, {
+        project: 'notes',
+        folder: notes,
+        leftOut: { names: [], paths: [] },
+        capBytes: 1024,
+        budgetBytes: null,
+        used: () => Promise.resolve(0),
+      });
+      return start.files.get('a.txt')?.hash;
+    };
+    const [one, two] = ['one\n', 'two\n'].map((text) => sha256(Buffer.from(text)));
+    write('one\n');
+    expect(await found()).toBe(one);
+    write('two\n');
+    expect(await found()).toBe(one);
+    // Nothing is trusted whose content isn't there to go back to.
+    rmSync(blobFile(home, one!));
+    expect(await found()).toBe(two);
+    expect(existsSync(blobFile(home, two!))).toBe(true);
   });
 
   it('undoes one file of a run, then the whole run, yours only, each undo a change', async () => {
