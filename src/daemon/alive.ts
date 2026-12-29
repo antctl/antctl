@@ -3,6 +3,7 @@
 // Only when the ledger records a daemon holder and the ping fails does the old process check run,
 // so a daemon from an older build (no daemon file) is still seen and a colony that never started
 // one skips the walk.
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Ledger } from '../ledger/ledger.js';
 import { pingPipe } from '../pipe/raw.js';
 import { readDaemonFile } from './daemon-file.js';
@@ -22,18 +23,26 @@ type HolderLedger = Pick<Ledger, 'daemon' | 'holderAlive'>;
 
 /**
  * Whether the daemon of the colony in `colonyDir` is alive. A pong from the file's pipe is enough.
- * Without one, and only when `ledger` records a daemon holder, the holder's process is checked.
+ * Without one, and only when `ledger` records a daemon holder, the holder's process is checked. One
+ * that stops takes its file away first and gives its place back last: with `stoppingMs` it is looked
+ * at again for that long, for a caller that would start another.
  */
-export async function daemonAlive(colonyDir: string, ledger?: HolderLedger): Promise<DaemonAlive> {
-  const file = readDaemonFile(colonyDir);
-  if (file) {
-    const pong = await pingPipe(file.pipe, { connectMs: PING_MS, answerMs: PING_MS });
-    if (pong) return { alive: true, pid: pong.pid, via: 'ping' };
+export async function daemonAlive(
+  colonyDir: string,
+  ledger?: HolderLedger,
+  { stoppingMs = 0 }: { stoppingMs?: number } = {},
+): Promise<DaemonAlive> {
+  for (const until = Date.now() + stoppingMs; ; await sleep(100)) {
+    const file = readDaemonFile(colonyDir);
+    if (file) {
+      const pong = await pingPipe(file.pipe, { connectMs: PING_MS, answerMs: PING_MS });
+      if (pong) return { alive: true, pid: pong.pid, via: 'ping' };
+    }
+    const daemon = await ledger?.daemon();
+    if (!daemon || !ledger) return { alive: false, via: 'none' };
+    if (!(await ledger.holderAlive(daemon.holder))) return { alive: false, via: 'process' };
+    if (file || Date.now() >= until) {
+      return { alive: true, pid: daemon.holder.pid, via: 'process' };
+    }
   }
-  const daemon = await ledger?.daemon();
-  if (daemon && ledger) {
-    const alive = await ledger.holderAlive(daemon.holder);
-    return alive ? { alive, pid: daemon.holder.pid, via: 'process' } : { alive, via: 'process' };
-  }
-  return { alive: false, via: 'none' };
 }

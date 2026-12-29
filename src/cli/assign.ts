@@ -40,7 +40,6 @@ import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
 import type { GoalRow, Ledger, TaskRow } from '../ledger/ledger.js';
 import { COMMAND, NO_AUTO_DAEMON_ENV, PRODUCT_NAME } from '../name.js';
 import { hasVersionControl, projectFolder } from '../history/project.js';
-import { daemonAlive } from '../daemon/alive.js';
 import { parseAgentRef } from '../agents/names.js';
 import { firstJobLines, toolsRunInWords } from '../agents/reach.js';
 import { daemonStartedLine } from '../daemon/idle.js';
@@ -60,6 +59,7 @@ import { callingSession } from './session.js';
 import { openUiNow, uiToOpen, type UiOpen } from '../ui/auto-open.js';
 import type { KeptRow } from '../ledger/ledger.js';
 import type { CommandSpec, Context } from './context.js';
+import { helperRuns } from './helper.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
 
@@ -507,11 +507,6 @@ function goalOf(goal: GoalRow | undefined, oneOff: boolean): AssignResult['goal'
     : null;
 }
 
-/** True while a daemon serves this colony (FR-11.34). */
-async function daemonRunning(ctx: Context, ledger: Ledger): Promise<boolean> {
-  return (await daemonAlive(ctx.home.dir, ledger)).alive;
-}
-
 /**
  * `--fallback` takes a value or none, so a bare one before the job or the person swallows it: a last
  * word that names no model and no group, with nothing else given as the job, is that one.
@@ -765,7 +760,7 @@ export async function assignWith(
           task,
           goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), false),
           moved: true,
-          daemon: { running: await daemonRunning(ctx, ledger) },
+          daemon: { running: await helperRuns(ctx, ledger) },
           ...(await workPlace(ledger, ctx.home.dir, task)),
           notes,
           hints: await taskHints(ledger, [task], assign.lanes, assign.settings),
@@ -878,7 +873,7 @@ export async function assignWith(
         })),
       );
       const canDo = trimmed.canDo;
-      const running = await daemonRunning(ctx, ledger);
+      const running = await helperRuns(ctx, ledger);
       return {
         task,
         goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), !inGoal),

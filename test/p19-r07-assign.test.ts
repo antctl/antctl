@@ -4,7 +4,7 @@
 // `assign` starting the daemon through the io's hook (FR-09.33, FR-11.08).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { REACH_LINE, SETTINGS_LINE } from '../src/agents/reach.js';
 import { readPickFacts } from '../src/lanes/pick.js';
 import { checkCredentials } from '../src/doctor/credentials.js';
@@ -291,6 +291,18 @@ describe('assign starts the daemon through the io hook (FR-09.33, P19 point 13)'
     expect(result.code).toBe(0);
     expect(result.calls).toBe(0);
     expect(result.stderr).toContain("the background helper isn't running");
+  });
+
+  it('calls it when the one that holds the folder is just stopping', async () => {
+    const home = await fleet(['ana']);
+    await withCore(home, async (ledger) => {
+      await ledger.takeLease('daemon');
+      const job = withHook(home, ['assign', 'ana', '--task', 'tidy up'], {}, true);
+      await vi.waitFor(async () => expect(await ledger.tasks()).toHaveLength(1), 15_000);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await ledger.releaseLease('daemon');
+      expect((await job).calls).toBe(1);
+    });
   });
 
   it('is not asked for a daemon that runs already', async () => {
