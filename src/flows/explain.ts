@@ -1,6 +1,6 @@
 // `flow explain`: a flow in words (P24 point 5). A default that applied is marked, in the fields and in
 // the text. Pure: it reads only the parsed flow.
-import { levelOfTools } from '../adapters/tool-list.js';
+import { levelOfTools } from '../adapters/contract.js';
 import { scheduleWords } from '../setup/starts.js';
 import { answersOf, nextEdges } from './check.js';
 import { flowSchedule } from './when.js';

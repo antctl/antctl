@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { runProgram } from '../proc/run.js';
 import { resolveProgram } from '../proc/resolve.js';
-import { systemProgram } from '../proc/system-program.js';
+import { systemProgram } from '../proc/env.js';
 import { COMMAND } from '../name.js';
 
 /**

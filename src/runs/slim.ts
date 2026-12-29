@@ -10,8 +10,8 @@ import {
   type Base,
   type ToolLevel,
   type Trim,
+  levelOfTools,
 } from '../adapters/contract.js';
-import { levelOfTools } from '../adapters/tool-list.js';
 import { UsageError } from '../errors.js';
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import type { LoadedPart } from '../mods/loader.js';

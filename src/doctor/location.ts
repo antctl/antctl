@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statfsSync } from 'node:fs';
 import path from 'node:path';
-import { systemProgram } from '../proc/system-program.js';
+import { systemProgram } from '../proc/env.js';
 
 /** How long one OS query may take before it counts as failed. */
 const QUERY_TIMEOUT_MS = 15_000;

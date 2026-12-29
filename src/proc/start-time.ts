@@ -2,7 +2,7 @@
 // it exists and its start time matches the one recorded, within ±2 s, since pids get reused.
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { systemProgram } from './system-program.js';
+import { systemProgram } from './env.js';
 
 /**
  * Two start times of the same process may differ by this much: a process's own estimate is up to

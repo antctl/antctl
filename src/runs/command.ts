@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { COMMAND } from '../name.js';
 import { killTree } from '../proc/kill.js';
-import { systemProgram } from '../proc/system-program.js';
+import { systemProgram } from '../proc/env.js';
 import { splitCommand } from './script-lines.js';
 
 /** Output kept in memory from the command, in bytes: the tail past this is what failures show. */

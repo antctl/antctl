@@ -2,7 +2,7 @@
 // kept. Over SSH that would be the other machine's clipboard, so there, and when no program works, it
 // asks your terminal to copy (OSC 52), which gives no answer.
 import { spawn } from 'node:child_process';
-import { systemProgram } from '../proc/system-program.js';
+import { systemProgram } from '../proc/env.js';
 
 /**
  * `copied`: it is on the clipboard. `asked`: over SSH, the terminal was asked, which it may not do.

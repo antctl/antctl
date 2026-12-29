@@ -35,8 +35,7 @@ import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';
 import { toolsRunInWords } from '../agents/reach.js';
 import { readTextFile } from '../files/text.js';
-import type { ToolLevel } from '../adapters/contract.js';
-import { levelOfTools } from '../adapters/tool-list.js';
+import { levelOfTools, type ToolLevel } from '../adapters/contract.js';
 
 /**
  * What a task's or goal's state means for whoever waits on it: `done`; `failed` (failed, dropped

@@ -2,8 +2,7 @@
 // is one yes or no with its reason, a fact about your models, your files or your own numbers; the
 // two about what was never started are notes with the command you can run yourself.
 import { createHash } from 'node:crypto';
-import type { ModelInfo, PoolInfo } from '../adapters/contract.js';
-import { levelOfTools } from '../adapters/tool-list.js';
+import { levelOfTools, type ModelInfo, type PoolInfo } from '../adapters/contract.js';
 import { saidOf, uselessList, type Said } from '../lanes/fallback.js';
 import type { LanesFile, Tier } from '../lanes/lanes-file.js';
 import { fallbackOrder, TIER_RANK } from '../lanes/pick.js';

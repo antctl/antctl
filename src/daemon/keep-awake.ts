@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Ledger } from '../ledger/ledger.js';
-import { systemProgram } from '../proc/system-program.js';
+import { systemProgram } from '../proc/env.js';
 import type { PoolView } from '../quota/windows.js';
 
 /** A job that waits for quota counts when a plan gets room within this time: the night's work. */

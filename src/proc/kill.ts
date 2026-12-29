@@ -1,7 +1,7 @@
 // Stopping a process with everything it started (ADR-0020): `taskkill /T /F` on Windows; on macOS
 // and Linux its process group when it leads one, else the process itself.
 import { execFile } from 'node:child_process';
-import { systemProgram } from './system-program.js';
+import { systemProgram } from './env.js';
 
 export function killTree(pid: number, options: { group?: boolean } = {}): Promise<void> {
   return new Promise((resolve) => {

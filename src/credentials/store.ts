@@ -11,10 +11,9 @@
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { CREDENTIAL_TARGET_PREFIX, LOCAL_DATA_FOLDER, COMMAND } from '../name.js';
-import { envValue } from '../proc/env.js';
+import { envValue, systemProgram } from '../proc/env.js';
 import { resolveProgram } from '../proc/resolve.js';
 import { runProgram, type RunResult } from '../proc/run.js';
-import { systemProgram } from '../proc/system-program.js';
 
 /** How a value's bytes are text (ADR-0012 §1): Windows' own dialogs write UTF-16LE. */
 export const ENCODINGS = ['utf8', 'utf16le'] as const;

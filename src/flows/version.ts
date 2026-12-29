@@ -1,7 +1,7 @@
 // A flow's version (core-design section 5, P26 point 10): the hash of its text, and the snapshot a
 // run is pinned to, with every default applied. Pure.
 import { createHash } from 'node:crypto';
-import { levelOfTools } from '../adapters/tool-list.js';
+import { levelOfTools } from '../adapters/contract.js';
 import { isEffort } from '../lanes/effort.js';
 import type { ParsedStep } from './parse.js';
 import { parseFlow } from './parse.js';

@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { agentName } from '../tree/build.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { ENV_PREFIX, PRODUCT_NAME } from '../name.js';
-import { systemProgram } from '../proc/system-program.js';
+import { systemProgram } from '../proc/env.js';
 import { sessionName } from '../sessions/names.js';
 import { routedQuestions } from '../sessions/route.js';
 

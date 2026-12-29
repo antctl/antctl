@@ -1,7 +1,7 @@
 // The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
 // and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
 import { addToolHint } from '../adapters/facts.js';
-import { LISTED_TOOLS, levelOfTools, unknownTools } from '../adapters/tool-list.js';
+import { LISTED_TOOLS, levelOfTools, unknownTools } from '../adapters/contract.js';
 import { scheduleProblem } from '../agents/schedule.js';
 import { EFFORTS, isEffort } from '../lanes/effort.js';
 import { nearest } from '../files/nearest.js';

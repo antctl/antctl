@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { declareLoadedKeys } from '../abilities/load.js';
-import { levelOfTools } from '../adapters/tool-list.js';
+import { levelOfTools } from '../adapters/contract.js';
 import {
   NO_COPIES,
   checkPerson,
