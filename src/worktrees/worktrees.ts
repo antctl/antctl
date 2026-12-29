@@ -19,7 +19,7 @@ import { WORKTREE_EVENTS, type Ledger, type WorktreeRow } from '../ledger/ledger
 import { isFinalTask } from '../ledger/states.js';
 import { BRANCH_PREFIX } from '../name.js';
 import type { RunResult } from '../proc/run.js';
-import { git, gitOut, gitWhy, type GitEnv } from './git.js';
+import { git, gitFetch, gitOut, gitWhy, type GitEnv } from './git.js';
 
 /** Your colony's folder of worktrees and shared stores (ADR-0013). */
 export const WORK_DIR = 'work';
@@ -174,7 +174,7 @@ export async function mainBase(deps: WorktreeDeps, repo: string, project: string
   const known = mergeMain(deps.home, project);
   const origin = await git(deps.git, repo, ['remote', 'get-url', 'origin']);
   if (origin.code === 0) {
-    const fetched = await git(deps.git, repo, ['fetch', '--quiet', 'origin']);
+    const fetched = await gitFetch(deps.git, repo, ['--quiet', 'origin']);
     let branch = known;
     if (branch === undefined && fetched.code === 0) {
       const head = await git(deps.git, repo, ['ls-remote', '--symref', 'origin', 'HEAD']);

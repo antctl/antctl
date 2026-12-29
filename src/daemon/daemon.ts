@@ -79,7 +79,7 @@ import { cleanUpDisk, type CleanupDeps, type Cleaned } from '../disk/cleanup.js'
 import { ghRunner, type Gh } from '../host-api/github.js';
 import { fillPullHeads } from '../host-api/handed-in.js';
 import { answerRequest, type HostDeps } from '../host-api/requests.js';
-import { pollHostTriggers } from './host-triggers.js';
+import { pollHostTriggers, type HostTriggerDeps } from './host-triggers.js';
 import { serveMerge } from '../merge/serve.js';
 import { runCheckTurn } from '../quota/check-turn.js';
 import { anyUiOpen } from '../ui/presence.js';
@@ -137,6 +137,8 @@ export interface DaemonDeps {
   credentials?: CredentialValues;
   /** How the disk cleanup job removes a worktree (ADR-0013 §8); for tests. */
   disk?: Pick<CleanupDeps, 'remove' | 'wait'>;
+  /** A pass that takes this long (ms) is said in the log, 5 s by default; for tests. */
+  slowMs?: number;
   /** How `gh` runs for the host's calls (ADR-0026): found on the PATH by default; tests fake it. */
   gh?: Gh;
   /** The pinned browser (ADR-0016 point 2): the app's own by default; tests fake it. */
@@ -181,6 +183,7 @@ export function daemonLog(home: string, echo?: (text: string) => void): (line: s
 }
 
 const short = (id: string): string => id.slice(-8);
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 /** An error for the helper's log: with its stack, when it has one. */
 export const traceOf = (error: unknown): string =>
   error instanceof Error ? (error.stack ?? error.message) : String(error);
@@ -190,6 +193,9 @@ export const traceOf = (error: unknown): string =>
  * each time, and asks the OS for its start time (a new process on Windows) only after this long.
  */
 const START_TIMES_MS = 60_000;
+
+/** A pass of the daemon that takes this long is said in the log. */
+const SLOW_MS = 5_000;
 
 /** The terminals are looked at this often, or when a run just ended (P20 phase 2). */
 const TERMINALS_EVERY_MS = 60_000;
@@ -251,6 +257,12 @@ export class Daemon {
   private wake: (() => void) | undefined;
   private loopDone: Promise<void> = Promise.resolve();
   private toldBreak = false;
+  /** What took long in the pass going on now, each with its time. */
+  private slow: string[] = [];
+  /** The poll of repos and pull requests going on beside the cycle, if one is. */
+  private pollingHosts: Promise<void> | undefined;
+  /** When the next one is due (ms), as the last one said. */
+  private hostsNextAt: number | undefined;
   /** The delivery to sessions going on beside the cycle (P42 point 4), if one is. */
   private delivering: Promise<void> | undefined;
   /** The sessions a delivery is going to now: never two at once for one. */
@@ -570,6 +582,7 @@ export class Daemon {
       await this.loopDone;
       await Promise.allSettled([...this.served.values()].map((one) => one.done));
       await this.checkingLimits;
+      await this.pollingHosts;
       await this.checkup.stop();
       await this.scripts.settled();
       await ledger.recordDaemon(DAEMON_EVENTS.stopped, { pid: process.pid, why });
@@ -592,11 +605,19 @@ export class Daemon {
       // that reads the process table or housekeeping (P20 phase 2). The timer's tick runs it all.
       const full = !this.poked || Date.now() >= this.fullAt;
       this.poked = false;
+      const begun = Date.now();
+      this.slow = [];
       try {
         await (full ? this.cycle() : this.light());
       } catch (error) {
         this.deps.log(
           `a ${full ? 'cycle' : 'dispatch pass'} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      const took = Date.now() - begun;
+      if (took >= this.slowMs) {
+        this.deps.log(
+          `note: a ${full ? 'cycle' : 'dispatch pass'} took ${seconds(took)}${this.slow.length > 0 ? `: ${this.slow.join(', ')}` : ''}`,
         );
       }
       // The waits on the pipe look at what the pass wrote (P25).
@@ -614,6 +635,16 @@ export class Daemon {
       });
       this.wake = undefined;
     }
+  }
+
+  private get slowMs(): number {
+    return this.deps.slowMs ?? SLOW_MS;
+  }
+
+  /** Keeps a part of the pass that began at `since` for the log, when it took long. */
+  private noteSlow(what: string, since: number): void {
+    const took = Date.now() - since;
+    if (took >= this.slowMs) this.slow.push(`${what} ${seconds(took)}`);
   }
 
   /**
@@ -669,6 +700,7 @@ export class Daemon {
     // 1. Runs whose serving command is gone; the daemon's own end through their runners. The
     // terminals no run accounts for are cleared with them, now and then (P20 phase 2: read
     // commands no longer do it).
+    const reconciling = Date.now();
     const reconciled = await reconcileColony({
       ledger,
       home,
@@ -684,6 +716,7 @@ export class Daemon {
         return true;
       },
     });
+    this.noteSlow('reconciling', reconciling);
     for (const run of reconciled.ended) {
       log(
         run.endReason === 'report'
@@ -722,7 +755,9 @@ export class Daemon {
     );
     if (freed.length > 0) log(`freed dead lease(s): ${freed.join(', ')}`);
     // 3. New rows against the checksum chain; a break is told once.
+    const verifying = Date.now();
     const verified = await ledger.verify();
+    this.noteSlow('checking the ledger', verifying);
     if (!verified.ok && !this.toldBreak) {
       this.toldBreak = true;
       const why = `the ledger's checksum chain is broken at row #${verified.firstBad?.seq ?? '?'} (${verified.firstBad?.kind ?? 'changed'}); \`${COMMAND} ledger verify\` shows where`;
@@ -731,6 +766,7 @@ export class Daemon {
     }
     // The day's snapshot: read commands no longer take it (P20 phase 2), so the daemon does, once
     // a day; the call does nothing when today's exists.
+    const taking = Date.now();
     try {
       const snapshot = await ledger.snapshot({
         replace: false,
@@ -740,7 +776,9 @@ export class Daemon {
     } catch (error) {
       log(`taking the snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
     }
+    this.noteSlow('taking the snapshot', taking);
     // 6. The stuck watcher, before anything that calls the modification host (ADR-0021).
+    const watching = Date.now();
     try {
       await this.watcher.check();
     } catch (error) {
@@ -751,16 +789,20 @@ export class Daemon {
     } catch (error) {
       log(`looking for odd runs failed: ${error instanceof Error ? error.message : String(error)}`);
     }
+    this.noteSlow('watching runs', watching);
     // 4–5, 7. Trigger events, steps after events, then firings: schedules, events and messages
     // (ADR-0026, ADR-0011); a step's message to a process fires it in the same cycle.
     const now = Date.now();
     let due: number | undefined;
     const step = async <T>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
+      const since = Date.now();
       try {
         return await fn();
       } catch (error) {
         log(`${what} failed: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
+      } finally {
+        this.noteSlow(what, since);
       }
     };
     // A modification changed since the last cycle: recorded, loaded again, and new calls go to a
@@ -779,10 +821,8 @@ export class Daemon {
     const polled = await step('polling triggers', () =>
       pollTriggers({ ...parts, answer: (request) => answerRequest(hostDeps, request) }, now),
     );
-    // The built-in `repos` and `pull-requests` triggers (FR-11.17, FR-06.11).
-    const hosted = await step('polling repos and pull requests', () =>
-      pollHostTriggers({ ...hostDeps, settings, log, loader: parts.loader }, now),
-    );
+    // The built-in `repos` and `pull-requests` triggers (FR-11.17, FR-06.11), beside the cycle.
+    this.pollHosts({ ...hostDeps, settings, log, loader: parts.loader }, now);
     // A question with no open session to go to is told once (P38 point 4, P46 point 3).
     const noticed = await step('telling about questions', () =>
       noticeQuestions(ledger, { deliver: settings.deliverQuestions }),
@@ -803,7 +843,8 @@ export class Daemon {
         )
       : undefined;
     this.scheduled = (fired?.nextAt ?? flows?.nextAt) !== undefined;
-    for (const at of [polled?.nextAt, hosted?.nextAt, fired?.nextAt, flows?.nextAt]) {
+    const hostsNextAt = this.pollingHosts ? undefined : this.hostsNextAt;
+    for (const at of [polled?.nextAt, hostsNextAt, fired?.nextAt, flows?.nextAt]) {
       if (at !== undefined) due = Math.min(due ?? Infinity, at);
     }
     const keptOver = await step('ending kept conversations', () => endKeptOf(this.deps, settings));
@@ -902,6 +943,32 @@ export class Daemon {
 
   /** The kept conversations whose `--check-if` command runs now (P57). */
   private readonly askingKept = new Set<string>();
+
+  /**
+   * Polls the projects' repositories and pull requests when it's time, beside the cycle: a network
+   * that doesn't answer never holds the dispatch. One at a time; what it found wakes the full
+   * cycle, which runs the steps and processes waiting for it.
+   */
+  private pollHosts(deps: HostTriggerDeps, now: number): void {
+    if (this.pollingHosts || this.stopping) return;
+    this.pollingHosts = pollHostTriggers(deps, now)
+      .then((done) => {
+        this.hostsNextAt = done.nextAt;
+        if (done.polled.length === 0) return;
+        this.fullAt = Math.min(this.fullAt, done.nextAt ?? Infinity);
+        // Woken also for nothing new, so the loop's timer takes the next poll's time.
+        this.poke(done.events > 0);
+      })
+      .catch((error: unknown) => {
+        this.hostsNextAt = undefined;
+        deps.log(
+          `polling repos and pull requests failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        this.pollingHosts = undefined;
+      });
+  }
 
   /** The limit check going now, if one is (P32); the next waits for it. */
   private checkingLimits: Promise<void> | undefined;
@@ -1148,6 +1215,7 @@ export class Daemon {
       this.toldRuntime = false;
     }
     const startDeps = { ...this.startDeps(settings), runtime: pick.runtime ?? undefined };
+    const dispatching = Date.now();
     const result = await dispatch({
       ...startDeps,
       cleanUp: async () => {
@@ -1165,6 +1233,7 @@ export class Daemon {
       // A flow's `cmd` step: the daemon runs it, with a stop of its own like any served run.
       cmd: (input) => this.serve((deps) => cmdThroughRunner(deps)(input)),
     });
+    this.noteSlow('starting work', dispatching);
     return result;
   }
 

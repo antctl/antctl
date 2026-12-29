@@ -1,6 +1,6 @@
 // The built-in `repos` and `pull-requests` triggers (ADR-0026, ADR-0014 §4–5; FR-06.11, FR-06.12,
-// FR-11.17, FR-11.29; P08 point 0.11): plain code in the daemon's cycle, polling with the harness's
-// own fixed `git` and `gh api` calls.
+// FR-11.17, FR-11.29; P08 point 0.11): plain code beside the daemon's cycle, polling with the
+// harness's own fixed `git` and `gh api` calls.
 // - `repos` (every `[polling] repos_seconds`) fetches each project's `origin` and writes a
 //   `repo.commit` event for each new commit on the main branch and on open tasks' branches.
 // - `pull-requests` (every `[polling] pull_requests_seconds`), for each project on GitHub, watches
