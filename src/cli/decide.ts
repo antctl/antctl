@@ -16,6 +16,7 @@ import { AppError, UsageError } from '../errors.js';
 import type { Finding } from '../flows/schema.js';
 import { readVersion, writeRecorded } from '../history/recorder.js';
 import { LESSON_PROPOSAL } from '../ledger/ledger.js';
+import { mustSee, projectOfRequest, visibleFor } from '../ledger/visible.js';
 import { answerProposal } from '../lessons/propose.js';
 import {
   SYNC_PROPOSALS,
@@ -191,6 +192,7 @@ async function answerProposals(
   id: string,
   answer: string,
   why: string | undefined,
+  note: string | undefined,
 ): Promise<string[]> {
   const { proposals, folder } = await withLedger(ctx, async (ledger) => {
     await ledger.mayAnswer(id);
@@ -199,10 +201,15 @@ async function answerProposals(
     const synced = (await ledger.history({ type: SYNC_EVENTS.requested }))
       .map((row) => row.body as Record<string, unknown>)
       .findLast((body) => task !== null && task !== undefined && body.task === task);
-    return {
-      proposals: (await ledger.requestProposals(id)) ?? [],
-      folder: typeof synced?.folder === 'string' ? synced.folder : undefined,
-    };
+    const from = typeof synced?.folder === 'string' ? synced.folder : undefined;
+    if (from !== undefined) {
+      // The folder may have become a project, or been closed to some, since it was synced.
+      await mustSee(
+        await visibleFor(ledger, ctx.home.dir),
+        projectOfFolder(await ledger.projects(), from),
+      );
+    }
+    return { proposals: (await ledger.requestProposals(id)) ?? [], folder: from };
   });
   let accepted: number[];
   try {
@@ -237,10 +244,11 @@ async function answerProposals(
     }
     lines.push(`${at + 1}. ${proposal.title}: ${did}`);
   }
-  const summary =
+  const said =
     accepted.length === 0
       ? 'none'
       : [`accepted ${accepted.map((at) => at + 1).join(',')}`, ...lines].join('\n');
+  const summary = note === undefined ? said : `${said}\n\n${note}`;
   const request = await withLedger(ctx, (ledger) => ledger.answerRequest(id, summary, why), {
     poke: true,
   });
@@ -250,14 +258,28 @@ async function answerProposals(
   ];
 }
 
-async function run(ctx: Context, idText: string, answer: string, why?: string): Promise<void> {
+/**
+ * Answers a request and does what the answer accepts. `antctl answer` calls it for a sync's or a
+ * lesson's proposals; its `note` follows the answer to a sync's, and joins the `why` of a lesson's.
+ */
+export async function decide(
+  ctx: Context,
+  idText: string,
+  answer: string,
+  why?: string,
+  note?: string,
+): Promise<void> {
   if (answer.trim() === '') throw new UsageError('an answer needs its text');
   const sync = await withLedger(ctx, async (ledger) => {
     const id = await resolveId(ledger, 'request', idText);
+    await mustSee(
+      await visibleFor(ledger, ctx.home.dir),
+      await projectOfRequest(ledger, (await ledger.request(id))!),
+    );
     return (await ledger.requestPurpose(id)).purpose === SYNC_PROPOSALS ? id : undefined;
   });
   if (sync !== undefined) {
-    const lines = await answerProposals(ctx, sync, answer, why);
+    const lines = await answerProposals(ctx, sync, answer, why, note);
     ctx.io.stdout(
       ctx.json
         ? `${JSON.stringify({ request: sync, answered: true, lines })}\n`
@@ -270,7 +292,8 @@ async function run(ctx: Context, idText: string, answer: string, why?: string): 
     async (ledger) => {
       const id = await resolveId(ledger, 'request', idText);
       if ((await ledger.requestPurpose(id)).purpose === LESSON_PROPOSAL) {
-        const done = await answerProposal(ledger, ctx.home.dir, id, answer, why);
+        const reason = [why, note].filter((one) => one !== undefined).join('\n\n') || undefined;
+        const done = await answerProposal(ledger, ctx.home.dir, id, answer, reason);
         const lesson = shortId(done.lesson?.id ?? '');
         const lines = [`request ${shortId(id)} is answered: ${done.answer}`];
         if (done.answer === 'share') lines.push(`lesson ${lesson} is shared: ${done.shared}`);
@@ -336,7 +359,7 @@ export const decideCommand: CommandSpec = {
   async run(ctx, args, options) {
     // An answer to a flow's `you` step moves its flow run on: the step after it needs its lane.
     (await import('../flows/run.js')).installFlowLaneResolver(ctx.home.dir);
-    await run(
+    await decide(
       ctx,
       String(args[0]),
       String(args[1]),

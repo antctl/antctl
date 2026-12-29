@@ -250,6 +250,16 @@ describe('proposals_to (FR-03.03, FR-02.07, ADR-0009 point 2)', () => {
     await withCore(home, async (ledger) => expect(await ledger.lessons()).toEqual([]));
   });
 
+  it('`answer` drops a lesson as `decide` does', async () => {
+    const home = await fleet();
+    await ok(home, ['limit', 'set', 'ana', 'proposals_to', 'rev']);
+    const lesson = await addLesson(home, (await liveRun(home, ANA)).env, 'Doubtful', ['--propose']);
+    const [request] = await openRequests(home);
+    const rev = await liveRun(home, REV);
+    expect(await ok(home, ['answer', request!.id, 'drop'], rev.env)).toContain('is deleted');
+    expect(existsSync(path.join(home, ...lesson.file.split('/')))).toBe(false);
+  });
+
   it('an external lesson goes to you whoever is named, even with its header edited (FR-05.10, ADR-0018)', async () => {
     const home = await fleet();
     await ok(home, ['limit', 'set', 'ana', 'proposals_to', 'rev']);

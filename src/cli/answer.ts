@@ -2,11 +2,12 @@
 // question an agent asked, by the agent that started it, or by a session for one that
 // reached the top. The answer resumes the asker the way `decide` does. `--up` passes the question
 // to the answerer's own parent instead (the session at the top), the asker unchanged and the
-// answerer added to the question's chain. `decide` stays for the items that wait for you.
+// answerer added to the question's chain. `decide` stays for the items that wait for you; a sync's or
+// a lesson's proposals answered here are made by the same code.
 import { daemonAlive } from '../daemon/alive.js';
 import { AppError, UsageError } from '../errors.js';
-import type { Ledger } from '../ledger/ledger.js';
-import { mustSee, visibleFor } from '../ledger/visible.js';
+import { FLOW_YOU_PURPOSE, LESSON_PROPOSAL, type Ledger } from '../ledger/ledger.js';
+import { mustSee, projectOfRequest, visibleFor } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
 import { MIN_PREFIX, resolveId, shortId } from './ids.js';
@@ -14,6 +15,31 @@ import { startHelperFor } from './helper.js';
 import { withLedger } from './open.js';
 import { callingSession } from './session.js';
 import { noteOf } from './text-option.js';
+
+interface Answered {
+  daemon: { running: boolean; work: boolean };
+  lines: string[];
+  json: unknown;
+  /** The request, when it holds proposals: answering makes them, which `decide`'s code does. */
+  proposals?: string;
+}
+
+/** True when request `id` holds a sync's or a lesson's proposals. */
+async function holdsProposals(ledger: Ledger, id: string): Promise<boolean> {
+  const { purpose } = await ledger.requestPurpose(id);
+  if (purpose === undefined) return false;
+  if (purpose === LESSON_PROPOSAL) return true;
+  return purpose === (await import('../sync/proposals.js')).SYNC_PROPOSALS;
+}
+
+/** True when an answer to `task`'s request left work for the background helper (P42 point 6). */
+async function goesOn(ledger: Ledger, task: string): Promise<boolean> {
+  const state = (await ledger.task(task))?.state;
+  if (state === 'queued' || state === 'blocked') return true;
+  const entry = await ledger.flowEntryOfTask(task);
+  const flow = entry ? await ledger.flowRun(entry.run) : undefined;
+  return flow !== undefined && flow.state !== 'ended' && flow.state !== 'held';
+}
 
 /**
  * The question `text` names: by its own id, or by the id of the task that asked it, which is the
@@ -58,7 +84,7 @@ async function run(
   }
   const out = await withLedger(
     ctx,
-    async (ledger) => {
+    async (ledger): Promise<Answered> => {
       await callingSession(ctx, ledger);
       // A flow run's id answers the `you` step it waits at, as `flow answer` does (P40 point 6).
       if (
@@ -78,11 +104,15 @@ async function run(
             lines: [
               `answered; flow run ${shortId(done.run.id)} is ${done.run.state}${done.run.why === '' ? '' : ` (${done.run.why})`}`,
             ],
-            json: { run: done.run.id, state: done.run.state } as unknown,
+            json: { run: done.run.id, state: done.run.state },
           };
         }
       }
       const id = await questionOf(ctx, ledger, idText);
+      await mustSee(
+        await visibleFor(ledger, ctx.home.dir),
+        await projectOfRequest(ledger, (await ledger.request(id))!),
+      );
       if (options.up) {
         const passed = await ledger.passRequestUp(id);
         const where =
@@ -97,12 +127,16 @@ async function run(
             state: passed.request.state,
             to: passed.toTask ?? 'main',
             chain: passed.request.chain,
-          } as unknown,
+          },
         };
       }
-      // A flow's step takes one of its answers and hands the note on; another asker reads both.
-      const asked = (await ledger.request(id))?.task;
-      const step = asked ? await ledger.flowEntryOfTask(asked) : undefined;
+      if (await holdsProposals(ledger, id)) {
+        await ledger.mayAnswer(id, 'answer');
+        return { daemon: { running: true, work: false }, lines: [], json: null, proposals: id };
+      }
+      // A flow's step for you takes one of its answers and hands the note on; an agent that asks, in a
+      // flow too, reads both.
+      const step = (await ledger.requestPurpose(id)).purpose === FLOW_YOU_PURPOSE;
       const whole = step || options.note === undefined ? answer! : `${answer!}\n\n${options.note}`;
       const request = await ledger.answerRequest(
         id,
@@ -114,23 +148,17 @@ async function run(
       );
       const lines = [`request ${shortId(request.id)} is answered`];
       let taskState: string | null = null;
-      let goesOn = false;
+      let work = false;
       if (request.task !== null) {
         const task = await ledger.task(request.task);
         taskState = task?.state ?? null;
-        // A queued task, or the flow run this step belongs to going on, needs the helper (P42 point 6).
-        const entry = await ledger.flowEntryOfTask(request.task);
-        const flow = entry ? await ledger.flowRun(entry.run) : undefined;
-        goesOn =
-          taskState === 'queued' ||
-          taskState === 'blocked' ||
-          (flow !== undefined && flow.state !== 'ended' && flow.state !== 'held');
+        work = await goesOn(ledger, request.task);
         lines.push(
           `task ${shortId(request.task)} is ${task?.state ?? 'gone'}; its next run gets the answer`,
         );
       }
       return {
-        daemon: { running: (await daemonAlive(ctx.home.dir, ledger)).alive, work: goesOn },
+        daemon: { running: (await daemonAlive(ctx.home.dir, ledger)).alive, work },
         lines,
         json: {
           request: request.id,
@@ -138,11 +166,24 @@ async function run(
           answer: request.answer,
           task: request.task,
           taskState,
-        } as unknown,
+        },
       };
     },
     { poke: true },
   );
+  if (out.proposals !== undefined) {
+    const id = out.proposals;
+    await (await import('./decide.js')).decide(ctx, id, answer!, options.why, options.note);
+    const daemon = await withLedger(ctx, async (ledger) => {
+      const task = (await ledger.request(id))?.task ?? null;
+      return {
+        running: (await daemonAlive(ctx.home.dir, ledger)).alive,
+        work: task !== null && (await goesOn(ledger, task)),
+      };
+    });
+    await startHelperFor(ctx, daemon);
+    return;
+  }
   ctx.io.stdout(
     ctx.json ? `${JSON.stringify(out.json)}\n` : out.lines.map((line) => `${line}\n`).join(''),
   );

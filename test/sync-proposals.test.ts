@@ -5,9 +5,11 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { runCaller } from '../src/cli/caller.js';
 import { main } from '../src/cli/main.js';
 import { flowFile } from '../src/flows/load.js';
-import { ENV_PREFIX } from '../src/name.js';
+import { ENV_PREFIX, RUN_TOKEN_ENV } from '../src/name.js';
+import { tokenForTurn } from '../src/runs/token.js';
 import {
   makingOrder,
   parseProposals,
@@ -15,10 +17,11 @@ import {
   shellWord,
   type Proposal,
 } from '../src/sync/proposals.js';
+import { SYNC_EVENTS } from '../src/sync/sources.js';
 import { noStore } from './fake-store.js';
-import { fleet, ok, withCore } from './goal-helpers.js';
+import { assign, fleet, liveRun, ok, withCore } from './goal-helpers.js';
 import { REPO_DIR, tempDir } from './helpers.js';
-import { projectFolder, type CliResult } from './work-helpers.js';
+import { cli, projectFolder, type CliResult } from './work-helpers.js';
 
 const ABOUT = {
   seen: 'seen five times',
@@ -312,6 +315,58 @@ describe('deciding on proposed flows and setups (FR-14.16, FR-16.24)', () => {
     const id = await raised(home, folder, [flow('tidy', flowToml(home, 'tidy', 'ana'))]);
     expect(await decide(home, id, 'all')).toContain('1. tidy: made: created flow tidy');
     expect(existsSync(flowFile(home, 'tidy'))).toBe(true);
+  });
+
+  it('makes the accepted ones on `answer` too, and hands its note on', async () => {
+    const { home, folder } = await colony();
+    const id = await raised(home, folder, [flow('tidy', flowToml(home, 'tidy', 'ana'))]);
+    const bad = await antctl(home, home, ['answer', id, 'yes']);
+    expect(bad.code, bad.stdout).toBe(2);
+    const said = await antctl(home, home, ['answer', id, 'all', '--note', 'and no more']);
+    expect(said.code, said.stderr).toBe(0);
+    expect(said.stdout).toContain('1. tidy: made: created flow tidy');
+    expect(existsSync(flowFile(home, 'tidy'))).toBe(true);
+    const request = await withCore(home, async (ledger) =>
+      ledger.request((await ledger.idsEndingWith('requests', id))[0]!),
+    );
+    expect(request?.state).toBe('answered');
+    expect(request?.answer).toMatch(/^accepted 1\n[^]*\n\nand no more$/);
+  });
+
+  it('are not answered by a desk whose vendor may not see the folder any more', async () => {
+    const { home, folder } = await colony();
+    // Synced before it was a project, so its task names none.
+    const task = await assign(home, ['ana', '--task', 'look at the sessions']);
+    const { identity } = await liveRun(home, 'person:ana', { task });
+    const id = await withCore(home, async (ledger) => {
+      await ledger.append({ type: SYNC_EVENTS.requested, body: { task, folder } });
+      const asked = await ledger.as(runCaller(identity)).raiseRequest({
+        ...{ to: 'you', question: 'Found these.' },
+        proposals: [flow('tidy', flowToml(home, 'tidy', 'ana'))],
+      });
+      return asked.id;
+    });
+    const name = 'late';
+    await ok(home, ['project', 'add', name, folder]);
+    await ok(home, ['limit', 'set', name, 'allowed_vendors', 'anthropic']);
+    const env = await withCore(home, async (ledger) => {
+      const run = await ledger.startRun({
+        kind: 'desk',
+        lane: 'codex/luna',
+        why: 't',
+        effort: 'low',
+      });
+      const { token } = await tokenForTurn(ledger, {
+        ...{ run: run.id, task: null, runKind: 'desk', turn: 1, agent: null },
+      });
+      return { [RUN_TOKEN_ENV]: token };
+    });
+    for (const command of ['answer', 'decide']) {
+      const tried = await cli(home, [command, id, 'all'], env);
+      expect(tried.code, command).not.toBe(0);
+      expect(tried.stderr, command).toContain(`hidden for project ${name}`);
+    }
+    expect(existsSync(flowFile(home, 'tidy'))).toBe(false);
   });
 
   it("says a flow whose person wasn't accepted is saved with errors", async () => {

@@ -6,7 +6,7 @@
 // and sees everything. Every reading command (`status`, `inbox`, `review`'s listing, the main
 // session's context and "since you last looked") filters through this one module.
 import { RefusedError } from '../errors.js';
-import type { InboxItem, Ledger, RunRow } from './ledger.js';
+import type { InboxItem, Ledger, RequestRow, RunRow } from './ledger.js';
 
 /** How a hidden goal shows to a run its project leaves out. */
 export const RESTRICTED_GOAL = 'a goal in a restricted project';
@@ -94,13 +94,30 @@ export async function mustSee(visible: Visible, project: string | null | undefin
 }
 
 /** The project an item is about: its task's, its goal's, or the one the run that wrote it works in. */
-export async function projectOfItem(ledger: Ledger, item: InboxItem): Promise<string | undefined> {
+export async function projectOfItem(
+  ledger: Ledger,
+  item: Pick<InboxItem, 'task' | 'goal' | 'byRun'>,
+): Promise<string | undefined> {
   const task = item.task === null ? undefined : await ledger.task(item.task);
   if (task?.project) return task.project;
   const goal = item.goal === null ? undefined : await ledger.goal(item.goal);
   if (goal?.project) return goal.project;
   const run = item.byRun === null ? undefined : await ledger.run(item.byRun);
   return run ? projectOfRun(ledger, run) : undefined;
+}
+
+/**
+ * The project a request is about: its task's, its goal's, the one the run that asked works in, or
+ * that of the lesson it proposes.
+ */
+export async function projectOfRequest(
+  ledger: Ledger,
+  request: Pick<RequestRow, 'id' | 'task' | 'goal' | 'run'>,
+): Promise<string | undefined> {
+  const project = await projectOfItem(ledger, { ...request, byRun: request.run });
+  if (project !== undefined) return project;
+  const { lesson } = await ledger.requestPurpose(request.id);
+  return lesson === undefined ? undefined : ((await ledger.lesson(lesson))?.project ?? undefined);
 }
 
 /** The project a run works in: its task's, its goal's, or the one whose folder it was run in. */
