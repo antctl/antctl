@@ -446,6 +446,7 @@ export class Daemon {
               ledger,
               home: deps.home,
               settings,
+              env: deps.env,
               ...(deps.isAlive ? { isAlive: deps.isAlive } : {}),
               terminals: (ended) => daemon.runtimes.reconcileTerminals(ledger, deps.home, ended),
               git: gitEnvOf({ home: deps.home, env: deps.env, settings }),
@@ -674,6 +675,7 @@ export class Daemon {
       home,
       env: this.deps.env,
       by: 'daemon',
+      settings,
       interruptionsInARow: settings.runs.interruptionsInARow,
       isAlive: alive,
       except: (run) => run.pipe === this.pipe.address,
@@ -1223,6 +1225,8 @@ export class Daemon {
       await endLeftoverRuns({
         ledger,
         home,
+        env: this.deps.env,
+        settings: this.settings!,
         interruptionsInARow: this.settings!.runs.interruptionsInARow,
         broken: {
           run,

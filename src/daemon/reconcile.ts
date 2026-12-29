@@ -32,6 +32,8 @@ export interface ReconcileDeps {
    * ended `interrupted`; none without one.
    */
   terminals?: (ended: ReadonlySet<string>) => Promise<TerminalCleared[]>;
+  /** The environment git runs in to hand in what a run left; this process's when absent. */
+  env?: NodeJS.ProcessEnv;
   /** How the harness's git calls run, to prune the projects' worktree entries; none skips it. */
   git?: GitEnv;
 }
@@ -70,6 +72,8 @@ export async function reconcile(
   const ended = await endLeftoverRuns({
     ledger,
     home: deps.home,
+    ...(deps.env ? { env: deps.env } : {}),
+    settings: deps.settings,
     interruptionsInARow: deps.settings.runs.interruptionsInARow,
     ...(deps.isAlive ? { isAlive: deps.isAlive } : {}),
     killed: (run, what, process) => processes.push({ run: run.id, what, pid: process.pid }),

@@ -21,11 +21,14 @@ import { PipeServer } from '../src/pipe/server.js';
 import { allowedEnvironment } from '../src/proc/env.js';
 import { parseOutputs } from '../src/reports/report.js';
 import { loadOutputTypes } from '../src/reports/types.js';
+import { endLeftoverRuns } from '../src/runs/leftovers.js';
+import { recordReport } from '../src/runs/runner.js';
 import { agentOfOwner, startTask, type StartDeps, type StartOutcome } from '../src/runs/start.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import {
   choiceOf,
+  prepareWorktree,
   pruneWorktrees,
   removableWorktrees,
   removeWorktree,
@@ -344,6 +347,45 @@ describe('handing over and reusing a worktree (FR-06.01, FR-06.03)', () => {
     expect(await worktreeWait(f.ledger, f.home, (await f.ledger.task(two))!)).toMatchObject({
       why: "ana's worktree work/shop/ana is in use by another of its tasks",
     });
+  });
+});
+
+describe('a run that had reported when its command went', () => {
+  it('has its work handed in as its report says, not only called done', async () => {
+    const f = await fleet();
+    const id = await give(f, 'make it');
+    const prepared = await prepareWorktree(
+      { ledger: f.ledger, home: f.home, git: f.git },
+      { task: id, agent: 'person:ana', project: 'shop', repo: f.repo },
+    );
+    if ('refused' in prepared) throw new Error(prepared.refused);
+    const { dir, row } = prepared.worktree;
+    const left = await f.ledger.startRun({
+      task: id,
+      lane: 'fake/env',
+      kind: 'task',
+      agent: 'person:ana',
+      why: 'test',
+      effort: 'low',
+      holder: { pid: 2_000_000_001, startedAt: 1 },
+    });
+    writeFileSync(path.join(dir, 'made.txt'), 'made\n');
+    await recordReport(
+      f.ledger,
+      { run: left.id, task: id, runKind: 'task', turn: 1, agent: 'person:ana' },
+      { status: 'done', summary: 'made it', outputs: [], unsure: 'none', next: 'none' },
+      'command',
+    );
+    await endLeftoverRuns({
+      ledger: f.ledger,
+      home: f.home,
+      isAlive: () => Promise.resolve(false),
+    });
+    expect((await f.ledger.task(id))!.state).toBe('done');
+    expect((await f.ledger.report(left.id))!.outputs).toEqual([
+      { type: 'commit', value: `${row.branch} ${g(dir, 'rev-parse', 'HEAD')}` },
+    ]);
+    expect(g(dir, 'show', '--name-only', '--format=', 'HEAD')).toBe('made.txt');
   });
 });
 

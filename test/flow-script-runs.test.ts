@@ -23,6 +23,7 @@ import {
 } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { endTask } from '../src/runs/end.js';
+import { endLeftoverRuns } from '../src/runs/leftovers.js';
 import { recordReport } from '../src/runs/runner.js';
 import { agentOfOwner } from '../src/runs/start.js';
 import { ledgerFile } from '../src/home/home.js';
@@ -207,6 +208,39 @@ describe('a run of a script', () => {
     await breaks();
     expect((await p.call(id, 'a')).answer).toBe('error');
     expect(await p.ledger.runs(task)).toHaveLength(2);
+    await p.pass();
+    expect(await p.result(id)).toBe('none');
+  });
+
+  it('takes no report for an answer that never came, when the helper went in between', async () => {
+    const p = await play();
+    const { id } = await p.start(`return (await ${agent('a')}) === null ? 'none' : 'some';`);
+    await p.pass();
+    // As after any other fault it is tried once more, then the script gets null.
+    for (const answer of [null, 'error']) {
+      const { task } = await p.call(id, 'a');
+      const run = await p.ledger.startRun({
+        task,
+        kind: 'task',
+        lane: LANE,
+        why: 'test',
+        effort: 'low',
+        agent: 'bare',
+        holder: { pid: 2_000_000_001, startedAt: 1 },
+      });
+      await recordReport(
+        p.ledger,
+        { run: run.id, task, runKind: 'task', turn: 1, agent: 'bare' },
+        answerReport('done'),
+        'command',
+      );
+      await endLeftoverRuns({
+        ledger: p.ledger,
+        home: p.home,
+        isAlive: () => Promise.resolve(false),
+      });
+      expect((await p.call(id, 'a')).answer).toBe(answer);
+    }
     await p.pass();
     expect(await p.result(id)).toBe('none');
   });

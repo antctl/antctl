@@ -353,7 +353,7 @@ function worktreeLines(worktree: PreparedWorktree, from: string | undefined): st
  */
 export async function handInWork(
   deps: Pick<StartDeps, 'ledger' | 'home' | 'env' | 'settings' | 'notice'>,
-  worktree: PreparedWorktree,
+  worktree: Pick<PreparedWorktree, 'row' | 'dir'>,
   task: TaskRow,
   run: string,
 ): Promise<Record<string, unknown>> {

@@ -820,8 +820,27 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     };
   };
 
-  /** What a flow step's turn gave, recorded before the run ends so the next step's `gets` find it. */
+  /** What a flow step's turn gave, until it is recorded. */
   let flowOutputs: ReadOutput[] = [];
+  /** Records it, before the run's end moves the flow run on, so the next step's `gets` find it. */
+  const recordOutputs = async (): Promise<void> => {
+    const outputs = flowOutputs;
+    flowOutputs = [];
+    if (!request.flow || outputs.length === 0) return;
+    await ledger.recordFlowOutputs(
+      request.flow.entry,
+      outputs.map((output) =>
+        output.kind === 'file'
+          ? {
+              name: output.name,
+              kind: 'file' as const,
+              value: path.resolve(workDir, output.value),
+              bytes: fileSize(path.resolve(workDir, output.value)),
+            }
+          : { name: output.name, kind: 'text' as const, value: output.value },
+      ),
+    );
+  };
   /** The helpers it waits for with its turn over (P57). */
   let rests: string[] = [];
   /** The plan was used up and it went on for money, allowed or not. */
@@ -989,21 +1008,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     if (taskId !== null && outcome.reply) body.reply = outcome.reply.slice(0, REPLY_CHARS);
     if (outcome.failure !== undefined) body.failure = outcome.failure;
     // A flow step's outputs, before the end that moves the flow run on (P26 point 5).
-    if (request.flow && reason === 'report' && flowOutputs.length > 0) {
-      await ledger.recordFlowOutputs(
-        request.flow.entry,
-        flowOutputs.map((output) =>
-          output.kind === 'file'
-            ? {
-                name: output.name,
-                kind: 'file' as const,
-                value: path.resolve(workDir, output.value),
-                bytes: fileSize(path.resolve(workDir, output.value)),
-              }
-            : { name: output.name, kind: 'text' as const, value: output.value },
-        ),
-      );
-    }
+    if (reason === 'report') await recordOutputs();
     // A run without a task (a wake run) moves none (ADR-0022).
     await ledger.endRun(run.id, {
       reason,
@@ -1603,6 +1608,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         ...(external ? { external: true } : {}),
       };
       try {
+        // Before the report: with the helper gone in between, a stored report means the step is done.
+        if (report.status === 'done') await recordOutputs();
         // The command's own report was stored when it was handed in; only the reply's is stored here.
         if (!turn.fromCommand) await recordReport(ledger, identity, report, 'output');
       } catch (error) {

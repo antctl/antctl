@@ -18,6 +18,7 @@ import {
   type ResumeInput,
 } from '../src/flows/resume.js';
 import { snapshotOf } from '../src/flows/version.js';
+import { FLOW_EVENTS, WORK_EVENTS } from '../src/ledger/ledger.js';
 import { tokensPhrase } from '../src/scorecard/tokens.js';
 import { ok } from './goal-helpers.js';
 import { tempDir } from './helpers.js';
@@ -27,6 +28,23 @@ import { drive, FAKE_LANE, flowFleet, promptsOf } from './p27-helpers.js';
 import { cli } from './work-helpers.js';
 
 const L = FAKE_LANE;
+
+describe('what a step gives', () => {
+  it('is recorded before its report, so a stored report never stands without it', async () => {
+    const f = await flowFleet();
+    f.script(['The plan.\n\nANSWER: done\nSUMMARY: planned']);
+    const { run } = await startFlow(
+      f.ledger,
+      `[[step]]\nid = "plan"\nwho = "${L}"\ngives = ["plan"]\n`,
+    );
+    await drive(f, run.id);
+    const [output] = await f.ledger.history({ type: FLOW_EVENTS.output });
+    const [report] = await f.ledger.history({ type: WORK_EVENTS.report });
+    expect(output!.body).toMatchObject({ name: 'plan', value: 'The plan.' });
+    expect(output!.seq).toBeLessThan(report!.seq);
+    expect(await f.ledger.flowOutputs(run.id)).toHaveLength(1);
+  });
+});
 
 describe('resume.ts: what changed since a step last ran (FR-18.47, P27 point 5)', () => {
   const text = (name: string, value: string): ResumeInput => ({
