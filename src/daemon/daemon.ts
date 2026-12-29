@@ -87,7 +87,7 @@ import { dropWrongSizes, dropWrongWeights } from '../quota/observe.js';
 import { recheckLogins } from '../lanes/logged-out.js';
 import { tellNewlyShut } from '../limits/newly-shut.js';
 import { tellFallbackNews } from '../lanes/fallback-news.js';
-import { refreshLimits } from '../quota/refresh.js';
+import { refreshLimits, type Refreshed } from '../quota/refresh.js';
 import { checkThresholds, readPoolViews, type PoolView } from '../quota/windows.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { changeLine, dailyStrengths } from '../scorecard/strengths.js';
@@ -226,6 +226,21 @@ function cleanedLines(cleaned: Cleaned): string[] {
     ...cleaned.failed.map((one) => `disk cleanup couldn't remove ${one.path}: ${one.why}`),
     ...cleaned.told.map((one) => `told ${one.to} that ${one.path} couldn't be removed`),
   ];
+}
+
+/** What the limit checks did, a line for each whose outcome isn't the one `said` last. */
+export function limitLines(done: readonly Refreshed[], said: Map<string, string>): string[] {
+  return done.flatMap((one) => {
+    const what = one.via === 'turn' ? 'a one-word check turn' : "the tool's own report";
+    const line =
+      one.failed === undefined
+        ? `limits of ${one.tool} checked through ${what}: ${one.windows} window(s)`
+        : `note: the limits of ${one.tool} weren't read through ${what}: ${one.failed}`;
+    const key = `${one.tool} ${one.via}`;
+    if (said.get(key) === line) return [];
+    said.set(key, line);
+    return [line];
+  });
 }
 
 /** What startup reconciliation did, in one line. */
@@ -973,6 +988,9 @@ export class Daemon {
       });
   }
 
+  /** What the log last said of each tool's limit checks. */
+  private readonly limitsSaid = new Map<string, string>();
+
   /** The limit check going now, if one is (P32); the next waits for it. */
   private checkingLimits: Promise<void> | undefined;
 
@@ -1127,14 +1145,7 @@ export class Daemon {
             : { turn: (pick) => runCheckTurn({ ...start, signal: this.abort.signal }, pick) }),
         },
       );
-      for (const one of done) {
-        const what = one.via === 'turn' ? 'a one-word check turn' : "the tool's own report";
-        log(
-          one.failed === undefined
-            ? `limits of ${one.tool} checked through ${what}: ${one.windows} window(s)`
-            : `note: the limits of ${one.tool} weren't read through ${what}: ${one.failed}`,
-        );
-      }
+      for (const line of limitLines(done, this.limitsSaid)) log(line);
     };
     this.checkingLimits = run()
       .catch((error: unknown) => {
