@@ -1,4 +1,4 @@
-// The same setup, the same logins, never a question (P90): a job gets your tool servers with the
+// The same setup, the same logins, never a question (P90; FR-08.15, FR-07.06): a job gets your tool servers with the
 // login they have already and the variables their settings name, a server that would open a browser
 // to log in isn't started, and git never asks. The servers here are stand-ins on this computer, the
 // logins are made up, and nothing of yours is read.
