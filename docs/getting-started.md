@@ -44,12 +44,6 @@ antctl doctor
 
 The first antctl command on a machine sets up your own folder, `~/.antctl`, with settings at their defaults and an empty ledger. It does not change your projects.
 
-To use only cheap models:
-
-```sh
-antctl lane cap all cheap
-```
-
 ## Open the UI
 
 ```sh
@@ -90,6 +84,15 @@ antctl assign --bare --lane claude-code/haiku --check "npm test" --task "Add pri
 antctl wait <task>
 antctl assign --bare --lane claude-code/haiku --review built-in --task "Review what I haven't committed."
 ```
+
+**To use only cheap models** from now on:
+
+```sh
+antctl lane cap all cheap
+antctl lane cap all all     # every model again
+```
+
+The example above and some other ready setups ask for a stronger model. With only cheap ones, name the model yourself: `--model writer=claude-code/haiku`.
 
 ## Your first job
 
@@ -175,3 +178,18 @@ antctl daemon --detach
 ```
 
 `antctl daemon stop` stops it. The runs it started end interrupted.
+
+## Remove antctl
+
+First look for work you still want: the copies agents worked in are in `~/.antctl/colonies/main/work`, and what they handed in is on branches in your projects. Then:
+
+1. `antctl daemon stop`, and close the UI's windows.
+2. `npm rm -g antctl`
+3. Delete the folder `~/.antctl`. Your settings, agents, flows and the history of all work are in it, and are gone for good.
+
+antctl adds nothing to your agent tools. These stay behind, if you had them:
+
+- **Branches in your projects.** Work done in a copy has a branch whose name starts with `antctl/`. In the project, `git worktree prune` forgets the deleted copies, `git branch --list "antctl/*"` shows the branches, and `git branch -D <name>` deletes one.
+- **Credentials you stored.** They are in your system's credential store, under names that start with `antctl:`.
+- **Folders you chose yourself,** with `antctl project set <name> --worktrees <folder>` or `ANTCTL_HOME`.
+- **Files agents wrote or changed** in your projects, and the past sessions your agent tools keep.
