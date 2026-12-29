@@ -373,7 +373,8 @@ describe('warnings never fail a check (P24 point 4)', () => {
   });
 
   it('a list of tools is said and run as the smallest level that covers it; an unknown name is an error', () => {
-    const flow = (tools: string): string => `[[step]]\nwho = "ana"\ntools = ${tools}\n`;
+    const flow = (tools: string): string =>
+      `[[step]]\nwho = "ana"\ntools = ${tools}\ngets = ["input"]\n`;
     const listed = flow('["Read", "Grep"]');
     expect(check(listed)).toEqual([
       expect.objectContaining({
