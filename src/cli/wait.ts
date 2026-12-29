@@ -18,6 +18,7 @@
 import { envValue } from '../proc/env.js';
 import { currentBuild, readDaemonFile } from '../daemon/daemon-file.js';
 import { EXIT, QuietExit, UsageError } from '../errors.js';
+import { plainText } from '../files/text.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger, SessionRow, Tap } from '../ledger/ledger.js';
 import { visibleFor } from '../ledger/visible.js';
@@ -476,7 +477,7 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
               const line = stateLine(current);
               if (line !== said && !ctx.json) {
                 ctx.io.stderr(
-                  `waiting: ${line}${current.result.why ? ` (${current.result.why})` : ''}\n`,
+                  `waiting: ${plainText(`${line}${current.result.why ? ` (${current.result.why})` : ''}`)}\n`,
                 );
               }
               said = line;
@@ -499,7 +500,7 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
         return `${JSON.stringify(json, null, 2)}\n`;
       }
       const out = odd ? await oddLines(ctx, result, odd) : lines(result, outcome, waited);
-      return out.map((line) => `${line}\n`).join('');
+      return out.map((line) => `${plainText(line)}\n`).join('');
     };
     ctx.io.stdout(await said());
     if (odd) await markSeen(ctx, me, odd);

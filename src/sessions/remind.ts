@@ -10,6 +10,7 @@
 import { coreCaller } from '../cli/caller.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { plainText } from '../files/text.js';
 import type { WaitingItem } from './deliver.js';
 
 /** What a session was last told, beside its `session.told` rows. */
@@ -98,7 +99,7 @@ export function waitedText(since: string, now: number = Date.now()): string {
 const QUESTION_CHARS = 160;
 
 function shortQuestion(question: string): string {
-  const text = question.trim().replace(/\s+/g, ' ');
+  const text = plainText(question).trim().replace(/\s+/g, ' ');
   return text.length <= QUESTION_CHARS ? text : `${text.slice(0, QUESTION_CHARS - 1).trimEnd()}…`;
 }
 
@@ -106,7 +107,7 @@ function shortQuestion(question: string): string {
 function reminderLines(items: readonly WaitingItem[]): string[] {
   return items.flatMap((item) => [
     // A step's question names its flow and step itself.
-    `- ${item.kind === 'step' ? 'a flow step' : item.what} (${waitedText(item.createdAt)}), text from an agent: "${shortQuestion(item.question)}"`,
+    `- ${item.kind === 'step' ? 'a flow step' : plainText(item.what).replace(/\n+/g, ' ')} (${waitedText(item.createdAt)}), text from an agent: "${shortQuestion(item.question)}"`,
     `  ${item.commands.join('  or  ')}`,
   ]);
 }

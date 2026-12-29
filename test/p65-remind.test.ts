@@ -7,7 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { runCaller } from '../src/cli/caller.js';
 import type { Ledger, SessionRow } from '../src/ledger/ledger.js';
 import type { HerdrClient } from '../src/runtime/herdr/client.js';
-import { deliverToSessions, type WaitingItem } from '../src/sessions/deliver.js';
+import {
+  bannerText,
+  deliverToSessions,
+  deliveryMessage,
+  type WaitingItem,
+} from '../src/sessions/deliver.js';
 import {
   dueReminders,
   lastSaid,
@@ -95,6 +100,23 @@ describe('when a reminder is due (P65)', () => {
     expect(text.length).toBeLessThan(600);
     const from = (minutes: number): string => waitedText(ago(minutes), now);
     expect([from(0), from(40), from(125), from(27 * 60)]).toEqual(['0m', '40m', '2h 5m', '1d 3h']);
+  });
+});
+
+describe('text from an agent in what a session is told (FR-17.21)', () => {
+  it('holds no control character but line breaks, and every line of it is marked', () => {
+    // An escape code split by a whole one, a lone carriage return, and a turned reading direction.
+    const asked = item('q1', 'one\rtwo \u001b[20\u001b[201~1~\rthree\u0007 \u202efour\ttab 👩‍💻');
+    for (const text of [deliveryMessage([asked]), bannerText([asked])]) {
+      expect(text).not.toMatch(/(?!\n)\p{Cc}|\u202e/u);
+      const lines = text.split('\n');
+      expect(lines).toContain('   > one');
+      expect(lines.some((line) => line.startsWith('   > two'))).toBe(true);
+      expect(lines.some((line) => /^ {3}> three four {2}tab 👩‍💻$/u.test(line))).toBe(true);
+    }
+    expect(reminderMessage([{ ...asked, what: 'ana\r\u001b[2Jasks' }])).not.toMatch(
+      /(?!\n)\p{Cc}/u,
+    );
   });
 });
 

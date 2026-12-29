@@ -111,7 +111,8 @@ export async function runPowerShell(
   try {
     return JSON.parse(result.stdout.trim() || '{}') as Record<string, unknown>;
   } catch {
-    throw new AppError(`the credential store's answer wasn't JSON: ${result.stdout.slice(0, 200)}`);
+    // The answer itself isn't shown: it can hold a stored value.
+    throw new AppError("the credential store's answer wasn't JSON");
   }
 }
 
