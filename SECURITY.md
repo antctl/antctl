@@ -23,6 +23,8 @@ Don't rely on your agent tools' own settings (permission rules, deny rules and h
 
 On Linux and macOS, other users of the computer can't open `~/.antctl`: antctl makes it so, or closes it once when an older version left it open. A colony you keep elsewhere, or a folder you named with `ANTCTL_HOME`, keeps the rights you gave it.
 
+While the window of `antctl browser open` is open, other programs on this computer, also those of another user, can reach that browser through a local port that takes no password, and with it the logins in it. On a computer you share, log in only while nobody else uses it, and close the window when you are done.
+
 Run antctl on work and on machines you would let an agent tool work on. Give an agent a credential, a site or a person to run as only when you mean to.
 
 ## Supported versions

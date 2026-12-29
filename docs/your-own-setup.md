@@ -1,6 +1,6 @@
 # Your own setup
 
-What you set up in your agent tools works in antctl too. When you say nothing, an agent gets what your own session in that folder gets: the project's setup and your personal one.
+What you set up in your agent tools works in antctl too. When you say nothing, an agent gets what your own session in that folder gets: the project's setup and your personal one. One thing differs: your own session asks before it starts a project's tool servers for the first time, and a job doesn't, as nobody is there to answer. At the `full` tool level they start with the job, with `"project"` as with `"all"`.
 
 ```sh
 antctl setup own
