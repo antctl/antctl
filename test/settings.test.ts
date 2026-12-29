@@ -51,6 +51,17 @@ describe('reading the settings file', () => {
     expect((await loadSettings(home)).error?.message).toMatch(/key ui.scrollback: /);
   });
 
+  it('adds `extra_environment` to the variables every agent gets', async () => {
+    const home = await folder();
+    edit(home, '# extra_environment = ["NOTES_HOME"]', 'extra_environment = ["NOTES_HOME"]');
+    const { settings, error } = await loadSettings(home);
+    expect(error).toBeUndefined();
+    expect(settings.runs.baseEnvironment).toEqual([
+      ...DEFAULT_SETTINGS.runs.baseEnvironment,
+      'NOTES_HOME',
+    ]);
+  });
+
   it('falls back to the defaults with the file, line and key of a problem', async () => {
     const home = await folder();
     edit(home, 'snapshots = 14', 'snapshots = "many"');

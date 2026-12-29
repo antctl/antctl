@@ -96,14 +96,16 @@ Your hooks run in agents' sessions too. A hook that does something when a sessio
 
 A tool server works in a job with the login it has in your own session, and a job never asks for one.
 
-- **A server that would open a browser to log in isn't started.** The job goes on without it and says so, before it starts and on its page. Log in once in your own session, and the next job has the server. antctl can tell this for servers that log in through `mcp-remote`; one that opens a browser in a way of its own still does, and `--own-setup -<name>` leaves it out. OpenCode can't leave a server out.
-- **Variables that a server's settings name**, such as `${NOTES_TOKEN}`, reach the job with your values. The background helper takes them as they were when it started: after a change, run `antctl daemon stop` and `antctl daemon --detach`, which ends running jobs. A login to a model's company, such as `OPENAI_API_KEY`, is not passed on, and a credential kept in antctl still needs a grant.
-- **A variable that a server reads without naming it** you add yourself, in `~/.antctl/colonies/main/antctl.toml`:
+- **A server that would open a browser to log in isn't started.** The job goes on without it and says so, before it starts and on its page. Log in once in your own session, and the next job has the server. antctl can tell this for servers that log in through `mcp-remote`: when it finds no saved login, it asks the server's address once, with nothing of yours, whether it needs one. An address with a variable, a password or a query in it is never asked, and that server starts. One that opens a browser in a way of its own still does, and `--own-setup -<name>` leaves it out. OpenCode can't leave a server out.
+- **Variables that your own servers' settings name**, such as `${NOTES_TOKEN}`, reach the job with your values. A project's servers and plug-ins don't get theirs, as anybody can write them into a repository: the job and `antctl setup own` name them, and `extra_environment` below passes them on. A variable belongs to the whole job, so one that your own server gets can be read by the project's servers in that job too. The background helper takes them as they were when it started: after a change, run `antctl daemon stop` and `antctl daemon --detach`, which ends running jobs. A login to a model's company, such as `OPENAI_API_KEY`, is not passed on, and a credential kept in antctl still needs a grant.
+- **A variable that a server reads without naming it, or that a project's server names,** you add yourself, in `~/.antctl/colonies/main/antctl.toml`:
 
   ```toml
   [runs]
   extra_environment = ["NOTES_HOME"]
   ```
+
+  Every agent gets it then, in every project.
 
 - **Git** never asks in a job either: it uses the login you saved. When it needs one, the job's git command fails, and you log in once by running `git fetch` yourself.
 

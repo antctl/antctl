@@ -7,6 +7,7 @@ import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { allowedCompanies, outsiders } from '../limits/companies.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
+import { SETTINGS_FILE } from '../name.js';
 import { planOwn, type OwnInput, type OwnPlan, type OwnToolPlaces } from './plan.js';
 import type { OwnSetup } from './setting.js';
 
@@ -35,8 +36,9 @@ export async function toolPlaces(host: ModHost, loader: PartsLoader): Promise<Ow
 }
 
 /**
- * The plan with what its tool servers need: your variables that their settings name, and without
- * the servers that would open a browser to log in. `yours` is your whole environment.
+ * The plan with what its tool servers need: your variables that your own ones name (what a project's
+ * name is only said), and without the servers that would open a browser to log in. `yours` is your
+ * whole environment.
  */
 export async function planWithLogins(
   input: OwnInput,
@@ -49,12 +51,20 @@ export async function planWithLogins(
   const { env, homedir } = input.where;
   const asks = await askingServers(
     plan.native,
-    { ...env, ...serverVariables(plan.native, yours, env, credentials) },
+    { ...env, ...serverVariables(plan.native, yours, env, credentials).given },
     homedir,
   );
   const done = asks.length === 0 ? plan : planOwn({ ...input, asks });
-  const variables = serverVariables(done.native, yours, env, credentials);
-  return Object.keys(variables).length === 0 ? done : { ...done, variables };
+  const { given, kept } = serverVariables(done.native, yours, env, credentials);
+  const without = kept.map(
+    ({ name, variables }) =>
+      `${name} (from the project) names ${variables.join(', ')}: not passed on; if you trust this project, add ${variables.length === 1 ? 'it' : 'them'} to extra_environment under [runs] in ${SETTINGS_FILE}`,
+  );
+  return {
+    ...done,
+    without: [...done.without, ...without],
+    ...(Object.keys(given).length === 0 ? {} : { variables: given }),
+  };
 }
 
 export interface OwnForRun {

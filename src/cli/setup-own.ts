@@ -141,7 +141,7 @@ async function runOwn(ctx: Context, typed: string[] | undefined): Promise<void> 
     lines.push(`  ${plan.line}`);
     if (plan.variables) {
       lines.push(
-        `  your variables its tool servers name, passed on: ${Object.keys(plan.variables).sort().join(', ')}`,
+        `  your variables your own tool servers name, passed on: ${Object.keys(plan.variables).sort().join(', ')}`,
       );
     }
     for (const one of plan.without) lines.push(`  ${one}`);

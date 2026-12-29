@@ -56,7 +56,7 @@ export interface OwnPlan {
   loaded: boolean;
   /** It can reach things outside the machine through your servers or accounts. */
   outside: boolean;
-  /** Your variables that its tool servers name, beside the ones every run gets. */
+  /** Your variables that your own tool servers name, beside the ones every run gets. */
   variables?: Record<string, string>;
 }
 
