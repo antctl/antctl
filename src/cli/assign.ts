@@ -57,6 +57,7 @@ import { folderWithin, projectOfFolder } from '../sync/proposals.js';
 import { WORKTREE_CHOICES, choiceOf, worktreeDir } from '../worktrees/worktrees.js';
 import { loadEnv } from './agents-status.js';
 import { callingSession } from './session.js';
+import { stoppedText } from '../ui/ago.js';
 import { openUiNow, uiToOpen, type UiOpen } from '../ui/auto-open.js';
 import type { KeptRow } from '../ledger/ledger.js';
 import type { CommandSpec, Context } from './context.js';
@@ -874,6 +875,8 @@ export async function assignWith(
       );
       const canDo = trimmed.canDo;
       const running = await helperRuns(ctx, ledger);
+      const hold = await ledger.hold();
+      if (hold) notes.push(stoppedText(hold));
       return {
         task,
         goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), !inGoal),

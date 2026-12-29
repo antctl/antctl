@@ -851,6 +851,7 @@ export function headerLine(
   update?: string,
   setup = false,
   suggest = false,
+  stopped = false,
 ): Header {
   const name: Line = [
     { t: WORDMARK[0], tone: 'text', bold: true },
@@ -867,8 +868,15 @@ export function headerLine(
   const rightSide = (gone: number): Line => {
     const queued = f.queued > 0 && gone < 7 ? ` · ${f.queued} queued` : '';
     const answer = f.waiting > 0 && gone < 5 ? ' · answer in the session named on each' : '';
-    const warning: Line =
-      daemon === false
+    // After `stop --all` nothing starts, the helper on or off: resuming comes first.
+    const warning: Line = stopped
+      ? [
+          {
+            t: gone < 6 ? `  ⚠ everything is stopped: ${COMMAND} resume` : '  ⚠ all stopped',
+            tone: 'bad',
+          },
+        ]
+      : daemon === false
         ? [{ t: gone < 6 ? '  ⚠ background helper stopped' : '  ⚠ helper off', tone: 'bad' }]
         : [];
     // `N working` is what really runs; `N wait for you` what needs you now, answered in the session

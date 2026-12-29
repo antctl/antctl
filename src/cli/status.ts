@@ -10,7 +10,7 @@ import { snapshotFiles } from '../ledger/backups.js';
 import { unknownSettings } from '../settings/unknown.js';
 import { unknownKeyText } from '../files/unknown-keys.js';
 import { COMMAND } from '../name.js';
-import { agoText, localTime } from '../ui/ago.js';
+import { agoText, localTime, stoppedText } from '../ui/ago.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import type { CommandSpec, Context } from './context.js';
@@ -767,6 +767,7 @@ export const statusCommand: CommandSpec = {
       projects,
       goals,
       daemon,
+      hold,
       live,
       spaces,
       disk,
@@ -781,6 +782,7 @@ export const statusCommand: CommandSpec = {
     } = await withReadLedger(ctx, async (ledger) => {
       const visible = await visibleFor(ledger, ctx.home.dir);
       const daemon = await daemonStatus(ctx.home.dir, ledger);
+      const hold = await ledger.hold();
       const agents = await agentStatuses(ctx, ledger);
       const goals = await goalStatuses(ledger, visible);
       const projects = await projectStatuses(ctx, ledger);
@@ -947,6 +949,7 @@ export const statusCommand: CommandSpec = {
         projects,
         goals,
         daemon,
+        hold,
         live,
         spaces,
         disk: await diskStatus(ledger, settings.disk.budgetBytes),
@@ -1013,6 +1016,7 @@ export const statusCommand: CommandSpec = {
       // The internal words (lane, pool, daemon, worktree) belong here, not in the everyday view
       // (P30 point 3).
       const out: string[] = [daemonText(daemon, true)];
+      if (hold) out.push(stoppedText(hold));
       const diskLine = diskText(disk, sizeText, true);
       if (diskLine) out.push(diskLine);
       for (const one of kept) out.push(`copy kept: ${one.dir} (${one.why})`);
@@ -1034,6 +1038,7 @@ export const statusCommand: CommandSpec = {
     const out: string[] = [];
     out.push(...since);
     out.push(daemonText(daemon));
+    if (hold) out.push(stoppedText(hold));
     const unknown = (await unknownSettings(ctx.home.dir)).filter((one) => !one.retired);
     if (unknown.length > 0) {
       const [first] = unknown;

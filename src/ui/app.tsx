@@ -322,6 +322,8 @@ export function Ui(props: UiProps) {
   // Whether the background helper runs (the header says so when it doesn't), and the timeline of the
   // selected item, read when it is selected (P41 points 5 to 7).
   const [daemon, setDaemon] = useState<boolean | undefined>(undefined);
+  // Whether everything is stopped (`stop --all`), which the header says too.
+  const [stopped, setStopped] = useState(false);
   // A newer antctl on npm, shown muted in the header (P53).
   const [update, setUpdate] = useState<string | undefined>(undefined);
   const [detail, setDetail] = useState<Timeline | undefined>(undefined);
@@ -392,6 +394,7 @@ export function Ui(props: UiProps) {
         again.current = false;
         const next = await source.read();
         void source.daemon?.().then(setDaemon, () => undefined);
+        void source.stopped?.().then(setStopped, () => undefined);
         void source.update?.().then(setUpdate, () => undefined);
         void source.suggestOpen?.().then(setSuggest, () => undefined);
         setData(next);
@@ -949,6 +952,7 @@ export function Ui(props: UiProps) {
     update,
     source.setup !== undefined,
     suggest,
+    stopped,
   );
   setupButton.current = header;
   const stop = stopScope(data, sel);

@@ -155,10 +155,13 @@ export interface ResultDeps {
   defaultTools?: ToolLevel;
 }
 
+/** How `whyNotStarting` begins after a `stop --all`. */
+export const ON_HOLD = 'everything is on hold';
+
 /** Why queued work won't start now, or undefined when something will start it. */
 export async function whyNotStarting(ledger: Ledger): Promise<string | undefined> {
   const hold = await ledger.holdActive();
-  if (hold) return `everything is on hold (${hold})`;
+  if (hold) return `${ON_HOLD} (${hold})`;
   const daemon = await ledger.daemon();
   if (!daemon || !(await ledger.holderAlive(daemon.holder))) {
     return 'no daemon is running, so queued work waits until one starts';

@@ -42,6 +42,7 @@ import { shortId } from './ids.js';
 import { withLedger } from './open.js';
 import { taskOrGoal } from './outputs.js';
 import {
+  ON_HOLD,
   goalResult,
   relInRepo,
   resultLines,
@@ -507,7 +508,7 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
     if (outcome === 'not-starting') {
       const why = result.result.why ?? 'nothing will start it';
       ctx.io.stderr(
-        `the work won't start: ${why}; start it with \`${COMMAND} daemon --detach\` (or lift the hold), then wait again\n`,
+        `the work won't start: ${why}; start it with \`${COMMAND} ${why.includes(ON_HOLD) ? 'resume' : 'daemon --detach'}\`, then wait again\n`,
       );
     }
     if (outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);

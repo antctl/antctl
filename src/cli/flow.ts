@@ -508,6 +508,7 @@ async function startRun(
   const { oneOffProject } = await import('./assign.js');
   const { daemonAlive, helperRuns } = await import('../daemon/alive.js');
   const { startHelperFor } = await import('./helper.js');
+  const { stoppedText } = await import('../ui/ago.js');
   const { withLedger } = await import('./open.js');
   const { callingSession } = await import('./session.js');
   const { openUiNow, uiToOpen } = await import('../ui/auto-open.js');
@@ -568,6 +569,8 @@ async function startRun(
         flow: true,
         rulesAbove: () => rulesAboveOf(ctx, ledger, folder),
       });
+      const hold = await ledger.hold();
+      if (hold) notes.push(`  ${stoppedText(hold)}`);
       return { started, alive, uiFolder, notes };
     },
     { record: true, poke: true },

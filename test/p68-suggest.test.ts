@@ -107,6 +107,23 @@ describe('the button on Work (P68)', () => {
   });
 });
 
+describe('the header after `stop --all`', () => {
+  it('says that everything is stopped, and how to go on where there is room', async () => {
+    const home = await fleet([]);
+    const tree = await withCore(home, (ledger) => buildTree(ledger, { home, folder: home }));
+    const drawn = (width: number, daemon: boolean, stopped: boolean): string =>
+      headerLine(tree, home, new Date(), width, daemon, undefined, true, false, stopped)
+        .line.map((seg) => seg.t)
+        .join('');
+    expect(drawn(160, true, true)).toContain('⚠ everything is stopped: antctl resume');
+    expect(drawn(60, true, true)).toContain('⚠ all stopped');
+    expect(drawn(160, true, false)).not.toContain('⚠');
+    // Resuming comes first, so it is said before that the helper is off.
+    expect(drawn(160, false, true)).toContain('everything is stopped');
+    expect(drawn(160, false, false)).toContain('background helper stopped');
+  });
+});
+
 describe('its page in Setup (P68)', () => {
   const page = (now: SetupSuggest['now'], more: Partial<SetupSuggest> = {}): string =>
     text(

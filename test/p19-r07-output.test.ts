@@ -387,5 +387,29 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     const result = await cli(home, ['wait', task.slice(-8), '--timeout', '60s']);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('everything is on hold');
+    // The helper runs, so the way on is `resume`, not to start it.
+    expect(result.stderr).toContain('antctl resume');
+    expect(result.stderr).not.toContain('daemon --detach');
+  });
+
+  it('assign, flow start and status say that everything is stopped, until resume', async () => {
+    const home = await fleet(['ana']);
+    await withCore(home, (ledger) => ledger.takeLease('daemon'));
+    const file = path.join(home, 'flows', 'job.toml');
+    writeFileSync(file, '[[step]]\nwho = "ana"\ndoes = "Look."\n');
+    const stopped = /everything is stopped \(by you, .+\).*antctl resume/;
+    const all = async (): Promise<string[]> => {
+      const given = await cli(home, ['assign', 'ana', '--task', 'go']);
+      const flow = await cli(home, ['flow', 'start', '-f', file]);
+      expect(flow.code, flow.stderr).toBe(0);
+      const status = await cli(home, ['status']);
+      const lanes = await cli(home, ['status', '--lanes']);
+      return [given, flow, status, lanes].map((one) => one.stdout + one.stderr);
+    };
+    for (const text of await all()) expect(text).not.toMatch(stopped);
+    expect((await cli(home, ['stop', '--all'])).code).toBe(0);
+    for (const text of await all()) expect(text).toMatch(stopped);
+    expect((await cli(home, ['resume'])).code).toBe(0);
+    for (const text of await all()) expect(text).not.toMatch(stopped);
   });
 });

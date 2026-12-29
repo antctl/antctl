@@ -71,6 +71,8 @@ export interface UiSource {
   timeline?(node: TreeNode, kids: readonly TreeNode[], hold: string | null): Promise<Timeline>;
   /** Whether the background helper runs (the header says so when it doesn't). */
   daemon?(): Promise<boolean>;
+  /** Whether a `stop --all` is in force, so nothing starts (the header says so). */
+  stopped?(): Promise<boolean>;
   /** A newer antctl on npm, from the file the background helper keeps (P53); none when off. */
   update?(): Promise<string | undefined>;
   /** Stops the task and every task under it; the lines say what happened. */
@@ -271,6 +273,9 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     },
     async daemon() {
       return (await pipeOf()) !== undefined;
+    },
+    async stopped() {
+      return (await ledger.hold()) !== undefined;
     },
     async update() {
       if (!settings.updateCheck || updateCheckOffByEnv(ctx.io.env)) return undefined;
