@@ -75,7 +75,7 @@ A skill is a folder with a `SKILL.md`. antctl finds the project's skills and you
 
 - **Project setup only** (`"project"`): Claude Code takes all of the project's parts, Codex its tool servers, and OpenCode what its project folders hold. Codex still reads your personal `AGENTS.md`.
 - **By name:** Claude Code takes subagents, commands, tool servers and plug-ins by name; Codex and Antigravity tool servers; OpenCode skills only.
-- **Below the `full` tool level** (`--tools read`, `edit`, `shell`) your tool servers and hooks are left out, so that nothing of yours widens what the job may do. On OpenCode the job then gets your skills only. Antigravity reads a project's own tool servers and hooks at every level, with any setting.
+- **Below the `full` tool level** (`--tools read`, `edit`, `shell`) your tool servers and hooks are left out, so that nothing of yours widens what the job may do. On Claude Code the project's own settings, subagents and commands stay out too, since a settings file can name programs to start; the project's skills and instruction files still come, and yours stay as they are. A variable the project's settings set, such as a proxy, goes in your own settings then. On OpenCode the job then gets your skills only. Antigravity reads a project's own tool servers and hooks at every level, with any setting.
 - **Instruction files** of the project (`AGENTS.md`, `CLAUDE.md`) are loaded once: antctl loads them and tells the tool not to, except OpenCode, which reads `AGENTS.md` itself when it gets the project's setup.
 
 ## Online accounts are left out

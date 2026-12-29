@@ -209,6 +209,11 @@ export const OwnPlacesSchema = v.object({
   projectSkills: v.optional(v.array(text)),
   /** It opens a skill only at the `full` level; below it antctl lists them all. */
   skillsNeedFull: v.optional(v.boolean()),
+  /**
+   * What the project set up loads only at the `full` level, unless it is named: the project's
+   * settings, which can start programs, can't be loaded without the rest.
+   */
+  projectNeedsFull: v.optional(v.boolean()),
   /** The repo instruction files it reads by itself once it loads a project: antctl leaves them out. */
   instructionFiles: v.optional(v.array(text)),
   /**

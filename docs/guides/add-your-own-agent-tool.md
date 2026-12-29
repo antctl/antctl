@@ -466,6 +466,7 @@ ownSetup: {
   belowFull: ("skill" | "subagent" | "command" | "server" | "hook" | "plugin" | "instructions")[]
   projectSkills?: string[]
   skillsNeedFull?: boolean
+  projectNeedsFull?: boolean
   instructionFiles?: string[]
   moved?: boolean
   accounts?: boolean

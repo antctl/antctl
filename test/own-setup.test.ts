@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { RunSpec, ToolLevel } from '../src/adapters/contract.js';
 import { onlyNarrows, ownSetupOption, ownSetupValue, type OwnSetup } from '../src/own/setting.js';
 import { planOwn, type OwnPlan } from '../src/own/plan.js';
 import * as claude from '../src/parts/adapters/claude-code/index.js';
@@ -40,6 +41,7 @@ function plan(
   adapter = 'claude-code',
   projectHidden?: string,
   made = machine(),
+  level: ToolLevel = 'full',
 ): OwnPlan {
   return planOwn({
     setting,
@@ -48,7 +50,7 @@ function plan(
       { adapter: 'codex', title: 'Codex', places: codex.ownSetup() },
     ],
     adapter,
-    level: 'full',
+    level,
     where: {
       homedir: made.home,
       env: {},
@@ -98,6 +100,32 @@ describe('own_setup', () => {
     expect(names(got.native)).not.toContain('notes');
     expect(got.run?.off).toContain('notes');
     expect(got.without.join('\n')).toContain('-nothing: nothing is set up by that name');
+  });
+
+  it('below the full tool level Claude Code reads your settings and not the project’s', () => {
+    const made = machine();
+    put(made.home, '.claude/agents/helper.md', skill('helper'));
+    put(made.repo, '.claude/agents/local.md', skill('local'));
+    const sources = (own: OwnPlan): string | undefined => {
+      const { args } = claude.startCommand({
+        dir: made.home,
+        model: 'haiku',
+        own: own.run,
+      } as RunSpec);
+      return args[args.indexOf('--setting-sources') + 1];
+    };
+    for (const level of ['read', 'edit', 'shell'] as const) {
+      const all = plan('all', 'claude-code', undefined, made, level);
+      expect(sources(all), level).toBe('user');
+      expect(names(all.native), level).toEqual(['helper']);
+      expect(all.without.join('\n'), level).toContain("the project's settings");
+      // The project's skills still come, listed by antctl.
+      expect(names(all.skills), level).toContain('ours');
+      const project = plan('project', 'claude-code', undefined, made, level);
+      expect(sources(project), level).toBe('');
+    }
+    expect(sources(plan('all', 'claude-code', undefined, made))).toBe('user,project,local');
+    expect(sources(plan('project', 'claude-code', undefined, made))).toBe('project');
   });
 
   it('gets exactly the names given, and says what the tool goes without', () => {

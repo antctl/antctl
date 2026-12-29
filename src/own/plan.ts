@@ -231,9 +231,13 @@ export function planOwn(input: OwnInput): OwnPlan {
       `${title}'s adapter doesn't say where its setup is, so this job gets your skills only`,
     );
   } else if (places !== undefined && level !== 'skills' && !full) {
+    const projects =
+      places.projectNeedsFull === true && level !== 'named'
+        ? ", and so are the project's settings, subagents and commands"
+        : '';
     plan.without.push(
       places.belowFull.length > 0
-        ? `its tool level is ${input.level}, so your tool servers and hooks are left out`
+        ? `its tool level is ${input.level}, so your tool servers and hooks are left out${projects}`
         : `its tool level is ${input.level}, so on ${title} it gets your skills only`,
     );
   }
@@ -250,6 +254,7 @@ export function planOwn(input: OwnInput): OwnPlan {
   let native = ofTool.filter((one) => {
     if (level === 'named') return picked.includes(one);
     if (!inLevel(one) || !kinds.includes(one.kind) || isAccount(one)) return false;
+    if (!full && places!.projectNeedsFull === true && one.scope === 'project') return false;
     if (one.kind === 'skill') {
       const only = level === 'project' ? places!.projectSkills : undefined;
       const at = one.path.replaceAll('\\', '/');
