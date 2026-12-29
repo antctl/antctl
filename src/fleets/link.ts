@@ -2,10 +2,13 @@
 // of what was shown is what applying needs, so a file that changed since is refused.
 import { createHash } from 'node:crypto';
 import { AppError, UsageError } from '../errors.js';
+import { markedLines, visibleText } from '../files/text.js';
+import { headerOf } from '../flows/script/header.js';
 import { flowSchedule } from '../flows/when.js';
 import { COMMAND } from '../name.js';
+import { onlyNarrows, ownSetupSaying, ownSetupValue } from '../own/value.js';
 import type { FleetPlan } from './apply.js';
-import type { FleetFile } from './file.js';
+import type { FleetFile, FleetFlow } from './file.js';
 
 const MOST_BYTES = 256 * 1024;
 const MOST_HOPS = 5;
@@ -94,28 +97,85 @@ async function limited(answer: Response, from: string): Promise<string> {
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-/** What in a fleet can do harm, in words, the first thing its preview says; never cut short. */
+/** What an agent at `tools` can do, when that can do harm. */
+const harmOf = (tools: string): string | undefined =>
+  tools === 'full' ? 'anything you can' : tools === 'shell' ? 'anything in a shell' : undefined;
+
+/** A flow's steps as the file has them, each with its id. */
+function stepsOf(flow: FleetFlow): { id: string; raw: Record<string, unknown> }[] {
+  const steps = Array.isArray(flow.table.step) ? flow.table.step : [];
+  return steps.map((raw: Record<string, unknown>, at) => ({
+    id: typeof raw.id === 'string' ? raw.id : `s${at + 1}`,
+    raw,
+  }));
+}
+
+/** What a flow's steps can do that no command or tool level of theirs says. */
+function stepHarm(flow: FleetFlow, agents: ReadonlySet<string>, defaultTools: string): string[] {
+  const out: string[] = [];
+  const steps = stepsOf(flow);
+  const can = harmOf(defaultTools);
+  // A person or process of the fleet has its own line; a built-in review only reads.
+  const open = steps.filter(({ raw }) => {
+    const who = raw.who;
+    if (who === undefined || raw.tools !== undefined || raw.review === 'built-in') return false;
+    if (typeof who !== 'string') return true;
+    return who !== 'you' && !who.startsWith('session:') && !agents.has(who.replace(/^person:/, ''));
+  });
+  if (can !== undefined && open.length > 0) {
+    out.push(
+      `agents that can do ${can}: ${flow.section}, step${open.length === 1 ? '' : 's'} ${open.map((one) => one.id).join(', ')} (by your default)`,
+    );
+  }
+  for (const { id, raw } of steps) {
+    const own = ownSetupValue(raw.own_setup);
+    if (own !== undefined && !onlyNarrows(own)) {
+      out.push(`asks for your own setup: ${flow.section}, step ${id}, ${ownSetupSaying(own)}`);
+    }
+    if (raw.paid_use === true) {
+      out.push(`may spend money when a plan is used up: ${flow.section}, step ${id}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * What in a fleet can do harm, in words, the first thing its preview says; never cut short. A command
+ * of several lines is one entry of several lines, each of the file's behind `| `.
+ */
 export function harmLines(fleet: FleetFile, plan: FleetPlan, defaultTools: string): string[] {
   const out: string[] = [];
+  const commands: string[] = [];
   for (const one of plan.listed) {
-    if (one.what === 'cmd')
-      out.push(`runs a command: ${one.text} (${one.section}, step ${one.step})`);
-    else {
+    const where = `${one.section}, step ${one.step}`;
+    if (one.what === 'cmd') {
+      const lines = markedLines(one.text);
+      commands.push(
+        lines.length === 1
+          ? `runs a command: ${visibleText(one.text.trimEnd())} (${visibleText(where)})`
+          : [`runs commands (${visibleText(where)}):`, ...lines].join('\n'),
+      );
+    } else {
       const with_ = one.what === 'tools-full' ? 'every tool' : 'a shell';
-      out.push(`an agent with ${with_}: ${one.section}, step ${one.step}`);
+      out.push(`an agent with ${with_}: ${where}`);
     }
   }
   for (const { value, section } of fleet.persons) {
     const tools = value.tools ?? defaultTools;
-    if (tools === 'full' || tools === 'shell') {
+    const can = harmOf(tools);
+    if (can !== undefined) {
       out.push(
-        `an agent that can do ${tools === 'full' ? 'anything you can' : 'anything in a shell'}: ${section}${value.tools === undefined ? ' (by your default)' : ''}`,
+        `an agent that can do ${can}: ${section}${value.tools === undefined ? ' (by your default)' : ''}`,
       );
     }
     if (value.everywhere) out.push(`an agent that may work in every project: ${section}`);
     if (value.abilities?.length) out.push(`abilities of ${section}: ${value.abilities.join(', ')}`);
   }
+  const byDefault = harmOf(defaultTools);
   for (const { value, section } of fleet.processes) {
+    if (byDefault !== undefined) {
+      out.push(`an agent that can do ${byDefault}: ${section} (by your default)`);
+    }
     if (value.schedule !== undefined) out.push(`starts by itself: ${section}, ${value.schedule}`);
     if (value.events?.length) {
       out.push(`starts by itself: ${section}, on ${value.events.join(', ')}`);
@@ -127,30 +187,33 @@ export function harmLines(fleet: FleetFile, plan: FleetPlan, defaultTools: strin
     if (value.as !== undefined) out.push(`works with the rights of ${value.as}: ${section}`);
     if (value.abilities?.length) out.push(`abilities of ${section}: ${value.abilities.join(', ')}`);
   }
+  const agents = new Set([...fleet.persons, ...fleet.processes].map(({ value }) => value.name));
   for (const flow of fleet.flows) {
-    const when = flowSchedule(flow.table.when);
+    out.push(...stepHarm(flow, agents, defaultTools));
+    // A script says it at its top.
+    const { script } = flow.table;
+    const when = flowSchedule(
+      typeof script === 'string' ? headerOf(script).header.starts : flow.table.when,
+    );
     if (when) out.push(`starts by itself: ${flow.section}, ${when.schedule}`);
   }
   for (const part of plan.parts) {
     if (part.kind !== 'settings') continue;
     for (const change of part.changes) out.push(`changes your settings: ${change}`);
   }
-  return out;
+  return [...commands, ...out.map(visibleText)];
 }
+
+/** The lines an entry of `harmLines` is shown as: what each starts with, and its text. */
+export const harmShown = (entry: string): [head: string, text: string][] =>
+  entry.split('\n').map((line, at) => [at === 0 ? '  ! ' : '    ', line]);
 
 /** What the agents and flow steps of a fleet are told, whole, each line marked as the file's. */
 export function toldLines(fleet: FleetFile): string[] {
   const out: string[] = [];
   const add = (what: string, text: unknown): void => {
     if (typeof text !== 'string' || text.trim() === '') return;
-    out.push(
-      '',
-      `${what}:`,
-      ...text
-        .trimEnd()
-        .split(/\r?\n/)
-        .map((line) => `  | ${line}`),
-    );
+    out.push('', `${visibleText(what)}:`, ...markedLines(text).map((line) => `  ${line}`));
   };
   for (const { value, section } of fleet.persons) {
     add(`${section} is told`, value.text);
@@ -158,11 +221,8 @@ export function toldLines(fleet: FleetFile): string[] {
   }
   for (const { value, section } of fleet.processes) add(`${section} is told`, value.text);
   for (const flow of fleet.flows) {
-    const steps = Array.isArray(flow.table.step)
-      ? (flow.table.step as { id?: unknown; does?: unknown }[])
-      : [];
-    for (const step of steps) {
-      add(`${flow.section}, step ${String(step.id)} is told`, step.does);
+    for (const { id, raw } of stepsOf(flow)) {
+      add(`${flow.section}, step ${id} is told`, raw.does);
     }
   }
   return out;

@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { runProgram } from '../proc/run.js';
 import { resolveProgram } from '../proc/resolve.js';
+import { systemProgram } from '../proc/system-program.js';
 import { COMMAND } from '../name.js';
 
 /**
@@ -56,7 +57,7 @@ export function powershellScript(argv: readonly string[]): string {
 function detached(program: string, args: string[], cwd: string, wait: boolean): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      const child = spawn(program, args, {
+      const child = spawn(systemProgram(program), args, {
         cwd,
         // On Windows a detached process has no console, and the window it opens then fails to start.
         detached: process.platform !== 'win32',

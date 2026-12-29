@@ -4,6 +4,10 @@
 import { COMMAND, ENV_PREFIX, RUN_TOKEN_ENV } from './name.js';
 import { nodeVersionProblem } from './node-version.js';
 
+// On Windows, no program this process starts by a bare name is taken from the folder it works in.
+// Runs and commands don't get this: their environment is made from the allow-list.
+if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath ??= '1';
+
 const problem = nodeVersionProblem(process.versions.node);
 if (problem !== undefined) {
   process.stderr.write(`error: ${problem}\n`);

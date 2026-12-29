@@ -1,6 +1,6 @@
 # Your own setup
 
-What you set up in your agent tools works in antctl too. When you say nothing, an agent gets what your own session in that folder gets: the project's setup and your personal one.
+What you set up in your agent tools works in antctl too. When you say nothing, an agent gets what your own session in that folder gets: the project's setup and your personal one. One thing differs: your own session asks before it starts a project's tool servers for the first time, and a job doesn't, as nobody is there to answer. At the `full` tool level they start with the job, with `"project"` as with `"all"`.
 
 ```sh
 antctl setup own
@@ -28,7 +28,7 @@ The nearest saying wins:
 | a project | `antctl project set <name> --own-setup <what>` |
 | everything | `own_setup = …` under `[runs]` in `antctl.toml` |
 
-`--own-setup default` on `set` takes a saying out. An agent that gives out work may say `skills` or `none`; anything that adds to what a run gets is yours to say.
+`--own-setup default` on `set` takes a saying out. An agent that gives out work may say `skills` or `none`; anything that adds to what a run gets is yours to say. A flow an agent writes for its job is held to that too: a flow of steps that adds to it doesn't start, and a job of a script goes on with the setting in force and says so. These settings are plain files, though, and so are your saved flows: an agent that can change files can change them there.
 
 ## Everything but this
 
@@ -75,7 +75,7 @@ A skill is a folder with a `SKILL.md`. antctl finds the project's skills and you
 
 - **Project setup only** (`"project"`): Claude Code takes all of the project's parts, Codex its tool servers, and OpenCode what its project folders hold. Codex still reads your personal `AGENTS.md`.
 - **By name:** Claude Code takes subagents, commands, tool servers and plug-ins by name; Codex and Antigravity tool servers; OpenCode skills only.
-- **Below the `full` tool level** (`--tools read`, `edit`, `shell`) your tool servers and hooks are left out, so that nothing of yours widens what the job may do. On OpenCode the job then gets your skills only. Antigravity reads a project's own tool servers and hooks at every level, with any setting.
+- **Below the `full` tool level** (`--tools read`, `edit`, `shell`) your tool servers and hooks are left out, so that nothing of yours widens what the job may do. On Claude Code the project's own settings, subagents and commands stay out too, since a settings file can name programs to start; the project's skills and instruction files still come, and yours stay as they are. A variable the project's settings set, such as a proxy, goes in your own settings then. On OpenCode the job then gets your skills only. Antigravity reads a project's own tool servers and hooks at every level, with any setting.
 - **Instruction files** of the project (`AGENTS.md`, `CLAUDE.md`) are loaded once: antctl loads them and tells the tool not to, except OpenCode, which reads `AGENTS.md` itself when it gets the project's setup.
 
 ## Online accounts are left out

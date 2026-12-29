@@ -1,6 +1,7 @@
 // The flow checker (core-design section 3, P24 point 4): every error and warning, each with its line
 // and a concrete fix. Pure: the known persons, processes and lanes come in as lists.
 import { addToolHint } from '../adapters/facts.js';
+import { LISTED_TOOLS, levelOfTools, unknownTools } from '../adapters/tool-list.js';
 import { scheduleProblem } from '../agents/schedule.js';
 import { EFFORTS, isEffort } from '../lanes/effort.js';
 import { nearest } from '../files/nearest.js';
@@ -122,9 +123,9 @@ const STEP_VALIDATORS: Record<string, Validator> = {
   gets: strings,
   gives: strings,
   tools: (value) => {
+    // The names in a list are looked at in `checkToolList`.
     if (isStrings(value)) return undefined;
-    if (typeof value !== 'string') return `one of ${TOOL_LEVELS.join(', ')} or a list of tools`;
-    return (TOOL_LEVELS as readonly string[]).includes(value)
+    return typeof value === 'string' && (TOOL_LEVELS as readonly string[]).includes(value)
       ? undefined
       : `one of ${TOOL_LEVELS.join(', ')} or a list of tools`;
   },
@@ -512,6 +513,27 @@ function checkLines(c: Checker, steps: readonly ParsedStep[]): void {
   );
 }
 
+/** A list of tools runs as the smallest level that covers it; a name none covers is an error. */
+function checkToolList(c: Checker, step: ParsedStep, tools: readonly string[]): void {
+  const level = levelOfTools(tools);
+  if (level === undefined) {
+    const names = unknownTools(tools).map((name) => `\`${name}\``);
+    c.error(
+      step,
+      'tools',
+      `no tool level covers ${names.join(', ')}, so the step can't be kept to this list`,
+      `use a level (${TOOL_LEVELS.join(', ')}), or name only ${LISTED_TOOLS.join(', ')}`,
+    );
+    return;
+  }
+  c.warn(
+    step,
+    'tools',
+    `a list of tools runs as the smallest level that covers it, here \`${level}\``,
+    `write \`tools = "${level}"\``,
+  );
+}
+
 function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
   const raw = step.raw;
   c.keys(step, raw, STEP_KEYS, STEP_VALIDATORS);
@@ -610,6 +632,10 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
       '`review = "built-in"` needs a model to review with',
       'set `who` to a model, a person or a process',
     );
+  }
+  // A command has no tools, and a built-in review always reads.
+  if (!isCmd && raw['review'] !== 'built-in' && isStrings(raw['tools'])) {
+    checkToolList(c, step, raw['tools']);
   }
   if (raw['review'] === 'built-in' && raw['tools'] !== undefined && raw['tools'] !== 'read') {
     c.warn(

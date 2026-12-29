@@ -19,7 +19,11 @@ Not in scope: vulnerabilities in the agent tools antctl runs (Claude Code, Codex
 
 antctl is not a sandbox. The agents it runs are your agent tools, and they run as your operating system user, with the access that user has. An agent can read and change what you can. The tool levels of a job (`none`, `read`, `edit`, `shell`, `full`) and a person's rules are applied as far as the agent tool allows; some tools can enforce them only in part.
 
-Don't rely on your agent tools' own settings (permission rules, deny rules and hooks, yours or a project's) to protect a file or a command from an agent antctl runs. An agent works without asking, and not every tool takes every part of your setup. What you set up in your tools, hooks included, does run in agents by default; `own_setup` gives them less (see [Your own setup](docs/your-own-setup.md)). A rule you add in antctl is an instruction the agent reads, not a lock.
+Don't rely on your agent tools' own settings (permission rules, deny rules and hooks, yours or a project's) to protect a file or a command from an agent antctl runs. An agent works without asking, and not every tool takes every part of your setup. What you set up in your tools, hooks included, does run in agents by default; `own_setup` gives them less (see [Your own setup](docs/your-own-setup.md)). At the `full` tool level, the default, that includes the project's: the hooks, helper commands and tool servers a repo has set up start with the job, and nobody is asked first. For a repo you don't trust, use a lower level (`--tools read`) or `--own-setup none`. A rule you add in antctl is an instruction the agent reads, not a lock.
+
+On Linux and macOS, other users of the computer can't open `~/.antctl`: antctl makes it so, or closes it once when an older version left it open. A colony you keep elsewhere, or a folder you named with `ANTCTL_HOME`, keeps the rights you gave it.
+
+While the window of `antctl browser open` is open, other programs on this computer, also those of another user, can reach that browser through a local port that takes no password, and with it the logins in it. On a computer you share, log in only while nobody else uses it, and close the window when you are done.
 
 Run antctl on work and on machines you would let an agent tool work on. Give an agent a credential, a site or a person to run as only when you mean to.
 

@@ -197,7 +197,7 @@ async function runShow(
 ): Promise<void> {
   const { readSetup } = await import('../setups/read.js');
   const { planSetup, setupOptions } = await import('../setups/plan.js');
-  const { harmLines, toldLines } = await import('../fleets/link.js');
+  const { harmLines, harmShown, toldLines } = await import('../fleets/link.js');
   const values = setupOptions(options);
   const setup = await readSetup(name, setupsDir(ctx));
   const planned = await withReadLedger(ctx, async (ledger) => {
@@ -242,7 +242,10 @@ async function runShow(
     ...planned.missing,
     '',
     ...(harm.length > 0
-      ? ['what in it can do harm:', ...harm.flatMap((one) => hang(wide, '  ! ', one))]
+      ? [
+          'what in it can do harm:',
+          ...harm.flatMap(harmShown).flatMap(([head, text]) => hang(wide, head, text)),
+        ]
       : ['nothing in it runs a command or starts by itself']),
     '',
   ];

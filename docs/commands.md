@@ -312,7 +312,7 @@ antctl fleet apply -f https://…/my-team.toml --dry-run   # shows one from a li
 
 `--share` leaves out your settings, your projects and their folders, and models only your computer has. A stored password shows as `[hidden: <name>]` (if your password store can't be read, no file is written), other known secrets are hidden too, and it lists the lines to read before you post the file. antctl sends nothing anywhere.
 
-A fleet from a link is shown first, starting with what can do harm: the commands it runs, agents that can do anything, what starts by itself, and the credentials and sites it asks for. Then comes everything its agents are told. The preview ends with the command that applies exactly that file. If the file changed since, antctl refuses it. Links must be https, and a file is at most 256 KB.
+A fleet from a link is shown first, starting with what can do harm: the commands it runs, agents that can do anything (also the ones that can by your default), steps that may spend money or ask for your own setup, what starts by itself, and the credentials and sites it asks for. Then comes everything its agents are told. Each line of the file's own text stands behind a `|`, and a character that can't be seen is shown as its code. With `--json`, `harm` and `told` hold the same. The preview ends with the command that applies exactly that file. If the file changed since, antctl refuses it. Links must be https, and a file is at most 256 KB.
 
 ## Used by agents
 

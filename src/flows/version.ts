@@ -1,6 +1,7 @@
 // A flow's version (core-design section 5, P26 point 10): the hash of its text, and the snapshot a
 // run is pinned to, with every default applied. Pure.
 import { createHash } from 'node:crypto';
+import { levelOfTools } from '../adapters/tool-list.js';
 import { isEffort } from '../lanes/effort.js';
 import type { ParsedStep } from './parse.js';
 import { parseFlow } from './parse.js';
@@ -102,7 +103,8 @@ function stepOf(step: ParsedStep, ids: string[]): SnapStep {
   if (does !== undefined) out.does = does;
   const tools = raw['tools'];
   if (typeof tools === 'string') out.tools = tools;
-  else if (Array.isArray(tools)) out.tools = strings(tools).join(',');
+  // A list no level covers stays as written, and the step's start is refused with it.
+  else if (Array.isArray(tools)) out.tools = levelOfTools(tools) ?? strings(tools).join(',');
   for (const key of ['base', 'lane', 'cwd'] as const) {
     const value = text(raw[key]);
     if (value !== undefined) out[key] = value;

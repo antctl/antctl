@@ -2,6 +2,7 @@
 // kept. Over SSH that would be the other machine's clipboard, so there, and when no program works, it
 // asks your terminal to copy (OSC 52), which gives no answer.
 import { spawn } from 'node:child_process';
+import { systemProgram } from '../proc/system-program.js';
 
 /**
  * `copied`: it is on the clipboard. `asked`: over SSH, the terminal was asked, which it may not do.
@@ -39,7 +40,7 @@ function programs(text: string, platform: NodeJS.Platform, env: NodeJS.ProcessEn
 function run({ command, args, input, env }: Program): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      const child = spawn(command, args, {
+      const child = spawn(systemProgram(command), args, {
         stdio: ['pipe', 'ignore', 'ignore'],
         windowsHide: true,
         timeout: TIMEOUT_MS,

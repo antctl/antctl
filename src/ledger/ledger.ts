@@ -520,6 +520,8 @@ export interface ScriptOptions {
   /** Whether its agents may have its plan changed while it runs, and who decides on that. */
   mayChange?: boolean;
   lead?: string;
+  /** An agent gave the script with its start: its calls can't add to what a job gets of your own setup. */
+  byAgent?: true;
   /** The parts the script and its agents were told of, as they were at the start. */
   parts?: unknown[];
 }

@@ -210,7 +210,7 @@ export const STEP_KEYS: readonly KeyDef[] = [
     where: 'step',
     type: `${TOOL_LEVELS.join(' | ')} | string[]`,
     default: "the actor's own setting",
-    meaning: 'How much the step may do: a level, or an exact list of tools.',
+    meaning: 'How much the step may do. A list of tools becomes the smallest level that covers it.',
     example: '"read"',
   },
   {

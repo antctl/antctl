@@ -231,9 +231,13 @@ export function planOwn(input: OwnInput): OwnPlan {
       `${title}'s adapter doesn't say where its setup is, so this job gets your skills only`,
     );
   } else if (places !== undefined && level !== 'skills' && !full) {
+    const projects =
+      places.projectNeedsFull === true && level !== 'named'
+        ? ", and so are the project's settings, subagents and commands"
+        : '';
     plan.without.push(
       places.belowFull.length > 0
-        ? `its tool level is ${input.level}, so your tool servers and hooks are left out`
+        ? `its tool level is ${input.level}, so your tool servers and hooks are left out${projects}`
         : `its tool level is ${input.level}, so on ${title} it gets your skills only`,
     );
   }
@@ -250,6 +254,7 @@ export function planOwn(input: OwnInput): OwnPlan {
   let native = ofTool.filter((one) => {
     if (level === 'named') return picked.includes(one);
     if (!inLevel(one) || !kinds.includes(one.kind) || isAccount(one)) return false;
+    if (!full && places!.projectNeedsFull === true && one.scope === 'project') return false;
     if (one.kind === 'skill') {
       const only = level === 'project' ? places!.projectSkills : undefined;
       const at = one.path.replaceAll('\\', '/');
@@ -406,6 +411,20 @@ export function planOwn(input: OwnInput): OwnPlan {
   ];
   plan.line = `own setup ${ownSetupSaying(setting)}: ${got.length > 0 ? got.join('; ') : 'nothing found'}`;
   return plan;
+}
+
+/** What `asked` gives a run that `now`, the plan of the setting in force, doesn't, by name. */
+export function beyond(asked: OwnPlan, now: OwnPlan): string[] {
+  const key = (one: Found): string => [one.tool, one.kind, one.path, one.name].join('\n');
+  const has = new Set([...now.native, ...now.skills].map(key));
+  const more = [...asked.native, ...asked.skills]
+    .filter((one) => !has.has(key(one)))
+    .map((one) => one.name);
+  if (asked.run?.accounts !== true) return more;
+  const { off } = asked.run;
+  return now.run?.accounts === true
+    ? [...more, ...now.run.off.filter((name) => !off.includes(name))]
+    : [...more, 'your online accounts'];
 }
 
 /** What the agent is told about the setup it got; empty when there is nothing to say. */

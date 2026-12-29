@@ -138,6 +138,11 @@ async function noteUpdate(ctx: Context, ledger: Ledger): Promise<void> {
   try {
     const { noteAppVersion } = await import('../mods/update.js');
     const update = await noteAppVersion(ledger, ctx.home.dir, app);
+    if (update) {
+      const { closeNest } = await import('../home/private.js');
+      const closed = closeNest(ctx.io);
+      if (closed !== undefined) ctx.io.stderr(`${closed}\n`);
+    }
     if (update && (update.overrides.length > 0 || update.copies.length > 0)) {
       ctx.io.stderr(
         `note: ${COMMAND} was updated to ${app.version}: ${update.overrides.length} override(s) and ${update.copies.length} copied example(s) are affected; see \`${COMMAND} inbox\`\n`,

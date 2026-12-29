@@ -3,6 +3,7 @@ import { findingLine, type Finding } from '../doctor/doctor.js';
 import { AppError, UsageError } from '../errors.js';
 import { isMainColony } from '../home/home.js';
 import { coloniesFile, noteColonyOpened } from '../home/known.js';
+import { closeNest } from '../home/private.js';
 import { setUpFolder, type SetUp } from '../home/setup.js';
 import { pruneFullLogs, sizeText } from '../runs/prune.js';
 import { countsText } from '../lanes/upkeep.js';
@@ -296,6 +297,9 @@ export const initCommand: CommandSpec = {
       );
     }
 
+    // Before anything is written there: the nest is made closed to other users.
+    const closed = closeNest(ctx.io);
+    if (closed !== undefined) ctx.io.stderr(`${closed}\n`);
     write(`setting up ${ctx.home.dir}… `);
     const result = await setUpFolder(ctx.home.dir, ctx.caller(), {
       settings,

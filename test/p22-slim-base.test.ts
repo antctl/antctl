@@ -28,6 +28,7 @@ import * as codex from '../src/parts/adapters/codex/index.js';
 import * as opencode from '../src/parts/adapters/opencode/index.js';
 import { LABELS, REPORT_USAGE, STATUSES } from '../src/reports/report.js';
 import {
+  askedOf,
   hasShell,
   reportLines,
   slimPrompt,
@@ -445,6 +446,14 @@ describe('the defaults, levels and what the tool honours (P22 "Settled by this p
   it('names the levels, and refuses another with the list', () => {
     for (const level of TOOL_LEVELS) expect(toolLevelOf(level)).toBe(level);
     expect(() => toolLevelOf('all')).toThrow(/isn't a tool level/);
+  });
+
+  it('a list of tools is the smallest level that covers it, and one no level covers is refused', () => {
+    expect(askedOf({ tools: 'Read,Grep' })).toEqual({ tools: 'read' });
+    expect(askedOf({ tools: ['Read', 'Edit'] })).toEqual({ tools: 'edit' });
+    expect(askedOf({ tools: 'Bash,Read' })).toEqual({ tools: 'shell' });
+    expect(askedOf({})).toEqual({});
+    expect(() => askedOf({ tools: 'Read,WebFetch' })).toThrow(/no tool level/);
   });
 
   it('defaults to `full` with the full base; slim at every level but full; the task beats its person beats the settings', () => {

@@ -53,8 +53,8 @@ import {
 } from '../ledger/ledger.js';
 import { projectOfItem, Visible } from '../ledger/visible.js';
 import { ownForRun } from '../own/for-run.js';
-import { ownNote, skillsSection } from '../own/plan.js';
-import { ownSetupOf, type OwnSetup } from '../own/setting.js';
+import { beyond, ownNote, skillsSection } from '../own/plan.js';
+import { ownSetupOf, staysWithin, type OwnSetup } from '../own/setting.js';
 import type { OwnPlan } from '../own/plan.js';
 import type { Reviewer } from '../adapters/contract.js';
 import { paidUseOf } from '../quota/paid.js';
@@ -101,6 +101,7 @@ import {
   trimOf,
   usedOf,
   wantedOf,
+  type Asked,
 } from './slim.js';
 import { partsFor, partsSection } from '../flows/script/parts.js';
 import type { Settings } from '../settings/settings.js';
@@ -183,6 +184,12 @@ export async function refuseStart(
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** True for a call of a flow script that an agent gave with its start. */
+async function scriptByAgent(ledger: Ledger, task: TaskRow): Promise<boolean> {
+  const entry = task.flowEntry === null ? undefined : await ledger.flowEntry(task.flowEntry);
+  return entry !== undefined && (await ledger.scriptState(entry.run))?.options.byAgent === true;
+}
 
 /** The run's agent and kind from a task's owner (FR-09.08, FR-09.20). */
 export function agentOfOwner(owner: string): { agent: AgentRef; kind: RunKind } {
@@ -678,8 +685,15 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   const credentials = named('credentials');
   // The tool level and base (P22): the task's own, else its person's, else the settings'; then
   // what the lane's tool can trim. `used` is what the run gets, `honoured` whether it was honoured.
+  // A list no level covers is refused, never run with more than was asked.
+  let asked: Asked;
+  try {
+    asked = askedOf(created);
+  } catch (error) {
+    return refuse(error instanceof Error ? error.message : String(error));
+  }
   let wanted = wantedOf(
-    askedOf(created),
+    asked,
     agents.find((one) => one.ref === agent)?.person?.tools,
     settings.runs.tools,
   );
@@ -910,14 +924,20 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       project,
       lane: lane!,
     });
-  let own = await ownOf(
-    await ownSetupOf(deps, {
-      task: task.id,
-      agent: task.owner,
-      project,
-      everywhere: settings.runs.ownSetup,
-    }),
-  );
+  const inForce = { agent: task.owner, project, everywhere: settings.runs.ownSetup };
+  const said = await ownSetupOf(deps, { ...inForce, task: task.id });
+  let own = await ownOf(said);
+  // A script an agent gave can take from it, not add to it: the job goes on with what is in force.
+  const now = await ownSetupOf(deps, inForce);
+  if (!staysWithin(said, now) && (await scriptByAgent(ledger, task))) {
+    const plan = await ownOf(now);
+    const more = beyond(own, plan);
+    if (more.length > 0) {
+      const named = more.length > 5 ? [...more.slice(0, 5), `${more.length - 5} more`] : more;
+      const why = `${named.join(', ')}: an agent wrote this flow, and only you can add to what a job gets of your own setup`;
+      own = { ...plan, without: [...plan.without, why] };
+    }
+  }
   // A skill of yours with the built-in reviewer's name would stand in for it.
   const reviewSkill = look ? reviewer?.skill : undefined;
   if (

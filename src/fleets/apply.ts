@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { declareLoadedKeys } from '../abilities/load.js';
+import { levelOfTools } from '../adapters/tool-list.js';
 import {
   NO_COPIES,
   checkPerson,
@@ -38,7 +39,7 @@ import {
 import { addPersonProject, personPlaces, setPersonEverywhere } from '../agents/person-projects.js';
 import { badName } from '../agents/names.js';
 import { AppError, RefusedError } from '../errors.js';
-import { readTextFile } from '../files/text.js';
+import { markedLines, readTextFile, visibleText } from '../files/text.js';
 import { removeTomlValue, setTomlValue, type TomlEditValue } from '../files/toml-edit.js';
 import { renameWithRetry, writeTextFile } from '../files/write.js';
 import { nearest } from '../files/nearest.js';
@@ -819,7 +820,7 @@ async function planFlows(
           text: step.raw['cmd'],
         });
       }
-      const tools = step.raw['tools'];
+      const tools = levelOfTools(step.raw['tools']);
       if (tools === 'full' || tools === 'shell') {
         listed.push({
           section: flow.section,
@@ -1152,7 +1153,11 @@ export function planLines(plan: FleetPlan): string[] {
     `${one.section}, step ${one.step}${one.line === undefined ? '' : `, line ${one.line}`}`;
   if (cmds.length > 0) {
     out.push('', 'steps that run a command (listed, never blocked):');
-    for (const one of cmds) out.push(`  ${where(one)}: ${one.text}`);
+    for (const one of cmds) {
+      const lines = markedLines(one.text);
+      if (lines.length === 1) out.push(`  ${where(one)}: ${one.text.trimEnd()}`);
+      else out.push(`  ${where(one)}:`, ...lines.map((line) => `    ${line}`));
+    }
   }
   if (full.length > 0) {
     out.push('', "steps with all the tool's own tools (listed, never blocked):");
@@ -1187,7 +1192,8 @@ export function planLines(plan: FleetPlan): string[] {
       ? `no errors${plan.warnings > 0 ? `, ${plan.warnings} warning(s)` : ''}: it can be applied`
       : `${plan.errors} error(s)${plan.warnings > 0 ? `, ${plan.warnings} warning(s)` : ''}: nothing would be written`,
   );
-  return out;
+  // The names, values and commands are the file's: none may hide or move what the preview shows.
+  return out.map(visibleText);
 }
 
 /** The plan as fields, for `--json`. */
