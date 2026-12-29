@@ -101,7 +101,7 @@ antctl off coder                        # ends it; the agent, its rules and its 
 
 - `antctl assign coder --goal <id> --stay --task "…"` keeps it on after the task, until the goal ends. Two agents that are on in the same goal know of each other and talk by message.
 - `antctl assign coder --fresh --task "…"` starts a conversation of its own, for a job beside it.
-- `antctl status` shows who is on, what it used and when it looks around next.
+- `antctl status --all` shows who is on, what it used and when it looks around next.
 - `antctl on coder --check-every 15m --check "new comments on the open pull requests"` makes it look around by itself. With `--check-if "<command>"` it only looks when that command exits 0, so nothing is spent when there is nothing new.
 - `antctl on coder --project shop --find-work --budget 500k` lets it go on finding work, up to that many tokens a day. `--only-wait` stops both.
 - A long conversation starts anew by itself: past 100,000 tokens (`renew_tokens` under `[on]`) the agent writes a note of what was agreed and what is open, and goes on from it. The same happens when its rules change or it moves to another model.

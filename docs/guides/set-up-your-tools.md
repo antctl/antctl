@@ -8,10 +8,10 @@ Install each tool the way its vendor says and start it once to log in. antctl us
 
 ```sh
 npm i -g antctl
-antctl doctor
+antctl doctor --verbose
 ```
 
-`doctor` has a line for each tool:
+It has a line for each tool:
 
 ```
 ok       Antigravity CLI 1.6.3: ready, 8 model(s): antigravity/<model>, ...

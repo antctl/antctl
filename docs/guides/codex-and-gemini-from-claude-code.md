@@ -8,7 +8,7 @@ You work in Claude Code, and you also pay for ChatGPT or Google AI. With antctl 
 
    ```sh
    npm i -g antctl
-   antctl doctor
+   antctl doctor --verbose
    ```
 
 2. Start Claude Code in your project, as always. antctl adds nothing to it: no plugin, no server, no change to its settings. Claude Code uses antctl by running its commands.

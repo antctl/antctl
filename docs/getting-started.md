@@ -40,7 +40,7 @@ A project's own `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` reaches every agent that
 antctl doctor
 ```
 
-`doctor` shows which tools are installed and logged in, and which models each one offers. It enables the models that are ready and says how to fix the rest. You can run it any time. `antctl doctor --verbose` also shows notes you can't act on.
+`doctor` checks your agent tools and your machine. It enables the models that are ready and lists only what needs you, with how to fix it. When nothing does, it says `all well`. You can run it any time. `antctl doctor --verbose` shows every check, with the tools that are ready and the models each one offers.
 
 The first antctl command on a machine sets up your own folder, `~/.antctl`, with settings at their defaults and an empty ledger. It does not change your projects.
 

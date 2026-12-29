@@ -14,7 +14,9 @@ The UI is for watching. It starts nothing. Closing it stops nothing, and opening
 
 The UI shows the work of one folder's project: the tree of agents, tasks and flow runs on the left, and the one you select on the right.
 
-**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running and, where there is room, names the command that starts it. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
+**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running while something waits for it and, where there is room, names the command that starts it. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
+
+In a folder where nothing has run yet, the UI says how to begin and which of your agent tools are ready.
 
 **The tree** starts with sessions: the agent sessions you work in. Work hangs under the session that started it. Work started from a terminal with no session shows under `started without a session`.
 
@@ -44,7 +46,7 @@ At the end of an ended row's first line you see how it ended, for instance `→ 
 
 The second line is dim: the time span, why it failed if it did, what started it, and more.
 
-**The right side** shows the selected agent, step or run. An agent reads like a chat, while it works and after: what it says in full, and the tools it used between two messages as one line with their count:
+**The right side** shows the selected agent, step or run. For something that waits for you it says why, what is asked, and in which session to answer. An agent reads like a chat, while it works and after: what it says in full, and the tools it used between two messages as one line with their count:
 
 ```
 The tests need a small change first.
@@ -64,6 +66,7 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `↑` `↓`       | Pick a row.                                                                |
 | `←` `→`       | Fold or open a branch.                                                     |
 | `enter`       | Show the right side full size. `esc` goes back.                            |
+| `w`           | Go to the next thing that waits for you. A click on `N wait for you` too.  |
 | `t`           | Open or close every count of tool uses.                                    |
 | `s`           | Stop the agent, or the flow run, and everything under it. It asks first.   |
 | `pgup` `pgdn` | Page the tree. In the full-size view, scroll it.                           |
@@ -79,6 +82,10 @@ A command step shows its command and what it prints while it runs. Press `enter`
 In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all. A click on a key in the bar does the same as pressing it, on Setup too.
 
 A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
+
+## Colors
+
+The UI asks your terminal whether its background is light or dark and picks its colors to match; when the terminal doesn't answer, it uses the dark ones. To choose yourself, set `colors` under `[ui]` in `~/.antctl/colonies/main/antctl.toml` to `light` or `dark`. With `NO_COLOR` set it uses none.
 
 ## Suggest flows
 
