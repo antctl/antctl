@@ -8,11 +8,13 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import type { ToolLevel } from '../adapters/contract.js';
 import { agentDir, SETTINGS_FILES } from '../agents/files.js';
+import { coreCaller } from '../cli/caller.js';
 import type { Context } from '../cli/context.js';
 import { parseToml } from '../files/toml.js';
 import { UsageError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
 import {
+  FLOW_EVENTS,
   setFlowLaneResolver,
   type FlowEntryRow,
   type FlowRunRow,
@@ -25,13 +27,13 @@ import { git as gitRun, type GitEnv } from '../worktrees/git.js';
 import { choiceOf, handedFrom, worktreeDir } from '../worktrees/worktrees.js';
 import { askAddressee, type Report } from '../reports/report.js';
 import type { CreatorRef } from '../agents/names.js';
-import { checkFlow, summary, type Known } from './check.js';
+import { checkFlow, summary, undoable, unreadTimes, type Known } from './check.js';
 import { inlineValue } from './explain.js';
 import { entryBrief, inlineFlags, type Brief } from './brief.js';
 import type { FlowSnapshot, SnapStep } from './engine.js';
 import { knownActors, readFlowSource } from './load.js';
 import { parseFlow, type ParsedFlow } from './parse.js';
-import { INLINE_MAX_BYTES, type Finding } from './schema.js';
+import { durationMs, INLINE_MAX_BYTES, type Finding } from './schema.js';
 import { readAnswer, type ReadOutput } from './answer.js';
 import { flowVersionHash } from './version.js';
 import { inputHashes } from './resume.js';
@@ -65,6 +67,11 @@ export interface FlowStartInput {
   project?: string | undefined;
   /** Start although the check found errors. */
   force?: boolean | undefined;
+  /**
+   * No person typed the start: the background helper, an agent or a script did, and must not be
+   * stopped. A time limit that can't be read counts as 24 hours, and the owner is told once.
+   */
+  byItself?: boolean | undefined;
   /** The calling session, when the start comes from outside every run (P40 point 7, P46 point 1). */
   session?: string | undefined;
 }
@@ -73,7 +80,13 @@ export interface FlowStarted {
   run: FlowRunRow;
   entry: FlowEntryRow | undefined;
   task: TaskRow | undefined;
+  /** What the check found, but for time limits that count as 24 hours. */
   findings: Finding[];
+  /**
+   * What goes otherwise than the flow says, though it started: a step nobody can do, and, in a flow no
+   * person started, a time limit that can't be read and counts as 24 hours.
+   */
+  notes?: string[];
   version: string;
 }
 
@@ -120,7 +133,9 @@ export async function startFlowRun(
     );
   }
   const actors = await knownActors(ctx, ledger);
-  const findings = checkFlow(parsed, actors);
+  const found = checkFlow(parsed, actors);
+  const times = input.byItself === true ? unreadTimes(found) : [];
+  const findings = found.filter((one) => !times.includes(one));
   const counts = summary(findings);
   if (counts.errors > 0 && input.force !== true) {
     throw new UsageError(
@@ -172,7 +187,58 @@ export async function startFlowRun(
     ...(changesBase === undefined ? {} : { changesBase }),
     ...partOf(input),
   });
-  return { ...started, findings, version };
+  const said = (of: readonly Finding[]): string =>
+    of.map((one) => `step \`${one.step}\`: ${one.what}`).join('; ');
+  const notes: string[] = [];
+  if (times.length > 0) {
+    const why = `flow ${input.name} runs with 24 hours for a time limit that can't be read (${said(times)}); ${times[0]!.fix}`;
+    notes.push(why);
+    await tellOnce(ledger, started.run, 'unread-time', why);
+  }
+  // It starts all the same: the agent may be made before a later step is reached. The first step has
+  // no one for good, also when the agent is made afterwards.
+  const nobody = undoable(parsed, found);
+  if (nobody.length > 0) {
+    const why = `flow ${input.name} stops where nobody can go on (${said(nobody)}); ${nobody[0]!.fix}${nobody.some((one) => one.step === started.entry?.step) ? ', then start the flow again' : ''}`;
+    notes.push(why);
+    if (input.byItself === true) await tellOnce(ledger, started.run, 'nobody', why);
+  }
+  return { ...started, findings, ...(notes.length === 0 ? {} : { notes }), version };
+}
+
+/** Why a time limit of one step taken from flow `name` counts as 24 hours; undefined when it can be read. */
+export function unreadPart(
+  name: string,
+  step: string,
+  raw: Record<string, unknown>,
+): string | undefined {
+  const timeout = raw['timeout'];
+  const after =
+    typeof timeout === 'object' && timeout !== null
+      ? (timeout as { after?: unknown }).after
+      : undefined;
+  return typeof after !== 'string' || durationMs(after) !== undefined
+    ? undefined
+    : `step \`${step}\` of flow ${name} runs with 24 hours for a time limit that can't be read (${JSON.stringify(after)}); write a number and a unit, e.g. \`15m\` or \`24h\``;
+}
+
+/** Tells you `why` about a flow, unless it is what you were told of it last on this `matter`. */
+export async function tellOnce(
+  ledger: Ledger,
+  run: Pick<FlowRunRow, 'id' | 'flow' | 'project' | 'goal'>,
+  matter: 'unread-time' | 'nobody',
+  why: string,
+): Promise<void> {
+  // As the harness: the start may be an agent's.
+  const core = ledger.as(coreCaller());
+  const told = `flow.${matter}:${run.flow}`;
+  if ((await core.cursor(told)) === why) return;
+  await core.recordHarness(
+    FLOW_EVENTS.told,
+    { flow: run.flow, run: run.id, why },
+    { project: run.project, tell: 'you', kind: 'notice', goal: run.goal },
+  );
+  await core.setCursor(told, why);
 }
 
 /**

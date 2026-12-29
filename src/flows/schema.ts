@@ -19,6 +19,25 @@ export interface Finding {
   fix: string;
 }
 
+const UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
+
+/** The longest time a flow can wait, some 1,000 years: far more is no date any more. */
+const LONGEST_MS = 3.2e13;
+
+/** `30s`, `15m`, `24h`, `2d`, `1w` as milliseconds; undefined for anything else. */
+export function durationMs(value: string): number | undefined {
+  const match = /^(\d+(?:\.\d+)?)\s*([smhdw])$/i.exec(value.trim());
+  if (match === null) return undefined;
+  const ms = Number(match[1]) * (UNIT_MS[match[2]!.toLowerCase()] ?? 0);
+  return ms <= LONGEST_MS ? ms : undefined;
+}
+
 /** A key of the flow or of a step. */
 export interface KeyDef {
   name: string;

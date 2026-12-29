@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } 
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli/main.js';
+import { nearestModel } from '../src/files/nearest.js';
 import { checkFlow, summary, type Known } from '../src/flows/check.js';
 import { explainFlow } from '../src/flows/explain.js';
 import { parseFlow } from '../src/flows/parse.js';
@@ -234,6 +235,13 @@ describe('each kind of error has its line and its fix (P24 point 4)', () => {
       fix: /another/,
     },
     {
+      name: "a `timeout.after` that can't be read",
+      source: '[[step]]\nwho = "ana"\ntimeout = { after = "soon", then = "end" }\n',
+      at: 'timeout =',
+      what: /`timeout.after` = "soon" is no time/,
+      fix: /`30s`, `15m`, `24h`/,
+    },
+    {
       name: 'an empty `session:`',
       source: '[[step]]\nwho = "session:"\n',
       at: 'who = "session:"',
@@ -404,6 +412,61 @@ describe('warnings never fail a check (P24 point 4)', () => {
   it('suggests the nearest actor for a misspelling', () => {
     const found = warnings('[[step]]\nwho = "anna"\n').find((finding) => /anna/.test(finding.what));
     expect(found!.fix).toMatch(/did you mean `ana`/);
+  });
+
+  it('suggests a model of the same family only, whatever its version or its tool is called', () => {
+    const lanes = [
+      'claude-code/claude-fable-5',
+      'claude-code/haiku',
+      'codex/gpt-6-sol',
+      'codex/gpt-6-luna',
+      'opencode/opencode/big-pickle-2',
+    ];
+    const near = (name: string): string | undefined => nearestModel(name, lanes);
+    expect(near('claude-code/claude-haiku-3')).toBe('claude-code/haiku');
+    expect(near('claude/haiku')).toBe('claude-code/haiku');
+    expect(near('claude-code/hiaku')).toBe('claude-code/haiku');
+    expect(near('codex/gpt-5-luna')).toBe('codex/gpt-6-luna');
+    expect(near('opencode/big-pickel')).toBe('opencode/opencode/big-pickle-2');
+    // None of its family, or no telling which: no guess.
+    expect(near('claude-code/claude-opus-3')).toBeUndefined();
+    expect(near('codex/gpt-6')).toBeUndefined();
+    expect(near('nonesuch/model')).toBeUndefined();
+    // A name of numbers only has no family, so it is never what was meant.
+    expect(nearestModel('codex/4o', ['codex/o3'])).toBeUndefined();
+    expect(nearestModel('codex', ['codex/o3'])).toBeUndefined();
+
+    const fixOf = (who: string): string =>
+      checkFlow(parseFlow(`[[step]]\nwho = "${who}"\n`, 'test.toml'), { ...KNOWN, lanes }).find(
+        (finding) => finding.key === 'who',
+      )!.fix;
+    // Also with another sign for the slash; a person's name gets a person's advice.
+    expect(fixOf('claude-code-claude-haiku-3')).toBe(fixOf('claude-code/claude-haiku-3'));
+    expect(fixOf('claude-code-claude-opus-3')).not.toContain('did you mean');
+    expect(fixOf('claude-code/claude-haiku-3')).toBe(
+      'did you mean `claude-code/haiku`? otherwise use a model from `antctl status --lanes`',
+    );
+    expect(fixOf('claude-code/claude-opus-3')).toBe('use a model from `antctl status --lanes`');
+  });
+});
+
+describe('a step’s person or process, with its kind before the name', () => {
+  const whoOf = (who: string): Finding | undefined =>
+    check(`[[step]]\nwho = "${who}"\n`).find((finding) => finding.key === 'who');
+
+  it('is known as the engine knows it', () => {
+    for (const who of ['ana', 'person:ana', 'nightly', 'process:nightly', 'person:nightly']) {
+      expect(whoOf(who), who).toBeUndefined();
+    }
+    // A process of a person's name isn't there, nor a person of a model's.
+    expect(whoOf('process:ana')).toBeDefined();
+    expect(whoOf('person:claude-code/haiku')).toBeDefined();
+  });
+
+  it('is advised to be made as what it is, under its bare name', () => {
+    expect(whoOf('process:audits')?.fix).toContain('`antctl create process audits`');
+    expect(whoOf('person:marguerite')?.fix).toContain('`antctl create person marguerite`');
+    expect(whoOf('process:nightli')?.fix).toContain('did you mean `nightly`');
   });
 });
 
@@ -596,6 +659,13 @@ async function withStdin(home: string, argv: string[], stdin: string) {
   return { code, stdout, stderr };
 }
 
+/** `flow explain -f -` of a script given as `script`: its text, which must explain cleanly. */
+async function explainedScript(home: string, script: string): Promise<string> {
+  const result = await withStdin(home, ['flow', 'explain', '-f', '-'], script);
+  expect(result.code, result.stderr).toBe(0);
+  return result.stdout;
+}
+
 const NIGHTLY = [
   '# a small flow, written by hand',
   'name = "small"',
@@ -714,6 +784,53 @@ describe('create flow, flow list, explain and --dry-run (P24 points 5 to 8)', ()
     const result = await withStdin(home, ['flow', 'explain', '-f', '-'], 'name = "a"\n[[step]\n');
     expect(result.code).not.toBe(0);
     expect(result.stderr).toMatch(/line 2/);
+  });
+
+  it('`flow explain` of a script shows the plain constants it names, and only those', async () => {
+    const home = await colony();
+    const script = [
+      '// for: runs the checks',
+      "const CHECK = 'npm test';",
+      'const LINT = `node tools/lint.mjs`;',
+      "const WHO = 'claude-code/haiku';",
+      'const BOTH = `${LINT} --fix`;',
+      'await cmd(CHECK);              // a remark',
+      'await cmd(`${LINT} --fix`);',
+      'await cmd(BOTH);',
+      "agent('look', { who: WHO });",
+    ].join('\n');
+    const text = await explainedScript(home, script);
+    expect(text).toMatch(/agents it names: claude-code\/haiku\n/);
+    expect(text).toMatch(/commands it runs: npm test · node tools\/lint\.mjs --fix\n/);
+    // `flow start --dry-run` of the same script says the same, and starts nothing.
+    const dry = await withStdin(home, ['flow', 'start', '-f', '-', '--dry-run'], script);
+    expect(dry.code, dry.stderr).toBe(0);
+    expect(dry.stdout).toMatch(/agents it names: claude-code\/haiku\n/);
+    expect(dry.stdout).toMatch(/commands it runs: npm test · node tools\/lint\.mjs --fix\n/);
+  });
+
+  it('`flow explain` of a script leaves what is not plain as it is written', async () => {
+    const home = await colony();
+    const script = [
+      "const MIX = 'npm ' + 'test';",
+      'const ENV = `${process.env.NODE_ENV} run`;',
+      "const ONE = 'npm run one';",
+      'const ONE_AGAIN = `${ONE}`;',
+      "const SHADOWED = 'npm run shadowed';",
+      'async function run(SHADOWED) { return cmd(SHADOWED); }',
+      "const TWICE = 'npm run twice';",
+      "{ const TWICE = 'npm run other'; cmd(TWICE); }",
+      'await cmd(MIX);',
+      'await cmd(ENV);',
+      'await cmd(`${ENV} --x`);',
+      'await cmd(ONE_AGAIN);',
+      'await cmd("echo SHADOWED");',
+    ].join('\n');
+    const text = await explainedScript(home, script);
+    expect(text).toMatch(/commands it runs: \$\{ENV\} --x · npm run one · echo SHADOWED/);
+    expect(text).not.toMatch(
+      /MIX|npm test|process\.env|npm run shadowed|npm run twice|npm run other/,
+    );
   });
 
   it('`flow start --dry-run` is explain plus models, defaults, cost, input and what cannot be forecast', async () => {

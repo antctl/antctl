@@ -499,6 +499,25 @@ describe('parts of your flows in a script', () => {
     expect(await p.result(id)).toBe('pass');
   });
 
+  it('tells you once of a time limit in such a step that can’t be read', async () => {
+    const p = await play();
+    mkdirSync(path.join(p.home, 'flows'), { recursive: true });
+    writeFileSync(
+      path.join(p.home, 'flows', 'app.toml'),
+      '[[step]]\nid = "click"\ncmd = "npx playwright test"\ntimeout = { after = "soon", then = "end" }\n',
+    );
+    for (let n = 0; n < 2; n += 1) {
+      const { id } = await p.start(`return (await part('app/click')).answer;`);
+      await p.pass();
+      await p.exit(id, 'click', 0);
+      await p.pass();
+      expect(await p.result(id)).toBe('pass');
+    }
+    const told = await p.ledger.history({ type: 'flow.told' });
+    expect(told).toHaveLength(1);
+    expect(JSON.stringify(told[0]!.body)).toContain('step `click` of flow app runs with 24 hours');
+  });
+
   it('runs a whole flow as a run of its own, whose end is the step’s answer', async () => {
     const p = await play();
     mkdirSync(path.join(p.home, 'flows'), { recursive: true });

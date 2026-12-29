@@ -3,11 +3,17 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { Context } from '../src/cli/context.js';
+import { main } from '../src/cli/main.js';
 import { AppError } from '../src/errors.js';
+import { startFlowRun } from '../src/flows/run.js';
 import { nextFlowStart, startScheduledFlows } from '../src/flows/schedule.js';
 import { flowSchedule } from '../src/flows/when.js';
 import type { Ledger } from '../src/ledger/ledger.js';
+import { loadSettings } from '../src/settings/settings.js';
+import { noStore } from './fake-store.js';
 import { fleet, ok, withCore } from './goal-helpers.js';
+import { tempDir } from './helpers.js';
 import { cli } from './work-helpers.js';
 import { startFlow } from './p26-helpers.js';
 
@@ -106,6 +112,116 @@ describe('a schedule in a flow (P63)', () => {
     });
     const inbox = await ok(home, ['inbox']);
     expect(inbox.split('no project "shop"')).toHaveLength(2);
+  });
+
+  it('goes on with a time limit that can’t be read, as 24 hours, and tells you once', async () => {
+    const home = await fleet([]);
+    mkdirSync(path.join(home, 'flows'), { recursive: true });
+    writeFileSync(
+      path.join(home, 'flows', 'slow.toml'),
+      `when = "0 7 * * *"\n${STEP}timeout = { after = "soon", then = "end" }\n`,
+    );
+    const ctx = {
+      io: { env: {}, cwd: home, homedir: tempDir(), stderr: () => undefined },
+      home: { dir: home },
+      settings: async () => (await loadSettings(home)).settings,
+    } as unknown as Context;
+    await withCore(home, async (ledger) => {
+      await expect(startFlowRun(ctx, ledger, { name: 'slow' }, null)).rejects.toThrow(/1 error/);
+      for (let n = 0; n < 2; n += 1) {
+        const { entry } = await startFlowRun(ctx, ledger, { name: 'slow', byItself: true }, null);
+        const hours = (Date.parse(entry!.dueAt!) - Date.now()) / 3_600_000;
+        expect(hours).toBeGreaterThan(23.9);
+        expect(hours).toBeLessThanOrEqual(24);
+      }
+      expect(await ledger.history({ type: 'flow.told' })).toHaveLength(1);
+    });
+    expect(await ok(home, ['inbox'])).toContain('"soon" is no time');
+  });
+
+  it('refuses a time limit no date can go to, as one that can’t be read', async () => {
+    const home = await fleet([]);
+    mkdirSync(path.join(home, 'flows'), { recursive: true });
+    const file = path.join(home, 'flows', 'long.toml');
+    writeFileSync(file, `${STEP}timeout = { after = "999999999999999w", then = "end" }\n`);
+    const ctx = {
+      io: { env: {}, cwd: home, homedir: tempDir(), stderr: () => undefined },
+      home: { dir: home },
+      settings: async () => (await loadSettings(home)).settings,
+    } as unknown as Context;
+    await withCore(home, async (ledger) => {
+      await expect(startFlowRun(ctx, ledger, { name: 'long' }, null)).rejects.toThrow(/1 error/);
+      expect(
+        (await startFlowRun(ctx, ledger, { name: 'long', byItself: true }, null)).notes,
+      ).toHaveLength(1);
+    });
+  });
+
+  it('says of a step nobody can do that it stays there, and tells you once', async () => {
+    const home = await fleet(['ana']);
+    mkdirSync(path.join(home, 'flows'), { recursive: true });
+    const write = (name: string, who: string): void =>
+      writeFileSync(
+        path.join(home, 'flows', `${name}.toml`),
+        `[[step]]\nid = "look"\nwho = ${who}\n`,
+      );
+    write('lost', '"nobody"');
+    write('second', '{ pick = ["ana", "nobody"] }');
+    const ctx = {
+      io: { env: {}, cwd: home, homedir: tempDir(), stderr: () => undefined },
+      home: { dir: home },
+      settings: async () => (await loadSettings(home)).settings,
+    } as unknown as Context;
+    await withCore(home, async (ledger) => {
+      for (let n = 0; n < 2; n += 1) {
+        const one = await startFlowRun(ctx, ledger, { name: 'lost', byItself: true }, null);
+        expect([one.run.state, one.task?.state, one.task?.owner]).toEqual([
+          'running',
+          'queued',
+          null,
+        ]);
+        expect(one.notes).toHaveLength(1);
+        expect(one.notes![0]).toContain('step `look`: `nobody` is no known person');
+        expect(one.notes![0]).toContain('then start the flow again');
+      }
+      expect(await ledger.history({ type: 'flow.told' })).toHaveLength(1);
+      // The first of a pick is who does it, and a person's own start is told on the spot only.
+      expect((await startFlowRun(ctx, ledger, { name: 'second' }, null)).notes).toBeUndefined();
+      expect((await startFlowRun(ctx, ledger, { name: 'lost' }, null)).notes).toHaveLength(1);
+      expect(await ledger.history({ type: 'flow.told' })).toHaveLength(1);
+    });
+    expect(await ok(home, ['inbox'])).toContain('stops where nobody can go on');
+    const typed = await ok(home, ['flow', 'start', 'lost']);
+    expect(typed).toContain('note: flow lost stops where nobody can go on');
+  });
+
+  it('refuses such a time limit only where a person types the start', async () => {
+    const home = await fleet([]);
+    mkdirSync(path.join(home, 'flows'), { recursive: true });
+    writeFileSync(
+      path.join(home, 'flows', 'slow.toml'),
+      `${STEP}timeout = { after = "soon", then = "end" }\n`,
+    );
+    const start = async (isTerminal: boolean, env: NodeJS.ProcessEnv = {}) => {
+      let said = '';
+      const say = (text: string): void => void (said += text);
+      const io = { stdout: say, stderr: say, env, cwd: home, homedir: tempDir(), isTerminal };
+      const code = await main(['flow', 'start', 'slow', '--colony', home], {
+        ...io,
+        credentialStore: noStore,
+      });
+      return { code, said };
+    };
+    expect((await start(true)).code).toBe(2);
+    // A script, and an agent in a terminal of its own.
+    for (const one of [await start(false), await start(true, { CLAUDECODE: '1' })]) {
+      expect(one.code, one.said).toBe(0);
+      expect(one.said).toContain('runs with 24 hours for a time limit');
+      expect(one.said).not.toContain('--force');
+    }
+    await withCore(home, async (ledger) => {
+      expect(await ledger.history({ type: 'flow.told' })).toHaveLength(1);
+    });
   });
 
   it('starts the others beside a file that can’t be read, and tells you once', async () => {

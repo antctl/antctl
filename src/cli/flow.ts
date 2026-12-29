@@ -33,6 +33,7 @@ import { parseFlow, type ParsedFlow } from '../flows/parse.js';
 import { keptOutputFile } from '../flows/live-output.js';
 import { waitsUntil, type ScriptCall } from '../flows/script/calls.js';
 import { INLINE_MAX_BYTES, schemaJson, schemaLines, type Finding } from '../flows/schema.js';
+import { plainCode } from '../flows/script/constants.js';
 import { checkScript, formOf, headerOf } from '../flows/script/header.js';
 import { partLine, partsFor } from '../flows/script/parts.js';
 import { readLanes } from '../lanes/lanes-file.js';
@@ -49,6 +50,7 @@ import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { splitOf } from '../scorecard/cost.js';
 import { tokensAmount, tokensPhrase, tokensText } from '../scorecard/tokens.js';
+import { localMinute } from '../ui/ago.js';
 import type { CommandSpec, Context } from './context.js';
 import { shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
@@ -96,6 +98,7 @@ const schemaCommand: CommandSpec = {
   summary: "a flow file's keys: type, default and meaning",
   needsHome: false,
   reads: true,
+  sameForAll: true,
   run(ctx) {
     if (ctx.json) {
       ctx.io.stdout(`${JSON.stringify(schemaJson())}\n`);
@@ -110,6 +113,7 @@ const checkSubcommand: CommandSpec = {
   summary: 'check a flow: each error and warning, with its line and how to fix it',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure: flowArguments,
   async run(ctx, args, options) {
     const from = await readFlowSource(
@@ -134,6 +138,7 @@ const explainCommand: CommandSpec = {
   summary: 'a flow in words: who does what, in which order, and where each answer goes',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure: flowArguments,
   async run(ctx, args, options) {
     const from = await readFlowSource(
@@ -183,7 +188,7 @@ async function stepModels(
 /** A flow written as a script, in words: what it says of itself, and what it can start (P74). */
 function scriptLines(from: FlowSource): string[] {
   const { header } = headerOf(from.source);
-  const code = from.source.replace(/^\s*\/\/.*$/gm, '');
+  const code = plainCode(from.source);
   const found = (pattern: RegExp): string[] => [
     ...new Set([...code.matchAll(pattern)].map((one) => one[1]!)),
   ];
@@ -224,6 +229,7 @@ const listCommand: CommandSpec = {
   summary: 'your flows, then the examples with the command that copies each',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   async run(ctx) {
     const actors = await known(ctx);
     const mine: {
@@ -512,6 +518,7 @@ async function startRun(
   const { withLedger } = await import('./open.js');
   const { callingSession } = await import('./session.js');
   const { openUiNow, uiToOpen } = await import('../ui/auto-open.js');
+  const { foundSession } = await import('../sessions/outside.js');
   const input = typeof options.input === 'string' ? options.input : undefined;
   const inputFile = typeof options.inputFile === 'string' ? options.inputFile : undefined;
   const result = await withLedger(
@@ -547,6 +554,11 @@ async function startRun(
             ...(typeof options.lead === 'string' ? { lead: options.lead } : {}),
           },
           force: options.force === true,
+          // A person's own start is one in a terminal, outside every run and agent session.
+          byItself:
+            ctx.io.isTerminal !== true ||
+            ledger.callerRun() !== undefined ||
+            foundSession(ctx.io.env, 0).tool !== 'shell',
           ...(noted ? { session: noted.session.id } : {}),
         },
         project,
@@ -563,15 +575,15 @@ async function startRun(
         started.run.project === null
           ? undefined
           : ((await ledger.project(started.run.project))?.path ?? undefined);
-      const notes = await firstJobLines(ledger, {
+      const reach = await firstJobLines(ledger, {
         folder: folder ?? ctx.io.cwd,
         project: started.run.project ?? undefined,
         flow: true,
         rulesAbove: () => rulesAboveOf(ctx, ledger, folder),
       });
       const hold = await ledger.hold();
-      if (hold) notes.push(`  ${stoppedText(hold)}`);
-      return { started, alive, uiFolder, notes };
+      const stopped = hold ? [stoppedText(hold)] : [];
+      return { started, alive, uiFolder, stopped, reach };
     },
     { record: true, poke: true },
   );
@@ -613,7 +625,7 @@ async function startRun(
         wait,
         errors: counts.errors,
         warnings: counts.warnings,
-        notes: result.notes,
+        notes: [...(started.notes ?? []), ...result.stopped, ...result.reach],
       })}\n`,
     );
     return;
@@ -629,7 +641,8 @@ async function startRun(
     `  wait:    ${wait}`,
   ];
   if (counts.errors > 0) lines.push(`  note: started with ${countsText(counts)} (--force)`);
-  lines.push(...result.notes);
+  lines.push(...(started.notes ?? []).map((one) => `  note: ${one}`));
+  lines.push(...result.stopped.map((one) => `  ${one}`), ...result.reach);
   if (!alive) {
     lines.push(
       `  no daemon is running, so nothing starts until one does: start it with \`${START_DAEMON}\``,
@@ -991,7 +1004,7 @@ function showLines(view: RunView): string[] {
   const { run } = view;
   const lines = [
     `flow run ${shortId(run.id)}: ${run.flow} (version ${run.version.slice(0, 8)}), ${view.status}`,
-    `  started ${run.startedAt} by ${run.startedBy}${run.project === null ? '' : `, project ${run.project}`}; ${view.cost}${view.budget === undefined ? '' : ` of a budget of ${tokensText(view.budget.limit)}`}`,
+    `  started ${localMinute(run.startedAt)} by ${run.startedBy}${run.project === null ? '' : `, project ${run.project}`}; ${view.cost}${view.budget === undefined ? '' : ` of a budget of ${tokensText(view.budget.limit)}`}`,
   ];
   const first = run.input.trim().split('\n')[0] ?? '';
   lines.push(`  input: ${first === '' ? '(none)' : first.slice(0, 100)}`);
@@ -1069,6 +1082,7 @@ const showCommand: CommandSpec = {
   summary: "a flow run: each step's entry with its state, answer, cost and outputs",
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command.argument('<run>', "a flow run's id, or 6 or more of its last characters");
   },
@@ -1415,6 +1429,7 @@ const partsCommand: CommandSpec = {
   summary: 'the flows and steps other work can take in: what each does and when it belongs',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command.option('--project <name>', 'the project (default: the one whose folder you are in)');
   },
@@ -1481,6 +1496,7 @@ const runsCommand: CommandSpec = {
   summary: 'your flow runs, newest first',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command
       .option('--flow <name>', 'only runs of this flow')
@@ -1535,7 +1551,7 @@ const runsCommand: CommandSpec = {
         ctx,
         rows.map(
           (run) =>
-            `${shortId(run.id)}  ${run.flow}  ${run.status}  ${run.entries} entr${run.entries === 1 ? 'y' : 'ies'}  ${tokensPhrase(run.cost.tokens)}  ${run.startedAt}`,
+            `${shortId(run.id)}  ${run.flow}  ${run.status}  ${run.entries} entr${run.entries === 1 ? 'y' : 'ies'}  ${tokensPhrase(run.cost.tokens)}  ${localMinute(run.startedAt)}`,
         ),
       );
     });
@@ -1605,6 +1621,7 @@ const outputCommand: CommandSpec = {
     "a flow run's latest output of that name: its text, or the file's path; --raw <step>: the raw reply a stuck step kept, or what a command step printed",
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command
       .argument('<run>', "a flow run's id, or 6 or more of its last characters")

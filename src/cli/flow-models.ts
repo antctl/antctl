@@ -5,6 +5,7 @@ import type { LanesFile } from '../lanes/lanes-file.js';
 import type { About } from '../lanes/fallback-words.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { parseFlow } from '../flows/parse.js';
+import { plainCode } from '../flows/script/constants.js';
 import { formOf } from '../flows/script/header.js';
 
 export type FlowAgent = About & { name: string; step: string };
@@ -37,7 +38,7 @@ export async function flowAgents(
 ): Promise<FlowAgent[]> {
   const steps: { id: string; who: string; lane?: unknown; fallback?: unknown }[] = [];
   if (formOf(from.source) === 'script') {
-    const code = from.source.replace(/^\s*\/\/.*$/gm, '');
+    const code = plainCode(from.source);
     for (const pattern of [/\bwho:\s*['"`]([^'"`$]+)['"`]/g, /\bopen\(\s*['"`]([^'"`$]+)['"`]/g]) {
       for (const match of code.matchAll(pattern)) steps.push({ id: match[1]!, who: match[1]! });
     }

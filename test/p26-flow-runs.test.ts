@@ -13,7 +13,8 @@ import { PipeServer } from '../src/pipe/server.js';
 import { endLeftoverRuns } from '../src/runs/leftovers.js';
 import { tokenForTurn } from '../src/runs/token.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
-import { core, fleet, ok } from './goal-helpers.js';
+import { localMinute } from '../src/ui/ago.js';
+import { core, fleet, liveRun, ok } from './goal-helpers.js';
 import { tempDir } from './helpers.js';
 import {
   answerReport,
@@ -472,6 +473,19 @@ who = "${LANE}"
     }
   });
 
+  it('gives an agent that asks in a flow the note with the answer', async () => {
+    const home = await fleet(['ana']);
+    const ledger = await harness(home);
+    const { entry } = await startFlow(ledger, '[[step]]\nid = "a"\nwho = "ana"\n');
+    const live = await liveRun(home, 'person:ana', { task: entry.task });
+    const asked = await ledger
+      .as(runCaller(live.identity))
+      .raiseRequest({ to: 'you', question: 'Which database?' });
+    const good = await cli(home, ['answer', asked.id, 'SQLite', '--note', 'keep it small']);
+    expect(good.code, good.stderr).toBe(0);
+    expect((await ledger.request(asked.id))?.answer).toBe('SQLite\n\nkeep it small');
+  });
+
   it('`flow start` prints the wait that also comes back when a step waits for you', async () => {
     const home = await fleet(['ana']);
     const file = path.join(home, 'flows', 'job.toml');
@@ -513,6 +527,16 @@ describe('a held run (FR-18.24, FR-18.32, FR-18.33)', () => {
     );
     expect(requests[0]!.question).toContain(`flow answer ${run.id} <step>`);
     expect(requests[0]!.question).toContain(`flow stop ${run.id}`);
+    // Where the question is cut, a command in it shows whole or not at all.
+    const pieces = (line: string): number => line.split('`').length;
+    const status = (await ok(home, ['status'])).split('\n');
+    const waits = status.find((line) => line.startsWith('- flow f holds at a: '))!;
+    expect(waits).toMatch(/[^`]…: antctl decide \w{8} "<answer>"$/);
+    expect(waits).not.toContain('`');
+    const inbox = (await ok(home, ['inbox'])).split('\n');
+    const asked = inbox.find((line) => line.trim().startsWith('flow f holds at a: '))!;
+    expect(asked).toContain(`\`antctl flow answer ${run.id} <step>\` goes on there`);
+    expect(pieces(asked) % 2).toBe(1);
 
     const waited = await cli(home, [
       'flow',
@@ -591,7 +615,14 @@ describe('`flow show`, `runs` and `output` (FR-18.30, FR-18.34, FR-18.35, FR-18.
     const runs = JSON.parse(await ok(home, ['flow', 'runs', '--json']));
     expect(runs.runs).toHaveLength(1);
     expect(runs.runs[0]).toMatchObject({ id: run.id, entries: 2, flow: 'f' });
-    expect(await ok(home, ['flow', 'runs', '--flow', 'f'])).toContain(' f  running  2 entries');
+    const listed = await ok(home, ['flow', 'runs', '--flow', 'f']);
+    expect(listed).toContain(' f  running  2 entries');
+    // Times are on your own clock; `--json` keeps them as stored.
+    expect(listed.trimEnd()).toMatch(new RegExp(`  ${localMinute(run.startedAt)}$`));
+    expect(await ok(home, ['flow', 'show', run.id])).toContain(
+      `started ${localMinute(run.startedAt)} by `,
+    );
+    expect(runs.runs[0].startedAt).toBe(run.startedAt);
     expect(JSON.parse(await ok(home, ['flow', 'runs', '--state', 'ended', '--json'])).runs).toEqual(
       [],
     );

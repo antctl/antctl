@@ -4,7 +4,7 @@ import { addToolHint } from '../adapters/facts.js';
 import { LISTED_TOOLS, levelOfTools, unknownTools } from '../adapters/contract.js';
 import { scheduleProblem } from '../agents/schedule.js';
 import { EFFORTS, isEffort } from '../lanes/effort.js';
-import { nearest } from '../files/nearest.js';
+import { nearest, nearestModel } from '../files/nearest.js';
 import { COMMAND } from '../name.js';
 import { ownSetupValue } from '../own/value.js';
 import { splitCommand, type Split } from '../runs/script-lines.js';
@@ -22,6 +22,7 @@ import {
   STEP_KEYS,
   TOOL_LEVELS,
   UNREAD_STEP_KEYS,
+  durationMs,
   keyDef,
   type Finding,
   type KeyDef,
@@ -188,6 +189,9 @@ export interface Edge {
 /** How the warning about an actor that doesn't exist ends. */
 const UNKNOWN_ACTOR = 'is no known person, process or lane';
 
+/** How the error about a time limit that can't be read ends. */
+const UNREAD_TIME = 'is no time';
+
 /** The checker's working state for one flow. */
 class Checker {
   readonly findings: Finding[] = [];
@@ -277,14 +281,13 @@ class Checker {
     }
   }
 
-  /** Whether an actor name is a known person, process or lane. */
+  /** Whether an actor name is a known person, process or lane, read as the engine reads it. */
   actorKnown(name: string): boolean {
-    const bare = name.startsWith('person:') ? name.slice('person:'.length) : name;
-    return (
-      this.known.persons.includes(bare) ||
-      this.known.processes.includes(bare) ||
-      this.known.lanes.includes(bare)
-    );
+    const { persons, processes, lanes } = this.known;
+    if (name.startsWith('process:')) return processes.includes(name.slice('process:'.length));
+    // The registry says when a person's name is a process's.
+    const bare = name.replace(/^person:/, '');
+    return persons.includes(bare) || processes.includes(bare) || lanes.includes(name);
   }
 
   actor(step: ParsedStep | undefined, key: string, name: string): void {
@@ -301,27 +304,40 @@ class Checker {
       return;
     }
     if (this.actorKnown(name)) return;
-    const close = nearest(name, [
-      ...this.known.persons,
-      ...this.known.processes,
-      ...this.known.lanes,
-    ]);
-    this.warn(
-      step,
-      key,
-      `\`${name}\` ${UNKNOWN_ACTOR}`,
-      close === undefined
-        ? name.includes('/')
-          ? `use a model from \`${COMMAND} status --lanes\`${addToolHint(name)}`
-          : `create it with \`${COMMAND} create person ${name}\`, or use a model from \`${COMMAND} status --lanes\``
-        : `did you mean \`${close}\`? otherwise create it with \`${COMMAND} create person ${name}\``,
-    );
+    const listed = `use a model from \`${COMMAND} status --lanes\``;
+    const kind = name.startsWith('process:') ? 'process' : 'person';
+    const bare = name.replace(/^(person|process):/, '');
+    const create = `create it with \`${COMMAND} create ${kind} ${bare}\``;
+    // A name with a slash is a model's: only one of its own family is near, and no person has it.
+    const model = name.includes('/');
+    const person = model
+      ? undefined
+      : nearest(bare, [...(kind === 'process' ? [] : this.known.persons), ...this.known.processes]);
+    const close = person ?? nearestModel(name, this.known.lanes);
+    const meant = `did you mean \`${close}\`? otherwise ${person === undefined ? listed : create}`;
+    const other = model ? `${listed}${addToolHint(name)}` : `${create}, or ${listed}`;
+    this.warn(step, key, `\`${name}\` ${UNKNOWN_ACTOR}`, close === undefined ? other : meant);
   }
 }
 
 /** The findings that keep a flow from working: its errors, and each actor that doesn't exist (a warning, since it may be made later). */
 export function blocking(findings: readonly Finding[]): Finding[] {
   return findings.filter((one) => one.level === 'error' || one.what.endsWith(UNKNOWN_ACTOR));
+}
+
+/** The errors about a time limit that can't be read, which counts as 24 hours where a flow starts anyway. */
+export function unreadTimes(findings: readonly Finding[]): Finding[] {
+  return findings.filter((one) => one.key === 'timeout' && one.what.endsWith(UNREAD_TIME));
+}
+
+/** The warnings about steps nobody can do: who they name, or first pick, doesn't exist. */
+export function undoable(flow: ParsedFlow, findings: readonly Finding[]): Finding[] {
+  return findings.filter((one) => {
+    if (one.key !== 'who' || !one.what.endsWith(UNKNOWN_ACTOR)) return false;
+    const who = flow.steps.find((step) => step.id === one.step)?.raw['who'];
+    const pick = isTable(who) ? who['pick'] : [who];
+    return Array.isArray(pick) && one.what === `\`${String(pick[0])}\` ${UNKNOWN_ACTOR}`;
+  });
 }
 
 export function answersOf(raw: Table): string[] {
@@ -718,6 +734,16 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
 
   for (const key of ['loop', 'timeout', 'on_error'] as const) {
     checkThen(c, step, key, answers);
+  }
+  const timeout = raw['timeout'];
+  const after = isTable(timeout) ? timeout['after'] : undefined;
+  if (typeof after === 'string' && durationMs(after) === undefined) {
+    c.error(
+      step,
+      'timeout',
+      `\`timeout.after\` = ${JSON.stringify(after)} ${UNREAD_TIME}`,
+      'write a number and a unit, e.g. `30s`, `15m`, `24h`, `2d` or `1w`',
+    );
   }
 
   const back = explicit

@@ -22,8 +22,9 @@ import { COMMAND } from '../../name.js';
 import type { Settings } from '../../settings/settings.js';
 import type { GitEnv } from '../../worktrees/git.js';
 import { isGitRepo } from '../../worktrees/git.js';
-import { nearest } from '../../files/nearest.js';
+import { nearest, nearestModel } from '../../files/nearest.js';
 import { parseFlow } from '../parse.js';
+import { tellOnce, unreadPart } from '../run.js';
 import {
   ANSWER_OUTPUT,
   DOUBT_OUTPUT,
@@ -583,7 +584,15 @@ export class ScriptDriver {
     call: ScriptCall,
   ): Promise<{ call: ScriptCall } | { problem: string }> {
     const { ledger, home } = this.deps;
-    if (call.kind === 'part') return this.partOf(call);
+    if (call.kind === 'part') {
+      const part = this.partOf(call);
+      if ('call' in part && part.call.step !== undefined) {
+        const [flow, step] = part.call.text.split('/');
+        const why = unreadPart(flow!, step!, part.call.step);
+        if (why !== undefined) await tellOnce(ledger, state.run, 'unread-time', why);
+      }
+      return part;
+    }
     if (call.who !== undefined) {
       const name = call.who.replace(/^(person|process):/, '');
       const lanes = Object.keys((await readLanes(home)).file.lanes);
@@ -591,7 +600,12 @@ export class ScriptDriver {
       if (
         call.who.includes('/') ? !lanes.includes(name) : !agents.some((one) => one.name === name)
       ) {
-        const near = nearest(name, call.who.includes('/') ? lanes : agents.map((one) => one.name));
+        const near = call.who.includes('/')
+          ? nearestModel(name, lanes)
+          : nearest(
+              name,
+              agents.map((one) => one.name),
+            );
         return {
           problem: `there's no ${call.who.includes('/') ? 'model' : 'person or process'} "${call.who}"${near === undefined ? '' : `; did you mean "${near}"?`} (${call.label})`,
         };

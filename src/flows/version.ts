@@ -6,7 +6,7 @@ import { isEffort } from '../lanes/effort.js';
 import type { ParsedStep } from './parse.js';
 import { parseFlow } from './parse.js';
 import { answersOf } from './check.js';
-import { EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT } from './schema.js';
+import { durationMs, EXIT_DEFAULT, LOOP_MAX, ON_ERROR_DEFAULT } from './schema.js';
 import { MAX_ENTRIES, type FlowSnapshot, type SnapStep } from './engine.js';
 import { MAX_SCRIPT_ENTRIES, stepOfCall, type ScriptCall } from './script/calls.js';
 
@@ -29,20 +29,6 @@ const strings = (value: unknown): string[] =>
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
-
-const UNIT_MS: Record<string, number> = {
-  s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-  w: 604_800_000,
-};
-
-/** `30s`, `15m`, `24h`, `2d`, `1w` as milliseconds; undefined for anything else. */
-function durationMs(value: string): number | undefined {
-  const match = /^(\d+(?:\.\d+)?)\s*([smhdw])$/i.exec(value.trim());
-  return match === null ? undefined : Number(match[1]) * (UNIT_MS[match[2]!.toLowerCase()] ?? 0);
-}
 
 /** A step's actor: `you`, `session:<id>`, a command, `person:`/`process:` prefixed, a lane (has a `/`), else a person. */
 function actorOf(raw: Table): SnapStep['actor'] {
@@ -129,7 +115,8 @@ function stepOf(step: ParsedStep, ids: string[]): SnapStep {
     const after = text(timeout['after']) ?? '24h';
     out.timeout = {
       after,
-      afterMs: durationMs(after) ?? UNIT_MS['h']! * 24,
+      // One that can't be read is an error of the check; a flow started anyway gets 24 hours.
+      afterMs: durationMs(after) ?? durationMs('24h')!,
       then: text(timeout['then']) ?? 'escalate',
     };
   }
