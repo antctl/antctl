@@ -7,6 +7,7 @@ const IN_SYSTEM32: Record<string, readonly string[]> = {
   'powershell.exe': ['WindowsPowerShell', 'v1.0', 'powershell.exe'],
   'taskkill.exe': ['taskkill.exe'],
   'clip.exe': ['clip.exe'],
+  'cmd.exe': ['cmd.exe'],
   'reg.exe': ['reg.exe'],
 };
 
