@@ -4,8 +4,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { RunSpec, ToolLevel } from '../src/adapters/contract.js';
-import { onlyNarrows, ownSetupOption, ownSetupValue, type OwnSetup } from '../src/own/setting.js';
-import { planOwn, type OwnPlan } from '../src/own/plan.js';
+import {
+  onlyNarrows,
+  ownSetupOption,
+  ownSetupValue,
+  staysWithin,
+  type OwnSetup,
+} from '../src/own/setting.js';
+import { beyond, planOwn, type OwnPlan } from '../src/own/plan.js';
 import * as claude from '../src/parts/adapters/claude-code/index.js';
 import * as codex from '../src/parts/adapters/codex/index.js';
 import { reviewAsk, reviewLine, reviewReply, saying, type Look } from '../src/review/builtin.js';
@@ -75,6 +81,21 @@ describe('own_setup', () => {
     expect(onlyNarrows(['skills', '-mine'])).toBe(true);
     expect(onlyNarrows('project')).toBe(false);
     expect(onlyNarrows(['-mine'])).toBe(false);
+  });
+
+  it('tells what goes beyond the setting in force', () => {
+    expect(staysWithin('all', 'all')).toBe(true);
+    expect(staysWithin(['project', '-hooks'], 'all')).toBe(true);
+    expect(staysWithin(['all', 'accounts'], 'all')).toBe(false);
+    expect(staysWithin(['Mail'], 'all')).toBe(false);
+    expect(staysWithin('all', 'skills')).toBe(false);
+    expect(staysWithin('all', ['-notes'])).toBe(false);
+    const made = machine();
+    const of = (setting: OwnSetup): OwnPlan => plan(setting, 'claude-code', undefined, made);
+    // By name it gets less than all; an online account is more, and so is what was left out.
+    expect(beyond(of(['notes', 'mine']), of('all'))).toEqual([]);
+    expect(beyond(of(['all', 'Mail']), of('all'))).toEqual(['your online accounts']);
+    expect(beyond(of('all'), of(['-notes']))).toEqual(['notes']);
   });
 
   it('is nothing at all with "none"', () => {

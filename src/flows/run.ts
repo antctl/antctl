@@ -20,16 +20,17 @@ import {
   type TaskRow,
 } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
+import { ownSetupOf, ownSetupValue, staysWithin } from '../own/setting.js';
 import { git as gitRun, type GitEnv } from '../worktrees/git.js';
 import { choiceOf, handedFrom, worktreeDir } from '../worktrees/worktrees.js';
 import { askAddressee, type Report } from '../reports/report.js';
 import type { CreatorRef } from '../agents/names.js';
-import { checkFlow, summary } from './check.js';
+import { checkFlow, summary, type Known } from './check.js';
 import { inlineValue } from './explain.js';
 import { entryBrief, inlineFlags, type Brief } from './brief.js';
 import type { FlowSnapshot, SnapStep } from './engine.js';
 import { knownActors, readFlowSource } from './load.js';
-import { parseFlow } from './parse.js';
+import { parseFlow, type ParsedFlow } from './parse.js';
 import { INLINE_MAX_BYTES, type Finding } from './schema.js';
 import { readAnswer, type ReadOutput } from './answer.js';
 import { flowVersionHash } from './version.js';
@@ -110,7 +111,8 @@ export async function startFlowRun(
       { fix: parsed.syntax.fix },
     );
   }
-  const findings = checkFlow(parsed, await knownActors(ctx, ledger));
+  const actors = await knownActors(ctx, ledger);
+  const findings = checkFlow(parsed, actors);
   const counts = summary(findings);
   if (counts.errors > 0 && input.force !== true) {
     throw new UsageError(
@@ -144,14 +146,9 @@ export async function startFlowRun(
       { fix: `give --input or --input-file, or set \`input\` in the flow` },
     );
   }
-  // Spending money is yours to allow: a flow an agent writes for the job can't allow it.
-  if (input.source !== undefined && /^[^#\n]*\bpaid_use\s*=\s*true\b/m.test(from.source)) {
-    ledger.onlyYou('flow start with paid_use');
-  }
-  // So is what a step gets of your own setup, but for taking some of it away.
-  const widens = /^[^#\n]*\bown_setup\s*[=:](?!\s*["'](?:skills|none)["'])/m;
-  if (input.source !== undefined && widens.test(from.source)) {
-    ledger.onlyYou('flow start with own_setup');
+  // A flow an agent writes for the job can't allow what is yours to allow.
+  if (input.source !== undefined && ledger.callerRun() !== undefined) {
+    await onlyWithinYours(ctx, ledger, parsed, actors, project);
   }
   const version = flowVersionHash(from.source);
   await ledger.recordFlowVersion(input.name, version, from.source, counts.errors === 0);
@@ -168,6 +165,33 @@ export async function startFlowRun(
     ...partOf(input),
   });
   return { ...started, findings, version };
+}
+
+/**
+ * Refuses a flow whose steps spend money, or add to what a job gets of your own setup: both are yours
+ * to allow. What the setting in force gives anyway, or less, passes.
+ */
+async function onlyWithinYours(
+  ctx: Context,
+  ledger: Ledger,
+  parsed: ParsedFlow,
+  actors: Known,
+  project: string | null,
+): Promise<void> {
+  const everywhere = (await ctx.settings()).runs.ownSetup;
+  for (const { raw } of parsed.steps) {
+    if (raw['paid_use'] === true) ledger.onlyYou('flow start with paid_use');
+    const own = ownSetupValue(raw['own_setup']);
+    if (own === undefined) continue;
+    const who = typeof raw['who'] === 'string' ? raw['who'].replace(/^person:/, '') : '';
+    const agent = actors.persons.includes(who)
+      ? `person:${who}`
+      : actors.processes.includes(who)
+        ? `process:${who}`
+        : undefined;
+    const now = await ownSetupOf({ ledger, home: ctx.home.dir }, { agent, project, everywhere });
+    if (!staysWithin(own, now)) ledger.onlyYou('flow start with own_setup');
+  }
 }
 
 /** The run's input as its start gave it: text, or the path of a file too big to pass on. */
@@ -268,6 +292,9 @@ async function startScriptRun(
       ...(input.script?.check === undefined ? {} : { check: input.script.check }),
       ...(input.script?.budget === undefined ? {} : { budget: input.script.budget }),
       ...(lead === undefined ? {} : { lead }),
+      ...(input.source !== undefined && ledger.callerRun() !== undefined
+        ? { byAgent: true as const }
+        : {}),
       parts: await partsFor(ctx.home.dir, project),
     },
   });

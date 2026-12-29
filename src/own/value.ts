@@ -47,6 +47,22 @@ export const isMinus = (word: string): boolean => word.startsWith('-') && word.l
 export const ownSetupSaying = (value: OwnSetup): string =>
   typeof value === 'string' ? value : value.join(', ');
 
+/**
+ * True when `value` gives a run nothing that the setting in force, `now`, doesn't: it only takes away,
+ * is the same, or is a level (less what has a minus) no higher than that one. A name is never within a
+ * level, since it can be an online account's, which no level brings.
+ */
+export function staysWithin(value: OwnSetup, now: OwnSetup): boolean {
+  if (onlyNarrows(value) || JSON.stringify(value) === JSON.stringify(now)) return true;
+  if (typeof now !== 'string') return false;
+  const kept = (typeof value === 'string' ? [value] : value).filter((one) => !isMinus(one));
+  const levels: OwnLevel[] = kept.length === 0 ? ['all'] : kept.filter(isLevel);
+  return (
+    levels.length >= kept.length &&
+    levels.every((one) => OWN_LEVELS.indexOf(one) >= OWN_LEVELS.indexOf(now))
+  );
+}
+
 /** True when it can only take away from what a run gets, so anybody who assigns may say it. */
 export const onlyNarrows = (value: OwnSetup): boolean =>
   typeof value === 'string'

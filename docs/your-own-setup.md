@@ -28,7 +28,7 @@ The nearest saying wins:
 | a project | `antctl project set <name> --own-setup <what>` |
 | everything | `own_setup = …` under `[runs]` in `antctl.toml` |
 
-`--own-setup default` on `set` takes a saying out. An agent that gives out work may say `skills` or `none`; anything that adds to what a run gets is yours to say.
+`--own-setup default` on `set` takes a saying out. An agent that gives out work may say `skills` or `none`; anything that adds to what a run gets is yours to say. A flow an agent writes for its job is held to that too: a flow of steps that adds to it doesn't start, and a job of a script goes on with the setting in force and says so. These settings are plain files, though, and so are your saved flows: an agent that can change files can change them there.
 
 ## Everything but this
 

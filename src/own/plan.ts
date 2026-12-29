@@ -413,6 +413,20 @@ export function planOwn(input: OwnInput): OwnPlan {
   return plan;
 }
 
+/** What `asked` gives a run that `now`, the plan of the setting in force, doesn't, by name. */
+export function beyond(asked: OwnPlan, now: OwnPlan): string[] {
+  const key = (one: Found): string => [one.tool, one.kind, one.path, one.name].join('\n');
+  const has = new Set([...now.native, ...now.skills].map(key));
+  const more = [...asked.native, ...asked.skills]
+    .filter((one) => !has.has(key(one)))
+    .map((one) => one.name);
+  if (asked.run?.accounts !== true) return more;
+  const { off } = asked.run;
+  return now.run?.accounts === true
+    ? [...more, ...now.run.off.filter((name) => !off.includes(name))]
+    : [...more, 'your online accounts'];
+}
+
 /** What the agent is told about the setup it got; empty when there is nothing to say. */
 export function ownNote(plan: OwnPlan): string {
   const lines = [
