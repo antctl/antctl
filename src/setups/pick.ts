@@ -2,7 +2,7 @@
 // and, where a slot asks for it, a vendor other than an earlier slot's. Pure.
 import { UsageError } from '../errors.js';
 import type { SetupTable } from '../example/manifest.js';
-import { capAllows, capOf, capWhy } from '../lanes/caps.js';
+import { capAllows, capOf, capWhy, capWords } from '../lanes/caps.js';
 import type { Lane } from '../lanes/lanes-file.js';
 import { TIER_RANK, type PickFacts } from '../lanes/pick.js';
 import { COMMAND } from '../name.js';
@@ -39,16 +39,25 @@ export function notReady(facts: PickFacts, name: string): string | undefined {
   return undefined;
 }
 
+/** Whether a slot may be given a lane of `lane`'s tier by itself: its own tier or the next one up. */
+function tierFits(lane: Lane, slot: Slot): boolean {
+  if (lane.tier === 'strong' && slot.tier !== 'strong') return false;
+  const up = TIER_RANK[lane.tier] - TIER_RANK[slot.tier];
+  return up === 0 || up === 1;
+}
+
+/** The tools whose cap keeps lanes from `slot` that it could be given otherwise. */
+function cappedTools(facts: PickFacts, slot: Slot): string[] {
+  const lanes = Object.values(facts.lanes.lanes).filter(
+    (lane) => tierFits(lane, slot) && !capAllows(capOf(facts.lanes, lane.tool), lane.tier),
+  );
+  return [...new Set(lanes.map((lane) => lane.tool))];
+}
+
 /** The ready lanes a slot may be given by itself, best first. */
 function inOrder(facts: PickFacts, slot: Slot): [string, Lane][] {
-  const base = TIER_RANK[slot.tier];
   return Object.entries(facts.lanes.lanes)
-    .filter(([name, lane]) => {
-      if (notReady(facts, name) !== undefined) return false;
-      const up = TIER_RANK[lane.tier] - base;
-      if (lane.tier === 'strong' && slot.tier !== 'strong') return false;
-      return up === 0 || up === 1;
-    })
+    .filter(([name, lane]) => notReady(facts, name) === undefined && tierFits(lane, slot))
     .sort(
       // The sort is stable, so equals keep the file's order.
       ([, a], [, b]) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || a.weight - b.weight,
@@ -152,10 +161,24 @@ export function pickModels(facts: PickFacts, slots: Slots, named: Record<string,
     } else if (candidates[at]!.length === 0 && inOrder(facts, wanted).length > 0) {
       which = ' of a known vendor';
     }
+    const what = `no ${wanted.tier} model${which} is ready for the ${slot} (${wanted.for})`;
+    const capped = cappedTools(facts, wanted);
+    if (capped.length === 0) {
+      missing.push({ slot, what, fix });
+      continue;
+    }
+    // Your own cap is in the way: say so, and how to go on with it or without it.
+    const caps = capped.map((tool) => `${tool} is set to ${capWords(capOf(facts.lanes, tool))}`);
+    const allowed = Object.entries(facts.lanes.lanes).find(
+      ([name, lane]) =>
+        notReady(facts, name) === undefined &&
+        usable(slot, lane) &&
+        (!vendor || lane.vendor !== vendor),
+    )?.[0];
     missing.push({
       slot,
-      what: `no ${wanted.tier} model${which} is ready for the ${slot} (${wanted.for})`,
-      fix,
+      what: `${what}: your cap leaves them out (${caps.join(', ')})`,
+      fix: `lift the cap: \`${COMMAND} lane cap ${capped.length === 1 ? capped[0] : 'all'} all\`, or name a model it allows: --model ${slot}=<model>${allowed === undefined ? '' : `, e.g. ${allowed}`}`,
     });
   }
   return { models, missing };

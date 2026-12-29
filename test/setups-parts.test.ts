@@ -86,6 +86,28 @@ describe('pickModels', () => {
     }
   });
 
+  it('names the cap when it is what leaves a slot empty, and how to lift it', () => {
+    const lanes = { small: { tool: 'c' }, middle: { tool: 'c', tier: 'mid' } };
+    const none = pickModels(facts(lanes, { caps: { c: 'cheap' } }), { w: slot('mid') }, {});
+    expect(none.missing[0]!.what).toBe(
+      'no mid model is ready for the w (does it): your cap leaves them out (c is set to cheap only)',
+    );
+    expect(none.missing[0]!.fix).toBe(
+      'lift the cap: `antctl lane cap c all`, or name a model it allows: --model w=<model>, e.g. small',
+    );
+    // Capped on two tools: one command lifts both.
+    const both = pickModels(
+      facts({ ...lanes, other: { tool: 'd', tier: 'mid' } }, { caps: { c: 'cheap', d: 'cheap' } }),
+      { w: slot('mid') },
+      {},
+    );
+    expect(both.missing[0]!.fix).toContain('`antctl lane cap all all`');
+    // No cap in the way: it says what it said.
+    const off = pickModels(facts({ small: {} }), { w: slot('mid') }, {});
+    expect(off.missing[0]!.what).toBe('no mid model is ready for the w (does it)');
+    expect(off.missing[0]!.fix).toContain('antctl doctor');
+  });
+
   it('orders by tier, then weight, then the file, and never gives strong unasked', () => {
     const slots = { a: slot('cheap') };
     const pick = (lanes: Record<string, TestLane>): string | undefined =>
