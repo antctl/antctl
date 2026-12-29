@@ -1508,7 +1508,10 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
   /** What is left of a run that is over: shared folders, its session, its copies. */
   const cleanAfter = async (): Promise<void> => {
     // A folder the run made with no shared copy yet is shared now (ADR-0013 §5).
-    if (made) for (const line of settleDeps(made)) deps.notice?.(`note: ${line}`);
+    if (made) {
+      const lines = settleDeps(made, outcome.reason === 'report');
+      for (const line of lines) deps.notice?.(`note: ${line}`);
+    }
     // A kept conversation outlives its tasks (P57): what its end needs is noted.
     if (kept) {
       saveKept(deps.home, kept.id, {
