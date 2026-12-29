@@ -241,6 +241,37 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     expect(recorded.recorded.filter((one) => /^(history|project:)/.test(one.path))).toEqual([]);
   });
 
+  it("leaves out a repository's own files, inside it or already recorded", async () => {
+    const f = await fleet();
+    const head = path.join(f.notes, 'inner', '.git', 'HEAD');
+    mkdirSync(path.dirname(head), { recursive: true });
+    writeFileSync(head, 'ref: refs/heads/main\n');
+    const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:touch=inner/.git/HEAD');
+    const result = await run(f, id);
+    expect(result.outcome?.reason, result.refused).toBe('report');
+    expect(read(f, 'inner/.git/HEAD')).toMatch(/^written by /);
+    expect(existsSync(blobFile(f.home, sha256(Buffer.from('ref: refs/heads/main\n'))))).toBe(false);
+    expect((await f.ledger.report(result.run.id))?.files).toEqual([
+      { path: 'a.txt', change: 'changed', undoable: true },
+    ]);
+    const file = projectFilePath('notes', 'inner/.git/HEAD');
+    const [old] = await f.ledger.recordFiles([
+      {
+        path: file,
+        hash: sha256(Buffer.from('new')),
+        text: null,
+        stat: null,
+        kind: 'created',
+        store: { before: null, after: false },
+        project: 'notes',
+      },
+    ]);
+    const undo = await cli(f.home, ['history', file, '--undo', String(old!.row.seq)]);
+    expect(undo.code).toBe(1);
+    expect(undo.stderr).toContain("is git's own");
+    expect(existsSync(head)).toBe(true);
+  });
+
   it('undoes one file of a run, then the whole run, yours only, each undo a change', async () => {
     const f = await fleet();
     const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:rm=b.txt fake:touch=c.txt');

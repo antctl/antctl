@@ -130,7 +130,18 @@ export interface Found {
   mtimeMs: number;
 }
 
-/** Every regular file of `folder` outside the left-out folders and `skip`; links aren't followed. */
+/** Git's own folder (a file in a worktree): a repository inside the folder keeps its own history. */
+const GIT_OWN = '.git';
+
+/** True for a path in a folder that is git's own. */
+export function isGitOwn(rel: string): boolean {
+  return rel.split('/').some((part) => fold(part) === GIT_OWN);
+}
+
+/**
+ * Every regular file of `folder` outside the left-out folders, `skip` and git's own files; links
+ * aren't followed.
+ */
 export async function walkFolder(
   folder: string,
   leftOut: LeftOut,
@@ -150,7 +161,7 @@ export async function walkFolder(
     for (const entry of entries) {
       const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
       const abs = path.join(dir, entry.name);
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || fold(entry.name) === GIT_OWN) continue;
       if (entry.isDirectory()) {
         if (names.has(fold(entry.name)) || paths.has(fold(rel))) continue;
         if (skipped.has(fold(path.resolve(abs)))) continue;
