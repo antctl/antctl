@@ -52,6 +52,25 @@ export function plainText(text: string): string {
     .replace(/(?!\n)\p{Cc}|[\u202a-\u202e\u2066-\u2069]/gu, '');
 }
 
+/**
+ * Text of a file somebody else wrote, as one line to look at: a character that can't be seen, or that
+ * changes what a terminal shows, stands as its code, so nothing in the text is hidden.
+ */
+export function visibleText(text: string): string {
+  return text.replace(
+    /(?!\t)\p{Cc}|(?![\u200c\u200d])\p{Cf}|[\u2028\u2029]/gu,
+    (one) => `\\u{${one.codePointAt(0)!.toString(16)}}`,
+  );
+}
+
+/** Such a text of several lines: each one behind `| `, so none looks like antctl's own. */
+export function markedLines(text: string): string[] {
+  return text
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => `| ${visibleText(line)}`);
+}
+
 /** The largest file read at once, holding everything else for that moment. */
 const AT_ONCE_BYTES = 256 * 1024;
 
