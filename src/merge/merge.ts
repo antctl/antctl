@@ -447,11 +447,10 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
   const main = rules.main;
   // The commit and the main branch's tip in one call; the other lookups run beside it, since each
   // git call is a process start (P19 point 9).
-  const [tips, ancestry, identityKnown, holdersNow] = await Promise.all([
+  const [tips, ancestry, identityKnown] = await Promise.all([
     git(deps.git, repo.path, ['rev-parse', `${commit}^{commit}`, `refs/heads/${main}^{commit}`]),
     git(deps.git, repo.path, ['merge-base', '--is-ancestor', commit, `refs/heads/${main}`]),
     git(deps.git, repo.path, ['config', 'user.email']),
-    checkedOut(deps, repo.path, main).catch(() => undefined),
   ]);
   const [, old = ''] = tips.stdout.trim().split(/\r?\n/);
   if (tips.code !== 0 || old === '') {
@@ -522,8 +521,9 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
   } finally {
     await removeTemp(deps, repo.path, temp);
   }
-  // Moving the main branch: where is it checked out? (Read at the start, with the other lookups.)
-  const holders = holdersNow ?? (await checkedOut(deps, repo.path, main));
+  // Moving the main branch: where is it checked out? Not read before the merge was made, which takes
+  // long enough in a large repository to switch branches meanwhile.
+  const holders = await checkedOut(deps, repo.path, main);
   let left = '';
   if (holders.length === 0) {
     const moved = await git(deps.git, repo.path, ['update-ref', `refs/heads/${main}`, made, old]);
@@ -546,7 +546,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
         `Task ${shortId(task.id)}'s commit ${commit.slice(0, 12)} is ready to merge into ${main} of ${repo.name} (as ${made.slice(0, 12)}), but your checkout is on ${main} with unsaved edits in ${blocked.join(', ')}, which the merge changes. Save or put them aside, then run \`${COMMAND} merge ${shortId(task.id)}\` again, or merge it yourself.`,
       );
     }
-    const { ff, kept, said } = await fastForward(deps.git, repo.path, old, made);
+    const { ff, kept, said } = await fastForward(deps.git, repo.path, main, old, made);
     const stuck = said.map((line) => `; ${line}`).join('');
     if (ff.code !== 0) {
       return handed(
@@ -650,11 +650,10 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
     throw new AppError(`task ${shortId(task.id)}'s merge record has no commit sha`);
   }
   // The lookups side by side: each git call is a process start (P19 point 9).
-  const [old, parentLine, identityKnown, holdersNow] = await Promise.all([
+  const [old, parentLine, identityKnown] = await Promise.all([
     gitOut(deps.git, repo.path, ['rev-parse', '--verify', `refs/heads/${main}^{commit}`]),
     gitOut(deps.git, repo.path, ['rev-list', '--parents', '-n', '1', mergedAs]),
     git(deps.git, repo.path, ['config', 'user.email']),
-    checkedOut(deps, repo.path, main).catch(() => undefined),
   ]);
   const parents = parentLine.trim().split(/\s+/);
   const isMergeCommit = parents.length > 2;
@@ -687,7 +686,7 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
   } finally {
     await removeTemp(deps, repo.path, temp);
   }
-  const holders = holdersNow ?? (await checkedOut(deps, repo.path, main));
+  const holders = await checkedOut(deps, repo.path, main);
   let left = '';
   if (holders.length === 0) {
     const moved = await git(deps.git, repo.path, [
@@ -713,7 +712,7 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
         { fix: 'save or put them aside, then run again' },
       );
     }
-    const { ff, kept, said } = await fastForward(deps.git, repo.path, old, reverted);
+    const { ff, kept, said } = await fastForward(deps.git, repo.path, main, old, reverted);
     const stuck = said.map((line) => `; ${line}`).join('');
     if (ff.code !== 0) {
       throw new AppError(`couldn't update your checkout of ${repo.name}: ${gitWhy(ff)}${stuck}`);

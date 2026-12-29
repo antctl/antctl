@@ -7,7 +7,7 @@
 // repository a scratch one in the test's own temporary folder.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { coreCaller } from '../src/cli/caller.js';
 import { main } from '../src/cli/main.js';
 import type { Gh } from '../src/host-api/github.js';
@@ -29,6 +29,21 @@ import { addGoal, assign, core, fleet, liveRun, ok, type LiveRun } from './goal-
 import { tempDir } from './helpers.js';
 import { fakeHost, githubRepo, pull, type FakeHost } from './host-helpers.js';
 import { git as g, scratchRepo } from './repo-helpers.js';
+
+/** What you do while a merge is made: run once, as its temporary worktree is added. */
+const meanwhile = vi.hoisted(() => ({ does: undefined as (() => void) | undefined }));
+vi.mock('../src/worktrees/git.js', async (original) => {
+  const real = await original<typeof import('../src/worktrees/git.js')>();
+  const gitOut: typeof real.gitOut = (deps, cwd, args, options) => {
+    if (args[0] === 'worktree' && args[1] === 'add') {
+      const { does } = meanwhile;
+      meanwhile.does = undefined;
+      does?.();
+    }
+    return real.gitOut(deps, cwd, args, options);
+  };
+  return { ...real, gitOut };
+});
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -335,6 +350,28 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
       'new\n',
     );
     expect(readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('my edit\n');
+  });
+
+  it('moves main and no other branch when you switch branches while it is made', async () => {
+    const { repo, old, commit } = localRepo();
+    const f = await setUp(repo);
+    const ledger = await opened(f.home);
+    const task = await handIn(f.home, f.goal, ledger, `commit feat ${commit}`);
+    const merge = async (...more: string[]): Promise<string> => {
+      const done = await run(f.home, ['merge', task.slice(-8), ...more], fakeHost().gh);
+      expect(done.code, done.stderr).toBe(0);
+      return g(repo, 'rev-parse', 'main');
+    };
+    // From main to another one: that one stays where it was.
+    meanwhile.does = () => void g(repo, 'checkout', '--quiet', '-b', 'mine');
+    const merged = await merge();
+    expect(merged).not.toBe(old);
+    expect(g(repo, 'rev-parse', 'mine')).toBe(old);
+    // From another one to main: your checkout goes with it.
+    meanwhile.does = () => void g(repo, 'checkout', '--quiet', 'main');
+    expect(await merge('--undo')).not.toBe(merged);
+    expect(g(repo, 'status', '--porcelain')).toBe('');
+    expect(readFileSync(path.join(repo, 'feature.txt'), 'utf8').trim()).toBe('old');
   });
 
   it('merges nothing on a conflict, and tells the assigner', async () => {
