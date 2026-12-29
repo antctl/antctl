@@ -62,7 +62,7 @@ import { writeGoalDigest } from '../goals/digest.js';
 import { isFinalTask, type EndReason } from '../ledger/states.js';
 import type { LoadedPart, PartsLoader } from '../mods/loader.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
-import { allowedEnvironment } from '../proc/env.js';
+import { NO_PROMPT_ENV, allowedEnvironment } from '../proc/env.js';
 import { resolveProgram, type ResolvedProgram } from '../proc/resolve.js';
 import type { ProcessId } from '../proc/start-time.js';
 import { missingOutputs } from '../outputs/outputs.js';
@@ -1324,6 +1324,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     // The recipe's `[servers] stop` as the run ends, in its worktree, with no shell (ADR-0013 §7).
     if (worktree && serversStop) {
       out.servers_stop = await stopServers(serversStop, worktree.dir, {
+        ...NO_PROMPT_ENV,
         ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
         ...LONG_PATHS_ENV,
         ...made?.env,
@@ -1407,6 +1408,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
                           onStart,
                           timeoutMs: settings.runs.turnTimeoutMs,
                           env: {
+                            ...NO_PROMPT_ENV,
                             ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
                             ...LONG_PATHS_ENV,
                             ...made?.env,

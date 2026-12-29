@@ -9,7 +9,7 @@ import path from 'node:path';
 import { shortId } from '../cli/ids.js';
 import { KEPT_EVENTS, type KeptRow, type Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
-import { allowedEnvironment, systemProgram } from '../proc/env.js';
+import { NO_PROMPT_ENV, allowedEnvironment, systemProgram } from '../proc/env.js';
 import { runProgram } from '../proc/run.js';
 import { projectFolder } from '../history/project.js';
 import { dayStart, keptTokens, nextOwn } from '../runs/kept-own.js';
@@ -120,7 +120,10 @@ export async function ownChecks(deps: OwnDeps, now: number): Promise<{ nextAt?: 
     deps.asking.add(kept.id);
     const cwd =
       (kept.project ? await projectFolder(ledger, kept.project) : undefined) ?? process.cwd();
-    void somethingNew(command, cwd, allowedEnvironment(settings.runs.baseEnvironment, deps.env))
+    void somethingNew(command, cwd, {
+      ...NO_PROMPT_ENV,
+      ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+    })
       .then(({ found, text }) =>
         tell(found, found && text ? `${what}\n  Its check printed:\n${text}` : found ? what : text),
       )

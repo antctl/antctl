@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import * as v from 'valibot';
 import { AppError } from '../errors.js';
 import type { Ledger } from '../ledger/ledger.js';
-import { git, gitFetch, gitWhy, type GitEnv } from '../worktrees/git.js';
+import { git, gitFetch, gitNeedsLogin, gitWhy, type GitEnv } from '../worktrees/git.js';
 import {
   HOST_CALLS,
   checkInfos,
@@ -78,7 +78,14 @@ export async function fetchOrigin(
     timeoutMs: 120_000,
     signal,
   });
-  if (result.code !== 0) throw new AppError(`git fetch in ${repo.name} failed: ${gitWhy(result)}`);
+  if (result.code === 0) return;
+  if (gitNeedsLogin(result)) {
+    const host = /^https?:\/\/(?:[^/@]*@)?([^/]+)/i.exec(repo.origin)?.[1] ?? 'github.com';
+    throw new AppError(
+      `git fetch in ${repo.name} failed: git needs you to log in or pick an account, and antctl opens no window for it; run \`git fetch\` once in ${repo.path}, and if it asks which account, keep yours with \`git config credential.https://${host}.username <your user name>\``,
+    );
+  }
+  throw new AppError(`git fetch in ${repo.name} failed: ${gitWhy(result)}`);
 }
 
 /** The project's refs: its branches and `origin`'s, each with its commit; and what HEADs point at. */

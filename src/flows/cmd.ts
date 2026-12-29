@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { COMMAND, GETS_DIR_ENV } from '../name.js';
-import { allowedEnvironment } from '../proc/env.js';
+import { NO_PROMPT_ENV, allowedEnvironment } from '../proc/env.js';
 import { ownStartTime, type ProcessId } from '../proc/start-time.js';
 import { SECRET_PATTERNS, credentialPatterns, type HiddenValue } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
@@ -209,6 +209,7 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     }
     const script = writeScript(temp, 'step', actor.command);
     const env = {
+      ...NO_PROMPT_ENV,
       ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
       ...LONG_PATHS_ENV,
       [GETS_DIR_ENV]: gets,

@@ -1,10 +1,10 @@
 // The harness's own git calls (ADR-0013 §4): git found on the PATH runs, never through a shell,
 // with `-c core.longpaths=true` so a deep worktree works on Windows without changing your repo's
 // config, its hooks turned off (the harness runs no command it didn't fix itself, ADR-0013 §6), and
-// no prompt for a login.
+// no prompt for a login, in the terminal or in a window.
 import path from 'node:path';
 import { AppError } from '../errors.js';
-import { allowedEnvironment } from '../proc/env.js';
+import { NO_PROMPT_ENV, allowedEnvironment } from '../proc/env.js';
 import { resolveProgram } from '../proc/resolve.js';
 import { runProgram, type RunResult } from '../proc/run.js';
 import type { Settings } from '../settings/settings.js';
@@ -60,7 +60,7 @@ export async function git(
       `core.hooksPath=${deps.noHooks}`,
       ...args,
     ],
-    env: { ...deps.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...deps.env, ...NO_PROMPT_ENV },
     cwd,
     timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
     ...(options.signal ? { signal: options.signal } : {}),
@@ -87,6 +87,13 @@ export async function gitFetch(
 export function gitWhy(result: RunResult): string {
   const text = (result.stderr.trim() || result.stdout.trim() || result.error) ?? '';
   return text.split(/\r?\n/)[0] || `git exited ${result.code ?? result.signal ?? '?'}`;
+}
+
+/** True when git failed because it had to ask for a login or an account, which it may not here. */
+export function gitNeedsLogin(result: RunResult): boolean {
+  return /interactivity has been disabled|prompts (have been )?disabled|could not read (Username|Password)/i.test(
+    result.stderr,
+  );
 }
 
 /** Runs `git <args>` and returns its trimmed stdout; a failure throws with what git said. */

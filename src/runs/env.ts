@@ -10,7 +10,7 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { ENV_PREFIX, COLONY_ENV, OUTPUTS_ENV, PIPE_ENV, RUN_TOKEN_ENV, TASK_ENV } from '../name.js';
-import { allowedEnvironment } from '../proc/env.js';
+import { NO_PROMPT_ENV, allowedEnvironment } from '../proc/env.js';
 
 /** What Node (libuv) copies into a Windows child's environment when it's missing there. */
 export const WINDOWS_ADDED: readonly string[] = [
@@ -99,7 +99,8 @@ function withoutStore(value: string, programs: readonly string[]): string {
 /** The whole environment of an agent process; it gets nothing else. */
 export function buildRunEnvironment(input: RunEnvironmentInput): Record<string, string> {
   const windows = (input.platform ?? process.platform) === 'win32';
-  const out = allowedEnvironment(input.base, input.env);
+  // Yours win: a variable you put on the list reaches the run as you set it.
+  const out = { ...NO_PROMPT_ENV, ...allowedEnvironment(input.base, input.env) };
   const credentialName = (name: string): boolean =>
     (input.credentialNames ?? []).some((one) =>
       windows ? one.toUpperCase() === name.toUpperCase() : one === name,

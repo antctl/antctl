@@ -3,6 +3,15 @@
 // variable names don't have one.
 import path from 'node:path';
 
+/**
+ * Nobody watches what antctl starts, so git may not ask for a login or an account there: not in the
+ * terminal, and not in a window of Git Credential Manager. A saved login works as before.
+ */
+export const NO_PROMPT_ENV: Readonly<Record<string, string>> = {
+  GIT_TERMINAL_PROMPT: '0',
+  GCM_INTERACTIVE: '0',
+};
+
 /** The value of `name` in `env`; case-insensitive on Windows. */
 export function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
   if (env[name] !== undefined) return env[name];
