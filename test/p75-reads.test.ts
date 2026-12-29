@@ -301,3 +301,21 @@ describe('reading a text file (P75 point 3)', () => {
     await expect(readTextFile(pipe)).rejects.toBeInstanceOf(FileError);
   });
 });
+
+describe('many files read one after another', () => {
+  it('let everything else have its turn, so the helper goes on answering', async () => {
+    const file = path.join(tempDir(), 'small.toml');
+    writeFileSync(file, 'a = 1\n');
+    let turns = 0;
+    const others = setInterval(() => (turns += 1), 1);
+    try {
+      for (const until = performance.now() + 200; performance.now() < until;) {
+        expect(await readTextFile(file)).toBe('a = 1\n');
+      }
+    } finally {
+      clearInterval(others);
+    }
+    // Every 10 ms or so; far fewer are enough here, for a machine that is busy with other tests.
+    expect(turns).toBeGreaterThan(3);
+  });
+});

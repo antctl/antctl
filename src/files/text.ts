@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { setImmediate as othersTurn } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { FileError } from './file-error.js';
 
@@ -75,6 +76,19 @@ export function markedLines(text: string): string[] {
 const AT_ONCE_BYTES = 256 * 1024;
 
 /**
+ * Files read at once leave no pause between them, so the helper would answer nobody while it reads
+ * many: after this long, everything else that waits gets its turn.
+ */
+const TURN_MS = 10;
+let turnAt = 0;
+
+async function letOthersIn(): Promise<void> {
+  if (performance.now() - turnAt < TURN_MS) return;
+  await othersTurn();
+  turnAt = performance.now();
+}
+
+/**
  * The file's bytes. A small regular file is read at once: an asynchronous read waits for Node's
  * worker threads at each of its steps, which on a busy machine takes tens of milliseconds a file,
  * over a hundred files in one `status`. A larger one is read without holding everything else, and
@@ -92,6 +106,7 @@ async function bytesOf(file: string): Promise<Uint8Array> {
 
 /** Reads one of antctl's text files (see decodeText). */
 export async function readTextFile(file: string): Promise<string> {
+  await letOthersIn();
   let bytes: Uint8Array;
   try {
     bytes = await bytesOf(file);
