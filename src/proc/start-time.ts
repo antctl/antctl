@@ -2,6 +2,7 @@
 // it exists and its start time matches the one recorded, within ±2 s, since pids get reused.
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { systemProgram } from './system-program.js';
 
 /**
  * Two start times of the same process may differ by this much: a process's own estimate is up to
@@ -37,7 +38,7 @@ export interface ProcDeps {
 function runProgram(file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
-      file,
+      systemProgram(file),
       args,
       { encoding: 'utf8', windowsHide: true, timeout: QUERY_TIMEOUT_MS, env: env ?? process.env },
       (error, stdout) => {

@@ -1,10 +1,10 @@
 // P05 phase 2: who is acting (FR-03.21–FR-03.23, FR-09.13, FR-12.28; ADR-0023 §4, ADR-0009 §7–8):
 // the parent chain, a call without a token from inside a run's process tree taken as that run's,
 // the commands only you can run, `report` from inside a tree, and the typed confirmation.
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { coreCaller, localCaller, resolveCaller, type RunIdentity } from '../src/cli/caller.js';
 import {
@@ -34,7 +34,7 @@ import {
 } from '../src/proc/tree.js';
 import { launcherFiles } from '../src/runs/launcher.js';
 import { tokenForTurn } from '../src/runs/token.js';
-import { BIN, tempDir } from './helpers.js';
+import { BIN, envWith, tempDir } from './helpers.js';
 import { noStore } from './fake-store.js';
 import { cli, folder } from './work-helpers.js';
 
@@ -280,6 +280,30 @@ describe('the parent chain (P05 point 0.2)', () => {
     expect(chain[1]?.pid).toBe(process.ppid);
     expect(programName(chain[0]!.name)).toBe(programName('node.exe'));
   });
+
+  it.runIf(process.platform === 'win32')(
+    'asks the system’s own PowerShell, not a file of that name in the folder it works in',
+    () => {
+      const dir = tempDir();
+      const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+      copyFileSync(path.join(system32, 'whoami.exe'), path.join(dir, 'powershell.exe'));
+      const tree = pathToFileURL(path.join(path.dirname(BIN), 'proc', 'tree.js')).href;
+      const env = envWith({});
+      // Some agent tools set this for their commands; a plain terminal doesn't.
+      delete env.NoDefaultCurrentDirectoryInExePath;
+      const ran = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `const { processChain } = await import(${JSON.stringify(tree)});
+console.log((await processChain(process.pid)).length);`,
+        ],
+        { cwd: dir, env, encoding: 'utf8' },
+      );
+      expect(Number(ran.stdout), ran.stderr).toBeGreaterThan(1);
+    },
+  );
 
   it('compares program names without extension, and without case on Windows', () => {
     expect(programName('Claude.EXE', 'win32')).toBe('claude');
