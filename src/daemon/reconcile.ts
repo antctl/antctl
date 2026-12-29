@@ -7,7 +7,7 @@
 // manager, this folder's terminals are brought in line too: live ones no running run accounts for
 // are ended and removed, and finished ones whose run just ended or whose task is final are removed
 // (P07 point 0.7); one taken over by hand is left alone. Dead holders' leases are freed. Each
-// project's repository forgets the worktrees a crash left half made (`git worktree prune`, ADR-0013).
+// project's repository forgets the copies made here whose folder is gone (ADR-0013).
 // The full checksum chain is checked, and a break is an alert for you. A missed daily snapshot is
 // taken. Pending deliveries wait for the cycle, which hands them out (P06 phase 10).
 import type { DaemonInfo, Ledger, RunRow } from '../ledger/ledger.js';
