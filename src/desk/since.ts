@@ -72,6 +72,16 @@ async function taskSpent(ledger: Ledger, task: string): Promise<number> {
   return usageTokens(usage);
 }
 
+/** The kinds of rows "since you last looked" lists; all others are only counted. */
+const LISTED = [
+  'inbox.item',
+  'transition',
+  LANE_STATE,
+  QUOTA_EVENTS.threshold,
+  QUOTA_EVENTS.check,
+  ROLLED_BACK,
+];
+
 /** A task's tokens as a phrase (`41k tokens`); empty when none were reported. */
 async function taskCost(ledger: Ledger, task: string): Promise<string> {
   const spent = await taskSpent(ledger, task);
@@ -95,9 +105,7 @@ export async function sinceYouLooked(
 ): Promise<Since> {
   const last = await ledger.lastLooked();
   const place = await ledger.historyEnd();
-  const rows = (await ledger.historyAfter(last?.place ?? 0)).filter(
-    (one) => one.place <= place && one.row.type !== DESK_EVENTS.looked,
-  );
+  const rows = await ledger.historyOfAfter(LISTED, last?.place ?? 0, place);
   const since: Since = {
     last,
     place,
@@ -118,7 +126,7 @@ export async function sinceYouLooked(
     const task = await ledger.task(id);
     return task ? `"${clip(task.title, 60)}"` : '';
   };
-  for (const { row } of rows) {
+  for (const row of rows) {
     const body = (row.body ?? {}) as Record<string, unknown>;
     const text = (key: string): string => (typeof body[key] === 'string' ? body[key] : '');
     if (row.type === 'inbox.item' && body.to === 'you') {
@@ -207,7 +215,8 @@ export async function sinceYouLooked(
   }
   since.failed = failed;
   since.finished = finished;
-  since.others = rows.filter((one) => !counted.has(one.row.id)).length;
+  since.others =
+    (await ledger.countAfter(last?.place ?? 0, place, DESK_EVENTS.looked)) - counted.size;
   return since;
 }
 
@@ -257,15 +266,12 @@ export async function sinceSummaryLines(
 ): Promise<string[]> {
   const last = await ledger.lastLooked();
   const place = await ledger.historyEnd();
-  const rows = (await ledger.historyAfter(last?.place ?? 0)).filter(
-    (one) => one.place <= place && one.row.type !== DESK_EVENTS.looked,
-  );
+  const rows = await ledger.historyOfAfter(['transition'], last?.place ?? 0, place);
   const doneTasks = new Set<string>();
   const failedTasks = new Set<string>();
-  for (const { row } of rows) {
+  for (const row of rows) {
     const body = (row.body ?? {}) as Record<string, unknown>;
-    if (row.type !== 'transition' || body.entity !== 'task' || typeof body.id !== 'string')
-      continue;
+    if (body.entity !== 'task' || typeof body.id !== 'string') continue;
     if (body.to === 'done') doneTasks.add(body.id);
     else if (body.to === 'failed') failedTasks.add(body.id);
   }

@@ -7776,6 +7776,36 @@ export class Ledger {
       .map((raw) => ({ place: Number(raw.place), row: toRow(raw) }));
   }
 
+  /**
+   * The rows of `types` written after the place `after`, up to `until`, in order; of more than
+   * `limit`, the newest.
+   */
+  async historyOfAfter(
+    types: readonly string[],
+    after: number,
+    until: number,
+    limit = 5000,
+  ): Promise<HistoryRow[]> {
+    // `+type`: by place, so only what was written since is read, not every row of those types.
+    return this.db
+      .prepare(
+        `SELECT * FROM history
+         WHERE rowid > ? AND rowid <= ? AND +type IN (SELECT value FROM json_each(?))
+         ORDER BY rowid DESC LIMIT ?`,
+      )
+      .all(after, until, JSON.stringify(types), limit)
+      .map(toRow)
+      .reverse();
+  }
+
+  /** How many rows not of `type` were written after the place `after`, up to `until`. */
+  async countAfter(after: number, until: number, type: string): Promise<number> {
+    const raw = this.db
+      .prepare('SELECT count(*) AS n FROM history WHERE rowid > ? AND rowid <= ? AND +type <> ?')
+      .get(after, until, type);
+    return Number(raw?.n);
+  }
+
   /** Where you last looked (FR-12.22): the latest `desk.looked` row's place and time. */
   async lastLooked(): Promise<{ place: number; at: string } | undefined> {
     const row = (await this.history({ type: DESK_EVENTS.looked, limit: 1 }))[0];
