@@ -121,11 +121,13 @@ async function dependedOn(
       return true;
     }
   }
-  if (!deps.loader) return true;
+  // With a mistake in lanes.toml nobody can tell: the poll's end must be kept all the same.
+  const lanes = await readLanes(deps.home).catch(() => undefined);
+  if (!deps.loader || !lanes) return true;
   const { loadAgents } = await import('../agents/load.js');
   const agents = await loadAgents({
     home: deps.home,
-    lanes: (await readLanes(deps.home)).file,
+    lanes: lanes.file,
     registry: await deps.ledger.agents(),
     projects: new Set((await deps.ledger.projects()).map((project) => project.name)),
     loader: deps.loader,
