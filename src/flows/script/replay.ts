@@ -18,16 +18,29 @@ function packageOf(file: string): string {
   }
 }
 
-/** One replay; a process that breaks or takes too long is a failed one, with why. */
+/** One that was cut off, by the computer or by a script that never ends: which one isn't known. */
+type CutOff = { cutOff: string };
+
+/**
+ * One replay; a process that breaks or takes too long is a failed one, with why. One that was cut off
+ * is run once more first: the computer may have slept, or been too busy to start it.
+ */
 export async function replayScript(input: ReplayInput): Promise<ReplayOutput> {
-  const failed = (why: string): ReplayOutput => ({
-    state: 'failed',
-    why,
-    calls: [],
-    dropped: [],
-    logs: [],
-    unused: [],
-  });
+  const first = await replayOnce(input);
+  const out = 'cutOff' in first ? await replayOnce(input) : first;
+  return 'cutOff' in out ? failed(out.cutOff) : out;
+}
+
+const failed = (why: string): ReplayOutput => ({
+  state: 'failed',
+  why,
+  calls: [],
+  dropped: [],
+  logs: [],
+  unused: [],
+});
+
+function replayOnce(input: ReplayInput): Promise<ReplayOutput | CutOff> {
   return new Promise((resolve) => {
     const child = spawn(
       process.execPath,
@@ -49,12 +62,12 @@ export async function replayScript(input: ReplayInput): Promise<ReplayOutput> {
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
-      resolve(failed(`the script couldn't be run: ${error.message}`));
+      resolve({ cutOff: `the script couldn't be run: ${error.message}` });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
       if (late) {
-        resolve(failed(`the script ran longer than ${REPLAY_MS / 1000} seconds without a call`));
+        resolve({ cutOff: `the script ran longer than ${REPLAY_MS / 1000} seconds without a call` });
         return;
       }
       try {
