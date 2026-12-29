@@ -17,7 +17,6 @@ export type LessonStatus = (typeof LESSON_STATUSES)[number];
 
 /** The origins a lesson's header may name (ADR-0018): the ledger's values. */
 export const LESSON_ORIGINS = ['you', 'local', 'outside', 'agent', 'core', 'external'] as const;
-export type LessonOrigin = (typeof LESSON_ORIGINS)[number];
 
 /** The folder a person's lessons go in, in its own folder or its folder for one project. */
 export const MEMORY_FOLDER = 'memory';

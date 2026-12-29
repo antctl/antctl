@@ -26,7 +26,6 @@ import type {
   ReportText,
   RunNeeds,
   RunSpec,
-  SessionRecordInput,
   Supports,
   ToolLevel,
   ToolSteps,
@@ -34,8 +33,6 @@ import type {
   TurnCommand,
   TurnOutput,
   Usage,
-  TrustEdit,
-  TrustInput,
 } from '../../../adapters/contract.js';
 
 const VENDOR = 'google';
@@ -614,101 +611,6 @@ function lastLine(text: string): string {
   );
 }
 
-/** Where a redirection's output goes that isn't a file. */
-const NOT_A_FILE = /^(\/dev\/(null|stdout|stderr)|\$null|nul)$/i;
-/** Commands that write, create or remove each file they name. */
-const WRITES_EACH = new Set(['tee', 'touch', 'rm', 'del', 'erase', 'rmdir', 'rd', 'mv', 'move']);
-/** Commands whose last file named is the one written. */
-const WRITES_LAST = new Set(['cp', 'copy', 'copy-item', 'cpi']);
-/** PowerShell's, which write the file their path option (or first argument) names. */
-const WRITES_PATH = new Set([
-  'set-content',
-  'sc',
-  'add-content',
-  'ac',
-  'out-file',
-  'new-item',
-  'ni',
-  'clear-content',
-  'clc',
-  'remove-item',
-  'ri',
-  'move-item',
-  'mi',
-]);
-const PATH_OPTIONS = new Set(['-path', '-literalpath', '-filepath', '-destination']);
-/** PowerShell options that take no value, so the word after one can be the path. */
-const SWITCHES = new Set([
-  '-force',
-  '-recurse',
-  '-nonewline',
-  '-append',
-  '-noclobber',
-  '-passthru',
-]);
-
-const unquote = (word: string): string => word.replace(/^(["'])([\s\S]*)\1$/, '$2');
-
-/**
- * The files a shell command writes, as far as its text shows (P05 point 0.14): redirections
- * (`>`, `>>`), and the commands that write or remove the files they name (`tee`, `touch`, `rm`,
- * `mv`, `cp`, `sed -i`, PowerShell's `Set-Content`, `Out-File` and the like), in the command and in
- * each quoted script inside it (`bash -lc '…'`, `powershell -Command "…"`). Anything else it
- * writes isn't shown, so a change it makes counts as made outside.
- */
-function commandWrites(command: string): string[] {
-  const found = new Set<string>();
-  const texts = [command];
-  for (let at = 0; at < texts.length && at < 20; at++) {
-    const text = texts[at]!;
-    for (const quoted of text.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
-      const inner = quoted[1] ?? quoted[2] ?? '';
-      if (/\s/.test(inner)) texts.push(inner);
-    }
-    for (const match of text.matchAll(/(?<![<>&\d])>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>()'"]+)/g)) {
-      const target = unquote(match[1]!);
-      if (!NOT_A_FILE.test(target)) found.add(target);
-    }
-    // Words, quoted ones whole, split into commands at `;`, `&&`, `||`, `|` and line ends.
-    const segments: string[][] = [[]];
-    for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^\s;|"']+/g)) {
-      if (/^(?:&&|\|\||[;|\n])$/.test(token)) segments.push([]);
-      else segments.at(-1)!.push(token);
-    }
-    for (const words of segments) {
-      const verb = unquote(words[0] ?? '')
-        .replace(/^\(+/, '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/\.exe$/i, '')
-        .toLowerCase();
-      const args = words.slice(1).filter((word) => !word.includes('>'));
-      const files = args.filter((word) => !word.startsWith('-')).map(unquote);
-      if (WRITES_EACH.has(verb)) {
-        for (const file of files) found.add(file);
-      } else if (WRITES_LAST.has(verb) && files.length >= 2) {
-        found.add(files.at(-1)!);
-      } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => /^-[a-z]*i/i.test(a))) {
-        if (files.length >= 2) found.add(files.at(-1)!);
-      } else if (WRITES_PATH.has(verb)) {
-        const option = args.findIndex((word) => PATH_OPTIONS.has(word.toLowerCase()));
-        const named =
-          option >= 0
-            ? args[option + 1]
-            : args.find((word, i) => {
-                const before = args[i - 1]?.toLowerCase();
-                return !word.startsWith('-') && (!before?.startsWith('-') || SWITCHES.has(before));
-              });
-        if (named !== undefined) found.add(unquote(named));
-        if (verb === 'move-item' || verb === 'mi') {
-          const to = args.findIndex((word) => word.toLowerCase() === '-destination');
-          if (to >= 0 && args[to + 1]) found.add(unquote(args[to + 1]!));
-        }
-      }
-    }
-  }
-  return [...found].filter((file) => file !== '');
-}
-
 /** The Antigravity CLI's tools that write the file they name (its `init` event's list). */
 const WRITE_TOOLS = new Set([
   'write_to_file',
@@ -751,9 +653,8 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
         ),
         ok: step.state === 'DONE',
       };
-      const writes = command
-        ? commandWrites(String(parameters.CommandLine))
-        : toolWrites(step.tool_name ?? '', parameters);
+      const writes = command ? [] : toolWrites(step.tool_name ?? '', parameters);
+      if (command) action.command = String(parameters.CommandLine);
       if (writes.length > 0) action.writes = writes;
       turn.actions.push(action);
     }
@@ -895,35 +796,6 @@ export function parseQuota(after: AfterTurnInput): ReportedWindow[] {
   return usage && usage.code === 0 ? windowsFrom(usage.stdout) : [];
 }
 
-/**
- * An interactive session's record (P11 point 0.6): `usage --json` before and after, in the run's
- * own home. It tells window shares, not tokens.
- */
-export function sessionRecord(run: RunSpec): ToolSteps {
-  return {
-    commands: [
-      { id: 'usage', args: ['usage', '--json'], env: { ...setup(run).env }, timeoutSeconds: 30 },
-    ],
-  };
-}
-
-/** The session as one estimated run, with the window shares after it (P11 point 0.6). */
-export function sessionUsage(run: RunSpec, input: SessionRecordInput): Usage {
-  const usage = input.after.outputs.usage;
-  const windows = usage && usage.code === 0 ? windowsFrom(usage.stdout) : [];
-  return {
-    unit: 'runs',
-    source: 'estimated',
-    amounts: { runs: 1 },
-    ...(windows.length > 0 ? { windows } : {}),
-  };
-}
-
-/** A headless turn's last answer, for `antctl ask` (P11 point 0.6). */
-export function finalText(output: TurnOutput): ReportText {
-  return parseReport(output);
-}
-
 export function cleanup(): ToolSteps {
   // The conversation lives in the task's own home, which goes with the task's folder.
   return {};
@@ -946,14 +818,6 @@ export function historySource(): HistorySource {
 
 export function parseSession(): ParsedSession {
   return { messages: [] };
-}
-
-/**
- * The Antigravity CLI keeps no per-folder trust setting antctl can write (FR-17.34, ADR-0021):
- * nothing to mark; the main session's terminal answers its question if it asks.
- */
-export function trustFolder(_input: TrustInput): TrustEdit[] {
-  return [];
 }
 
 // The module checked against the contract.
@@ -979,10 +843,6 @@ export default {
   parseQuota,
   cleanup,
   userFiles,
-  sessionRecord,
-  sessionUsage,
-  finalText,
   historySource,
   parseSession,
-  trustFolder,
 } satisfies AdapterModule;

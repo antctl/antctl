@@ -138,7 +138,7 @@ describe('`antctl analyze` (FR-14.11)', () => {
     expect(first.stdout).toContain('1. A reviewer for the morning pull requests');
     const [request] = await f.ledger.requests({ addressee: 'you', state: 'open' });
     expect(first.stdout).toContain(
-      `answer with: ${COMMAND} decide ${request!.id.slice(-8)} "<numbers, or none>"`,
+      `answer with: ${COMMAND} answer ${request!.id.slice(-8)} "<numbers, or none>"`,
     );
     // The copy is the example's process.md, records where it came from, and has no abilities.
     expect(readFileSync(path.join(f.home, 'processes', 'analyzer', 'process.md'), 'utf8')).toBe(
@@ -353,7 +353,7 @@ describe('`antctl analyze` with the daemon on (FR-14.11)', () => {
     );
     const analyzed = await run(f.home, ['analyze']);
     expect(analyzed.code, analyzed.stderr).toBe(0);
-    expect(analyzed.stderr).toContain('the daemon runs task');
+    expect(analyzed.stderr).toContain('the background helper runs task');
     expect(analyzed.stdout).toContain('is waiting-decision');
     expect(analyzed.stdout).toContain('1. A reviewer for the morning pull requests');
     expect((await f.ledger.agents()).map((agent) => agent.ref)).toEqual(['process:analyzer']);

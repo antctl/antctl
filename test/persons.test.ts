@@ -228,7 +228,7 @@ describe('antctl create person (FR-14.06, FR-01.01, FR-01.02)', () => {
         problems: [],
       }),
     ]);
-    const text = await cli(home, ['status']);
+    const text = await cli(home, ['status', '--all']);
     expect(text.stdout).toMatch(
       /ana\s+person\s+ready\s+you\s+claude-code\/haiku, codex\/gpt-6-luna/,
     );
@@ -436,10 +436,11 @@ describe('antctl create process (FR-14.07, FR-01.07, FR-01.08, FR-01.13)', () =>
         why: expect.stringMatching(/no check "nothing-new"/),
       }),
     ]);
-    const text = await cli(home, ['status']);
+    const text = await cli(home, ['status', '--all']);
     expect(text.stdout).toMatch(
       /no-report: .*process.toml, key report_to: a process needs report_to/,
     );
+    expect((await cli(home, ['status'])).stdout).toMatch(/^! .*\bno-report\b.* can't run:/m);
   });
 });
 

@@ -11,10 +11,10 @@ import { writeTextFile } from '../files/write.js';
 import { writeRecorded } from '../history/recorder.js';
 import type { Ledger, ProjectRow, RecordedFile, WorktreeRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
-import { folderWithin } from '../sync/proposals.js';
 import { WORK_DIR, worktreeDir, worktreeRoot } from '../worktrees/worktrees.js';
 import { PROJECT_FILE, PROJECT_FOLDERS, projectDir } from './files.js';
 import { badName } from './names.js';
+import { folderWithin, sameFolder } from '../files/folders.js';
 
 export interface AddedProject {
   project: ProjectRow;
@@ -141,10 +141,8 @@ async function checkedFolder(
       },
     );
   }
-  const key = (one: string): string =>
-    process.platform === 'win32' ? path.resolve(one).toLowerCase() : path.resolve(one);
   const other = (await ledger.projects()).find(
-    (one) => one.name !== name && one.path !== null && key(one.path) === key(folder),
+    (one) => one.name !== name && one.path !== null && sameFolder(one.path, folder),
   );
   if (other) {
     throw new UsageError(`project ${other.name} works in ${folder} already`, {

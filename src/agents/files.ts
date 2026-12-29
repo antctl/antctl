@@ -45,7 +45,6 @@ export const PROCESS_FLOW = 'process.md';
 
 /** The project folder's default shape (FR-15.06). */
 export const PROJECT_FILE = 'project.toml';
-export const PROJECT_FILES = [PROJECT_FILE, 'setup.toml', 'rules.md'] as const;
 export const PROJECT_FOLDERS = ['knowledge', 'mods', 'docs'] as const;
 
 /** The tiers a process may name instead of a lane (`unconfirmed` lanes get named work only). */

@@ -4,7 +4,7 @@
 // set on a creator above it hold for it too, as one limit on that creator.
 import { parseAgentRef, type CreatorRef } from '../agents/names.js';
 import { LIMIT_EVENTS, writtenAt, type HistoryRow, type Ledger } from '../ledger/ledger.js';
-import { bothLimits, inheritedValue, isLimitKey, keyInherit, type LimitValue } from './keys.js';
+import { inheritedValue, isLimitKey, keyInherit, type LimitValue } from './keys.js';
 import type { Setter } from './rules.js';
 
 /** One limit as it holds now. */
@@ -155,22 +155,6 @@ export function inheritedLimits(creator: ReadonlyMap<string, LimitEntry>): Map<s
   for (const entry of creator.values()) {
     const value = inheritedValue(entry.key, entry.value);
     if (value !== undefined) out.set(entry.key, value);
-  }
-  return out;
-}
-
-/**
- * The limits a process running as a person is held to: its own and the person's, the tighter of
- * each key (ADR-0009 §4, FR-01.09). The running-as grant comes with the grants.
- */
-export function bothAgents(
-  own: ReadonlyMap<string, LimitValue>,
-  person: ReadonlyMap<string, LimitValue>,
-): Map<string, LimitValue> {
-  const out = new Map<string, LimitValue>();
-  for (const key of new Set([...own.keys(), ...person.keys()])) {
-    const value = bothLimits(key, own.get(key), person.get(key));
-    if (value !== undefined) out.set(key, value);
   }
   return out;
 }

@@ -42,6 +42,7 @@ import type { EndReason } from '../ledger/states.js';
 import { keptOutputFile, liveOutputFile } from './live-output.js';
 import { cmdStepOf, flowChanges, stepInputs } from './run.js';
 import type { SnapStep } from './engine.js';
+import { folderWithin } from '../files/folders.js';
 
 /** The lane every `cmd` step's run is on; a lane can't be configured with this prefix. */
 export const CMD_LANE = 'cmd/local';
@@ -86,8 +87,7 @@ function lastBytes(text: string): Buffer {
 /** `relative` inside `base`, or undefined when it would leave it. */
 function insideOf(base: string, relative: string): string | undefined {
   const target = path.resolve(base, relative);
-  const back = path.relative(base, target);
-  return back.startsWith('..') || path.isAbsolute(back) ? undefined : target;
+  return folderWithin(target, base) ? target : undefined;
 }
 
 /**
@@ -108,7 +108,7 @@ export async function startCmd(deps: StartDeps, input: TaskStart): Promise<Start
     lane: CMD_LANE,
     kind: 'command',
     agent: 'bare',
-    why: input.why ?? 'a cmd step: the daemon runs it',
+    why: input.why ?? 'a cmd step: the background helper runs it',
     effort: task.effort ?? settings.runs.effort,
     holder,
   });

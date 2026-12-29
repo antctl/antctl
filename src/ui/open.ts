@@ -10,7 +10,8 @@ import { COMMAND } from '../name.js';
 import { keepStartTimes } from '../proc/start-time.js';
 import { startUi } from './app.js';
 import { copyText } from './clipboard.js';
-import { colorDepth, setColorDepth } from './color.js';
+import { askBackground } from './background.js';
+import { colorDepth, setColorDepth, setLight } from './color.js';
 import { hiddenStore } from './hidden.js';
 import { startHerdrStatus } from './herdr-status.js';
 import { UiMouse } from './mouse.js';
@@ -40,8 +41,19 @@ export async function openUi(
   const input = terminal.input as unknown as NodeJS.ReadStream;
   setColorDepth(colorDepth(ctx.io.env, output));
   const depth = colorDepth(ctx.io.env, output);
-  const source = await openSource(ctx, folder, options.session);
   const mouse = new UiMouse(input, output);
+  // Asked before anything else reads your terminal; with no colours there is nothing to choose.
+  const { colors } = settings.ui;
+  setLight(
+    depth !== 'none' &&
+      (colors === 'light' ||
+        (colors === 'auto' && (await askBackground(input, output, mouse)) === 'light')),
+  );
+  const source = await openSource(ctx, folder, options.session).catch((error: unknown) => {
+    input.setRawMode?.(false);
+    mouse.dispose();
+    throw error;
+  });
   // Drags too: the UI selects text by itself (P64).
   mouse.set({ tracking: 'drag', focus: false });
   const herdr = startHerdrStatus({ env: ctx.io.env, write: (text) => void output.write(text) });

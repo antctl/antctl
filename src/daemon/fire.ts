@@ -78,9 +78,6 @@ export interface FireEvent {
   goalProcess: string | null;
 }
 
-/** The built-in event types (ADR-0026). */
-export const BUILT_IN_EVENTS = ['task.done', 'task.failed', 'goal.done'] as const;
-
 /** Where the scan of history for events got to (bookkeeping). */
 const EVENTS_CURSOR = 'events:processes';
 

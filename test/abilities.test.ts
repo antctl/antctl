@@ -252,9 +252,15 @@ describe('the short index (FR-04.02, ADR-0008 point 1)', () => {
     expect(index).toBeGreaterThan(text.indexOf('## Layer 2'));
     expect(index).toBeLessThan(text.indexOf('## Layer 5'));
     expect(text).toContain("Read an ability's full text only when you're about to use it.");
+    // The folder that holds the abilities is named once, above their lines (P87 point 6).
     expect(text).toContain(
-      `- db-query (given to you): Queries the shop database (full text: ${path.join(home, 'abilities', 'db-query', 'ability.md')})`,
+      'It is in `<name>/ability.md` under the folder its line is listed under.',
     );
+    const folder = `\nIn ${path.join(home, 'abilities')}:\n`;
+    expect(text.split(folder)).toHaveLength(2);
+    const listed = text.slice(text.indexOf(folder) + folder.length).split('\n\n')[0]!;
+    expect(listed).toContain('- db-query (given to you): Queries the shop database\n');
+    expect(text).not.toContain(path.join(home, 'abilities', 'db-query'));
     expect(text).toMatch(/- reports \(given to you\): /);
     expect(text).toMatch(/- channels: Messages, assigning work/);
     expect(text).not.toContain('FULL-TEXT-');

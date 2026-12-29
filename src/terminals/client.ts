@@ -1,7 +1,6 @@
 // A console's side of the daemon's terminals (ADR-0032 point 2; P12 phase 1): list them, or attach
-// to one and get its screen, then its output as it comes; send what's typed and the console's size;
-// detach. The daemon's pipe is found as a poke finds it: the `daemon.started` row of the daemon that
-// holds the lease (`Ledger.daemon()`).
+// to one and get its screen, then its output as it comes; detach. The daemon's pipe is found as a
+// poke finds it: the `daemon.started` row of the daemon that holds the lease (`Ledger.daemon()`).
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import * as v from 'valibot';
@@ -69,13 +68,13 @@ function connect(
     if (!reader.push(chunk)) socket.destroy();
   });
   socket.on('error', (error: NodeJS.ErrnoException) =>
-    ended(`nothing answers on the daemon's pipe (${error.code ?? error.message})`),
+    ended(`nothing answers on the background helper's pipe (${error.code ?? error.message})`),
   );
-  socket.on('close', () => ended('the daemon closed the connection'));
+  socket.on('close', () => ended('the background helper closed the connection'));
   return socket;
 }
 
-/** The daemon's terminals, each with what this caller may do with it. */
+/** The daemon's terminals. */
 export function listTerminals(
   address: string,
   caller: ConsoleCaller,
@@ -92,7 +91,7 @@ export function listTerminals(
       else resolve(list!);
     };
     const timer = setTimeout(
-      () => done(new AppError(`the daemon didn't answer within ${timeoutMs / 1000} s`)),
+      () => done(new AppError(`the background helper didn't answer within ${timeoutMs / 1000} s`)),
       timeoutMs,
     );
     const socket = connect(
@@ -115,8 +114,6 @@ export function listTerminals(
 /** A console attached to one of the daemon's terminals. */
 export class TerminalAttachment extends EventEmitter<{
   output: [data: string];
-  resized: [size: TerminalSize];
-  denied: [why: string];
   end: [end: AttachmentEnd];
 }> {
   /** Resolves once it has ended: the program exited, the daemon let go, or it detached. */
@@ -126,27 +123,13 @@ export class TerminalAttachment extends EventEmitter<{
 
   constructor(
     private readonly socket: net.Socket,
-    /** The terminal as it was when attached, with what this console may do. */
+    /** The terminal as it was when attached. */
     readonly terminal: TerminalListing,
     /** Its screen and scrollback when attached, serialized, and the size it was drawn at. */
     readonly screen: { data: string } & TerminalSize,
   ) {
     super();
     this.ended = new Promise((resolve) => (this.resolveEnd = resolve));
-  }
-
-  /** False when this console may only watch. */
-  get typing(): boolean {
-    return this.terminal.access === 'type';
-  }
-
-  /** Sends what was typed; a watching console's input is denied by the daemon. */
-  input(data: string): void {
-    this.say({ v: PIPE_INTERFACE, type: 'input', data });
-  }
-
-  resize(size: TerminalSize): void {
-    this.say({ v: PIPE_INTERFACE, type: 'resize', ...size });
   }
 
   /** Detaches; the terminal keeps running. */
@@ -164,12 +147,6 @@ export class TerminalAttachment extends EventEmitter<{
     switch (message.type) {
       case 'output':
         this.emit('output', message.data);
-        break;
-      case 'resized':
-        this.emit('resized', { cols: message.cols, rows: message.rows });
-        break;
-      case 'denied':
-        this.emit('denied', message.why);
         break;
       case 'exit':
         this.end({
@@ -199,13 +176,13 @@ export class TerminalAttachment extends EventEmitter<{
 }
 
 /**
- * Attaches to `terminal` at the console's `size`; resolves once its screen has come. Output after
+ * Attaches to `terminal`; resolves once its screen has come. Output after
  * that is emitted as `output`; nothing between the screen and the first listener is lost, since
  * it's emitted only after this resolves.
  */
 export function attachTerminal(
   address: string,
-  options: { terminal: string; caller: ConsoleCaller } & TerminalSize,
+  options: { terminal: string; caller: ConsoleCaller },
   timeoutMs = 15_000,
 ): Promise<TerminalAttachment> {
   return new Promise((resolve, reject) => {
@@ -226,7 +203,10 @@ export function attachTerminal(
       reject(new AppError(why));
     };
     const timer = setTimeout(
-      () => fail(`the daemon didn't send the terminal's screen within ${timeoutMs / 1000} s`),
+      () =>
+        fail(
+          `the background helper didn't send the terminal's screen within ${timeoutMs / 1000} s`,
+        ),
       timeoutMs,
     );
     const socket = connect(
@@ -235,8 +215,6 @@ export function attachTerminal(
         v: PIPE_INTERFACE,
         type: 'attach',
         terminal: options.terminal,
-        cols: options.cols,
-        rows: options.rows,
         ...options.caller,
       },
       (message) => {

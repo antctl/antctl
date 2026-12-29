@@ -9,7 +9,6 @@
 // the launcher's pipe, never through the terminal. A start Herdr leaves unanswered fails with the
 // client's `timeout` or `cut-off` as its error, so the run can go natively under `auto`.
 import { createHash } from 'node:crypto';
-import path from 'node:path';
 import { parseAgentRef } from '../../agents/names.js';
 import { isFinalTask } from '../../ledger/states.js';
 import type { Ledger, RunRow } from '../../ledger/ledger.js';
@@ -19,6 +18,7 @@ import { readRunActions, type LoggedAction } from '../../runs/logs.js';
 import type { Handover, LaunchRequest, LauncherHost, RunStatus, Runtime } from '../runtime.js';
 import type { Launcher, LaunchPlace, StartedLauncher, TurnOptions, TurnResult } from '../native.js';
 import { HerdrError, type HerdrClient, type HerdrTerminal } from './client.js';
+import { storedFolderKey } from '../../files/folders.js';
 
 /** How long a launcher in a terminal may take to connect: its handle's life (P07 point 0.4). */
 export const HANDLE_LIFE_MS = 60_000;
@@ -28,9 +28,7 @@ const NAME_MAX = 32;
 
 /** The 8 hex of a folder's path that label its terminals, so two folders never touch each other's. */
 export function folderLabel(home: string): string {
-  const resolved = path.resolve(home);
-  const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  return createHash('sha256').update(key).digest('hex').slice(0, 8);
+  return createHash('sha256').update(storedFolderKey(home)).digest('hex').slice(0, 8);
 }
 
 /** The last 8 characters of an id, as output shows ids (P06 point 0.1). */

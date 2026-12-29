@@ -7,7 +7,7 @@ import { runCaller } from '../src/cli/caller.js';
 import { EXIT } from '../src/errors.js';
 import { CALL_EVENTS, INBOX_EVENTS, type Ledger } from '../src/ledger/ledger.js';
 import type { EndReason } from '../src/ledger/states.js';
-import { PIPE_ENV } from '../src/name.js';
+import { COMMAND, PIPE_ENV } from '../src/name.js';
 import { PipeServer } from '../src/pipe/server.js';
 import { checkReport, type ReportFields } from '../src/reports/report.js';
 import { endTask } from '../src/runs/end.js';
@@ -111,7 +111,8 @@ describe('requests (FR-10.18–FR-10.24, P06 point 0.11)', () => {
     expect(inbox).toContain('request from person:ana');
     expect(inbox).toContain('Which database?');
     const request = await withCore(home, async (l) => (await l.requests({ task }))[0]!);
-    expect(inbox).toContain(`decide ${request.id.slice(-8)}`);
+    expect(inbox).toContain(`${COMMAND} answer ${request.id.slice(-8)}`);
+    expect(inbox).not.toContain('decide');
     // A run's decide on your request is refused and recorded.
     const other = await liveRun(home, 'person:ana');
     const refused = await cli(home, ['decide', request.id.slice(-8), 'postgres'], other.env);

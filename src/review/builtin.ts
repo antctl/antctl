@@ -2,9 +2,9 @@
 // form its answer takes, whoever looked: pass or fail, and the findings with file and line. A tool
 // with no reviewer of its own gets antctl's review text instead, and the answer says which it was.
 // Pure.
-import path from 'node:path';
 import { BUILT_IN, type Reviewer, type ReviewResult } from '../adapters/contract.js';
 import { PRODUCT_NAME } from '../name.js';
+import { pathIn } from '../files/folders.js';
 
 export { BUILT_IN };
 
@@ -76,10 +76,7 @@ const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** A path inside `cwd` as the flow's other steps would name it. */
 function near(file: string, cwd: string): string {
-  const relative = path.relative(cwd, file);
-  return relative === '' || relative.startsWith('..') || path.isAbsolute(relative)
-    ? file
-    : relative.replaceAll('\\', '/');
+  return pathIn(cwd, file) ?? file;
 }
 
 /** A job's report, as an agent would have written it. */

@@ -88,7 +88,7 @@ export function runLauncher(argv: readonly string[]): void {
   const { address, handle, display } = found;
   const clock = new AwakeClock();
   const group = process.platform !== 'win32';
-  let current: { turn: number; child: ChildProcess; attached?: boolean } | undefined;
+  let current: { turn: number; child: ChildProcess } | undefined;
   let heartbeat: AwakeDeadline | undefined;
   let cancelHeartbeat: (() => void) | undefined;
   let ending = false;
@@ -115,11 +115,7 @@ export function runLauncher(argv: readonly string[]): void {
       process.stdout.write('', () => process.exit(0));
     };
     if (pid === undefined) done();
-    else
-      void killTree(pid, { group: group && !takenOver && current?.attached !== true }).then(
-        done,
-        done,
-      );
+    else void killTree(pid, { group: group && !takenOver }).then(done, done);
   };
 
   /**
@@ -172,66 +168,8 @@ export function runLauncher(argv: readonly string[]): void {
     else void killTree(pid, { group }).then(begin, begin);
   };
 
-  /**
-   * A desk's turn (P11 point 0.4): the tool's own interactive mode attached to this terminal, in
-   * the terminal's process group so the keyboard and the stop key reach it; nothing is relayed
-   * and no time limit applies. The stop key is the tool's: the launcher ignores it.
-   */
-  const attachTurn = (message: TurnMessage): void => {
-    const started = performance.now();
-    const { turn } = message;
-    // What comes first on the screen (a desk's "since you last looked"), each line from its start.
-    if (message.print) process.stdout.write(message.print.replace(/\r?\n/g, '\r\n'));
-    let child: ChildProcess;
-    try {
-      child = spawn(message.program, message.args, {
-        cwd: message.cwd,
-        env: message.env,
-        stdio: 'inherit',
-      });
-    } catch (thrown) {
-      send({
-        v: PIPE_INTERFACE,
-        type: 'exited',
-        turn,
-        code: null,
-        signal: null,
-        timedOut: false,
-        silent: false,
-        error: (thrown as Error).message,
-        ms: 0,
-      });
-      return;
-    }
-    current = { turn, child, attached: true };
-    if (child.pid !== undefined)
-      send({ v: PIPE_INTERFACE, type: 'started', turn, pid: child.pid, startedAt: Date.now() });
-    let error: string | undefined;
-    child.on('error', (thrown) => {
-      error = thrown.message;
-    });
-    child.on('close', (code, signal) => {
-      current = undefined;
-      send({
-        v: PIPE_INTERFACE,
-        type: 'exited',
-        turn,
-        code,
-        signal,
-        timedOut: false,
-        silent: false,
-        ...(error === undefined ? {} : { error }),
-        ms: Math.round(performance.now() - started),
-      });
-    });
-  };
-
   const startTurn = (message: TurnMessage): void => {
     if (current) return;
-    if (message.attached) {
-      attachTurn(message);
-      return;
-    }
     const started = performance.now();
     const child = spawn(message.program, message.args, {
       cwd: message.cwd,
@@ -329,7 +267,7 @@ export function runLauncher(argv: readonly string[]): void {
         break;
       case 'stop':
         if (current?.turn === message.turn && current.child.pid !== undefined) {
-          void killTree(current.child.pid, { group: group && current.attached !== true });
+          void killTree(current.child.pid, { group });
         }
         break;
       case 'show':

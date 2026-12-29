@@ -1,12 +1,18 @@
-// `antctl answer <id> "<text>" [--why]` and `antctl answer <id> --up` (P38 point 3): answers a
-// question an agent asked, by the agent that started it, or by a session for one that
-// reached the top. The answer resumes the asker the way `decide` does. `--up` passes the question
-// to the answerer's own parent instead (the session at the top), the asker unchanged and the
-// answerer added to the question's chain. `decide` stays for the items that wait for you; a sync's or
-// a lesson's proposals answered here are made by the same code.
+// `antctl answer <id> "<text>" [--why]` and `antctl answer <id> --up` (P38 point 3, FR-10.19,
+// FR-10.23, FR-03.23): answers a request, by whoever it is addressed to (one addressed to you only
+// by you; a run is refused, and the refusal recorded): a question an agent asked, a flow's step, a
+// held flow run, a lesson's or a sync's proposals. The answer is recorded with who gave it and why,
+// and reaches the asker: its task goes on with it, the flow run goes on, or it lands in the asker's
+// inbox. `--up` passes the question to the answerer's own parent instead (the session at the top),
+// the asker unchanged and the answerer added to the question's chain.
 import { daemonAlive } from '../daemon/alive.js';
 import { AppError, UsageError } from '../errors.js';
-import { FLOW_YOU_PURPOSE, LESSON_PROPOSAL, type Ledger } from '../ledger/ledger.js';
+import {
+  FLOW_HOLD_PURPOSE,
+  FLOW_YOU_PURPOSE,
+  LESSON_PROPOSAL,
+  type Ledger,
+} from '../ledger/ledger.js';
 import { mustSee, projectOfRequest, visibleFor } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
@@ -20,7 +26,7 @@ interface Answered {
   daemon: { running: boolean; work: boolean };
   lines: string[];
   json: unknown;
-  /** The request, when it holds proposals: answering makes them, which `decide`'s code does. */
+  /** The request, when it holds proposals: answering makes them (`answer-proposals.ts`). */
   proposals?: string;
 }
 
@@ -66,12 +72,20 @@ async function questionOf(ctx: Context, ledger: Ledger, text: string): Promise<s
   );
 }
 
-async function run(
+export async function answerById(
   ctx: Context,
   idText: string,
   answer: string | undefined,
-  options: { up: boolean; why: string | undefined; note: string | undefined },
+  options: {
+    up: boolean;
+    why: string | undefined;
+    note: string | undefined;
+    /** The command typed, for the refusal that is recorded. */
+    as: 'decide' | 'answer';
+  },
 ): Promise<void> {
+  // An answer to a flow's `you` step moves its flow run on: the step after it needs its lane.
+  (await import('../flows/run.js')).installFlowLaneResolver(ctx.home.dir);
   if (options.up && answer !== undefined) {
     throw new UsageError('--up passes the question on; it takes no answer', {
       fix: `use \`${COMMAND} answer <id> --up\`, or \`${COMMAND} answer <id> "<answer>"\``,
@@ -94,7 +108,13 @@ async function run(
         const flow = await ledger.flowRun(idText.trim().toLowerCase());
         if (flow) {
           await mustSee(await visibleFor(ledger, ctx.home.dir), flow.project);
-          const done = await ledger.answerFlowStep(flow.id, answer!, undefined, options.note);
+          const done = await ledger.answerFlowStep(
+            flow.id,
+            answer!,
+            undefined,
+            options.note,
+            options.why,
+          );
           return {
             // A run that goes on has work for the background helper (P42 point 6).
             daemon: {
@@ -131,19 +151,53 @@ async function run(
         };
       }
       if (await holdsProposals(ledger, id)) {
-        await ledger.mayAnswer(id, 'answer');
+        await ledger.mayAnswer(id, options.as);
         return { daemon: { running: true, work: false }, lines: [], json: null, proposals: id };
+      }
+      const { purpose } = await ledger.requestPurpose(id);
+      // A held flow run: the answer is the step to go on at (a script's: go), or end, as
+      // `flow answer` takes it. The run's question is withdrawn as it goes on.
+      if (purpose === FLOW_HOLD_PURPOSE) {
+        const goal = (await ledger.request(id))!.goal;
+        const flow = (await ledger.flowRuns({ state: 'held' })).find((one) => one.goal === goal);
+        if (flow) {
+          await ledger.mayAnswer(id, options.as);
+          const done = await ledger.answerFlowStep(
+            flow.id,
+            answer!,
+            undefined,
+            options.note,
+            options.why,
+          );
+          const state = done.run.state;
+          return {
+            daemon: {
+              running: (await daemonAlive(ctx.home.dir, ledger)).alive,
+              work: state !== 'ended' && state !== 'held',
+            },
+            lines: [`request ${shortId(id)} is answered; flow run ${shortId(flow.id)} is ${state}`],
+            json: {
+              request: id,
+              state: 'answered',
+              answer,
+              task: null,
+              taskState: null,
+              run: flow.id,
+              runState: state,
+            },
+          };
+        }
       }
       // A flow's step for you takes one of its answers and hands the note on; an agent that asks, in a
       // flow too, reads both.
-      const step = (await ledger.requestPurpose(id)).purpose === FLOW_YOU_PURPOSE;
+      const step = purpose === FLOW_YOU_PURPOSE;
       const whole = step || options.note === undefined ? answer! : `${answer!}\n\n${options.note}`;
       const request = await ledger.answerRequest(
         id,
         whole,
         options.why,
         undefined,
-        'answer',
+        options.as,
         step ? options.note : undefined,
       );
       const lines = [`request ${shortId(request.id)} is answered`];
@@ -156,6 +210,9 @@ async function run(
         lines.push(
           `task ${shortId(request.task)} is ${task?.state ?? 'gone'}; its next run gets the answer`,
         );
+      } else {
+        const whose = request.asker === 'you' ? 'your' : `${request.asker}'s`;
+        lines.push(`the answer is in ${whose} inbox`);
       }
       return {
         daemon: { running: (await daemonAlive(ctx.home.dir, ledger)).alive, work },
@@ -173,7 +230,8 @@ async function run(
   );
   if (out.proposals !== undefined) {
     const id = out.proposals;
-    await (await import('./decide.js')).decide(ctx, id, answer!, options.why, options.note);
+    const { answerProposals } = await import('./answer-proposals.js');
+    await answerProposals(ctx, id, answer!, options);
     const daemon = await withLedger(ctx, async (ledger) => {
       const task = (await ledger.request(id))?.task ?? null;
       return {
@@ -192,26 +250,28 @@ async function run(
 
 export const answerCommand: CommandSpec = {
   name: 'answer',
-  summary: 'answer a question an agent asked you, or pass it up (--up) to who started you',
+  summary: 'answer what waits for you, or pass a question up (--up) to who started you',
   needsHome: true,
   configure(command) {
     command
       .argument(
         '<id>',
-        "the question's id, or that of the task that asks (6 or more of its last characters)",
+        "the question's id, that of the task that asks, or a flow run's (6 or more of its last characters)",
       )
-      .argument('[answer]', 'the answer; leave it out with --up')
+      .argument(
+        '[answer]',
+        "the answer; a held flow run: the step to go on at (a script's: go), or end; a lesson proposal: share, keep or drop; a sync's proposals: all, none or 1,3; leave it out with --up",
+      )
       .option('--up', 'pass the question on to the agent that started you (a session at the top)')
       .option('--why <text>', 'why, recorded with the answer')
       .option('--note <text>', "more to say, e.g. what to change: a flow's next step gets it");
   },
   async run(ctx, args, options) {
-    // An answer to a flow's `you` step moves its flow run on: the step after it needs its lane.
-    (await import('../flows/run.js')).installFlowLaneResolver(ctx.home.dir);
-    await run(ctx, String(args[0]), typeof args[1] === 'string' ? args[1] : undefined, {
+    await answerById(ctx, String(args[0]), typeof args[1] === 'string' ? args[1] : undefined, {
       up: options.up === true,
       why: typeof options.why === 'string' ? options.why : undefined,
       note: noteOf(options),
+      as: 'answer',
     });
   },
 };

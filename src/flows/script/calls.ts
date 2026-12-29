@@ -4,6 +4,7 @@
 import type { SnapStep } from '../engine.js';
 import type { Effort } from '../../lanes/effort.js';
 import type { Shape } from './shape.js';
+import { readSpan } from '../../units.js';
 
 /** `lead` and `check` are the harness's own calls: a script never makes them. */
 export const CALL_KINDS = [
@@ -93,14 +94,6 @@ export function stepName(label: string, taken: ReadonlySet<string>): string {
   for (let n = 2; ; n++) if (!taken.has(`${label}-${n}`)) return `${label}-${n}`;
 }
 
-const UNIT_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-
-/** `30s`, `10m`, `2h`, `1d` in milliseconds; undefined for anything else. */
-export function spanOf(text: string): number | undefined {
-  const match = /^(\d+(?:\.\d+)?)\s*([smhd])$/i.exec(text.trim());
-  return match === null ? undefined : Number(match[1]) * UNIT_MS[match[2]!.toLowerCase()]!;
-}
-
 /** `waits until 14:20`, in this computer's time; with the date when that isn't today. */
 export function waitsUntil(dueAt: string, now = new Date()): string {
   const at = new Date(dueAt);
@@ -159,7 +152,7 @@ export function stepOfCall(
         onError: { retries: 0, then: 'end' },
       };
     case 'ask': {
-      const afterMs = call.after === undefined ? undefined : spanOf(call.after);
+      const afterMs = call.after === undefined ? undefined : readSpan(call.after);
       return {
         ...base,
         gives: [],
@@ -176,7 +169,7 @@ export function stepOfCall(
         actor: { kind: 'harness', what: 'wait' },
         gives: [],
         onError: { retries: 0, then: 'end' },
-        timeout: { after: call.text, afterMs: spanOf(call.text)!, then: 'done' },
+        timeout: { after: call.text, afterMs: readSpan(call.text)!, then: 'done' },
       };
     case 'flow':
     case 'merge':
@@ -205,14 +198,6 @@ export function stepOfCall(
       };
     }
   }
-}
-
-/** What a finished call gives the script; `null` for an agent that failed. */
-export interface CallResult {
-  id: string;
-  /** Its step's name, for `before` and what a person reads. */
-  step: string;
-  value: unknown;
 }
 
 /** One finished call as the ledger holds it: its answer, and what its step gave. */

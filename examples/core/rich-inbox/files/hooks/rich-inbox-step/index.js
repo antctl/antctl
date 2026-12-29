@@ -20,7 +20,7 @@ export function after(event) {
     ...(body.run ? [`- asked from run ${short(body.run)}`] : []),
     `- the request itself: \`${COMMAND} ledger show ${request}\``,
     `Waiting on it: ${task ? `task ${task}` : 'its asker'}.`,
-    `How to answer: \`${COMMAND} decide ${request} <answer> --why <why>\`.`,
+    `How to answer: \`${COMMAND} answer ${request} <answer> --why <why>\`.`,
   ];
   return { actions: [{ type: 'notice', text: lines.join('\n') }] };
 }

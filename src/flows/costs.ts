@@ -1,13 +1,27 @@
 // What a flow step is forecast to cost (P24 point 6, P26 point 12): the step's own history per
 // `<flow>/<step>` when its entries have run, else the lane's own per-run range from the usage
-// rows `stats --cost` reads. Only money the tool reported in dollars
-// counts; a run with no dollar figure isn't a run of the range.
+// rows `stats --cost` reads, worked out twice: in tokens, which people see, and in dollars, which
+// `--json` keeps. A run that reported no such figure isn't a run of the range.
 import { currencyOf } from '../scorecard/cost.js';
+import { usageTokens } from '../scorecard/tokens.js';
 import type { UsageRow } from '../ledger/ledger.js';
 import type { CostRange } from './dry-run.js';
 import type { ParsedStep } from './parse.js';
 
-/** A lane's cost per run, in dollars. */
+/** What one usage row counts for. */
+type Measure = (row: UsageRow) => number;
+
+const dollarsOf: Measure = (row) =>
+  Object.entries(row.amounts).reduce(
+    (sum, [name, value]) =>
+      currencyOf(name) === 'USD' && Number.isFinite(value) ? sum + value : sum,
+    0,
+  );
+
+/** The tokens of one usage row. */
+export const tokensOf: Measure = (row) => usageTokens([row]);
+
+/** A lane's cost per run, in dollars (or tokens). */
 export interface LaneCost {
   low: number;
   high: number;
@@ -15,13 +29,13 @@ export interface LaneCost {
 }
 
 /** Each lane's lowest and highest cost of one run, from `rows`. */
-export function laneCosts(rows: readonly UsageRow[]): Map<string, LaneCost> {
+export function laneCosts(
+  rows: readonly UsageRow[],
+  measure: Measure = dollarsOf,
+): Map<string, LaneCost> {
   const perRun = new Map<string, { lane: string; dollars: number }>();
   for (const row of rows) {
-    let dollars = 0;
-    for (const [name, value] of Object.entries(row.amounts)) {
-      if (currencyOf(name) === 'USD' && Number.isFinite(value)) dollars += value;
-    }
+    const dollars = measure(row);
     if (dollars <= 0) continue;
     const seen = perRun.get(row.run);
     perRun.set(row.run, { lane: row.lane, dollars: (seen?.dollars ?? 0) + dollars });
@@ -46,16 +60,14 @@ export function laneCosts(rows: readonly UsageRow[]): Map<string, LaneCost> {
  */
 export function stepCosts(
   rows: readonly (UsageRow & { taskKind: string | null })[],
+  measure: Measure = dollarsOf,
 ): Map<string, LaneCost> {
   const kindOfTask = new Map<string, string>();
   const perTask = new Map<string, number>();
   for (const row of rows) {
     if (row.task === null || row.taskKind === null || !row.taskKind.includes('/')) continue;
     kindOfTask.set(row.task, row.taskKind);
-    let dollars = 0;
-    for (const [name, value] of Object.entries(row.amounts)) {
-      if (currencyOf(name) === 'USD' && Number.isFinite(value)) dollars += value;
-    }
+    const dollars = measure(row);
     if (dollars > 0) perTask.set(row.task, (perTask.get(row.task) ?? 0) + dollars);
   }
   const out = new Map<string, LaneCost>();

@@ -154,6 +154,12 @@ async function noteUpdate(ctx: Context, ledger: Ledger): Promise<void> {
   }
 }
 
+/** Wakes the helper, so it acts on what was just written; with no helper nothing is sent. */
+export async function pokeDaemon(ledger: Ledger): Promise<void> {
+  const daemon = await ledger.daemon();
+  if (daemon?.pipe) await (await import('../pipe/client.js')).pokePipe(daemon.pipe);
+}
+
 /**
  * Opens your colony's ledger as the caller, takes today's snapshot if it's missing, records your
  * folder's changes if asked, runs `fn`, and closes the ledger again. The daemon takes the snapshot
@@ -192,10 +198,7 @@ export async function withLedger<T>(
       for (const line of redactionNotices(recorded)) ctx.io.stderr(`${line}\n`);
     }
     const result = await fn(ledger);
-    if (options.poke) {
-      const daemon = await ledger.daemon();
-      if (daemon?.pipe) await (await import('../pipe/client.js')).pokePipe(daemon.pipe);
-    }
+    if (options.poke) await pokeDaemon(ledger);
     return result;
   } finally {
     await ledger.close();
@@ -210,7 +213,7 @@ function injected<T>(
 ): Promise<T> {
   if (options.snapshot !== false) throw new InjectedLedgerError('take a snapshot');
   if (options.record) throw new InjectedLedgerError("record your folder's changes");
-  if (options.poke) throw new InjectedLedgerError('poke the daemon');
+  if (options.poke) throw new InjectedLedgerError('poke the background helper');
   return fn(ledger);
 }
 

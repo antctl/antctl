@@ -309,13 +309,14 @@ async function consoleTimes() {
   term.onData((d) => {
     text += d;
     const now = performance.now();
-    // The frame's own words: its title, then the first full view (its bottom bar).
+    // The frame's own words: its title, then the first full view (its bottom bar, or the first screen).
     // What it prints after `q` is no view.
     if (quitAt === undefined) {
       // A word in two colours has their codes inside it.
       const plain = stripVTControlCharacters(text);
       if (first === undefined && /antctl/.test(plain)) first = now - started;
-      if (settled === undefined && /select/.test(plain)) settled = now - started;
+      if (settled === undefined && /select|Nothing has run in this folder yet/.test(plain))
+        settled = now - started;
     }
     if (closedAt === undefined && quitAt !== undefined && /UI closed/.test(text)) closedAt = now;
   });

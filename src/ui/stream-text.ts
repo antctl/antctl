@@ -1,3 +1,4 @@
+import { tookText } from '../units.js';
 // An agent tool's event stream made readable for the terminal pane (P38): a run started with JSON
 // events out (e.g. Claude Code's stream-json) shows them as what the agent said, each tool it
 // called with its key argument, a short line of each result, and how the turn ended. Lines a
@@ -47,10 +48,6 @@ function resultText(content: unknown): string {
   return '';
 }
 
-function seconds(ms: unknown): string {
-  return typeof ms === 'number' ? ` · ${Math.max(1, Math.round(ms / 1000))}s` : '';
-}
-
 /** The lines one event shows as; none for the ones that only matter to the harness. */
 function eventLines(event: Json): string[] {
   const message = isObject(event.message) ? event.message : undefined;
@@ -85,8 +82,8 @@ function eventLines(event: Json): string[] {
       return [
         '',
         failed
-          ? `${RED}✗ the turn ended: ${String(event.subtype ?? 'error')}${seconds(event.duration_ms)}${OFF}`
-          : `${GREEN}✓ the turn ended${seconds(event.duration_ms)}${turns}${OFF}`,
+          ? `${RED}✗ the turn ended: ${String(event.subtype ?? 'error')}${tookText(event.duration_ms)}${OFF}`
+          : `${GREEN}✓ the turn ended${tookText(event.duration_ms)}${turns}${OFF}`,
       ];
     }
     default: {

@@ -3,7 +3,7 @@
 schema = 1
 name = "rich-inbox"
 kind = "setup"
-version = "1.0.0"
+version = "1.0.1"
 {{command}} = ">=0.0.0"
 description = "Every request to you shows the question, why, evidence, a recommendation, what waits and how to answer"
 parts = [{ kind = "hook", name = "rich-inbox-step" }]

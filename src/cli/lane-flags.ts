@@ -111,8 +111,6 @@ export const flagsCommand: CommandSpec = {
   name: 'flags',
   summary: `show or set a tool's "don't ask" flags; only you can change them`,
   needsHome: true,
-  yours: changes,
-  hardToUndo: changes,
   terminal: (args, options) => (changes(args, options) ? { kind: 'prompt' } : undefined),
   configure(command) {
     command

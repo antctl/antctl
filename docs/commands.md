@@ -23,8 +23,7 @@ These options work on every command:
 | `goal`                 | Add a goal, set its priority, cancel it or close it.                |
 | `plan <goal>`          | Write or change a goal's plan.                                      |
 | `inbox`                | List your inbox, or dismiss an item.                                |
-| `decide <id> <answer>` | Answer a request addressed to you.                                  |
-| `answer <id> [answer]` | Answer a question an agent asked you.                               |
+| `answer <id> [answer]` | Answer what waits for you: a question, a flow's step, a held run, a proposal. |
 | `message`              | Send a message to a person, a process or yourself.                  |
 | `outputs`              | List what tasks produced and where each output is.                  |
 | `watch`                | Follow an agent live.                                               |
@@ -56,7 +55,7 @@ A passed check isn't proof: the agent can edit what the command runs, its tests 
 
 A process given a job with `assign` does it for whoever asked: the report goes to them. Without `--task` it does its usual job.
 
-`answer` and `flow answer` take `--note "<text>"`: when a flow's step waits for you, the next step gets your note too, for example what to change.
+For a held flow run, the answer is the step to go on at (a flow written as a script: `go`), or `end`. `answer` takes `--note "<text>"`: when a flow's step waits for you, the next step gets your note too, for example what to change.
 
 While a task runs, `task <id>` shows what its agent does now and did last. `watch <task> --last <n>` also lists what it did in the turn it is in, and the commands still running.
 
@@ -136,7 +135,7 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 
 | Command    | What it does                                                             |
 | ---------- | ------------------------------------------------------------------------ |
-| `status`   | What runs, what needs you, goals, the team and the models per tool.      |
+| `status`   | What waits for you, what runs, what is done, your plans (`--all`: more). |
 | `tree`     | A folder's work as a tree.                                               |
 | `here`     | What runs in this folder, what waits, what's new. `--full` shows all.    |
 | `ui`       | Open the UI.                                                             |

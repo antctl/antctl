@@ -356,7 +356,9 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     gone.abort();
     expect(answer).toMatchObject({ type: 'wait', kind: 'task', outcome: 'not-starting' });
     expect(Date.now() - started).toBeLessThan(8_000);
-    expect((answer as { result: { why: string } }).result.why).toContain('no daemon is running');
+    expect((answer as { result: { why: string } }).result.why).toContain(
+      'no background helper is running',
+    );
   });
 
   it('the local wait exits 1 at once with the fix, in text and in --json', async () => {
@@ -366,8 +368,8 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     const text = await cli(home, ['wait', task.slice(-8), '--timeout', '60s']);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(text.code).toBe(1);
-    expect(text.stdout).toContain('not-starting: no daemon is running');
-    expect(text.stderr).toContain("the work won't start: no daemon is running");
+    expect(text.stdout).toContain('not-starting: no background helper is running');
+    expect(text.stderr).toContain("the work won't start: no background helper is running");
     expect(text.stderr).toContain('antctl daemon --detach');
     const json = await cli(home, ['wait', task.slice(-8), '--json']);
     expect(json.code).toBe(1);
@@ -401,7 +403,8 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     await withCore(home, (ledger) => ledger.takeLease('daemon'));
     const file = path.join(home, 'flows', 'job.toml');
     writeFileSync(file, '[[step]]\nwho = "ana"\ndoes = "Look."\n');
-    const stopped = /everything is stopped \(by you, .+\).*antctl resume/;
+    // The line may wrap to the terminal's width, but never inside the command.
+    const stopped = /everything is stopped \(by you, .+\).*\s+`antctl resume`/;
     const all = async (): Promise<string[]> => {
       const given = await cli(home, ['assign', 'ana', '--task', 'go']);
       const flow = await cli(home, ['flow', 'start', '-f', file]);

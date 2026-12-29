@@ -66,7 +66,7 @@ describe(`${COMMAND} wait <run> (FR-18.50)`, () => {
     expect(text.code).toBe(1);
     expect(text.stdout).toContain('outcome: you');
     expect(text.stdout).toContain('Pick one.');
-    expect(text.stdout).toContain('yes|no');
+    expect(text.stdout).toContain('(answers: yes, no)');
     expect(text.stdout).toContain(`${COMMAND} answer`);
 
     // One that waits already is given at once, by the run's short id too, and nothing is written.
@@ -80,7 +80,7 @@ describe(`${COMMAND} wait <run> (FR-18.50)`, () => {
     };
     expect(parsed).toMatchObject({ outcome: 'you', timed_out: false });
     expect(parsed.asks.join('\n')).toContain('Pick one.');
-    expect(parsed.asks.join('\n')).toContain('yes|no');
+    expect(parsed.asks.join('\n')).toContain('(answers: yes, no)');
     expect(await ledger.historyEnd()).toBe(before);
     // The step still waits for its answer, and the run goes on with it.
     const answered = await cli(home, ['flow', 'answer', run.id, 'yes']);
@@ -123,8 +123,9 @@ describe(`${COMMAND} wait <run> (FR-18.50)`, () => {
     expect(held.stdout).toContain('held (blocked)');
     expect(held.stdout).toContain('outcome: held');
     expect(held.stdout).toContain('holds at a: blocked');
-    expect(held.stdout).toContain('flow answer');
-    expect(held.stdout).toContain('flow stop');
+    const id = (await ledger.requests({ state: 'open' })).find((one) => one.goal === run.goal)!.id;
+    expect(held.stdout).toContain(`${COMMAND} answer ${id.slice(-8)} "<step>"`);
+    expect(held.stdout).toContain(`${COMMAND} flow stop ${run.id.slice(-8)}`);
   });
 
   it('with --timeout returns the current state, says that the time was up and changes nothing', async () => {

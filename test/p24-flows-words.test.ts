@@ -839,12 +839,13 @@ describe('create flow, flow list, explain and --dry-run (P24 points 5 to 8)', ()
     const text = await ok(home, ['flow', 'start', 'small', '--dry-run', '--input', 'hello']);
     expect(text).toMatch(/^Flow small/m);
     expect(text).toMatch(/Dry run: nothing starts\./);
-    expect(text).toMatch(/think: calls a model; cost no history/);
+    expect(text).toMatch(/think: calls a model; tokens no history/);
     expect(text).toMatch(
       /defaults: tools are the actor's own setting; base is slim below full, else full; answers are done; next goes to decide/,
     );
-    expect(text).toMatch(/Cost: no history for any model step\./);
-    expect(text).toMatch(/Input: 5 bytes, inlined\./);
+    expect(text).toMatch(/Tokens: no history for any model step\./);
+    expect(text).toMatch(/Input: 5 B, inlined\./);
+    expect(text).not.toMatch(/\$\d/);
     expect(text).toMatch(/Can't be forecast\n\s+decide: it goes back to an earlier step/);
     // Nothing started: no flow run exists.
     expect(await ok(home, ['flow', 'runs'])).toMatch(/no flow runs yet/);
@@ -866,7 +867,7 @@ describe('create flow, flow list, explain and --dry-run (P24 points 5 to 8)', ()
     const big = path.join(tempDir(), 'big.txt');
     writeFileSync(big, 'x'.repeat(40 * 1024));
     const text = await ok(home, ['flow', 'start', 'small', '--dry-run', '--input-file', big]);
-    expect(text).toMatch(/Input: 40(\.0)? kB, over 32(.0)? kB/);
+    expect(text).toMatch(/Input: 40 KB, over 32 KB/);
   });
 
   it('`flow start --dry-run` lists a cmd step and full tools, and runs no model for a cmd step', async () => {
@@ -875,7 +876,7 @@ describe('create flow, flow list, explain and --dry-run (P24 points 5 to 8)', ()
       '[[step]]\nid = "run"\ncmd = "pnpm test"\n\n[[step]]\nid = "fix"\nwho = "claude-code/haiku"\ntools = "full"\n';
     await withStdin(home, ['create', 'flow', 'ops', '-f', '-'], source);
     const text = await ok(home, ['flow', 'start', 'ops', '--dry-run']);
-    expect(text).toMatch(/run: no model call; cost none/);
+    expect(text).toMatch(/run: no model call; tokens none/);
     expect(text).toMatch(/Runs a command: run \(listed, never blocked\)/);
     expect(text).toMatch(/Full tools: fix \(listed, never blocked\)/);
   });

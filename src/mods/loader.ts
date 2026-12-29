@@ -322,6 +322,3 @@ export function effectiveParts(layers: Part[][]): Map<string, Resolution> {
   }
   return result;
 }
-
-/** Every kind, for listing. */
-export const ALL_KINDS: readonly Kind[] = KINDS;

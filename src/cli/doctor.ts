@@ -484,22 +484,30 @@ export async function doctorChecks(ctx: Context, options: DoctorOptions = {}): P
   return { findings, reports, settings };
 }
 
+/** What of the checks is for you to do something about: the rest is behind `--verbose`. */
+const waitsForYou = (finding: Finding): boolean =>
+  finding.level === 'problem' ||
+  finding.level === 'warning' ||
+  // A newer version, which only you can install, and a built-in trigger that keeps failing: nothing else says so.
+  (finding.level === 'info' && ['version', 'git'].includes(finding.check));
+
 /** Runs the checks and prints one line each, or the list as JSON with `--json`. */
 export async function printDoctor(ctx: Context, verbose = false): Promise<DoctorRun> {
   const run = await doctorChecks(ctx);
   if (ctx.json) {
     ctx.io.stdout(`${JSON.stringify(run.findings, null, 2)}\n`);
   } else {
-    // Notes (what you can't act on) only with `--verbose` (P30 point 4).
-    const shown = run.findings.filter((finding) => verbose || finding.level !== 'note');
-    const hidden = run.findings.length - shown.length;
+    const shown = verbose ? run.findings : run.findings.filter(waitsForYou);
     ctx.io.stdout(shown.map((finding) => `${findingLine(finding)}\n`).join(''));
-    if (hidden > 0) {
+    if (verbose) {
+      ctx.io.stdout(`to use only cheap models: \`${COMMAND} lane cap all cheap\`\n`);
+    } else {
+      const all = `${run.findings.length} checks`;
+      const well = !run.findings.some((one) => one.level === 'problem' || one.level === 'warning');
       ctx.io.stdout(
-        `${hidden} note${hidden === 1 ? '' : 's'} you can't act on: \`${COMMAND} doctor --verbose\` shows ${hidden === 1 ? 'it' : 'them'}\n`,
+        `${well ? `all well: ${all}` : `${all}, the rest are fine`} (\`${COMMAND} doctor --verbose\` shows every one)\n`,
       );
     }
-    ctx.io.stdout(`to use only cheap models: \`${COMMAND} lane cap all cheap\`\n`);
   }
   return run;
 }
@@ -516,7 +524,7 @@ export const doctorCommand: CommandSpec = {
   summary: `check this machine and your agent tools (sets up your folder first if it's new)`,
   needsHome: false,
   configure(command) {
-    command.option('--verbose', "also show the notes you can't act on, and every tool's details");
+    command.option('--verbose', 'show every check, not only what there is to do something about');
   },
   async run(ctx, _args, options) {
     // A fresh default folder is set up as any first command does, then checked (P30 point 4).

@@ -169,7 +169,7 @@ describe('antctl task and wait show the result (FR-09.31, FR-12.31, FR-13.22)', 
     // It doesn't sit until the timeout: nothing can run the task, so it fails right away.
     expect(Date.now() - started).toBeLessThan(15_000);
     expect(result.code).toBe(EXIT.failed);
-    expect(result.stderr).toContain("won't start: no daemon is running");
+    expect(result.stderr).toContain("won't start: no background helper is running");
     expect(result.stderr).toContain('daemon --detach');
     expect(JSON.parse(result.stdout)).toMatchObject({
       outcome: 'not-starting',

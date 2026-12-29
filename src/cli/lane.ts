@@ -190,25 +190,6 @@ const resumeCommand: CommandSpec = {
   },
 };
 
-const toggleCommand: CommandSpec = {
-  name: 'toggle',
-  summary: "switch a model's whole tool off, or on again when all its models are off",
-  needsHome: true,
-  configure(command) {
-    command.argument('<lane>', 'a model or a tool; the tool of the model is switched');
-  },
-  async run(ctx, args, options) {
-    const name = String(args[0]);
-    const named = await lanesNamed(ctx, name);
-    const { file } = await readLanes(ctx.home.dir);
-    const tool = named.tool ?? file.lanes[named.lanes[0]!]!.tool;
-    const lanes = Object.entries(file.lanes).filter(([, lane]) => lane.tool === tool);
-    const states = await withLedger(ctx, (ledger) => ledger.laneStates());
-    const off = lanes.every(([lane]) => states.get(lane)?.state === 'paused');
-    await (off ? resumeCommand : pauseCommand).run(ctx, [tool], options);
-  },
-};
-
 // `antctl lane cap <tool> cheap|mid|all` (FR-08.27): which tiers of a tool's lanes may get work.
 const capCommand: CommandSpec = {
   name: 'cap',
@@ -332,7 +313,7 @@ const tierCommand: CommandSpec = {
   },
 };
 
-// `antctl lane pause|resume|toggle <lane or tool>` (P03 phase 3; FR-08.08): recorded in the ledger with who did it.
+// `antctl lane pause|resume <lane or tool>` (P03 phase 3; FR-08.08): recorded in the ledger with who did it.
 export const laneCommand: CommandSpec = {
   name: 'lane',
   summary: `pause or resume a model, or all of a tool's; \`lane cap all cheap\` uses only cheap models`,
@@ -340,7 +321,6 @@ export const laneCommand: CommandSpec = {
   subcommands: [
     pauseCommand,
     resumeCommand,
-    toggleCommand,
     tierCommand,
     capCommand,
     flagsCommand,

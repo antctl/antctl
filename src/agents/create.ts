@@ -50,7 +50,8 @@ import { exampleOfFiles, filesHash, partFoldersIn } from '../example/manifest.js
 import { kindOfFolder } from '../mods/kinds.js';
 import { scheduleProblem } from './schedule.js';
 import { addProject, type AddedProject } from './project.js';
-import { folderWithin, projectOfFolder } from '../sync/proposals.js';
+import { projectOfFolder } from '../sync/proposals.js';
+import { folderWithin } from '../files/folders.js';
 
 /** What creating checks against: your colony's lanes, parts and the ledger. */
 export interface CreateEnv {

@@ -12,6 +12,10 @@ import { core, fleet, ok } from './goal-helpers.js';
 import { REPO_DIR } from './helpers.js';
 import { answerReport, endEntry, openEntry, startFlow, TWO_STEPS } from './p26-helpers.js';
 import { projectFolder } from './work-helpers.js';
+import { NO_DISK_WAIT_ENV } from '../src/name.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {

@@ -105,8 +105,8 @@ antctl flow check <name>          # errors and warnings, with the line and how t
 antctl flow start <name>          # start a run (--dry-run shows what a start would do; --budget 2M limits a script's tokens)
 antctl flow runs                  # your flow runs, newest first
 antctl flow show <run>            # each step's state, answer, cost and outputs
-antctl flow wait <run>            # wait until the run is done; --until you also stops when a step waits for you
-antctl flow answer <run> <text>   # answer a step that is for you; --note "<text>" tells the next step more
+antctl wait <run>                 # wait until the run ends, a step waits for you or it is held
+antctl answer <run> <text>        # answer a step that is for you; --note "<text>" tells the next step more
 antctl flow output <run> [name]   # a run's latest output of that name
 antctl flow change <run> -f <file> # give a script's run a repaired script; what is done is kept
 antctl flow parts                 # flows and steps other work can take in

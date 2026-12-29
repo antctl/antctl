@@ -1,6 +1,6 @@
 // P30 point 2 (docs/plans/P30-r09-fixes.md): what "needs you" counts (FR-12.36) and what a merge does
 // to its task's items (FR-06.24, FR-06.25). Needs you counts decisions, requests, questions and held
-// tasks; reports and notices of finished work are listed under finished; a merge clears its task's
+// tasks ("waits for you"); reports and notices of finished work are listed under finished; a merge clears its task's
 // items, an undo records itself, and a second merge after an undo applies the change again.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -46,9 +46,11 @@ describe('what "needs you" counts (FR-12.36, P30 point 2)', () => {
     const second = await finishedIn(f.home, f.repo, f.main, { title: 'job two', file: 'b.txt' });
     expect(await needsYou(f.home)).toBe(0);
     const status = (await withGit(f.home, ['status'])).stdout;
-    expect(status).not.toMatch(/^needs you:/m);
+    expect(status).not.toMatch(/^waits for you/m);
+    expect(status).not.toMatch(/^to decide/m);
+    expect(status).toMatch(/^done since you last looked \(2\)/m);
     const inbox = (await withGit(f.home, ['inbox'])).stdout;
-    expect(inbox).toMatch(/^needs you: nothing$/m);
+    expect(inbox).toMatch(/^waits for you: nothing$/m);
     expect(inbox).toMatch(/^finished: \d+ items?$/m);
     const [needs, finished] = inbox.split(/^finished:.*$/m);
     expect(needs).not.toContain('task ');
@@ -59,26 +61,26 @@ describe('what "needs you" counts (FR-12.36, P30 point 2)', () => {
     for (const item of await inboxJson(f.home)) expect(item.standing).toBe('finished');
   });
 
-  it('a request an agent raised counts, with its question word for word and the id decide takes', async () => {
+  it('a request an agent raised counts, with its question word for word and the id answer takes', async () => {
     const f = await finishedGit();
     const question = 'Which database should the shop use, and is SQLite enough? (yes/no)';
     const asked = await askedQuestion(f.home, question);
     // The finished job is not counted; the request is.
     expect(await needsYou(f.home)).toBe(1);
     const inbox = (await withGit(f.home, ['inbox'])).stdout;
-    expect(inbox).toMatch(/^needs you: 1 item$/m);
+    expect(inbox).toMatch(/^waits for you: 1 item$/m);
     const request = inbox.split(/^finished:.*$/m)[0]!;
     expect(request).toContain(question);
     expect(request).toContain(`${asked.request.slice(-8)}  `);
-    expect(request).toContain(`antctl decide ${asked.request.slice(-8)} "<answer>"`);
+    expect(request).toContain(`antctl answer ${asked.request.slice(-8)} "<answer>"`);
     const items = await inboxJson(f.home);
     const item = items.find((one) => one.kind === 'request')!;
     expect(item.standing).toBe('needs-you');
     expect(item.decideId).toBe(asked.request);
     expect(item.text).toBe(question);
-    // The id it shows is the one decide takes: answering with it works.
-    const decided = await withGit(f.home, ['decide', asked.request.slice(-8), 'SQLite']);
-    expect(decided.code, decided.stderr).toBe(0);
+    // The id it shows is the one answer takes: answering with it works.
+    const answered = await withGit(f.home, ['answer', asked.request.slice(-8), 'SQLite']);
+    expect(answered.code, answered.stderr).toBe(0);
     expect(await needsYou(f.home)).toBe(0);
   });
 
@@ -107,8 +109,9 @@ describe('what "needs you" counts (FR-12.36, P30 point 2)', () => {
     expect(task).toContain('state: waiting-decision');
     expect(task).toContain(`it asks: ${question}`);
     const status = (await withGit(f.home, ['status'])).stdout;
-    expect(status).toMatch(/^waiting for you \(1\):$/m);
-    expect(status).toContain(`- ${question}: antctl decide ${asked.request.slice(-8)}`);
+    expect(status).toMatch(/^waits for you \(1\)$/m);
+    expect(status).toContain(`  ${asked.request.slice(-8)}  ana: ${question}\n`);
+    expect(status).toContain('  answer one: antctl answer <id> "<answer>"\n');
     // It never says what the question is "about".
     expect(status + task).not.toMatch(/\babout\b.*\b(config|database|merge)\b/i);
   });
@@ -122,7 +125,7 @@ describe('what "needs you" counts (FR-12.36, P30 point 2)', () => {
     expect(held.length).toBeGreaterThan(0);
     expect(held.every((one) => one.standing === 'to-decide')).toBe(true);
     const inbox = (await withGit(f.home, ['inbox'])).stdout;
-    expect(inbox).toMatch(/^needs you: nothing$/m);
+    expect(inbox).toMatch(/^waits for you: nothing$/m);
     expect(inbox).toMatch(/^to decide /m);
     expect(inbox).toContain(`antctl task ${task.slice(-8)} retry|accept|fail|drop`);
   });
@@ -134,8 +137,9 @@ describe('what "needs you" counts (FR-12.36, P30 point 2)', () => {
     await heldTask(f.home);
     expect(await needsYou(f.home)).toBe(1);
     const text = (await withGit(f.home, ['status'])).stdout;
-    expect(text).toMatch(/^needs you: 1 in your inbox/m);
-    expect(text).toMatch(/^waiting for you \(1\):$/m);
+    expect(text).toMatch(/^waits for you \(1\)$/m);
+    expect(text).toMatch(/^to decide \(1\)$/m);
+    expect(text).toMatch(/^done since you last looked \(2\)/m);
   });
 });
 
@@ -150,7 +154,9 @@ describe('a merge clears its items, an undo records itself (FR-06.24, P30 point 
     const task = (await withGit(f.home, ['task', f.short])).stdout;
     expect(task).toMatch(/^\s*merge: merged$/m);
     const since = (await withGit(f.home, ['status'])).stdout;
-    expect(since).toContain(`(task ${f.short}): merged`);
+    expect(since).toMatch(/^done since you last looked \(1\)/m);
+    expect(since).toContain('nothing to do about them: `antctl tree` lists them');
+    expect(since).not.toContain(`antctl merge ${f.short}`);
     expect(await needsYou(f.home)).toBe(0);
   });
 
@@ -239,7 +245,7 @@ describe('a merge clears its items, an undo records itself (FR-06.24, P30 point 
     expect((await withGit(f.home, ['status'])).stdout).toContain(`antctl merge ${f.short}`);
     await withGit(f.home, ['merge', f.short]);
     const text = (await withGit(f.home, ['status'])).stdout;
-    expect(text).toContain(`(task ${f.short}): merged`);
+    expect(text).toContain('nothing to do about them: `antctl tree` lists them');
     expect(text).not.toContain(`antctl merge ${f.short}`);
   });
 });

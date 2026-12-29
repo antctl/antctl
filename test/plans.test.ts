@@ -455,8 +455,8 @@ describe('`antctl status` for goals (FR-12.17)', () => {
     } finally {
       await ledger.close();
     }
-    const overview = await ok(home, ['status']);
-    // Priority and planner are behind --lanes (P30 point 3); the default adds when it was given.
+    const overview = await ok(home, ['status', '--all']);
+    // Priority and planner are behind --lanes (P30 point 3); --all adds when it was given.
     expect(overview).toMatch(new RegExp(`${acme.slice(-8)}\\s+in-progress\\s+acme\\s+2 of 2`));
     expect(await ok(home, ['status', '--lanes'])).toMatch(
       new RegExp(`${acme.slice(-8)}\\s+in-progress\\s+urgent\\s+you\\s+acme\\s+2 of 2`),

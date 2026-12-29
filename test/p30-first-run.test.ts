@@ -50,11 +50,14 @@ describe('the first run puts its welcome on stderr (FR-15.22, FR-15.29, P30 poin
       expect(first.code, first.stderr).toBe(0);
       expect(() => JSON.parse(first.stdout)).not.toThrow();
       expect(first.stdout.trimStart().startsWith('{')).toBe(true);
-      expect(first.stderr).toMatch(/^welcome to antctl: set up in /);
+      // Said at once, before the seconds the set-up takes.
+      expect(first.stderr).toMatch(
+        /^setting up antctl, about 10 seconds…\nwelcome to antctl: set up in /,
+      );
       expect(first.stderr).toContain('next: antctl assign "<job>"');
       expect(existsSync(mainColony(first.homedir))).toBe(true);
-      // One welcome line and the one next step: two lines, said once.
-      expect(first.stderr.trimEnd().split('\n')).toHaveLength(2);
+      // That it is setting up, one welcome line and the one next step: three lines, said once.
+      expect(first.stderr.trimEnd().split('\n')).toHaveLength(3);
       const again = await onNewMachine(['status', '--json'], first.homedir);
       expect(JSON.parse(again.stdout)).toEqual(JSON.parse(first.stdout));
       expect(again.stderr).toBe('');
@@ -69,7 +72,7 @@ describe('the first run puts its welcome on stderr (FR-15.22, FR-15.29, P30 poin
       expect(first.code, first.stderr).toBe(0);
       expect(first.stdout).not.toContain('welcome');
       expect(first.stderr).toContain('welcome to antctl');
-      expect(first.stderr.trimEnd().split('\n')).toHaveLength(2);
+      expect(first.stderr.trimEnd().split('\n')).toHaveLength(3);
     },
     SLOW,
   );
@@ -114,9 +117,12 @@ describe('doctor in a fresh folder sets it up (FR-15.31, P30 point 4)', () => {
       // isn't about the colony.
       const aboutColony = everything.replace(/^warning {2}no lanes in lanes\.toml.*$/m, '');
       expect(aboutColony).not.toMatch(/run `?antctl init/i);
-      expect(result.stdout).toMatch(/^ok {7}colony .*main, writable$/m);
       expect(result.stdout).not.toMatch(/^(problem|error)\b/m);
       expect(result.stderr).toContain('welcome to antctl');
+      // The fine checks, the colony's among them, are listed with --verbose only.
+      expect(result.stdout).not.toMatch(/^ok /m);
+      const all = await onNewMachine(['doctor', '--verbose'], result.homedir);
+      expect(all.stdout).toMatch(/^ok {7}colony .*main, writable$/m);
     },
     SLOW,
   );
@@ -128,22 +134,27 @@ describe('doctor’s notes (FR-15.32, P30 point 4)', () => {
   let verbose = '';
   beforeAll(async () => {
     home = await fleet(['ana']);
+    // The first run may add lanes, so both runs compared look at the same colony.
+    await withGit(home, ['doctor']);
     plain = (await withGit(home, ['doctor'])).stdout;
     verbose = (await withGit(home, ['doctor', '--verbose'])).stdout;
   }, SLOW);
 
-  it('a note shows only with --verbose, and the plain run counts them and says how to see them', async () => {
-    expect(plain).not.toMatch(/^note /m);
+  it('a note shows only with --verbose, and the plain run counts the checks and says how to see them', async () => {
+    expect(plain).not.toMatch(/^(note|ok) /m);
     const notes = verbose.split('\n').filter((line) => line.startsWith('note '));
     expect(notes.length).toBeGreaterThan(0);
     for (const note of notes) expect(plain).not.toContain(note);
+    const checks = verbose
+      .split('\n')
+      .filter((line) => /^(ok|note|info|warning|problem) /.test(line));
     expect(plain).toMatch(
       new RegExp(
-        `^${notes.length} notes? you can't act on: \`antctl doctor --verbose\` shows them$`,
+        `^(all well: ${checks.length} checks|${checks.length} checks, the rest are fine) \\(\`antctl doctor --verbose\` shows every one\\)$`,
         'm',
       ),
     );
-    expect(verbose).not.toMatch(/notes? you can't act on/);
+    expect(verbose).not.toContain('shows every one');
   });
 
   it('the details of what agents can reach are with --verbose only', async () => {
@@ -159,7 +170,7 @@ describe('doctor’s notes (FR-15.32, P30 point 4)', () => {
   });
 
   it('doctor and --help both name `antctl lane cap all cheap` (FR-15.30, FR-15.32)', async () => {
-    expect(plain).toContain('`antctl lane cap all cheap`');
+    expect(verbose).toContain('`antctl lane cap all cheap`');
     expect((await withGit(home, ['--help'])).stdout).toContain('`antctl lane cap all cheap`');
   });
 });

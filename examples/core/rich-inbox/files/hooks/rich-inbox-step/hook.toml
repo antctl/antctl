@@ -3,12 +3,12 @@
 schema = 1
 name = "rich-inbox-step"
 kind = "hook"
-version = "1.0.0"
+version = "1.0.1"
 description = "Adds the ledger's evidence and how to answer to each request raised to you"
 {{command}} = ">=0.0.0"
 entry = "index.js"
 example = "core/rich-inbox"
-example_version = "1.0.0"
+example_version = "1.0.1"
 
 [hook]
 events = ["request.raised"]

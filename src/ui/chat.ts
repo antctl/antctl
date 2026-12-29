@@ -7,6 +7,7 @@ import { redactText } from '../redact/redact.js';
 import { plainText, resultText, toolCall } from '../runs/doing.js';
 import { fit, takeCols, textWidth, wrapText } from './lines.js';
 import type { Line, Tone } from './model.js';
+import { tookText } from '../units.js';
 
 /** One use of a tool: `ok` is undefined while it runs, null when the tool didn't say. */
 export interface ToolUse {
@@ -91,9 +92,6 @@ const oneLine = (text: string): string => {
     .trim();
   return line.length > RESULT_CHARS ? `${line.slice(0, RESULT_CHARS)}…` : line;
 };
-
-const seconds = (ms: unknown): string =>
-  typeof ms === 'number' ? ` · ${Math.max(1, Math.round(ms / 1000))}s` : '';
 
 /** A run's chat, filled by the lines of its log in order. */
 export class Chat {
@@ -230,7 +228,7 @@ export class Chat {
       const failed = event.is_error === true || event.subtype !== 'success';
       if (!failed) {
         const steps = typeof event.num_turns === 'number' ? ` · ${event.num_turns} steps` : '';
-        return this.turnEnded(`✓ the turn ended${seconds(event.duration_ms)}${steps}`, 'ok');
+        return this.turnEnded(`✓ the turn ended${tookText(event.duration_ms)}${steps}`, 'ok');
       }
       const why = [
         event.subtype === 'success' ? '' : event.subtype,
@@ -471,6 +469,72 @@ export function textLines(text: string, width: number, tone?: Tone): Line[] {
   });
 }
 
+/** Bold marked in a line of an agent's message, outside code: `**like this**` or `__like this__`. */
+const BOLD = /(`[^`]*`)|(?<![\w*])(\*\*|__)(?=\S)(.+?)(?<=\S)\2(?![\w*])/g;
+
+/** A line without its marks of bold, and which of its characters were inside them. */
+function unmarked(line: string): { text: string; bold: boolean[] } {
+  let text = '';
+  const bold: boolean[] = [];
+  const add = (part: string, on: boolean): void => {
+    text += part;
+    for (let i = 0; i < part.length; i++) bold.push(on);
+  };
+  let from = 0;
+  for (const found of line.matchAll(BOLD)) {
+    add(line.slice(from, found.index), false);
+    if (found[1] !== undefined) add(found[1], false);
+    else add(found[3]!, true);
+    from = found.index + found[0].length;
+  }
+  add(line.slice(from), false);
+  return { text, bold };
+}
+
+/** The lines of a wrapped text with its bold drawn as bold; `text` is what was wrapped. */
+function emboldened(lines: Line[], text: string, bold: readonly boolean[]): Line[] {
+  let at = 0;
+  return lines.map((line) =>
+    line.flatMap((seg): Line => {
+      if (seg.deco === true) return [seg];
+      const from = text.indexOf(seg.t, at);
+      if (from < 0) return [seg];
+      at = from + seg.t.length;
+      const out: Line = [];
+      for (let i = 0; i < seg.t.length;) {
+        const on = bold[from + i] === true;
+        let end = i + 1;
+        while (end < seg.t.length && (bold[from + end] === true) === on) end++;
+        const { join, ...rest } = seg;
+        out.push({
+          ...rest,
+          t: seg.t.slice(i, end),
+          ...(on ? { bold: true } : {}),
+          ...(i === 0 && join !== undefined ? { join } : {}),
+        });
+        i = end;
+      }
+      return out;
+    }),
+  );
+}
+
+/** An agent's message: its headings and bold drawn as such, no word left out; code is left as is. */
+export function messageLines(text: string, width: number): Line[] {
+  let code = false;
+  return text.split(/\r?\n/).flatMap((raw): Line[] => {
+    if (/^\s*(```|~~~)/.test(raw)) {
+      code = !code;
+      return textLines(raw, width);
+    }
+    if (code) return textLines(raw, width);
+    const heading = /^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(raw);
+    const made = unmarked((heading ? heading[1]! : raw).replace(/\t/g, '  '));
+    const bold = heading ? made.bold.map(() => true) : made.bold;
+    return emboldened(textLines(made.text, width), made.text, bold);
+  });
+}
+
 /** The chat's lines: a blank line around each message, and each count open or closed. */
 export function chatLines(
   items: readonly ChatItem[],
@@ -492,7 +556,7 @@ export function chatLines(
       push([[{ t: ' ' }]]);
     }
     before = item.kind;
-    if (item.kind === 'text') push(textLines(item.text, width));
+    if (item.kind === 'text') push(messageLines(item.text, width));
     else if (item.kind === 'note') push(textLines(item.text, width, item.tone));
     else {
       const opened = isOpen(item.id);

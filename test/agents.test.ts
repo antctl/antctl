@@ -288,8 +288,6 @@ describe('the agent and project registry (FR-14.06, FR-14.12, FR-03.15)', () => 
       await you.addAgent('person', 'ana');
       await you.addAgent('process', 'nightly');
       await you.retireAgent('ana');
-      expect(await you.nameUsed('ana')).toBe(true);
-      expect(await you.nameUsed('zed')).toBe(false);
       await expect(you.addAgent('person', 'ana')).rejects.toThrow(/since retired/);
       await expect(you.addAgent('person', 'nightly')).rejects.toThrow(/used by the process/);
       await expect(you.addAgent('process', 'You')).rejects.toThrow(UsageError);

@@ -43,6 +43,7 @@ import { resolveId, shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
 import { localTime } from './rows.js';
 import { table } from './status.js';
+import { durationText } from '../units.js';
 
 /** `--since` when none is given (P10 point 0.14). */
 export const DEFAULT_SINCE = '30d';
@@ -107,15 +108,6 @@ function keepEntry(entry: CostEntry, filters: Filters): boolean {
   if (filters.project !== undefined && (entry.project ?? NONE) !== filters.project) return false;
   if (filters.goal !== undefined && entry.goal !== filters.goal) return false;
   return true;
-}
-
-/** A time in ms as `1h 5m`, `3m 20s` or `12s`. */
-export function duration(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
@@ -208,7 +200,7 @@ function scoreLines(groups: readonly ScoreGroup[], by: readonly Grouping[]): str
       String(group.redos),
       String(group.stuck),
       String(group.interrupted),
-      duration(group.ms),
+      durationText(group.ms),
       group.quota > 0 ? tokensText(group.quota) : '-',
     ]),
   ]);

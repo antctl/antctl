@@ -454,8 +454,7 @@ describe('a space inside the colony is left to the colony’s own recorder (P23 
     expect(history.skipped).toBe(true);
     await history.baseline();
     writeFileSync(path.join(space, 'x.md'), 'x\n');
-    history.enter();
-    await history.final();
+    await history.final(0);
     expect(await ledger.runFileChanges(run.id)).toEqual([]);
   });
 });

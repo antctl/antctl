@@ -180,7 +180,7 @@ describe('wrong usage exits 2 with one line and a suggestion', () => {
     const result = await run(['lane', 'zzz'], { homedir });
     expect(result.code).toBe(EXIT.usage);
     expect(result.stderr).toBe(
-      `error: 'zzz' isn't one of lane's commands: pause, resume, toggle, tier, cap, flags, similar, other-companies; see \`${COMMAND} lane --help\`\n`,
+      `error: 'zzz' isn't one of lane's commands: pause, resume, tier, cap, flags, similar, other-companies; see \`${COMMAND} lane --help\`\n`,
     );
     expect(existsSync(mainColony(homedir))).toBe(false);
   });
@@ -449,5 +449,26 @@ describe('Node version guard (FR-15.12, NFR-11)', () => {
     const result = runNode(['--version'], { node: oldNode });
     expect(result.code).toBe(1);
     expect(result.stderr).toBe(`error: ${nodeVersionProblem('22.16.0')}\n`);
+  });
+});
+
+describe('`antctl guide` (FR-14.03)', () => {
+  it('prints one page for agents, with no program to be found and nothing installed', () => {
+    // The built command: its help table, which the everyday commands come from, is made by the build.
+    const homedir = tempDir();
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: homedir, USERPROFILE: homedir };
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+    const result = runNode(['guide'], { env });
+    expect(result.code, result.stderr).toBe(0);
+    for (const command of ['assign', 'wait', 'status', 'inbox', 'answer', 'sync']) {
+      expect(result.stdout).toContain(`${COMMAND} ${command}`);
+    }
+    // The flow keys, the answer block, and where to look for a tool that isn't there yet.
+    expect(result.stdout).toContain('Each [[step]] has these');
+    expect(result.stdout).toContain('ANSWER: <a step answer, or blocked, or needs-decision>');
+    expect(result.stdout).toContain(`${COMMAND} create tool --list`);
+    for (const tool of ['.claude', '.codex', '.gemini']) {
+      expect(existsSync(path.join(homedir, tool)), tool).toBe(false);
+    }
   });
 });

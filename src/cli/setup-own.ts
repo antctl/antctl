@@ -14,11 +14,7 @@ import type { CommandSpec, Context } from './context.js';
 import { collect } from './create.js';
 import { withHost } from './host.js';
 import { guardedLoader, withLedger } from './open.js';
-
-const within = (folder: string, root: string): boolean => {
-  const step = path.relative(path.resolve(root), folder);
-  return !step.startsWith('..') && !path.isAbsolute(step);
-};
+import { folderWithin } from '../files/folders.js';
 
 const KIND: Record<Found['kind'], string> = {
   skill: 'skill',
@@ -40,7 +36,7 @@ async function runOwn(ctx: Context, typed: string[] | undefined): Promise<void> 
   const { tools, setting, project, instructionFiles } = await withLedger(ctx, async (ledger) => {
     const loader = guardedLoader(ctx, ledger);
     const project = (await ledger.projects()).find(
-      (one) => one.path !== null && within(folder, one.path),
+      (one) => one.path !== null && folderWithin(folder, one.path),
     )?.name;
     const setting =
       typed === undefined

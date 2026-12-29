@@ -2,12 +2,13 @@
 // request. Each one is the `antctl` command that makes it (argv), or a short unified diff to one of
 // the colony's own files with the hash of the file it was made from; each lists what it came from.
 // A flow or a ready setup also says what was seen, what it does, who does it and what a run uses.
-// `decide <id> all|none|1,3` runs the accepted ones as you, in order: the project, then persons,
+// `answer <id> all|none|1,3` runs the accepted ones as you, in order: the project, then persons,
 // processes, setups, flows, settings and diffs. A diff applies only while the file's hash is still
 // its own.
 import path from 'node:path';
 import * as v from 'valibot';
 import { COMMAND } from '../name.js';
+import { folderWithin } from '../files/folders.js';
 
 /** The purpose of a proposals request, on its `request.raised` row. */
 export const SYNC_PROPOSALS = 'sync-proposals';
@@ -22,10 +23,9 @@ export const PROPOSAL_KINDS = [
   'setting',
   'diff',
 ] as const;
-export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** Commands a proposal may not run: they ask, open a terminal, or answer for you. */
-const NOT_PROPOSED = new Set(['daemon', 'decide', 'report', 'request', 'sync', 'ui']);
+const NOT_PROPOSED = new Set(['answer', 'daemon', 'decide', 'report', 'request', 'sync', 'ui']);
 
 const text = v.pipe(v.string(), v.trim(), v.minLength(1, "can't be empty"));
 
@@ -135,6 +135,10 @@ export const ProposalSchema = v.pipe(
     (one) => one.argv === undefined || !NOT_PROPOSED.has(commandWords(one.argv)[0] ?? ''),
     `a proposal's command can't be one of ${[...NOT_PROPOSED].join(', ')}`,
   ),
+  v.check((one) => {
+    const [first, second] = commandWords(one.argv ?? []);
+    return first !== 'flow' || second !== 'answer';
+  }, "a proposal can't answer a flow for you"),
   v.check(
     (one) => one.kind === 'flow' || one.argv === undefined || !makesFlow(one.argv),
     'only a proposal of kind `flow` may run `create flow`',
@@ -233,7 +237,7 @@ export function proposalsQuestion(question: string, proposals: readonly Proposal
     '',
     ...lines,
     '',
-    `Answer all, none, or the numbers to make (e.g. 1,3): \`${COMMAND} decide <id> all\`.`,
+    `Answer all, none, or the numbers to make (e.g. 1,3): \`${COMMAND} answer <id> all\`.`,
   ].join('\n');
 }
 
@@ -311,16 +315,6 @@ export function applyDiff(text: string, diff: string): string | undefined {
   if (hunks === 0) return undefined;
   out.push(...lines.slice(at));
   return out.join('\n') + ((endsWithNewline || text === '') && out.length > 0 ? '\n' : '');
-}
-
-/** True when `inner` is the folder `outer` or inside it (without case on Windows). */
-export function folderWithin(inner: string, outer: string): boolean {
-  const key = (folder: string): string => {
-    const resolved = path.resolve(folder);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-  const rel = path.relative(key(outer), key(inner));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
 /** The project of a folder: the one whose folder is it or holds it, the innermost first. */

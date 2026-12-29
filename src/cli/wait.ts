@@ -55,6 +55,7 @@ import {
   type ResultDeps,
   type TaskResult,
 } from './task-result.js';
+import { readSpan } from '../units.js';
 
 /** How often it looks by default, in ms: often enough to feel prompt, rarely enough to cost nothing. */
 export const WAIT_EVERY_MS = 2_000;
@@ -86,18 +87,15 @@ interface Ended {
   odd?: Tap[];
 }
 
-/** A time span: `90` or `90s` seconds, `5m` minutes, `2h` hours, `500ms`; in ms. */
+/** A time span an option gives (`readSpan`), more than none; in whole ms. */
 export function spanMs(text: string, what: string): number {
-  const match = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$/i.exec(text);
-  const value = match ? Number(match[1]) : Number.NaN;
-  if (!match || !(value > 0)) {
+  const value = readSpan(text) ?? 0;
+  if (!(value > 0)) {
     throw new UsageError(`${what} "${text}" isn't a time span`, {
-      fix: 'give seconds (90 or 90s), minutes (5m) or hours (2h)',
+      fix: 'give a number with ms, s, m, h, d or w (500ms, 90s, 5m, 2h, 1d, 1w); a bare number is seconds',
     });
   }
-  const unit = (match[2] ?? 's').toLowerCase();
-  const factor = unit === 'ms' ? 1 : unit === 's' ? 1_000 : unit === 'm' ? 60_000 : 3_600_000;
-  return Math.round(value * factor);
+  return Math.round(value);
 }
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -209,7 +207,9 @@ function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
       ? `the time ran out after ${Math.round(waited / 1000)}s`
       : outcome === 'interrupted'
         ? 'stopped waiting'
-        : outcome;
+        : outcome === 'needs-you'
+          ? 'waits for you'
+          : outcome;
   const head = `${stateLine(result)}: ${after}`;
   if (result.kind === 'task') {
     return [`${head} (${result.result.title})`, ...resultLines(result.result)];
@@ -217,7 +217,10 @@ function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
   const goal = result.result;
   const out = [`${head} (${goal.text.split(/\r?\n/)[0]})`];
   // A why of many lines (a sync's proposals) stays under its label.
-  if (goal.why) out.push(`  ${goal.outcome}: ${goal.why.replace(/\r?\n/g, '\n    ')}`);
+  if (goal.why)
+    out.push(
+      `  ${goal.outcome === 'needs-you' ? 'waits for you' : goal.outcome}: ${goal.why.replace(/\r?\n/g, '\n    ')}`,
+    );
   for (const task of goal.tasks) {
     out.push(`  task ${shortId(task.task)} ${stateWords(task)}: ${task.title}`);
     for (const run of task.runs) out.push(`    ${runLine(run)}`);
@@ -561,7 +564,7 @@ async function endTurn(ctx: Context, given: string): Promise<void> {
 export const waitCommand: CommandSpec = {
   name: 'wait',
   summary:
-    'wait until a task or goal is done or needs someone, then print its result (exits 0 when it ended done)',
+    'wait until a task, goal or flow run is done or waits for someone, then print its result (exits 0 when it ended done)',
   needsHome: true,
   // Without a time limit it may hold the console's command line for as long as the work takes.
   terminal: (_args, options) =>

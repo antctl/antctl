@@ -44,7 +44,7 @@ export const fireCommand: CommandSpec = {
             );
             const daemon = await ledger.daemon();
             const up = daemon !== undefined && (await ledger.holderAlive(daemon.holder));
-            return `fired process ${name}: task ${shortId(fired.task)}${fired.lane ? ` on ${fired.lane}` : ''}; ${up ? 'the daemon starts it' : `it starts once the daemon runs (\`${COMMAND} daemon --detach\`)`}`;
+            return `fired process ${name}: task ${shortId(fired.task)}${fired.lane ? ` on ${fired.lane}` : ''}; ${up ? 'the background helper starts it' : `it starts once the background helper runs (\`${COMMAND} daemon --detach\`)`}`;
           },
           settings,
         ),

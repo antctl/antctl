@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { textLines } from '../src/ui/chat.js';
 import { copiedText, copyText } from '../src/ui/clipboard.js';
-import { wrap, wrapText } from '../src/ui/lines.js';
+import { wrapText } from '../src/ui/lines.js';
 import type { Line } from '../src/ui/model.js';
 import type { MouseEvent } from '../src/ui/mouse.js';
 import {
@@ -91,10 +91,6 @@ describe('what is copied (P64)', () => {
   it('puts two spaces between columns, and reads a terminal row without its colours', () => {
     expect(all([[{ t: 'ana' }, { t: '         ' }, { t: 'haiku' }]], true)).toBe('ana  haiku');
     expect(all(['\u001b[31mred\u001b[0m text   '])).toBe('red text');
-  });
-
-  it('keeps spaces inside a line when it wraps', () => {
-    expect(wrap('a  b', 10)).toEqual(['a  b']);
   });
 });
 

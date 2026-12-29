@@ -255,7 +255,7 @@ describe('antctl lane pause|resume and status (FR-08.08)', () => {
 
     const status = await run(home, 'status', '--lanes');
     expect(status.stdout.split('\n')).toEqual([
-      'daemon: not running; work waits in the ledger until `antctl daemon --detach` starts it',
+      'background helper: not running; work waits until `antctl daemon --detach` starts it',
       'lane                              state      tier  vendor     pool         can_trim    why',
       'claude-code/sonnet                paused     mid   anthropic  claude-plan  base+tools  paused by you',
       'opencode/anthropic/claude-sonnet  unchecked  mid   anthropic  openrouter   tools       doctor has not looked yet',
@@ -269,8 +269,8 @@ describe('antctl lane pause|resume and status (FR-08.08)', () => {
       'openrouter   ready  daily 0%',
       '',
     ]);
-    // Without --lanes: one line per tool in plain words, the tables behind --lanes (R05 m6).
-    const short = (await run(home, 'status')).stdout;
+    // With --all and without --lanes: one line per tool in plain words, the tables behind --lanes (R05 m6).
+    const short = (await run(home, 'status', '--all')).stdout;
     expect(short).toContain(
       'models by agent tool:\n  claude-code: 1 off\n  opencode: 1 not checked yet\n',
     );
@@ -397,7 +397,7 @@ describe('antctl lane pause|resume and status (FR-08.08)', () => {
   it('says so when there are no lanes, and reports a broken lanes.toml', async () => {
     const home = await folder();
     expect((await run(home, 'status', '--lanes')).stdout).toMatch(
-      /^daemon: not running; .*\nno lanes in lanes\.toml\n$/,
+      /^background helper: not running; .*\nno lanes in lanes\.toml\n$/,
     );
     appendFileSync(path.join(home, 'lanes.toml'), '\n[lanes.x]\ntool = 3\n');
     const broken = await run(home, 'status');

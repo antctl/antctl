@@ -72,6 +72,7 @@ import { runHooks } from './hooks.js';
 import { noticeQuestions } from './notice.js';
 import { deliverToSessions } from '../sessions/deliver.js';
 import { refreshNames } from '../sessions/names.js';
+import { sessionAlive } from '../sessions/outside.js';
 import { pollTriggers } from './triggers.js';
 import { OddWatcher } from './odd.js';
 import { StuckWatcher } from './watcher.js';
@@ -92,12 +93,13 @@ import { checkThresholds, readPoolViews, type PoolView } from '../quota/windows.
 import { readLanes } from '../lanes/lanes-file.js';
 import { changeLine, dailyStrengths } from '../scorecard/strengths.js';
 import { CheckupWatch } from '../checkup/daily.js';
-import { dailyPrune, sizeText } from '../runs/prune.js';
+import { dailyPrune } from '../runs/prune.js';
 import { ModUpkeep } from '../mods/upkeep.js';
 import { ModFolders } from '../mods/watch.js';
 import { recordFolder } from '../history/recorder.js';
 import { TerminalHost } from '../terminals/host.js';
 import type { KitLoader } from '../terminals/kit.js';
+import { sizeText } from '../units.js';
 
 export interface DaemonDeps {
   home: string;
@@ -268,8 +270,8 @@ export class Daemon {
   private poked = false;
   /** When the next full cycle is due (ms): a poke before it runs the light pass only. */
   private fullAt = 0;
-  /** The runtime the last full cycle picked, which the light pass reuses (no `hc` call). */
-  private picked: Awaited<ReturnType<Runtimes['pick']>> | undefined;
+  /** True once a full cycle has run: the light pass goes on from what it read. */
+  private cycled = false;
   /** When the terminals were last looked at (ms). */
   private terminalsAt = 0;
   private wake: (() => void) | undefined;
@@ -412,7 +414,7 @@ export class Daemon {
     if (!taken.taken) {
       const { holder, takenAt } = taken.lease;
       throw new AppError(
-        `a daemon already runs for this colony (pid ${holder.pid}, since ${takenAt})`,
+        `a background helper already runs for this colony (pid ${holder.pid}, since ${takenAt})`,
         { fix: `it serves this colony already; \`${COMMAND} status\` shows it` },
       );
     }
@@ -574,11 +576,6 @@ export class Daemon {
     return true;
   }
 
-  /** The runs it serves now. */
-  servedRuns(): string[] {
-    return [...this.served.keys()];
-  }
-
   /**
    * Stops the daemon (Ctrl+C, a stop signal): its runs end `interrupted` with their tokens, and it
    * records that it stopped and frees its lease.
@@ -720,6 +717,10 @@ export class Daemon {
     // terminals no run accounts for are cleared with them, now and then (P20 phase 2: read
     // commands no longer do it).
     const reconciling = Date.now();
+    /** A run in a terminal manager's terminal that this helper doesn't serve itself. */
+    const herdrRuns = (await ledger.runningRuns()).some(
+      (run) => run.terminal !== null && run.runtime !== 'native' && run.pipe !== this.pipe.address,
+    );
     const reconciled = await reconcileColony({
       ledger,
       home,
@@ -731,7 +732,12 @@ export class Daemon {
       except: (run) => run.pipe === this.pipe.address,
       terminals: (ended) => this.runtimes.reconcileTerminals(ledger, home, ended),
       lookAtTerminals: (ended) => {
-        if (ended.length === 0 && Date.now() - this.terminalsAt < TERMINALS_EVERY_MS) return false;
+        if (ended.length === 0) {
+          // Idle, only an open connection is asked: it starts no program. Without one, the
+          // terminals are looked at again when a run ends or starts.
+          if (!this.runtimes.connected && !herdrRuns) return false;
+          if (Date.now() - this.terminalsAt < TERMINALS_EVERY_MS) return false;
+        }
         this.terminalsAt = Date.now();
         return true;
       },
@@ -936,8 +942,8 @@ export class Daemon {
     // The scripts of flows something is new for (P74), beside this pass; each pokes when it moved.
     await step('moving flow scripts on', () => this.scripts.pass());
     // 8. Ready work to the dispatcher, in the runtime picked for the runs it starts now.
-    this.picked = await this.runtimes.pick(settings);
-    const result = await this.dispatchPass(settings, this.picked);
+    this.cycled = true;
+    const result = await this.dispatchPass(settings);
     this.nextAt =
       result.nextAt === undefined
         ? due
@@ -1076,6 +1082,15 @@ export class Daemon {
     this.namesAt = now;
     const { ledger, log } = this.deps;
     this.naming = (async () => {
+      // With no session in a terminal there's no name to read, and nothing to ask.
+      const named = (await ledger.sessions({ live: true })).some(
+        (one) =>
+          one.terminal !== null &&
+          one.tool !== 'shell' &&
+          sessionAlive(one) &&
+          !(one.leftAt !== null && this.labelsCleared.has(`${one.id}@${one.leftAt}`)),
+      );
+      if (!named) return;
       const client = await this.runtimes.herdrClient();
       if (client) await refreshNames(ledger, client, this.labelsCleared);
     })()
@@ -1163,13 +1178,13 @@ export class Daemon {
 
   /**
    * The light pass a poke runs (P20 phase 2): stops asked for, then ready work to the dispatcher,
-   * at once. It reads no process table, asks no liveness and picks no runtime again (the last full
-   * cycle's pick is used), so a hand-off costs the ledger reads and the run's own start.
+   * at once. It reads no process table and asks no liveness, so a hand-off costs the ledger reads
+   * and the run's own start.
    */
   async light(): Promise<DispatchResult | undefined> {
     const settings = this.settings;
     // Before the first full cycle there's nothing to dispatch with; the cycle follows at once.
-    if (!settings || !this.picked) return this.cycle();
+    if (!settings || !this.cycled) return this.cycle();
     if (await this.stopAsked()) return undefined;
     await this.loadCredentials('refresh');
     await this.applyStops();
@@ -1188,7 +1203,7 @@ export class Daemon {
         `moving flow scripts on failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const result = await this.dispatchPass(settings, this.picked);
+    const result = await this.dispatchPass(settings);
     if (result.nextAt !== undefined) {
       this.nextAt =
         this.nextAt === undefined ? result.nextAt : Math.min(this.nextAt, result.nextAt);
@@ -1213,42 +1228,53 @@ export class Daemon {
     );
   }
 
-  /** Gives the dispatcher the ready work, in `picked` runtime (ADR-0019). */
-  private async dispatchPass(
-    settings: Settings,
-    picked: Awaited<ReturnType<Runtimes['pick']>>,
-  ): Promise<DispatchResult> {
+  /**
+   * Gives the dispatcher the ready work (ADR-0019). The runtime is picked only when a run is about
+   * to start, so a pass with nothing to start asks the terminal manager nothing, and one that
+   * started meanwhile is found by the next run.
+   */
+  private async dispatchPass(settings: Settings): Promise<DispatchResult> {
     const { ledger, log } = this.deps;
+    let asked: ReturnType<Runtimes['pick']> | undefined;
     // Under the native runtime each run's launcher runs in a terminal of this daemon's host, so a
     // console can watch it (ADR-0032 point 1); with the host off, as a hidden child (point 4).
-    const pick = { ...picked, runtime: picked.runtime === NATIVE ? this.native : picked.runtime };
-    if (pick.runtime === null && !this.toldRuntime) {
-      this.toldRuntime = true;
-      await ledger.recordDaemon(
-        DAEMON_EVENTS.alert,
-        { why: `no run starts: ${pick.why}`, runtime: settings.runtime },
-        'notice',
-      );
-      log(`no run starts: ${pick.why}`);
-    } else if (pick.runtime !== null) {
-      this.toldRuntime = false;
-    }
-    const startDeps = { ...this.startDeps(settings), runtime: pick.runtime ?? undefined };
+    const runtime = async (): Promise<Runtime | undefined> => {
+      const pick = await (asked ??= this.runtimes.pick(settings));
+      return (pick.runtime === NATIVE ? this.native : pick.runtime) ?? undefined;
+    };
+    /** Why nothing starts: only a forced terminal manager that isn't running. */
+    const down = async (): Promise<string | undefined> => {
+      if (settings.runtime !== 'herdr') return undefined;
+      const pick = await (asked ??= this.runtimes.pick(settings));
+      if (pick.runtime !== null) {
+        this.toldRuntime = false;
+        return undefined;
+      }
+      if (!this.toldRuntime) {
+        this.toldRuntime = true;
+        await ledger.recordDaemon(
+          DAEMON_EVENTS.alert,
+          { why: `no run starts: ${pick.why}`, runtime: settings.runtime },
+          'notice',
+        );
+        log(`no run starts: ${pick.why}`);
+      }
+      return pick.why;
+    };
+    const startDeps = this.startDeps(settings);
     const dispatching = Date.now();
     const result = await dispatch({
       ...startDeps,
       cleanUp: async () => {
         for (const line of cleanedLines(await this.cleanUp(settings, true))) log(line);
       },
-      ...(pick.runtime === null ? { runtimeDown: pick.why } : {}),
+      runtimeDown: down,
       start: (input) =>
-        this.serve((deps) =>
-          startThroughRunner({ ...deps, runtime: pick.runtime ?? undefined })(input),
+        this.serve(async (deps) =>
+          startThroughRunner({ ...deps, runtime: await runtime() })(input),
         ),
       wake: (input) =>
-        this.serve((deps) =>
-          wakeThroughRunner({ ...deps, runtime: pick.runtime ?? undefined })(input),
-        ),
+        this.serve(async (deps) => wakeThroughRunner({ ...deps, runtime: await runtime() })(input)),
       // A flow's `cmd` step: the daemon runs it, with a stop of its own like any served run.
       cmd: (input) => this.serve((deps) => cmdThroughRunner(deps)(input)),
     });

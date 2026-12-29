@@ -5,6 +5,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_DIR } from '../app.js';
 import { RefusedError } from '../errors.js';
+import { folderWithin } from './folders.js';
 
 /** The real path of `file`, resolving links in the part of it that exists. */
 export function realPath(file: string): string {
@@ -19,14 +20,9 @@ export function realPath(file: string): string {
   return path.join(realpathSync.native(existing), ...rest);
 }
 
-function isInside(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === '' || (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative));
-}
-
 /** Refuses any write inside the installed app, which is read-only (FR-15.01, FR-04.07, ADR-0004). */
 export function assertWritable(file: string, appDir: string = APP_DIR): void {
-  if (isInside(realPath(file), realPath(appDir))) {
+  if (folderWithin(realPath(file), realPath(appDir))) {
     throw new RefusedError(
       `won't write ${file}: it's inside the installed app (${appDir}), which is never written to`,
       { fix: `change the file in your colony instead` },

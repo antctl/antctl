@@ -26,8 +26,11 @@ import {
   type HistoryRow,
   type LedgerOptions,
 } from '../src/ledger/ledger.js';
-import { LEDGER_FILE, SETTINGS_FILE, TOKEN_PREFIX } from '../src/name.js';
+import { LEDGER_FILE, SETTINGS_FILE, TOKEN_PREFIX, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { REPO_DIR, runNode, tempDir } from './helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 const local = (): Caller => resolveCaller({});
 
@@ -349,7 +352,6 @@ describe('busy retries and slow transactions (FR-12.04, ADR-0028)', () => {
     expect(lines).toEqual([
       expect.stringMatching(/^slow transaction: append slow\.one took 1\.\d s$/),
     ]);
-    expect(ledger.stats().slowTransactions).toBe(1);
     await ledger.close();
   });
 
@@ -374,7 +376,6 @@ describe('busy retries and slow transactions (FR-12.04, ADR-0028)', () => {
     expect((error as AppError).message).toMatch(
       /ledger stayed busy .* 3 times \(append blocked\.write\)/,
     );
-    expect(other.stats().busyRetries).toBe(2);
     // Under load the migrations may also be logged as a slow transaction.
     expect(lines.filter((line) => !line.startsWith('slow transaction'))).toEqual([
       'busy retry 1: append blocked.write',

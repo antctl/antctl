@@ -4,6 +4,7 @@ import { PRODUCT_NAME } from '../name.js';
 import { BASES, TOOL_LEVELS } from '../adapters/contract.js';
 import { EFFORTS } from '../lanes/effort.js';
 import { API_TEXT } from './script/guide.js';
+import { readSpan } from '../units.js';
 
 export { BASES, TOOL_LEVELS };
 
@@ -19,23 +20,13 @@ export interface Finding {
   fix: string;
 }
 
-const UNIT_MS: Record<string, number> = {
-  s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-  w: 604_800_000,
-};
-
 /** The longest time a flow can wait, some 1,000 years: far more is no date any more. */
 const LONGEST_MS = 3.2e13;
 
-/** `30s`, `15m`, `24h`, `2d`, `1w` as milliseconds; undefined for anything else. */
+/** A time a flow gives (`readSpan`) as milliseconds; undefined for anything else. */
 export function durationMs(value: string): number | undefined {
-  const match = /^(\d+(?:\.\d+)?)\s*([smhdw])$/i.exec(value.trim());
-  if (match === null) return undefined;
-  const ms = Number(match[1]) * (UNIT_MS[match[2]!.toLowerCase()] ?? 0);
-  return ms <= LONGEST_MS ? ms : undefined;
+  const ms = readSpan(value);
+  return ms !== undefined && ms <= LONGEST_MS ? ms : undefined;
 }
 
 /** A key of the flow or of a step. */
@@ -373,9 +364,6 @@ export const STEP_KEYS: readonly KeyDef[] = [
     example: '"old-id"',
   },
 ];
-
-/** Every key, flow keys first. */
-export const KEYS: readonly KeyDef[] = [...FLOW_KEYS, ...STEP_KEYS];
 
 /** The keys that name a step's actor: exactly one is set. */
 export const ACTOR_KEYS = ['who', 'cmd', 'flow'] as const;

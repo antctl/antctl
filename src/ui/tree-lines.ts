@@ -6,12 +6,15 @@
 // full colour (names, who, model, answer by meaning); only the second is dim.
 import { shortId } from '../cli/ids.js';
 import type { TreeData } from '../tree/build.js';
-import { fit, fitLine, pad, padLeft, ruleLine, textWidth } from './lines.js';
+import { fit, fitLine, lineWidth, padLeft, ruleLine, textWidth } from './lines.js';
 import {
   GROUP_LABEL,
   allRows,
   below,
+  decideText,
+  idsUnder,
   lookOf,
+  toDecideIn,
   nodeOf,
   ownTokens,
   rootName,
@@ -25,6 +28,7 @@ import {
   waitsText,
   type Line,
   type Row,
+  type Seg,
   type Tone,
 } from './model.js';
 
@@ -36,21 +40,19 @@ export interface TreeLayout {
 }
 
 const TOK_W = 6;
-const WHO_MAX = 14;
-const MODEL_MAX = 16;
+/** The answer column's widest; one row's longer answer takes the room beside it. */
 const ANSWER_MAX = 26;
-/** The name column keeps at least this room while the others give way, and takes at most the other. */
+/** The room the words of a row keep while the other columns give way. */
 const MAIN_LEAST = 30;
-const MAIN_MOST = 44;
+/** Where the columns start at least, in a window with the room, though every name is short. */
+const MAIN_USUAL = 44;
 
 interface Cols {
   whoW: number;
   modelW: number;
   answerW: number;
-  /** The width of the name column: from the row's indent up to the who column. */
+  /** The width of the words' column: from the tree's edge up to the who column. */
   mainW: number;
-  /** What the other columns leave over, between the answer and the tokens. */
-  spare: number;
 }
 
 /** An answer's tone by what it means: a pass is green, a failure red, the rest plain (P42). */
@@ -69,31 +71,121 @@ const whoTone = (who: string): Tone =>
 /** The column a row's fold arrow is at, from the tree's left edge: a click on it folds the row (P45: the tree starts at the edge). */
 export const arrowCol = (row: Row): number => row.depth * 2;
 
-/** Every row's natural widths decide the columns; what doesn't fit is cut with `…`. */
+/** The words of a row of work before the columns: its arrow and state, and what it is. */
+interface Words {
+  main: Line;
+  /** The agent's id stands in them: it moves to the second line where the row has no room. */
+  withId?: Line;
+}
+
+const indentOf = (row: Row): Line => [
+  { t: '  '.repeat(row.depth) },
+  { t: `${arrowOf(row)} `, tone: 'accent' },
+];
+
+/** What a row of work is: a step's number and name; a task's agent, id and title; a run's flow and input. */
+function wordsOf(data: TreeData, row: Row): Words {
+  const look = lookOf(data, row);
+  const node = row.node!;
+  // The state icon sits after a step's number, or first after the fold arrow (P45).
+  const icon: Line =
+    look.icon === ''
+      ? []
+      : [{ t: `${look.icon} `, tone: look.iconTone, bold: look.tone === 'wait' }];
+  const indent = indentOf(row);
+  if (node.kind === 'flow-step') {
+    const seq = node.flow?.seq;
+    return {
+      main: [
+        ...indent,
+        ...(seq === undefined || seq === null
+          ? [...icon, { t: rowName(node), tone: 'text' as const }]
+          : [
+              { t: `${seq} `, tone: 'text' as const },
+              ...icon,
+              { t: rowName(node).slice(String(seq).length).trimStart(), tone: 'text' as const },
+            ]),
+      ],
+    };
+  }
+  if (node.kind === 'flow-run') {
+    return {
+      main: [
+        ...indent,
+        ...icon,
+        // The flow's name only outside a flow group, which says it already.
+        ...(row.up?.startsWith('fgroup:') === true && node.title !== ''
+          ? []
+          : [{ t: `${node.flow?.name ?? 'flow'}  `, tone: 'accent' as const, bold: true }]),
+        // A run's number among its flow's runs, so runs with the same input read apart.
+        ...(node.flow?.n != null
+          ? [{ t: `#${node.flow.n}  `, tone: 'muted' as const, bold: true }]
+          : []),
+        { t: node.title, tone: 'text', bold: true },
+      ],
+    };
+  }
+  const title = node.title.replace(/^goal:\s*/i, '');
+  const made = (id: boolean): Line => [
+    ...indent,
+    ...icon,
+    { t: rowName(node), tone: 'text', bold: true },
+    ...(id ? [{ t: ` ${shortId(node.id)}`, tone: 'dim' as const }] : []),
+    ...(title === '' ? [] : [{ t: `  ${title}`, tone: 'muted' as const }]),
+  ];
+  return { main: made(false), withId: made(true) };
+}
+
+/** A row's columns after its words, only those it has something in. */
+function cellsOf(data: TreeData, row: Row): { at: 'who' | 'model' | 'answer'; seg: Seg }[] {
+  const node = row.node!;
+  const look = lookOf(data, row);
+  const who = rowWho(node);
+  return [
+    { at: 'who' as const, seg: { t: who, tone: whoTone(who) } },
+    { at: 'model' as const, seg: { t: rowModel(node), tone: 'model' as const } },
+    { at: 'answer' as const, seg: { t: look.text, tone: answerToneOf(look.text, look.tone) } },
+  ].filter((one) => one.seg.t !== '');
+}
+
+/** The columns a column takes with the space after it; none when no row has it. */
+const taken = (w: number): number => (w > 0 ? w + 1 : 0);
+
+/**
+ * Every row's natural widths decide the columns. Who and model stand under each other on the rows
+ * that have them; the words of a row run up to the first column it really has something in, so the
+ * columns go only as far to the right as some row's words need them to.
+ */
 function columnsOf(data: TreeData, width: number): Cols {
   const every = allRows(data).filter((r) => r.node !== undefined);
-  const longest = (list: readonly number[], cap: number): number =>
-    Math.min(cap, Math.max(0, ...list));
-  let whoW = longest(
-    every.map((r) => textWidth(rowWho(r.node!))),
-    WHO_MAX,
-  );
-  let modelW = longest(
-    every.map((r) => textWidth(rowModel(r.node!))),
-    MODEL_MAX,
-  );
-  let answerW = longest(
-    every.map((r) => textWidth(lookOf(data, r).text)),
-    ANSWER_MAX,
-  );
-  const fixed = (): number =>
-    1 +
-    (whoW > 0 ? whoW + 1 : 0) +
-    (modelW > 0 ? modelW + 1 : 0) +
-    (answerW > 0 ? answerW + 1 : 0) +
-    TOK_W +
-    1;
-  // Too wide: the columns give way down to a least width, in this order, so the name keeps room.
+  const made = every.map((r) => ({ words: wordsOf(data, r), cells: cellsOf(data, r) }));
+  const widest = (at: string): number =>
+    Math.max(
+      0,
+      ...made.flatMap((r) => r.cells.filter((c) => c.at === at).map((c) => textWidth(c.seg.t))),
+    );
+  let whoW = widest('who');
+  let modelW = widest('model');
+  let answerW = Math.min(ANSWER_MAX, widest('answer'));
+  /** What the other columns leave; below zero while they are wider than the pane. */
+  const left = (): number => width - taken(whoW) - taken(modelW) - taken(answerW) - TOK_W - 2;
+  const room = (): number => Math.max(8, left());
+  /** What the words of the widest row need before the first column: less where a row lacks one. */
+  const needed = (): number =>
+    Math.max(
+      0,
+      ...made.map(({ words, cells }) => {
+        const first = cells[0]?.at;
+        const free =
+          first === 'who'
+            ? 0
+            : first === 'model'
+              ? taken(whoW)
+              : taken(whoW) + taken(modelW) + (first === 'answer' ? 0 : taken(answerW));
+        return lineWidth(words.withId ?? words.main) - free;
+      }),
+    );
+  // Too wide: the columns give way down to a least width, in this order, so the words keep room.
   const steps: [() => number, (n: number) => void, number][] = [
     [() => answerW, (n) => (answerW = n), 14],
     [() => modelW, (n) => (modelW = n), 10],
@@ -103,13 +195,76 @@ function columnsOf(data: TreeData, width: number): Cols {
     [() => whoW, (n) => (whoW = n), 5],
   ];
   for (const [get, set, least] of steps) {
-    const over = MAIN_LEAST - (width - fixed());
+    const over = Math.min(MAIN_LEAST, Math.max(8, needed())) - left();
     if (over <= 0) break;
     if (get() > least) set(Math.max(least, get() - over));
   }
-  const room = Math.max(8, width - fixed());
-  const mainW = Math.min(room, MAIN_MOST);
-  return { whoW, modelW, answerW, mainW, spare: room - mainW };
+  const mainW = Math.min(room(), Math.max(MAIN_USUAL, needed()));
+  return { whoW, modelW, answerW, mainW };
+}
+
+/**
+ * The first line of a row of work: its words, then what it has of who, model, answer and tokens,
+ * each in its column. A column the row has nothing in is room for what is before it; a text that
+ * still doesn't fit starts earlier, where the row has room left.
+ */
+function firstLine(
+  data: TreeData,
+  row: Row,
+  c: Cols,
+  width: number,
+): { line: Line; noId: boolean } {
+  const words = wordsOf(data, row);
+  const node = row.node!;
+  const tokens = tokenText(node.tokens);
+  const starts = {
+    who: c.mainW + 1,
+    model: c.mainW + 1 + taken(c.whoW),
+    answer: c.mainW + 1 + taken(c.whoW) + taken(c.modelW),
+  };
+  const cells = cellsOf(data, row).map((one) => ({ ...one, from: starts[one.at] }));
+  const tokensFrom = width - TOK_W - 1;
+  // Where the next thing after the cell `i` starts, less the space before it.
+  const endOf = (i: number): number =>
+    i + 1 < cells.length ? cells[i + 1]!.from - 1 : tokens === '' ? width : tokensFrom - 1;
+  const wordsEnd = (line: Line): number => lineWidth(line);
+  // From the right: a text too long for its column takes the room left before it.
+  for (let i = cells.length - 1; i >= 0; i--) {
+    const cell = cells[i]!;
+    const short = textWidth(cell.seg.t) - (endOf(i) - cell.from);
+    if (short <= 0) continue;
+    const before =
+      i === 0 ? wordsEnd(words.main) + 2 : cells[i - 1]!.from + textWidth(cells[i - 1]!.seg.t) + 1;
+    cell.from = Math.max(Math.min(cell.from, before), cell.from - short);
+  }
+  // Words still cut while room is left after the last column (no tokens, a short answer): the
+  // columns move right into it, on this row alone.
+  const last = cells.at(-1);
+  if (last) {
+    const short = lineWidth(words.withId ?? words.main) - (cells[0]!.from - 1);
+    const free = endOf(cells.length - 1) - (last.from + textWidth(last.seg.t));
+    const by = Math.max(0, Math.min(short, free));
+    for (const cell of cells) cell.from += by;
+  }
+  const end = cells[0] ? cells[0].from - 1 : tokens === '' ? width : tokensFrom - 1;
+  const noId = words.withId !== undefined && lineWidth(words.withId) > end;
+  const line: Line = fitLine(noId ? words.main : (words.withId ?? words.main), end);
+  let at = end;
+  const gapTo = (col: number): void => {
+    if (col > at) line.push({ t: ' '.repeat(col - at) });
+    at = Math.max(at, col);
+  };
+  cells.forEach((cell, i) => {
+    gapTo(cell.from);
+    const text = fit(cell.seg.t, Math.max(0, endOf(i) - at));
+    line.push({ ...cell.seg, t: text });
+    at += textWidth(text);
+  });
+  if (tokens !== '') {
+    gapTo(tokensFrom);
+    line.push({ t: padLeft(tokens, TOK_W), tone: 'text' });
+  }
+  return { line: fitLine(line, width), noId };
 }
 
 /** The lines of every row at `width` (P42 point 1). */
@@ -188,16 +343,19 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
     return [ruleLine([{ t: label, tone: 'accent', bold: true }], width, { center: true })];
   }
   if (row.note !== undefined) return [fitLine([{ t: `   ${row.note}`, tone: 'dim' }], width)];
-  const indent: Line = [{ t: '  '.repeat(row.depth) }, { t: `${arrowOf(row)} `, tone: 'accent' }];
+  const indent = indentOf(row);
   // A root and a group have no state icon: their line runs from the left edge to the tokens.
-  const span = (body: Line, tokens: number): Line =>
-    fitLine(
+  const span = (body: Line, tokens: number): Line => {
+    const count = tokenText(tokens);
+    if (count === '') return fitLine([...indent, ...body], width);
+    return fitLine(
       [
         ...fitLine([...indent, ...body], width - TOK_W - 2),
-        { t: ` ${padLeft(tokenText(tokens), TOK_W)} `, tone: 'text' },
+        { t: ` ${padLeft(count, TOK_W)} `, tone: 'text' },
       ],
       width,
     );
+  };
   if (row.pager !== undefined) {
     return [
       fitLine(
@@ -225,7 +383,29 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
     const text = secondLine(data, row);
     const waits = rootBadges(data, row.id).waits;
     const waitText = waitsText(waits);
-    const at = closed && waits > 0 ? text.indexOf(waitText) : -1;
+    // `2 wait for you` in its colour (a click goes there), `1 to decide` in a quiet one.
+    const at = waits > 0 ? text.indexOf(waitText) : -1;
+    const decide = toDecideIn(data, idsUnder(data, row.id));
+    const marks = [
+      ...(at < 0 ? [] : [{ at, text: waitText, tone: 'wait' as const }]),
+      ...(decide > 0 && text.includes(decideText(decide))
+        ? [
+            {
+              at: text.indexOf(decideText(decide)),
+              text: decideText(decide),
+              tone: 'muted' as const,
+            },
+          ]
+        : []),
+    ];
+    const second: Line = [];
+    let from = 0;
+    for (const mark of marks) {
+      second.push({ t: text.slice(from, mark.at), tone: 'dim' });
+      second.push({ t: mark.text, tone: mark.tone });
+      from = mark.at + mark.text.length;
+    }
+    second.push({ t: text.slice(from), tone: 'dim' });
     return [
       span(
         [
@@ -234,23 +414,15 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
         ],
         rootTokens(data, row.id),
       ),
-      fitLine(
-        [
-          { t: ' '.repeat(row.depth * 2 + 4) },
-          ...(at < 0
-            ? [{ t: text, tone: 'dim' as const }]
-            : [
-                { t: text.slice(0, at), tone: 'dim' as const },
-                { t: waitText, tone: 'wait' as const },
-                { t: text.slice(at + waitText.length), tone: 'dim' as const },
-              ]),
-        ],
-        width,
-      ),
+      fitLine([{ t: ' '.repeat(row.depth * 2 + 4) }, ...second], width),
     ];
   }
   if (row.group !== undefined) {
     const g = row.group;
+    const decide =
+      g.state === 'done'
+        ? toDecideIn(data, new Set(g.items.flatMap((id) => [id, ...idsUnder(data, id)])))
+        : 0;
     const tokens = g.items.reduce((sum, id) => {
       const own = nodeOf(data, id);
       return (
@@ -263,6 +435,7 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
       span(
         [
           { t: `${GROUP_LABEL[g.state]} (${g.count})`, tone: look.tone, bold: true },
+          ...(decide > 0 ? [{ t: `  ${decideText(decide)}`, tone: 'muted' as const }] : []),
           ...(g.hiddenN > 0 ? [{ t: `  +${g.hiddenN} hidden`, tone: 'dim' as const }] : []),
         ],
         tokens,
@@ -280,73 +453,13 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
       ),
     ];
   }
-  const node = row.node!;
-  // What it is: a step's number and name; a task's agent, id and title; a run's flow and input (the
-  // flow's name only outside a flow group, which says it already).
-  // The state icon sits after a step's number, or first after the fold arrow (P45).
-  const icon: Line =
-    look.icon === ''
-      ? []
-      : [{ t: `${look.icon} `, tone: look.iconTone, bold: look.tone === 'wait' }];
-  const seq = node.flow?.seq;
-  // An agent's row has nothing in the who column: its name part takes that room too.
-  const agent = node.kind === 'task' || node.kind === 'kept';
-  const nameW = agent && c.whoW > 0 ? c.mainW + 1 + c.whoW : c.mainW;
-  const title = node.title.replace(/^goal:\s*/i, '');
-  const id = shortId(node.id);
-  const named = `${rowName(node)} ${id}${title === '' ? '' : `  ${title}`}`;
-  const lead = [...indent, ...icon].reduce((n, seg) => n + textWidth(seg.t), 0);
-  const noId = agent && lead + textWidth(named) > nameW;
-  const main: Line =
-    node.kind === 'flow-step'
-      ? seq === undefined || seq === null
-        ? [...icon, { t: rowName(node), tone: 'text' }]
-        : [
-            { t: `${seq} `, tone: 'text' },
-            ...icon,
-            { t: rowName(node).slice(String(seq).length).trimStart(), tone: 'text' },
-          ]
-      : node.kind === 'flow-run'
-        ? [
-            ...icon,
-            ...(row.up?.startsWith('fgroup:') === true && node.title !== ''
-              ? []
-              : [{ t: `${node.flow?.name ?? 'flow'}  `, tone: 'accent' as const, bold: true }]),
-            // A run's number among its flow's runs, so runs with the same input read apart.
-            ...(node.flow?.n != null
-              ? [{ t: `#${node.flow.n}  `, tone: 'muted' as const, bold: true }]
-              : []),
-            { t: node.title, tone: 'text', bold: true },
-          ]
-        : [
-            ...icon,
-            { t: rowName(node), tone: 'text', bold: true },
-            ...(noId ? [] : [{ t: ` ${id}`, tone: 'dim' as const }]),
-            ...(title === '' ? [] : [{ t: `  ${title}`, tone: 'muted' as const }]),
-          ];
-  const who = rowWho(node);
-  const first: Line = [
-    ...fitLine([...indent, ...main], nameW),
-    { t: ' ' },
-    ...(c.whoW > 0 && !agent
-      ? [{ t: `${pad(fit(who, c.whoW), c.whoW)} `, tone: whoTone(who) }]
-      : []),
-    ...(c.modelW > 0
-      ? [{ t: `${pad(fit(rowModel(node), c.modelW), c.modelW)} `, tone: 'model' as const }]
-      : []),
-    ...(c.answerW > 0
-      ? [
-          {
-            t: `${pad(fit(look.text, c.answerW), c.answerW)} `,
-            tone: answerToneOf(look.text, look.tone),
-          },
-        ]
-      : []),
-    { t: `${' '.repeat(c.spare)}${padLeft(tokenText(node.tokens), TOK_W)} `, tone: 'text' },
-  ];
+  const first = firstLine(data, row, c, width);
   const second: Line = [
     { t: ' '.repeat(row.depth * 2 + 4) },
-    { t: [secondLine(data, row), ...(noId ? [id] : [])].join(' · '), tone: 'dim' },
+    {
+      t: [secondLine(data, row), ...(first.noId ? [shortId(row.node!.id)] : [])].join(' · '),
+      tone: 'dim',
+    },
   ];
-  return [fitLine(first, width), fitLine(second, width)];
+  return [first.line, fitLine(second, width)];
 }

@@ -46,7 +46,7 @@ describe('antctl here is short (FR-12.22, FR-14.02)', () => {
     const again = await here(f.home, f.repo);
     expect(again).toMatch(/^since you last looked: nothing new$/m);
     expect(again).not.toContain('paint the fence');
-    expect(again).toMatch(/^the daemon is off/);
+    expect(again).toMatch(/^the background helper is off/);
     const full = await here(f.home, f.repo, ['--full']);
     expect(full).toContain('paint the fence');
     expect(full).toContain('## Commands');
@@ -61,10 +61,11 @@ describe('an alert is a note (FR-12.36, FR-12.20)', () => {
       ledger.recordDaemon(DAEMON_EVENTS.alert, { why: 'something went wrong' }, 'alert'),
     );
     const status = (await withGit(home, ['status'])).stdout;
-    expect(status).not.toMatch(/^needs you:/m);
+    expect(status).not.toMatch(/^waits for you/m);
+    expect(status).not.toMatch(/^to decide/m);
     expect(status).toMatch(/^notes: 1 in your inbox/m);
     const inbox = (await withGit(home, ['inbox'])).stdout;
-    expect(inbox).toMatch(/^needs you: nothing$/m);
+    expect(inbox).toMatch(/^waits for you: nothing$/m);
     expect(inbox).toMatch(/^notes \(nothing waits on you\): 1 item$/m);
     const news = await here(home, tempDir());
     expect(news).toMatch(/^Notes:\n- something went wrong$/m);
@@ -142,7 +143,9 @@ describe('status and create person (FR-12.17, FR-14.06)', () => {
     for (let i = 1; i <= 12; i++) {
       await ok(home, ['goal', await addGoal(home, [`goal number ${i}.`]), 'cancel']);
     }
-    const status = await ok(home, ['status']);
+    // Goals are behind --all.
+    expect(await ok(home, ['status'])).not.toContain('goal number');
+    const status = await ok(home, ['status', '--all']);
     const shown = [...status.matchAll(/goal number (\d+)\./g)].map((one) => Number(one[1]));
     expect(shown).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
     expect(status).toMatch(/^and 2 older finished/m);

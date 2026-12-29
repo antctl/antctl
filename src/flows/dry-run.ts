@@ -3,8 +3,10 @@
 // forecast. Pure: costs come from a reader the caller supplies.
 import { explainFlow, explainLines, type Explained, type ExplainedStep } from './explain.js';
 import type { ParsedFlow, ParsedStep } from './parse.js';
+import { tokensPhrase, tokensText } from '../scorecard/tokens.js';
+import { sizeText } from '../units.js';
 
-/** What a step is forecast to cost, in dollars, and where the forecast comes from. */
+/** What a step is forecast to cost, in dollars (or in tokens), and where the forecast comes from. */
 export interface CostRange {
   low: number;
   high: number;
@@ -20,6 +22,8 @@ export interface DryRunOptions {
   inlineMax: number;
   /** The size of `--input` or `--input-file`, measured by the caller; none when neither was given. */
   inputBytes?: number;
+  /** A step's range in tokens, as `costs` gives it in dollars. */
+  tokens?: (step: ParsedStep) => CostRange | undefined;
 }
 
 export interface DryRunStep {
@@ -27,6 +31,8 @@ export interface DryRunStep {
   /** True when the step is a model step: not `you`, not a `cmd`, not a sub-flow. */
   callsModel: boolean;
   cost: CostRange;
+  /** The same forecast in tokens: what the text shows. */
+  tokens: CostRange;
   /** Raised to read: its `gets` hold the oversized input and its tools were `none`. */
   raisedToRead: boolean;
   /** Every default that applied to the step, in words. */
@@ -38,6 +44,8 @@ export interface DryRun {
   steps: DryRunStep[];
   /** One pass through the model steps, summed over the steps that have a range; none when none do. */
   total?: { low: number; high: number; steps: number; of: number };
+  /** `total` in tokens. */
+  totalTokens?: { low: number; high: number; steps: number; of: number };
   input: {
     bytes?: number;
     inlineMax: number;
@@ -102,11 +110,18 @@ export function dryRun(
   let high = 0;
   let counted = 0;
   let models = 0;
+  const tokenSum = { low: 0, high: 0, steps: 0 };
   explained.steps.forEach((step, index) => {
     const source = parsed.steps[index];
     const model = callsModel(step);
     const range = model && source !== undefined ? costs(source) : undefined;
     const cost = range ?? NO_COST;
+    const spent = (model && source !== undefined ? options.tokens?.(source) : undefined) ?? NO_COST;
+    if (spent.basis !== 'none') {
+      tokenSum.low += spent.low;
+      tokenSum.high += spent.high;
+      tokenSum.steps += 1;
+    }
     if (model) {
       models += 1;
       if (range !== undefined && range.basis !== 'none') {
@@ -120,6 +135,7 @@ export function dryRun(
       id: step.id,
       callsModel: model,
       cost,
+      tokens: spent,
       raisedToRead: raised && gotInput && step.tools.value === 'none',
       defaults: defaultsOf(step),
     });
@@ -153,29 +169,25 @@ export function dryRun(
   };
   if (options.inputBytes !== undefined) result.input.bytes = options.inputBytes;
   if (counted > 0) result.total = { low, high, steps: counted, of: models };
+  if (tokenSum.steps > 0) result.totalTokens = { ...tokenSum, of: models };
   return result;
 }
 
-function money(amount: number): string {
-  return `$${amount.toFixed(amount < 0.01 ? 4 : 2)}`;
+function rangeText(low: number, high: number): string {
+  return low === high ? tokensPhrase(low) : `${tokensText(low)} to ${tokensPhrase(high)}`;
 }
 
 function costText(cost: CostRange): string {
   if (cost.basis === 'none') {
     return cost.lane === undefined ? 'no history' : `no history on ${cost.lane}`;
   }
-  const range =
-    cost.low === cost.high ? money(cost.low) : `${money(cost.low)} to ${money(cost.high)}`;
+  const range = rangeText(cost.low, cost.high);
   const runs = cost.runs === undefined ? '' : `${cost.runs} runs`;
   const from =
     cost.basis === 'flow-step'
       ? `from ${runs || 'earlier runs'} of this step`
       : `from ${runs || 'earlier runs'} on ${cost.lane ?? 'its lane'}`;
   return `${range} (${from})`;
-}
-
-function bytesText(bytes: number): string {
-  return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} bytes`;
 }
 
 /** The dry run as text lines: the explanation, then the forecast. */
@@ -185,32 +197,33 @@ export function dryRunLines(run: DryRun): string[] {
   lines.push('Per step');
   for (const step of run.steps) {
     const who = step.callsModel ? 'calls a model' : 'no model call';
-    lines.push(`  ${step.id}: ${who}; cost ${step.callsModel ? costText(step.cost) : 'none'}`);
+    lines.push(`  ${step.id}: ${who}; tokens ${step.callsModel ? costText(step.tokens) : 'none'}`);
     if (step.raisedToRead) lines.push('    the input is too big to inline: raised to read');
     if (step.defaults.length > 0) lines.push(`    defaults: ${step.defaults.join('; ')}`);
   }
   lines.push('');
-  if (run.total === undefined) {
-    lines.push('Cost: no history for any model step.');
+  const total = run.totalTokens;
+  if (total === undefined) {
+    lines.push('Tokens: no history for any model step.');
   } else {
-    const missing = run.total.of - run.total.steps;
+    const missing = total.of - total.steps;
     lines.push(
-      `Cost, one pass with no loops: ${money(run.total.low)} to ${money(run.total.high)}` +
+      `Tokens, one pass with no loops: ${rangeText(total.low, total.high)}` +
         (missing > 0
-          ? ` for ${run.total.steps} of ${run.total.of} model steps (${missing} have no history)`
+          ? ` for ${total.steps} of ${total.of} model steps (${missing} have no history)`
           : ''),
     );
   }
   if (run.input.bytes === undefined) {
     lines.push(
-      `Input: its size isn't known; a start gives it with --input or --input-file (over ${bytesText(run.input.inlineMax)} is raised to read).`,
+      `Input: its size isn't known; a start gives it with --input or --input-file (over ${sizeText(run.input.inlineMax)} is raised to read).`,
     );
   } else if (run.input.raised) {
     lines.push(
-      `Input: ${bytesText(run.input.bytes)}, over ${bytesText(run.input.inlineMax)}: steps that get it with no tools are raised to read, and read the file's cost on top.`,
+      `Input: ${sizeText(run.input.bytes)}, over ${sizeText(run.input.inlineMax)}: steps that get it with no tools are raised to read, and read the file's cost on top.`,
     );
   } else {
-    lines.push(`Input: ${bytesText(run.input.bytes)}, inlined.`);
+    lines.push(`Input: ${sizeText(run.input.bytes)}, inlined.`);
   }
   if (run.listed.cmd.length > 0)
     lines.push(`Runs a command: ${run.listed.cmd.join(', ')} (listed, never blocked)`);

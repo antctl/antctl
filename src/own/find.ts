@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { OwnPlaces, OwnTable } from '../adapters/contract.js';
 import { parseToml } from '../files/toml.js';
 import type { RepoPlace } from '../context/repo.js';
+import { pathIn, sameFolder } from '../files/folders.js';
 
 export type Kind = 'skill' | 'subagent' | 'command' | 'server' | 'hook' | 'plugin' | 'instructions';
 export type Scope = 'project' | 'personal';
@@ -50,8 +51,7 @@ export function expand(place: string, where: Where): string {
 /** A project's places are looked at from the root down to the working folder, in both checkouts. */
 export function projectFolders(repo: RepoPlace): { dir: string; elsewhere: boolean }[][] {
   const root = path.resolve(repo.root);
-  const relative = path.relative(root, path.resolve(repo.work));
-  const steps = relative === '' || relative.startsWith('..') ? [] : relative.split(path.sep);
+  const steps = pathIn(root, repo.work)?.split('/') ?? [];
   return Array.from({ length: steps.length + 1 }, (_, i) => [
     { dir: path.join(root, ...steps.slice(0, i)), elsewhere: false },
     ...(repo.fallbackRoot
@@ -173,14 +173,6 @@ function settings(file: string, format: 'json' | 'toml'): Record<string, unknown
   }
 }
 
-const samePath = (a: string, b: string): boolean => {
-  const norm = (one: string): string => {
-    const full = path.resolve(one).replaceAll('\\', '/');
-    return process.platform === 'win32' ? full.toLowerCase() : full;
-  };
-  return norm(a) === norm(b);
-};
-
 /** The value at `key` (dots between), and with `byFolder` at `byFolder.<the project's folder>.key`. */
 function valueAt(data: Record<string, unknown>, table: OwnTable, where: Where): unknown {
   let at: unknown = data;
@@ -192,7 +184,7 @@ function valueAt(data: Record<string, unknown>, table: OwnTable, where: Where): 
         )
       : [];
     const found = isTable(all)
-      ? Object.entries(all).find(([folder]) => folders.some((one) => samePath(one, folder)))
+      ? Object.entries(all).find(([folder]) => folders.some((one) => sameFolder(one, folder)))
       : undefined;
     at = found?.[1];
   }

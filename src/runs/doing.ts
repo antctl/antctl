@@ -8,6 +8,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { COMMAND } from '../name.js';
 import { SESSION_TEXT_MARK, runLogFile, runLogGoal, type LoggedAction } from './logs.js';
+import { durationText } from '../units.js';
 
 /** A command or tool that has started and not ended. */
 export interface OpenCommand {
@@ -469,17 +470,6 @@ export async function readDoing(home: string, run: string): Promise<Doing | unde
     }
   }
   return undefined;
-}
-
-/** `8s`, `1m 40s`, `6m`, `1h 5m`. */
-export function durationText(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const [large, small, units] =
-    seconds < 3600
-      ? [Math.floor(seconds / 60), seconds % 60, ['m', 's']]
-      : [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), ['h', 'm']];
-  return `${large}${units[0]}${small > 0 ? ` ${small}${units[1]}` : ''}`;
 }
 
 /** The oldest open command, else the oldest open tool, and for how long. */

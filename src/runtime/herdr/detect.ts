@@ -2,6 +2,7 @@
 // programs are (never a shell), its version, and whether its core runs. antctl never starts,
 // stops or restarts a terminal manager's core: an ordinary `hc` command (`hc connect` among them)
 // may start a stopped one, so the core is asked with `hc server status`, which doesn't.
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import * as v from 'valibot';
 import { resolveProgram, type ResolvedProgram } from '../../proc/resolve.js';
@@ -38,6 +39,22 @@ export function findHc(env: NodeJS.ProcessEnv): ResolvedProgram | undefined {
   return resolveProgram({ command: HC }, env);
 }
 
+/** `hc`'s own version by the files it runs from, kept until one of them changes. */
+const versions = new Map<string, string>();
+
+function filesStamp(program: ResolvedProgram): string {
+  return [program.via, program.program, ...program.prefix]
+    .map((file) => {
+      try {
+        const { mtimeMs, size } = statSync(file);
+        return `${file}|${mtimeMs}|${size}`;
+      } catch {
+        return file;
+      }
+    })
+    .join('|');
+}
+
 /** Herdr as it is now: installed or not, and whether its core runs, without starting one. */
 export async function detectHerdr(
   env: NodeJS.ProcessEnv,
@@ -52,11 +69,15 @@ export async function detectHerdr(
       cwd: homedir(),
       timeoutMs: PROBE_TIMEOUT_MS,
     });
-  const [version, status] = await Promise.all([
-    run(['--version']),
-    run(['server', 'status', '--json']),
-  ]);
-  const said = /(\d+\.\d+\.\d+\S*)/.exec(version.stdout)?.[1];
+  const stamp = filesStamp(program);
+  const askVersion = async (): Promise<string | undefined> => {
+    const known = versions.get(stamp);
+    if (known !== undefined) return known;
+    const answer = /(\d+\.\d+\.\d+\S*)/.exec((await run(['--version'])).stdout)?.[1];
+    if (answer !== undefined) versions.set(stamp, answer);
+    return answer;
+  };
+  const [said, status] = await Promise.all([askVersion(), run(['server', 'status', '--json'])]);
   const found = { installed: true as const, program, ...(said ? { version: said } : {}) };
   if (status.error !== undefined) return { ...found, core: { running: false, why: status.error } };
   if (status.timedOut) {

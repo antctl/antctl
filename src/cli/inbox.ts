@@ -18,6 +18,7 @@ import { projectOfItem, visibleFor } from '../ledger/visible.js';
 import { mergeLookup, mergeStateOf, type MergeLookup } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.js';
+import { askedById, askedOf } from './asked.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
@@ -46,7 +47,10 @@ export async function itemText(
 ): Promise<string> {
   if (item.request !== null && (item.kind === 'request' || item.kind === 'answer')) {
     const request = await ledger.request(item.request);
-    if (request) return item.kind === 'request' ? request.question : (request.answer ?? '');
+    if (request) {
+      if (item.kind !== 'request') return request.answer ?? '';
+      return (await askedOf(ledger, request)).said;
+    }
   }
   const about = await ledger.row(item.about);
   const body = (about?.body ?? {}) as Record<string, unknown>;
@@ -140,7 +144,7 @@ export async function taskMerged(
  * Only an agent waiting on you now needs you: an open request or question, or a task whose agent
  * asked and waits for the answer. Work that ended and wants a decision (stopped short, blocked, an
  * escalation) is `to-decide`: whoever started it decides (the session or agent that gave it out,
- * which `wait` tells), and you can too; it never raises "needs you".
+ * which `wait` tells), and you can too; it never raises "waits for you".
  */
 export type Standing = 'needs-you' | 'to-decide' | 'note' | 'finished' | 'cleared';
 
@@ -176,11 +180,6 @@ export async function standingOf(
   return choices && choices.length > 0 ? 'to-decide' : 'finished';
 }
 
-/** How many of your items wait for a decision or an answer (what `status` and the console count). */
-export async function needsYouCount(ledger: Ledger, items?: readonly InboxItem[]): Promise<number> {
-  return (await inboxCounts(ledger, items)).needsYou;
-}
-
 /** Your items, in the inbox's order, each with where it stands. */
 export async function inboxStandings(
   ledger: Ledger,
@@ -194,15 +193,7 @@ export async function inboxStandings(
   return out;
 }
 
-/** How many of your items need you, and how many are notes. */
-export async function inboxCounts(
-  ledger: Ledger,
-  items?: readonly InboxItem[],
-): Promise<{ needsYou: number; notes: number }> {
-  return countStandings(await inboxStandings(ledger, items));
-}
-
-/** `inboxCounts` of items already read. */
+/** How many of `items` wait for you, and how many are notes. */
 export function countStandings(items: readonly { standing: Standing }[]): {
   needsYou: number;
   notes: number;
@@ -227,7 +218,7 @@ export function howToAnswer(
 ): string {
   const id = shortId(item.id);
   if (item.kind === 'request' && item.request !== null) {
-    return `${COMMAND} decide ${shortId(item.request)} "<answer>"`;
+    return `${COMMAND} answer ${shortId(item.request)} "<answer>"`;
   }
   // A message from a run with no agent (a bare run's `run:<id>`) is answered to that run.
   if (item.kind === 'message' && item.byRun !== null && item.sender.startsWith('run:')) {
@@ -258,6 +249,21 @@ export function howToAnswer(
     }
   }
   return `${COMMAND} inbox dismiss ${id}`;
+}
+
+/** `howToAnswer`, with a held run's or a step's own commands for its request. */
+export async function commandFor(
+  ledger: Ledger,
+  item: InboxItem,
+  taskState?: string,
+  merged?: boolean,
+  hasWork?: boolean,
+): Promise<string> {
+  if (item.kind === 'request' && item.request !== null) {
+    const asked = await askedById(ledger, item.request);
+    if (asked) return asked.commands.join(', or ');
+  }
+  return howToAnswer(item, taskState, merged, hasWork);
 }
 
 /**
@@ -292,7 +298,7 @@ export async function itemActions(ledger: Ledger, item: InboxItem): Promise<Item
       actions.push({
         id: 'answer',
         label: 'answer',
-        argv: ['decide', item.request, '{answer}'],
+        argv: ['answer', item.request, '{answer}'],
         ask: { name: 'answer', label: 'your answer' },
       });
       // An open request is answered, never dismissed.
@@ -413,7 +419,8 @@ async function list(ctx: Context): Promise<void> {
       const command =
         goalToPlan && item.goal
           ? `${COMMAND} plan ${shortId(item.goal)} --file <plan.toml>, then ${COMMAND} inbox dismiss ${shortId(item.id)}`
-          : howToAnswer(
+          : await commandFor(
+              ledger,
               item,
               taskState,
               taskState === 'done' &&
@@ -439,7 +446,7 @@ async function list(ctx: Context): Promise<void> {
       shown.push({
         ...item,
         standing,
-        // The id `decide` takes (P30 point 2); the item's own id is `id`.
+        // The id `answer` takes (P30 point 2); the item's own id is `id`. Its key keeps its name.
         ...(item.kind === 'request' && item.request !== null ? { decideId: item.request } : {}),
         text,
         answer: actionWords(actions),
@@ -454,8 +461,8 @@ async function list(ctx: Context): Promise<void> {
           : {}),
       });
     }
-    // Lessons waiting for your review are pointed at, not listed (P09 phase 4): the count the
-    // review module's `unreviewedCount` gives, without loading that module (P20 phase 2).
+    // Lessons waiting for your review are pointed at, not listed (P09 phase 4): only their
+    // count, without loading the review module (P20 phase 2).
     const unreviewed =
       recipient === 'you'
         ? (await ledger.lessons()).filter((lesson) => lesson.status === 'unreviewed').length
@@ -491,7 +498,7 @@ async function list(ctx: Context): Promise<void> {
       item.goal ? `goal ${shortId(item.goal)}` : '',
       item.task ? `task ${shortId(item.task)}` : '',
     ].filter(Boolean);
-    // A request leads with the id `decide` takes.
+    // A request leads with the id `answer` takes.
     const id = 'decideId' in item && item.decideId ? item.decideId : item.id;
     return [
       `${shortId(id)}  ${item.priority.padEnd(6)}  ${item.kind} from ${item.sender}${item.kind === 'message' && item.byRun ? ` (run ${shortId(item.byRun)})` : ''}${about.length > 0 ? ` (${about.join(', ')})` : ''}`,
@@ -505,8 +512,8 @@ async function list(ctx: Context): Promise<void> {
   } else {
     lines.push(
       waiting.length > 0
-        ? `needs you: ${waiting.length} item${waiting.length === 1 ? '' : 's'}`
-        : 'needs you: nothing',
+        ? `waits for you: ${waiting.length} item${waiting.length === 1 ? '' : 's'}`
+        : 'waits for you: nothing',
     );
     for (const item of waiting) lines.push(...itemLines(item));
     if (deciding.length > 0) {
@@ -587,7 +594,7 @@ async function clear(ctx: Context): Promise<void> {
   ctx.io.stdout(
     dismissed.length === 0
       ? 'no notes or finished items to dismiss\n'
-      : `dismissed ${dismissed.length} item${dismissed.length === 1 ? '' : 's'} (notes and finished work); what needs you stays\n`,
+      : `dismissed ${dismissed.length} item${dismissed.length === 1 ? '' : 's'} (notes and finished work); what waits for you stays\n`,
   );
 }
 

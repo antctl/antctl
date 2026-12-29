@@ -4,9 +4,10 @@
 // the helper first, then the one above, at the end you. No model is asked and no tokens are used:
 // it starts no run and sends no message. Time the computer slept counts in no length of time here.
 import type { Ledger, OddTarget, RunRow, Tap } from '../ledger/ledger.js';
-import { durationText, lastText, nowText, type DoingTracker } from '../runs/doing.js';
+import { lastText, nowText, type DoingTracker } from '../runs/doing.js';
 import type { Settings } from '../settings/settings.js';
 import { sessionOpen } from '../sessions/outside.js';
+import { durationText } from '../units.js';
 
 export interface OddDeps {
   ledger: Ledger;

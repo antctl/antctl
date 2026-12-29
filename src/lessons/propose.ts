@@ -87,7 +87,7 @@ function question(lesson: LessonRow, external: boolean): string {
   return [
     `${lesson.person} proposes lesson ${shortId(lesson.id)} (${lesson.path}) for everyone.`,
     external ? 'It came from a run that read outside content, so it comes to you first.' : '',
-    `Read it, then answer share (it moves into ${TEAM_KNOWLEDGE}/), keep (it stays ${lesson.person}'s) or drop (it's deleted; file history keeps it): \`${COMMAND} decide <id> share|keep|drop\`.`,
+    `Read it, then answer share (it moves into ${TEAM_KNOWLEDGE}/), keep (it stays ${lesson.person}'s) or drop (it's deleted; file history keeps it): \`${COMMAND} answer <id> share|keep|drop\`.`,
   ]
     .filter((line) => line !== '')
     .join(' ');

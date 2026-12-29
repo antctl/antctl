@@ -6,10 +6,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { visibleFor } from '../src/ledger/visible.js';
 import { localCaller } from '../src/cli/caller.js';
-import { sinceLines, sinceSummaryLines, sinceYouLooked } from '../src/desk/since.js';
+import { sinceLines, sinceYouLooked } from '../src/desk/since.js';
 import { ledgerFile } from '../src/home/home.js';
 import { openLedger, type Ledger } from '../src/ledger/ledger.js';
-import { assign, fleet, withCore } from './goal-helpers.js';
+import { assign, fleet, ok, withCore } from './goal-helpers.js';
 
 /** `count` rows nobody looks for, as a busy week writes them. */
 function manyRows(home: string, count: number): void {
@@ -47,11 +47,13 @@ describe('since you last looked', () => {
     });
     await asYou(home, async (ledger) => {
       const visible = await visibleFor(ledger, path.resolve(home));
-      const summary = await sinceSummaryLines(ledger, visible, { daemonUp: true });
-      expect(summary.join('\n')).toContain('Paint the fence');
       const since = await sinceYouLooked(ledger, visible, true);
       expect(sinceLines(since, visible).join('\n')).toContain('Paint the fence');
       expect(since.others).toBeGreaterThanOrEqual(5_200);
     });
+    // `status` counts it too: nothing to do about it, so it isn't named there.
+    const status = await ok(home, ['status']);
+    expect(status).toMatch(/^done since you last looked \(1\)/m);
+    expect(status).toContain('nothing to do about them: `antctl tree` lists them');
   });
 });

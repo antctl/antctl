@@ -26,7 +26,6 @@ import type {
   ReviewResult,
   RunNeeds,
   RunSpec,
-  SessionRecordInput,
   Supports,
   ToolLevel,
   ToolSteps,
@@ -34,8 +33,6 @@ import type {
   TurnCommand,
   TurnOutput,
   Usage,
-  TrustEdit,
-  TrustInput,
 } from '../../../adapters/contract.js';
 
 const POOL = 'chatgpt-plan';
@@ -616,101 +613,6 @@ function errorTexts(all: Event[]): string[] {
     .filter((text): text is string => typeof text === 'string' && text !== '');
 }
 
-/** Where a redirection's output goes that isn't a file. */
-const NOT_A_FILE = /^(\/dev\/(null|stdout|stderr)|\$null|nul)$/i;
-/** Commands that write, create or remove each file they name. */
-const WRITES_EACH = new Set(['tee', 'touch', 'rm', 'del', 'erase', 'rmdir', 'rd', 'mv', 'move']);
-/** Commands whose last file named is the one written. */
-const WRITES_LAST = new Set(['cp', 'copy', 'copy-item', 'cpi']);
-/** PowerShell's, which write the file their path option (or first argument) names. */
-const WRITES_PATH = new Set([
-  'set-content',
-  'sc',
-  'add-content',
-  'ac',
-  'out-file',
-  'new-item',
-  'ni',
-  'clear-content',
-  'clc',
-  'remove-item',
-  'ri',
-  'move-item',
-  'mi',
-]);
-const PATH_OPTIONS = new Set(['-path', '-literalpath', '-filepath', '-destination']);
-/** PowerShell options that take no value, so the word after one can be the path. */
-const SWITCHES = new Set([
-  '-force',
-  '-recurse',
-  '-nonewline',
-  '-append',
-  '-noclobber',
-  '-passthru',
-]);
-
-const unquote = (word: string): string => word.replace(/^(["'])([\s\S]*)\1$/, '$2');
-
-/**
- * The files a shell command writes, as far as its text shows (P05 point 0.14): redirections
- * (`>`, `>>`), and the commands that write or remove the files they name (`tee`, `touch`, `rm`,
- * `mv`, `cp`, `sed -i`, PowerShell's `Set-Content`, `Out-File` and the like), in the command and in
- * each quoted script inside it (`bash -lc '…'`, `powershell -Command "…"`). Anything else it
- * writes isn't shown, so a change it makes counts as made outside.
- */
-function commandWrites(command: string): string[] {
-  const found = new Set<string>();
-  const texts = [command];
-  for (let at = 0; at < texts.length && at < 20; at++) {
-    const text = texts[at]!;
-    for (const quoted of text.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
-      const inner = quoted[1] ?? quoted[2] ?? '';
-      if (/\s/.test(inner)) texts.push(inner);
-    }
-    for (const match of text.matchAll(/(?<![<>&\d])>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>()'"]+)/g)) {
-      const target = unquote(match[1]!);
-      if (!NOT_A_FILE.test(target)) found.add(target);
-    }
-    // Words, quoted ones whole, split into commands at `;`, `&&`, `||`, `|` and line ends.
-    const segments: string[][] = [[]];
-    for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^\s;|"']+/g)) {
-      if (/^(?:&&|\|\||[;|\n])$/.test(token)) segments.push([]);
-      else segments.at(-1)!.push(token);
-    }
-    for (const words of segments) {
-      const verb = unquote(words[0] ?? '')
-        .replace(/^\(+/, '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/\.exe$/i, '')
-        .toLowerCase();
-      const args = words.slice(1).filter((word) => !word.includes('>'));
-      const files = args.filter((word) => !word.startsWith('-')).map(unquote);
-      if (WRITES_EACH.has(verb)) {
-        for (const file of files) found.add(file);
-      } else if (WRITES_LAST.has(verb) && files.length >= 2) {
-        found.add(files.at(-1)!);
-      } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => /^-[a-z]*i/i.test(a))) {
-        if (files.length >= 2) found.add(files.at(-1)!);
-      } else if (WRITES_PATH.has(verb)) {
-        const option = args.findIndex((word) => PATH_OPTIONS.has(word.toLowerCase()));
-        const named =
-          option >= 0
-            ? args[option + 1]
-            : args.find((word, i) => {
-                const before = args[i - 1]?.toLowerCase();
-                return !word.startsWith('-') && (!before?.startsWith('-') || SWITCHES.has(before));
-              });
-        if (named !== undefined) found.add(unquote(named));
-        if (verb === 'move-item' || verb === 'mi') {
-          const to = args.findIndex((word) => word.toLowerCase() === '-destination');
-          if (to >= 0 && args[to + 1]) found.add(unquote(args[to + 1]!));
-        }
-      }
-    }
-  }
-  return [...found].filter((file) => file !== '');
-}
-
 export function parseTurn(output: TurnOutput): ParsedTurn {
   const all = events(output.stdout);
   const turn: ParsedTurn = { actions: [], refusals: [] };
@@ -720,14 +622,12 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
     const item = event.item;
     if (event.type !== 'item.completed' || !item) continue;
     if (item.type === 'command_execution') {
-      const action: ParsedTurn['actions'][number] = {
+      turn.actions.push({
         kind: 'command',
         text: clip(item.command ?? ''),
         ok: item.exit_code === 0,
-      };
-      const writes = commandWrites(item.command ?? '');
-      if (writes.length > 0) action.writes = writes;
-      turn.actions.push(action);
+        command: item.command ?? '',
+      });
     } else if (item.type === 'file_change') {
       // Its own patch tool: each file added, updated or deleted (P05 point 0.14).
       const changes = (item.changes ?? []).filter((change) => typeof change.path === 'string');
@@ -1003,11 +903,6 @@ export function cleanup(run: RunSpec): ToolSteps {
   };
 }
 
-/** An interactive session's record (P11 point 0.6): its session file. */
-export function sessionRecord(): ToolSteps {
-  return { files: SESSIONS.map((dir) => ({ dir, depth: 4 })) };
-}
-
 /** The last running total in a session file's `token_count` lines. */
 function lastTotal(files: AfterTurnInput['files']): Record<string, number> | undefined {
   let total: Record<string, number> | undefined;
@@ -1025,34 +920,6 @@ function lastTotal(files: AfterTurnInput['files']): Record<string, number> | und
     }
   }
   return total;
-}
-
-/** What the session added to its running total (P11 point 0.6), with the window shares. */
-export function sessionUsage(run: RunSpec, input: SessionRecordInput): Usage {
-  const after = lastTotal(input.after.files);
-  if (!after) return null;
-  const before = lastTotal(input.before.files);
-  const totals: Record<string, number> = {};
-  const amounts: Record<string, number> = {};
-  for (const [name, key] of Object.entries(TOTALS)) {
-    totals[name] = after[key] ?? 0;
-    amounts[name] = Math.max(0, totals[name]! - (before?.[key] ?? 0));
-  }
-  takeCachedOff(amounts);
-  const file = input.after.files.at(-1);
-  const windows = file ? windowsFrom(file.content) : [];
-  return {
-    unit: 'tokens',
-    source: 'reported',
-    amounts,
-    totals,
-    ...(windows.length > 0 ? { windows } : {}),
-  };
-}
-
-/** A headless turn's last answer, for `antctl ask` (P11 point 0.6). */
-export function finalText(output: TurnOutput): ReportText {
-  return parseReport(output);
 }
 
 export function userFiles(): string[] {
@@ -1218,20 +1085,6 @@ export function parseSession(text: string): ParsedSession {
   return session;
 }
 
-/**
- * The main session's folder marked trusted (FR-17.34, ADR-0021): Codex asks in a folder that isn't one of
- * its trusted projects, kept in its config (`config.toml` under `CODEX_HOME`, else `~/.codex`) as
- * `[projects."<folder>"] trust_level = "trusted"`.
- */
-export function trustFolder(input: TrustInput): TrustEdit[] {
-  const sep = input.platform === 'win32' ? '\\' : '/';
-  const dir = input.env.CODEX_HOME || `${input.homedir.replace(/[\\/]+$/, '')}${sep}.codex`;
-  const file = `${dir.replace(/[\\/]+$/, '')}${sep}config.toml`;
-  return [
-    { file, format: 'toml', path: ['projects', input.folder, 'trust_level'], value: 'trusted' },
-  ];
-}
-
 // The module checked against the contract.
 export default {
   ownSetup,
@@ -1257,10 +1110,6 @@ export default {
   parseQuota,
   cleanup,
   userFiles,
-  sessionRecord,
-  sessionUsage,
-  finalText,
   historySource,
   parseSession,
-  trustFolder,
 } satisfies AdapterModule;

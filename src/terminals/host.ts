@@ -2,10 +2,9 @@
 // runs one program, started with an argument array and never through a shell (ADR-0003), in a
 // pseudo-terminal, with a headless emulator keeping its screen and scrollback (`[console]
 // scrollback`), so a console that attaches gets the current screen at once and then its output as
-// it comes. Several consoles may attach to one terminal; the terminal's size follows the console
-// that typed last. A terminal is a main session's (`desk`) or a run's (`run`), with labels; who may
-// attach and type is decided by the pipe that serves consoles (`serve.ts`), not here. A terminal
-// lives until its program exits or it's killed; the daemon stopping kills them all (ADR-0032
+// it comes. Several consoles may attach to one terminal, all for watching: nothing they send reaches
+// the program, and a terminal keeps the size it was opened with. A terminal is a run's, with labels.
+// It lives until its program exits or it's killed; the daemon stopping kills them all (ADR-0032
 // point 5).
 import { AppError } from '../errors.js';
 import { uuidv7 } from '../ledger/ids.js';
@@ -13,10 +12,6 @@ import { killTree } from '../proc/kill.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
 import { loadTerminalKit, type KitLoader, type KitLoad, type PtyProcess } from './kit.js';
 import type { Emulator, TerminalKit } from './kit.js';
-
-/** A main session's terminal, or an agent run's (ADR-0032 point 2). */
-export const TERMINAL_KINDS = ['desk', 'run'] as const;
-export type TerminalKind = (typeof TERMINAL_KINDS)[number];
 
 /** The largest size a terminal takes, either way. */
 export const MAX_TERMINAL_SIZE = 1000;
@@ -43,7 +38,6 @@ export interface OpenTerminal extends TerminalSize {
   cwd: string;
   /** The program's whole environment; nothing else is added but `TERM`. */
   env: NodeJS.ProcessEnv;
-  kind: TerminalKind;
   labels?: Readonly<Record<string, string>>;
 }
 
@@ -56,7 +50,6 @@ export interface TerminalExit {
 /** A terminal as listed. */
 export interface TerminalInfo extends TerminalSize {
   id: string;
-  kind: TerminalKind;
   labels: Record<string, string>;
   /** The program's name as started (the first of its arguments). */
   program: string;
@@ -72,20 +65,12 @@ export interface Viewer {
   screen(data: string, size: TerminalSize): void;
   /** Output as it comes, after the screen. */
   output(data: string): void;
-  /** The terminal took a new size. */
-  resized(size: TerminalSize): void;
   /** The program ended; nothing comes after this. */
   exited(exit: TerminalExit): void;
 }
 
 /** One console attached to a terminal. */
 export interface Attachment {
-  /** True when it may type (and so resize); false for watching only. */
-  readonly typing: boolean;
-  /** Sends what was typed to the program; the terminal takes this console's size first. */
-  input(data: string): void;
-  /** This console's new size; the terminal takes it when this console typed last. */
-  resize(size: TerminalSize): void;
   detach(): void;
 }
 
@@ -107,15 +92,7 @@ class Attached implements Attachment {
   constructor(
     private readonly terminal: HostedTerminal,
     readonly viewer: Viewer,
-    readonly typing: boolean,
-    public size: TerminalSize,
   ) {}
-  input(data: string): void {
-    this.terminal.typed(this, data);
-  }
-  resize(size: TerminalSize): void {
-    this.terminal.resizedBy(this, size);
-  }
   detach(): void {
     this.terminal.detach(this);
   }
@@ -130,24 +107,18 @@ export class HostedTerminal {
   readonly exited: Promise<TerminalExit>;
   private resolveExit!: (exit: TerminalExit) => void;
   private readonly attached = new Set<Attached>();
-  /** The console that typed last: the terminal follows its size. */
-  private lastTyper: Attached | undefined;
-  private size: TerminalSize;
   private ended: TerminalExit | undefined;
   private ending = false;
-  private readonly typedListeners = new Set<(data: string) => void>();
 
   constructor(
     private readonly pty: PtyProcess,
     private readonly emulator: Emulator,
     private readonly serialize: () => string,
-    readonly kind: TerminalKind,
     readonly program: string,
-    size: TerminalSize,
+    private readonly size: TerminalSize,
     labels: Readonly<Record<string, string>>,
     private readonly gone: (terminal: HostedTerminal) => void,
   ) {
-    this.size = size;
     this.labels = { ...labels };
     this.exited = new Promise((resolve) => (this.resolveExit = resolve));
     pty.onData((data) => this.received(data));
@@ -167,7 +138,6 @@ export class HostedTerminal {
   info(): TerminalInfo {
     return {
       id: this.id,
-      kind: this.kind,
       labels: { ...this.labels },
       program: this.program,
       pid: this.pid,
@@ -177,15 +147,11 @@ export class HostedTerminal {
     };
   }
 
-  /**
-   * Attaches a console of `size`: it gets the current screen, then the output as it comes. When it
-   * may type and no console that typed is attached, the terminal takes its size first.
-   */
-  attach(viewer: Viewer, options: TerminalSize & { typing: boolean }): Attachment {
+  /** Attaches a console: it gets the current screen, then the output as it comes. */
+  attach(viewer: Viewer): Attachment {
     if (this.done) throw new AppError(`terminal ${this.id} has ended`);
-    const one = new Attached(this, viewer, options.typing, validSize(options));
+    const one = new Attached(this, viewer);
     this.attached.add(one);
-    if (one.typing && !this.driver(one)) this.apply(one.size);
     // The screen once everything received so far is parsed; what comes meanwhile waits for it.
     this.emulator.write('', () => {
       if (one.detached || one.pending === undefined) return;
@@ -197,47 +163,10 @@ export class HostedTerminal {
     return one;
   }
 
-  /** The console the terminal's size follows: the one that typed last, if still attached. */
-  private driver(except?: Attached): Attached | undefined {
-    if (this.lastTyper && !this.lastTyper.detached && this.lastTyper !== except) {
-      return this.lastTyper;
-    }
-    return undefined;
-  }
-
-  typed(one: Attached, data: string): void {
-    if (one.detached) throw new AppError('this console is no longer attached');
-    if (!one.typing) {
-      throw new AppError(`terminal ${this.id} is for watching only: nothing typed reaches it`);
-    }
-    if (this.done) return;
-    this.lastTyper = one;
-    this.apply(one.size);
-    this.pty.write(data);
-    for (const listener of this.typedListeners) listener(data);
-  }
-
-  /** Calls `listener` with what a console types, after it's sent to the program; returns how to stop. */
-  onTyped(listener: (data: string) => void): () => void {
-    this.typedListeners.add(listener);
-    return () => {
-      this.typedListeners.delete(listener);
-    };
-  }
-
-  resizedBy(one: Attached, size: TerminalSize): void {
-    if (one.detached) return;
-    one.size = validSize(size);
-    if (!one.typing) return;
-    const driver = this.driver();
-    if (driver === one || driver === undefined) this.apply(one.size);
-  }
-
   detach(one: Attached): void {
     one.detached = true;
     one.pending = undefined;
     this.attached.delete(one);
-    if (this.lastTyper === one) this.lastTyper = undefined;
   }
 
   /** Ends the program with everything it started; resolves with how it ended. */
@@ -268,19 +197,6 @@ export class HostedTerminal {
       });
     }
     return this.exited;
-  }
-
-  private apply(size: TerminalSize): void {
-    if (this.done || (size.cols === this.size.cols && size.rows === this.size.rows)) return;
-    this.size = { ...size };
-    try {
-      this.pty.resize(size.cols, size.rows);
-    } catch {
-      // The program ended meanwhile.
-    }
-    this.emulator.resize(size.cols, size.rows);
-    // A console still waiting for its screen gets the size with it.
-    for (const one of this.attached) if (!one.pending) one.viewer.resized({ ...size });
   }
 
   private received(data: string): void {
@@ -385,7 +301,6 @@ export class TerminalHost {
       pty,
       emulator,
       serialize,
-      spec.kind,
       program,
       size,
       spec.labels ?? {},
@@ -401,11 +316,6 @@ export class TerminalHost {
 
   list(): TerminalInfo[] {
     return [...this.terminals.values()].map((terminal) => terminal.info());
-  }
-
-  /** Kills terminal `id`; undefined when there's none. */
-  async kill(id: string): Promise<TerminalExit | undefined> {
-    return this.terminals.get(id)?.kill();
   }
 
   /** Kills every terminal (the daemon stopping, ADR-0032 point 5); none opens after this. */

@@ -76,8 +76,6 @@ export const worktreeCommand: CommandSpec = {
       name: 'remove',
       summary: 'remove a copy, unsaved work and all (yours only)',
       needsHome: true,
-      yours: true,
-      hardToUndo: true,
       configure(command) {
         command.argument('<copy>', "its folder, as listed, or its task's id");
       },

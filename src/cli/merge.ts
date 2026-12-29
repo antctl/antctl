@@ -180,8 +180,6 @@ async function run(
 
 export const mergeCommand: CommandSpec = {
   name: 'merge',
-  yours: (_args, options) => options.undo === true,
-  hardToUndo: (_args, options) => options.undo === true,
   summary:
     'merge the exact commit a task handed in; `--undo` reverts a local merge; `merge rules <project>` reads its rules again',
   needsHome: true,

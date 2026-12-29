@@ -113,7 +113,18 @@ describe('one id: the short one on screens, id and shortId in --json (FR-15.33, 
     const second = await said(home, ['assign', 'ana', '--task', 'tidy the notes']);
     const shorts = [first, second].map((text) => /^task ([0-9a-f]{8}):/m.exec(text)![1]!);
     expect(shorts[0]).not.toBe(shorts[1]);
-    const rows = (await said(home, ['status']))
+    const tasks = [...`${first}\n${second}`.matchAll(/^task ([0-9a-f]{8}):/gm)].map(
+      (one) => one[1]!,
+    );
+    // Plain status shows each job on its own row, by its id.
+    const now = await said(home, ['status']);
+    for (const task of tasks) {
+      expect(now).toMatch(new RegExp(`^  ${task}  ana: tidy the notes +queued$`, 'm'));
+    }
+    // The goals, with when each was given, are behind --all.
+    const all = await said(home, ['status', '--all']);
+    const rows = all
+      .slice(all.search(/^goal /m))
       .split('\n')
       .filter((line) => /tidy the notes/.test(line));
     expect(rows).toHaveLength(2);
@@ -227,7 +238,7 @@ describe('help and refusals that name the choices (FR-09.36, P30 point 3)', () =
       '--limit',
       'max_effort=low',
     ]);
-    const text = await said(home, ['status']);
+    const text = await said(home, ['status', '--all']);
     expect(text).toMatch(/^cy\s+person\s+ready\s+you\s+claude-code\/haiku\s+max_effort=low$/m);
     expect(text).toMatch(/^ana\s+person\s+ready\s+you\s+claude-code\/haiku\s+-$/m);
   });

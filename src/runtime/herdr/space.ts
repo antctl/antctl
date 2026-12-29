@@ -1,33 +1,9 @@
 // The space a run's work belongs to (P35 decision 2), for its terminal's `space` label: the folder
-// of the main session its task's tree hangs under, as recorded (P38 point 2); for a task from before
-// that was recorded, the folder of the main session that started its goal or task (or of the sync
-// that asked for it); else its project's folder, the same rule the console's scope uses
-// (`console/scope.ts`). None for a run with none of these, such as a colony-wide process.
+// of the session its task's tree hangs under, as recorded (P38 point 2); for a task a sync asked
+// for, that sync's folder; else its project's folder, the same rule the UI's scope uses. None for a
+// run with none of these, such as a colony-wide process.
 import type { Ledger, RunRow, TaskRow } from '../../ledger/ledger.js';
 import { parentTask } from '../../cli/task-tree.js';
-
-/** The folder of the main session behind the row `kind` made for `id`, if there is one. */
-async function startedFrom(
-  ledger: Ledger,
-  type: 'task.created' | 'goal.created',
-  key: 'task' | 'goal',
-  id: string,
-  since: string,
-): Promise<string | undefined> {
-  for (const row of await ledger.history({ type, since })) {
-    const body = row.body as Record<string, unknown>;
-    if (body[key] !== id) continue;
-    const desk =
-      typeof body.desk === 'string'
-        ? body.desk
-        : row.actor.startsWith('run:')
-          ? row.actor.slice(4)
-          : undefined;
-    const run = desk === undefined ? undefined : await ledger.run(desk);
-    return run?.kind === 'desk' ? (run.space ?? undefined) : undefined;
-  }
-  return undefined;
-}
 
 /** The folder of the main session a task's tree hangs under, as recorded; undefined for older rows. */
 export async function sessionFolder(ledger: Ledger, task: TaskRow): Promise<string | undefined> {
@@ -48,8 +24,8 @@ export async function spaceOfRun(
   goalId: string | null,
 ): Promise<string | null> {
   try {
-    if (run.kind === 'desk') return run.space;
-    if (run.kind === 'check') return null;
+    // A check or a limit check turn belongs to no folder.
+    if (run.kind === 'desk' || run.kind === 'check') return null;
     const task = run.task === null ? undefined : await ledger.task(run.task);
     const goal =
       (task?.goal ?? goalId) === null ? undefined : await ledger.goal((task?.goal ?? goalId)!);
@@ -66,12 +42,6 @@ export async function spaceOfRun(
         const body = row.body as Record<string, unknown>;
         if (body.task === task.id && typeof body.folder === 'string') return body.folder;
       }
-      const from = await startedFrom(ledger, 'task.created', 'task', task.id, task.createdAt);
-      if (from !== undefined) return from;
-    }
-    if (goal) {
-      const from = await startedFrom(ledger, 'goal.created', 'goal', goal.id, goal.createdAt);
-      if (from !== undefined) return from;
     }
     const project = task?.project ?? goal?.project ?? null;
     return project === null ? null : ((await ledger.project(project))?.path ?? null);

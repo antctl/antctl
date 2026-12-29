@@ -1,9 +1,9 @@
 // A project's companies (`allowed_vendors`): the limit holds for the company that made a model and
 // for the one that runs it, so gets the text. A project inside another one is held by both.
-import path from 'node:path';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { currentLimits, limitsOf } from './limits.js';
+import { pathIn } from '../files/folders.js';
 
 /**
  * Whether any project is closed to some companies, so that who asks matters: a removed one too, as
@@ -47,19 +47,15 @@ export function allowCommand(
   return `${COMMAND} limit set ${project} allowed_vendors ${[...new Set([...allowed, ...add])].join(',')}`;
 }
 
-/** True when folder `inner` is inside `outer`, not the same one. */
-function under(outer: string, inner: string): boolean {
-  const relative = path.relative(path.resolve(outer), path.resolve(inner));
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
-
 /** The projects whose folders hold `project`'s folder. */
 export async function outerProjects(ledger: Ledger, project: string): Promise<string[]> {
   const projects = await ledger.projects();
   const own = projects.find((one) => one.name === project)?.path;
   if (!own) return [];
   return projects
-    .filter((one) => one.name !== project && one.path !== null && under(one.path, own))
+    .filter(
+      (one) => one.name !== project && one.path !== null && pathIn(one.path, own) !== undefined,
+    )
     .map((one) => one.name);
 }
 

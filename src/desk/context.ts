@@ -7,13 +7,14 @@ import { CHEAP_WORK_RULE, FLOWS_LINE, indexEntries, indexText } from '../abiliti
 import { loadAgents } from '../agents/load.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { partLine, partsFor } from '../flows/script/parts.js';
-import { folderWithin, projectOfFolder } from '../sync/proposals.js';
+import { projectOfFolder } from '../sync/proposals.js';
 import type { Ledger } from '../ledger/ledger.js';
 import type { Visible } from '../ledger/visible.js';
 import type { PartsLoader } from '../mods/loader.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { examplesIndex, examplesText, EXAMPLES_DIR } from '../example/index.js';
 import { sinceText, sinceYouLooked, type Since } from './since.js';
+import { folderWithin } from '../files/folders.js';
 
 /** A command as its definition names it. */
 export interface CommandLine {

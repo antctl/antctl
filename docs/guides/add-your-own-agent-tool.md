@@ -190,8 +190,8 @@ Put your project's test command in the place of `node --version`.
 ```sh
 cat quill-flow.toml | antctl create flow quill-flow -f -
 antctl flow start quill-flow --input "Add a FRIEND5 code that takes 5% off"
-antctl flow wait <run> --until you
-antctl flow answer <run> yes
+antctl wait <run>
+antctl answer <run> yes
 antctl flow show <run>
 ```
 
@@ -203,7 +203,7 @@ flow run ...: quill-flow (version ...), ended (done)
   ship pass 1: answered yes; 13s
 ```
 
-See [Flows](../flows.md). The `cat` line works in PowerShell too; antctl reads a flow file from its input, not from a project's folder. Windows PowerShell 5 garbles letters such as é on the way; there, use `cmd /c "antctl create flow quill-flow -f - < quill-flow.toml"`. Without `--until you`, `flow wait` waits until the whole run has ended. If the start says that no background helper is running, start it with `antctl daemon --detach`. If a model can't be used, a step goes on with a model of another tool, so a finished flow doesn't prove that yours ran: `antctl flow explain quill-flow` shows which may take over, and `fallback = "none"` in the step stops that.
+See [Flows](../flows.md). The `cat` line works in PowerShell too; antctl reads a flow file from its input, not from a project's folder. Windows PowerShell 5 garbles letters such as é on the way; there, use `cmd /c "antctl create flow quill-flow -f - < quill-flow.toml"`. If the start says that no background helper is running, start it with `antctl daemon --detach`. If a model can't be used, a step goes on with a model of another tool, so a finished flow doesn't prove that yours ran: `antctl flow explain quill-flow` shows which may take over, and `fallback = "none"` in the step stops that.
 
 ## When the check says ...
 
@@ -248,7 +248,7 @@ Each of these is one more exported function in `index.js`. The reference below h
 
 **The session.** With `SESSION = 'chosen'`, `startCommand` returns `session`, an id antctl made. With `'printed'`, `parseTurn` reads it from the output; the file's `sessionIn` finds "session id: ..." and you change it to fit. If the tool makes a new conversation without saying so when the old one is gone, add `sessionCheck`: it gives a command to run and the text it prints then. Add `cleanup` to remove a finished job's conversations from the tool.
 
-**Plain text and JSON answers.** For plain text, `answerIn` returns what was printed. For JSON, parse it and return the answer's text; some tools print one object, others a list of events with the answer in one of them. Run the tool once by hand to see. `parseTurn` can also list the tool's actions and refused actions, so you see them in `watch`. Without them you see only whether a turn failed.
+**Plain text and JSON answers.** For plain text, `answerIn` returns what was printed. For JSON, parse it and return the answer's text; some tools print one object, others a list of events with the answer in one of them. Run the tool once by hand to see. `parseTurn` can also list the tool's actions and refused actions, so you see them in `watch`. Without them you see only whether a turn failed. For an action that ran a shell command, give the whole command as `command`: antctl reads from it which files it writes (bash and PowerShell). Give `writes` for the files an edit tool wrote.
 
 **When it prints.** A turn that has printed nothing on its output 60 seconds after its start is stopped as hanging, its models are paused and the job goes to another model. `prints_at_end = true` under `[adapter]` in `adapter.toml` turns that off, for a tool that prints only when it is done. Its turns still have their time limit, and a run with no sign of work for long is still reported and in the end stopped. Remove the line for a tool that prints as it works, so that a hanging turn ends early.
 
@@ -505,6 +505,7 @@ parseTurn: {
     kind: "command" | "tool" | "message" | "other"
     text: string
     ok?: boolean
+    command?: string
     writes?: string[]
   }[]
   refusals: string[]

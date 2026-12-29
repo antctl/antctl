@@ -240,7 +240,6 @@ export const updateCommand: CommandSpec = {
   name: 'update',
   summary: `update ${PRODUCT_NAME} to the newest version on npm, and restart the background helper`,
   needsHome: false,
-  yours: true,
   configure(command) {
     command
       .option('--force', 'update even while agents are working: their runs end interrupted')

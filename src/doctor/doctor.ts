@@ -12,13 +12,14 @@ import { BRIEF_FILE, templateProblem } from '../briefs/template.js';
 import { AppError } from '../errors.js';
 import { LEDGER_DIR, homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { openLedger, type Ledger } from '../ledger/ledger.js';
-import { dueFullLogs, sizeText } from '../runs/prune.js';
+import { dueFullLogs } from '../runs/prune.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
 import { COLONY_ENV, COMMAND, LEDGER_FILE, NEST_ENV, PRODUCT_NAME } from '../name.js';
 import { MIN_NODE, RECOMMENDED_NODE, nodeMajor } from '../node-version.js';
 import { appVersion } from '../app.js';
 import { newerVersion, readUpdateState, UPDATE_COMMAND } from '../update/update.js';
 import { folderLocation, realLocationDeps, type LocationDeps } from './location.js';
+import { sizeText } from '../units.js';
 
 /**
  * `note` is a finding you can't act on (an optional tool not installed, a Node older than
@@ -257,10 +258,6 @@ async function checkLocation(options: DoctorOptions): Promise<Finding[]> {
   return findings;
 }
 
-function megabytes(bytes: number): string {
-  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-}
-
 /** Busy retries logged in `ledger/logs/ledger.log` since `since` (ADR-0028). */
 export function busyRetriesSince(logText: string, since: number): number {
   let count = 0;
@@ -330,7 +327,7 @@ async function checkLedger(options: DoctorOptions): Promise<Finding[]> {
       findings.push({
         check: 'ledger',
         level: 'ok',
-        message: `ledger schema ${version}, ${rows} rows, checksum chain verified in full, ${megabytes(size)}`,
+        message: `ledger schema ${version}, ${rows} rows, checksum chain verified in full, ${sizeText(size)}`,
       });
     }
     const total = Number((await ledger.meta()).busy_retries ?? 0);
@@ -374,7 +371,7 @@ async function checkLogs(options: DoctorOptions, ledger: Ledger): Promise<Findin
     return {
       check: 'logs',
       level: 'ok',
-      message: `full logs: the daemon deletes those older than ${days} days once a day`,
+      message: `full logs: the background helper deletes those older than ${days} days once a day`,
     };
   }
   const due = dueFullLogs(options.home, days, options.now ?? Date.now());
@@ -384,8 +381,8 @@ async function checkLogs(options: DoctorOptions, ledger: Ledger): Promise<Findin
   return {
     check: 'logs',
     level: 'warning',
-    message: `${due.files.length} full log(s) older than ${days} days (${sizeText(due.bytes)}) are due to be deleted, and the daemon is off`,
-    fix: `\`${COMMAND} init\` deletes them, or the daemon once it runs`,
+    message: `${due.files.length} full log(s) older than ${days} days (${sizeText(due.bytes)}) are due to be deleted, and the background helper is off`,
+    fix: `\`${COMMAND} init\` deletes them, or the background helper once it runs`,
   };
 }
 
@@ -408,7 +405,7 @@ function checkDisk(options: DoctorOptions): Finding {
       fix: 'make sure it has at least a few GB free',
     };
   }
-  const shown = `${(free / 1024 ** 3).toFixed(1)} GB free`;
+  const shown = `${sizeText(free)} free`;
   if (free < LOW_DISK_BYTES) {
     return {
       check: 'disk',

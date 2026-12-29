@@ -2,7 +2,6 @@
 // the window starts at the folder's cursor for a source, or `--since`, or the first sync's
 // `[sync] first_days` back; a session counts when it ended after the window's start. A session's
 // tokens are estimated from its size.
-import type { ToolSession } from './history.js';
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -42,49 +41,4 @@ export function windowStart(options: WindowOptions): Date {
     return new Date(time(options.cursor));
   }
   return new Date((options.now ?? Date.now()) - options.firstDays * DAY_MS);
-}
-
-/** The sessions that ended after `from` (all of them with none), oldest first. */
-export function sessionsSince<T extends Pick<ToolSession, 'start' | 'end'>>(
-  sessions: readonly T[],
-  from?: Date,
-): T[] {
-  const after = from?.getTime() ?? -Infinity;
-  return sessions
-    .filter((session) => Date.parse(session.end) > after)
-    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-}
-
-/** The sessions that ended within the last `days` days. */
-export function sessionsWithinDays<T extends Pick<ToolSession, 'start' | 'end'>>(
-  sessions: readonly T[],
-  days: number,
-  now = Date.now(),
-): T[] {
-  return sessionsSince(sessions, new Date(now - days * DAY_MS));
-}
-
-/** How many sessions, bytes and estimated tokens, in all and per vendor (unknown as `?`). */
-export interface HistoryTotals {
-  sessions: number;
-  bytes: number;
-  tokens: number;
-  byVendor: Record<string, { sessions: number; tokens: number }>;
-}
-
-/** The totals of `sessions`, for the estimate a sync shows before it starts. */
-export function historyTotals(
-  sessions: readonly Pick<ToolSession, 'bytes' | 'tokens' | 'vendor'>[],
-): HistoryTotals {
-  const totals: HistoryTotals = { sessions: 0, bytes: 0, tokens: 0, byVendor: {} };
-  for (const session of sessions) {
-    totals.sessions += 1;
-    totals.bytes += session.bytes;
-    totals.tokens += session.tokens;
-    const vendor = session.vendor ?? '?';
-    const one = (totals.byVendor[vendor] ??= { sessions: 0, tokens: 0 });
-    one.sessions += 1;
-    one.tokens += session.tokens;
-  }
-  return totals;
 }

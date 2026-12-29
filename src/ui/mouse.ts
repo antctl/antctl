@@ -3,8 +3,7 @@
 // among them, so the UI reads its terminal through a filter in front of Ink's reads: mouse
 // reports and focus events come out as events, whole even when split across reads and never inside
 // a paste, and everything else goes on to Ink unchanged. The UI asks your terminal for the
-// reports it wants and turns them all off on every way out (the same resets `antctl desk` uses),
-// and a report for the main session's tool is encoded as that tool asked.
+// reports it wants and turns them all off on every way out (the same resets the terminals use).
 import { MOUSE_OFF, modesChange, RESET_MODES, type MouseModes } from '../terminals/modes.js';
 
 /** Which button a report is about; `none` for a move with no button held. */
@@ -25,7 +24,11 @@ export interface MouseEvent {
 
 /** What the filter takes out of your terminal's input. */
 export type TerminalEvent =
-  { kind: 'mouse'; event: MouseEvent } | { kind: 'focus'; focused: boolean };
+  | { kind: 'mouse'; event: MouseEvent }
+  | { kind: 'focus'; focused: boolean }
+  /** Your terminal's answer to what its background colour is, and to what it is (`ESC [ c`). */
+  | { kind: 'background'; color: string }
+  | { kind: 'device' };
 
 const BUTTONS: readonly MouseButton[] = ['left', 'middle', 'right', 'none'];
 const WHEELS: readonly MouseButton[] = ['wheelUp', 'wheelDown', 'wheelLeft', 'wheelRight'];
@@ -58,6 +61,14 @@ const PASTE_END = `${ESC}[201~`;
 const SGR = new RegExp(`${ESC}\\[<(\\d+);(\\d+);(\\d+)([Mm])`, 'y');
 /** The start of one, cut off at the end of a read. */
 const SGR_START = new RegExp(`^${ESC}\\[<[\\d;]*$`);
+/** The terminal's answers to the UI's questions: its background (OSC 11), and what it is. */
+// eslint-disable-next-line no-control-regex
+const BACKGROUND = /\u001b\]11;([^\u0007\u001b]*)(?:\u0007|\u001b\\)/y;
+// eslint-disable-next-line no-control-regex
+const DEVICE = /\u001b\[\?[\d;]*c/y;
+/** The start of one of them, cut off at the end of a read. */
+// eslint-disable-next-line no-control-regex
+const REPLY_START = /^\u001b(?:\](?:1(?:1(?:;[^\u0007\u001b]{0,64}\u001b?)?)?)?|\[\?[\d;]*)$/;
 
 /** The longest end of `text` that's the start of `marker`, so a marker split across reads is kept. */
 function splitTail(text: string, marker: string): number {
@@ -75,6 +86,10 @@ function splitTail(text: string, marker: string): number {
 export class InputFilter {
   private carry = '';
   private pasting = false;
+  /** The terminal was asked something, so the start of its answer is kept until the rest comes. */
+  replies = false;
+  /** While the answer is due at any moment, a lone `ESC` at the end is taken for its start. */
+  asking = false;
 
   constructor(private readonly emit: (event: TerminalEvent) => void) {}
 
@@ -109,6 +124,19 @@ export class InputFilter {
         this.pasting = true;
         continue;
       }
+      BACKGROUND.lastIndex = esc;
+      const background = BACKGROUND.exec(text);
+      if (background) {
+        this.emit({ kind: 'background', color: background[1]! });
+        at = BACKGROUND.lastIndex;
+        continue;
+      }
+      DEVICE.lastIndex = esc;
+      if (DEVICE.exec(text)) {
+        this.emit({ kind: 'device' });
+        at = DEVICE.lastIndex;
+        continue;
+      }
       SGR.lastIndex = esc;
       const sgr = SGR.exec(text);
       if (sgr) {
@@ -135,7 +163,12 @@ export class InputFilter {
         continue;
       }
       const rest = text.slice(esc);
-      if (SGR_START.test(rest) || (rest.startsWith(`${ESC}[M`) && rest.length < 6)) {
+      if (
+        SGR_START.test(rest) ||
+        (rest.startsWith(`${ESC}[M`) && rest.length < 6) ||
+        // A lone `ESC` is a key: only what goes on as an answer does is kept.
+        (this.replies && (rest.length > 1 ? REPLY_START.test(rest) : this.asking))
+      ) {
         this.carry = rest;
         break;
       }
@@ -169,15 +202,13 @@ export class UiMouse {
   private modes: MouseModes = MOUSE_OFF;
   /** Modes were turned on at some point, so closing writes the resets. */
   private used = false;
-  private paused = false;
-  private wanted: MouseModes = MOUSE_OFF;
   private restoreRead: (() => void) | undefined;
   private readonly onExit = (): void => {
     if (this.modes.tracking !== 'none' || this.modes.focus) this.output.write(RESET_MODES);
   };
 
   constructor(
-    private readonly input: ReadableInput,
+    input: ReadableInput,
     private readonly output: ModesOutput,
   ) {
     // The stream's own read is put back as it was: its own property, or its prototype's.
@@ -195,27 +226,26 @@ export class UiMouse {
     process.on('exit', this.onExit);
   }
 
+  /** Says that your terminal was asked something, for as long as this reads it. */
+  expectReplies(): void {
+    this.filter.replies = true;
+    this.filter.asking = true;
+  }
+
+  /** The wait for the answer is over: from here a lone `ESC` is a key again. */
+  stopAsking(): void {
+    this.filter.asking = false;
+  }
+
   /** Listens to the mouse reports and focus events read; returns how to stop. */
   on(listener: (event: TerminalEvent) => void): () => void {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
   }
 
-  /** Asks your terminal for `modes` (writing only what changes); kept while paused. */
+  /** Asks your terminal for `modes`, writing only what changes. */
   set(modes: MouseModes): void {
-    this.wanted = modes;
-    if (!this.paused) this.write(modes);
-  }
-
-  /** Every mode off while the terminal is handed over; `resume` asks for them again. */
-  pause(): void {
-    this.paused = true;
-    this.write(MOUSE_OFF);
-  }
-
-  resume(): void {
-    this.paused = false;
-    this.write(this.wanted);
+    this.write(modes);
   }
 
   /** Gives your terminal back: reads as before, and every mode off (the shared resets). */
@@ -235,51 +265,4 @@ export class UiMouse {
     if (modes.tracking !== 'none' || modes.focus) this.used = true;
     this.output.write(change);
   }
-}
-
-/** How the main session's tool asked for the mouse: its level of reports, and their encoding. */
-export interface ToolMouse {
-  tracking: 'none' | 'x10' | 'vt200' | 'drag' | 'any';
-  /** The extended encoding (`?1006`). */
-  sgr: boolean;
-}
-
-/** A report's button code (`Cb`): the button, a move, and the keys held. */
-function codeOf(event: MouseEvent, withKeys: boolean): number {
-  const wheel = WHEELS.indexOf(event.button);
-  let code = wheel >= 0 ? 64 + wheel : Math.max(0, BUTTONS.indexOf(event.button));
-  if (event.action === 'move') code += 32;
-  if (withKeys) code += (event.shift ? 4 : 0) + (event.alt ? 8 : 0) + (event.ctrl ? 16 : 0);
-  return code;
-}
-
-/**
- * What the tool gets for `event` at its own cell `x`, `y` (from 1), as its mode and encoding ask:
- * presses only for `x10`, presses, releases and the wheel for `vt200`, drags too for `drag`,
- * every move for `any`; undefined when its mode takes no such report.
- */
-export function reportFor(
-  event: MouseEvent,
-  x: number,
-  y: number,
-  tool: ToolMouse,
-): string | undefined {
-  const { tracking } = tool;
-  if (tracking === 'none') return undefined;
-  if (tracking === 'x10' && event.action !== 'press') return undefined;
-  if (event.action === 'move') {
-    if (tracking === 'vt200') return undefined;
-    if (tracking === 'drag' && event.button === 'none') return undefined;
-  }
-  const withKeys = tracking !== 'x10';
-  if (tool.sgr) {
-    return `${ESC}[<${codeOf(event, withKeys)};${x};${y}${event.action === 'release' ? 'm' : 'M'}`;
-  }
-  // The default encoding: a release has no button (3), and a cell past 223 can't be sent.
-  if (x > 223 || y > 223) return undefined;
-  const code =
-    event.action === 'release'
-      ? 3 + (withKeys ? (event.shift ? 4 : 0) + (event.alt ? 8 : 0) + (event.ctrl ? 16 : 0) : 0)
-      : codeOf(event, withKeys);
-  return `${ESC}[M${String.fromCharCode(32 + code, 32 + x, 32 + y)}`;
 }

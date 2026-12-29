@@ -18,6 +18,7 @@ import { uuidv7 } from '../ledger/ids.js';
 import { callerOrigin, type Ledger, type LessonRow, type RecordedFile } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { formatLesson, lessonFile, memoryFolder, type LessonHeader } from './file.js';
+import { pathIn } from '../files/folders.js';
 
 export interface LessonInput {
   title: string;
@@ -199,8 +200,7 @@ export async function addLesson(
 
   const folder = memoryFolder(target.person, target.folder);
   // FR-02.02: knowledge stays in your colony; names are checked, and so is the path.
-  const relative = path.relative(home, path.join(home, ...folder.split('/')));
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (pathIn(home, path.join(home, ...folder.split('/'))) === undefined) {
     throw new AppError(`a lesson would be written outside your colony (${folder})`);
   }
   const date = new Date(Math.floor(Date.now() / 1000) * 1000);

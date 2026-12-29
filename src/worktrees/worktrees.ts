@@ -21,6 +21,7 @@ import { isFinalTask } from '../ledger/states.js';
 import { BRANCH_PREFIX } from '../name.js';
 import type { RunResult } from '../proc/run.js';
 import { git, gitFetch, gitOut, gitWhy, type GitEnv } from './git.js';
+import { folderKey } from '../files/folders.js';
 
 /** Your colony's folder of worktrees and shared stores (ADR-0013). */
 export const WORK_DIR = 'work';
@@ -695,12 +696,11 @@ export async function removableWorktrees(ledger: Ledger): Promise<WorktreeRow[]>
 export async function pruneWorktrees(deps: WorktreeDeps): Promise<string[]> {
   const pruned: string[] = [];
   const { restoreAside } = await import('./aside.js');
-  const place = (dir: string): string => path.resolve(dir).toLowerCase();
   const own = new Set<string>();
   for (const row of await deps.ledger.worktrees({ all: true })) {
     const dir = worktreeDir(deps.home, row.path);
     // Git names it with links resolved.
-    if (!existsSync(dir)) own.add(place(dir)).add(place(realPath(dir)));
+    if (!existsSync(dir)) own.add(folderKey(dir)).add(folderKey(realPath(dir)));
   }
   for (const project of await deps.ledger.projects()) {
     if (project.path === null || !existsSync(project.path)) continue;
@@ -713,7 +713,7 @@ export async function pruneWorktrees(deps: WorktreeDeps): Promise<string[]> {
       if (at === undefined || existsSync(at)) continue;
       // The ones a merge is made in are in no row of the ledger.
       const merging = at.replace(/\\/g, '/').includes(`/${WORK_DIR}/${project.name}/_merge/`);
-      if (!merging && !own.has(place(at))) continue;
+      if (!merging && !own.has(folderKey(at))) continue;
       await git(deps.git, project.path, ['worktree', 'remove', '--force', at]);
     }
     pruned.push(project.name);

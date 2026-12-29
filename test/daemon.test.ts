@@ -14,7 +14,7 @@ import { ModHost } from '../src/host/client.js';
 import { DAEMON_EVENTS, Ledger, type RunRow } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import { killTree } from '../src/proc/kill.js';
-import { SETTINGS_FILE } from '../src/name.js';
+import { SETTINGS_FILE, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { endLeftoverRuns } from '../src/runs/leftovers.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
@@ -22,6 +22,9 @@ import { addGoal, assign, core, liveRun, ok } from './goal-helpers.js';
 import { BIN, identify, processesGone } from './helpers.js';
 import { git, scratchRepo } from './repo-helpers.js';
 import { cli, folder } from './work-helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 /** Settings for a daemon in this process: only pokes and run ends wake it, never the clock. */
 const SETTINGS: Settings = {
@@ -132,16 +135,20 @@ function fastCycle(home: string): void {
 describe('one daemon per folder (FR-11.09)', () => {
   it('a second daemon exits naming the first, and status says it runs', async () => {
     const f = await fleet();
-    expect(await ok(f.home, ['status'])).toMatch(
+    expect(await ok(f.home, ['status'])).toMatch(/ · helper off$/m);
+    expect(await ok(f.home, ['status', '--lanes'])).toMatch(
       /^background helper: not running; work waits until `antctl daemon --detach` starts it$/m,
     );
     await daemonHere(f);
     const second = await cli(f.home, ['daemon']);
     expect(second.code).toBe(1);
     expect(second.stderr).toMatch(
-      new RegExp(`a daemon already runs for this colony \\(pid ${process.pid}, since `),
+      new RegExp(`a background helper already runs for this colony \\(pid ${process.pid}, since `),
     );
-    expect(await ok(f.home, ['status'])).toMatch(/^background helper: running since /);
+    expect(await ok(f.home, ['status'])).toMatch(/ · helper on$/m);
+    expect(await ok(f.home, ['status', '--lanes'])).toMatch(
+      new RegExp(`^background helper: running \\(pid ${process.pid}, since `, 'm'),
+    );
     const started = await f.ledger.history({ type: DAEMON_EVENTS.started });
     expect(started.at(-1)?.body).toMatchObject({ pid: process.pid });
     expect((await f.ledger.history({ type: DAEMON_EVENTS.reconciled })).length).toBe(1);

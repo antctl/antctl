@@ -33,8 +33,7 @@ export interface Io {
   /** True when stdin and stdout are both a terminal (ADR-0009 §8); false when absent. */
   isTerminal?: boolean;
   /**
-   * Your terminal's keyboard and screen, for attaching it to one of the daemon's terminals (a
-   * desk, P12 phase 2); only when `isTerminal`.
+   * Your terminal's keyboard and screen, for the UI; only when `isTerminal`.
    */
   terminal?: YourTerminal;
   /**
@@ -106,7 +105,7 @@ export interface Context {
 
 /**
  * A test on a command's parsed arguments and options, as `run` gets them (P12 phase 6): whether a
- * call with them is yours only, hard to undo, or needs your terminal.
+ * call with them only reads, or needs your terminal.
  */
 export type CommandTest<T> = (
   args: readonly unknown[],
@@ -126,24 +125,14 @@ export type TerminalNeed = { kind: 'prompt' } | { kind: 'holds'; hint: string };
 export interface CommandSpec {
   name: string;
   summary: string;
+  /** Works but is in no help: an old name that is no longer taught. */
+  hidden?: boolean;
   /** False only for commands that work without your colony (init, doctor). */
   needsHome: boolean;
   /** Adds the command's own arguments and options. */
   configure?: (command: Command) => void;
   /** Its own subcommands, e.g. `ledger verify`. */
   subcommands?: CommandSpec[];
-  /**
-   * Yours only (DESIGN A2 "Who is acting", FR-03.23): a run calling it is refused. A console key
-   * from a view an agent changed last shows such a command and waits for Enter (FR-17.21). Where
-   * the refusal depends on what it's about (a request to you, a goal someone else created), it's
-   * declared yours whenever it may be.
-   */
-  yours?: boolean | CommandTest<boolean>;
-  /**
-   * Hard to undo (DESIGN A10 "Every action is a command", FR-17.15): a console key running it
-   * shows the command and waits for Enter.
-   */
-  hardToUndo?: boolean | CommandTest<boolean>;
   /**
    * Only reads (ADR-0033 point 2): a call with these arguments changes nothing of yours and prints
    * what it read, so a console view may name it as a source; a view naming any other command

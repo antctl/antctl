@@ -7,7 +7,6 @@
 // screen shows; following another detaches from the first. When the run ends its terminal goes,
 // and the widget says so. A run in a terminal manager's terminal (e.g. Herdr) is watched by reading
 // its screen's text every `MANAGER_POLL_MS` into the UI's own copy, so it draws the same way.
-import type { TerminalSize } from '../terminals/host.js';
 import type { NewScreenCopy, ScreenCopy, ScreenKitLoad } from '../terminals/kit.js';
 import { drawScreen, type DrawnScreen } from './screen.js';
 import { readableStream } from './stream-text.js';
@@ -39,7 +38,7 @@ export interface RunScreenDeps {
   /** The UI's copy of a screen, or why it can't load. */
   screens: ScreenKitLoad;
   /** Attaches to the daemon's terminal `terminal` (for watching: nothing is typed into it). */
-  attach: (terminal: string, size: TerminalSize) => Promise<PaneAttachment>;
+  attach: (terminal: string) => Promise<PaneAttachment>;
   /** A terminal manager's terminal's screen and recent lines as text; none, and it can't be read. */
   read?: (terminal: string, lines?: number) => Promise<string>;
   /** Lets go of what `read` holds, when the UI closes. */
@@ -54,9 +53,6 @@ const MANAGER_COLS = 200;
 
 /** How long changes are gathered before the frame draws again. */
 const DRAW_MS = 16;
-
-/** The size a watching UI asks with; a run's terminal keeps its own size anyway. */
-const WATCH_SIZE: TerminalSize = { cols: 80, rows: 24 };
 
 /** The selected run's terminal, followed for watching. */
 export class RunScreen {
@@ -83,11 +79,6 @@ export class RunScreen {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
-
-  /** The run being followed, if any. */
-  get following(): RunTarget | undefined {
-    return this.target;
-  }
 
   /**
    * Follows `target`'s terminal (attaching for watching), or none; the same target again changes
@@ -132,11 +123,6 @@ export class RunScreen {
     }
     this.show({ kind: 'attaching', run: target.run });
     void this.attach(target, this.deps.screens.screen, generation);
-  }
-
-  /** Tells it how big the pane drawing it is. */
-  setSize(_cols: number, rows: number): void {
-    this.paneRows = Math.max(0, rows);
   }
 
   /** Its screen in `cols` × `rows`, ending with the last line the run printed. */
@@ -224,7 +210,7 @@ export class RunScreen {
   ): Promise<void> {
     let attachment: PaneAttachment;
     try {
-      attachment = await this.deps.attach(target.terminal, WATCH_SIZE);
+      attachment = await this.deps.attach(target.terminal);
     } catch (error) {
       if (generation !== this.generation) return;
       this.show({
@@ -243,10 +229,6 @@ export class RunScreen {
     this.attachment = attachment;
     copy.write(attachment.screen.data, () => this.changed());
     attachment.on('output', (data) => copy.write(data, () => this.changed()));
-    attachment.on('resized', (size) => {
-      copy.resize(size.cols, size.rows);
-      this.changed();
-    });
     attachment.on('end', (end) => {
       if (this.attachment !== attachment) return;
       this.attachment = undefined;

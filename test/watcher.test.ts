@@ -145,7 +145,8 @@ describe('the watcher on a fake clock and process table (FR-11.22, FR-11.23)', (
     expect(await stuckRows(w.ledger, w.run.id)).toHaveLength(1);
     // An action starts a new stretch: told again after another threshold.
     w.watcher.line(w.run.id, 'working on it');
-    await w.advance(10.5 * MINUTE);
+    // The processes are read once a minute, so it may be told up to a minute later.
+    await w.advance(11.5 * MINUTE);
     expect(await stuckRows(w.ledger, w.run.id)).toHaveLength(2);
     await w.advance(20 * MINUTE);
     const rows = await stuckRows(w.ledger, w.run.id);
@@ -173,7 +174,8 @@ describe('the watcher on a fake clock and process table (FR-11.22, FR-11.23)', (
     await w.watcher.turnEnded(w.run, 1, ['Bash: rm -rf build']);
     // Quiet past the threshold.
     w.watcher.started(w.run, 2, AGENT, { pid: 99, startedAt: AGENT.startedAt });
-    await w.advance(10.5 * MINUTE);
+    // The processes are read once a minute, so it may be told up to a minute later.
+    await w.advance(11.5 * MINUTE);
     // A question instead of a report: the run ends stuck after the redo.
     await w.watcher.ended(w.run, 'stuck', { stuck: 'question' });
     const cases = (await stuckRows(w.ledger, w.run.id)).map((row) => row.case);

@@ -170,9 +170,6 @@ describe('one read for a whole list (P75 point 3)', () => {
       ]);
       expect(uses.get('person:bo')).toEqual([]);
       expect(uses.get('person:cy')).toEqual([]);
-      for (const agent of all) {
-        expect(await ledger.credentialUses(agent)).toEqual(uses.get(agent));
-      }
 
       const many = [...TOO_MANY, ...all];
       expect(await ledger.latestContexts(many)).toEqual(contexts);

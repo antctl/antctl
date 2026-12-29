@@ -22,7 +22,6 @@ import {
   type AdapterModule,
   type AfterTurnInput,
   type RunSpec,
-  type SessionRecordInput,
   type TurnOutput,
   ToolStepsSchema,
 } from '../src/adapters/contract.js';
@@ -531,15 +530,6 @@ describe('through the modification host (ADR-0010)', () => {
       await callChecked(host, part, 'permissionFlags', [], PermissionFlagsSchema);
       await callChecked(host, part, 'testModel', [['a']], TestModelSchema);
       await callChecked(host, part, 'userFiles', [], UserFilesSchema);
-      await callChecked(host, part, 'finalText', [turn], ReportTextSchema);
-      await callChecked(host, part, 'sessionRecord', [RUN, 's1'], ToolStepsSchema);
-      await callChecked(
-        host,
-        part,
-        'sessionUsage',
-        [RUN, { before: NONE, after: NONE }],
-        UsageSchema,
-      );
       await callChecked(
         host,
         part,
@@ -729,115 +719,5 @@ describe(`a desk in "don't ask" mode, as every run (FR-08.14, FR-14.02, ADR-0020
     expect(args).toContain('--dangerously-bypass-approvals-and-sandbox');
     expect(args).not.toContain('-a');
     expect(codex.startCommand(RUN).args).toContain('--dangerously-bypass-approvals-and-sandbox');
-  });
-});
-
-describe("an interactive session's usage from the tool's own record (ADR-0017, ADR-0030 point 1, P11 point 0.6)", () => {
-  const file = (name: string, content: string) => ({
-    outputs: {},
-    files: [{ path: name, content }],
-  });
-  const input = (before: AfterTurnInput, after: AfterTurnInput): SessionRecordInput => ({
-    before,
-    after,
-  });
-
-  it("Claude Code: the transcript's tokens, once per assistant message, less what a resumed one had", () => {
-    expect(claude.sessionRecord().files?.[0]).toEqual({
-      dir: '${USERPROFILE}/.claude/projects',
-      depth: 2,
-    });
-    const transcript = fixture('claude-code-transcript.jsonl');
-    const usage = v.parse(
-      UsageSchema,
-      claude.sessionUsage(RUN, input(NONE, file('s.jsonl', transcript))),
-    );
-    expect(usage).toEqual({
-      unit: 'tokens',
-      source: 'reported',
-      amounts: { input: 1280, output: 52, cache_read: 11500, cache_write: 300 },
-    });
-    // Resumed: only the lines added since.
-    const first = transcript.split('\n').slice(0, 3).join('\n');
-    expect(
-      claude.sessionUsage(RUN, input(file('s.jsonl', first), file('s.jsonl', transcript)))?.amounts,
-    ).toEqual({ input: 80, output: 12, cache_read: 6500, cache_write: 0 });
-    expect(claude.sessionUsage(RUN, input(NONE, NONE))).toBeNull();
-  });
-
-  it("Codex: the session file's running total, less the one before, with the window shares", () => {
-    expect(codex.sessionRecord().files?.[0]).toEqual({
-      dir: '${USERPROFILE}/.codex/sessions',
-      depth: 4,
-    });
-    const rollout = fixture('codex-rollout.jsonl');
-    const lines = rollout.split('\n');
-    const usage = v.parse(
-      UsageSchema,
-      codex.sessionUsage(
-        RUN,
-        input(file('r.jsonl', lines.slice(0, 2).join('\n')), file('r.jsonl', rollout)),
-      ),
-    );
-    expect(usage?.source).toBe('reported');
-    expect(usage?.amounts.input).toBeGreaterThan(0);
-    expect(usage?.windows?.[0]?.name).toBe('primary');
-    expect(codex.sessionUsage(RUN, input(NONE, NONE))).toBeNull();
-  });
-
-  it("OpenCode: the session export's tokens and cost", () => {
-    expect(opencode.sessionRecord(RUN, 'ses_1').commands?.[0]).toMatchObject({
-      args: ['session', 'export', '--standalone', 'ses_1'],
-      env: { PWD: RUN.cwd },
-    });
-    const exported = (stdout: string, code = 0): AfterTurnInput => ({
-      outputs: { export: { stdout, stderr: '', code, signal: null, timedOut: false, ms: 1 } },
-      files: [],
-    });
-    const usage = v.parse(
-      UsageSchema,
-      opencode.sessionUsage(RUN, input(exported('', 1), exported(fixture('opencode-export.json')))),
-    );
-    expect(usage?.amounts).toMatchObject({
-      input: 1000,
-      output: 45,
-      reasoning: 10,
-      cache_read: 8800,
-      cache_write: 200,
-    });
-    expect(usage?.amounts.cost_usd).toBeCloseTo(0.003);
-    expect(opencode.sessionUsage(RUN, input(NONE, exported('not json')))).toBeNull();
-  });
-
-  it('Antigravity: one estimated run, with the window shares after it', () => {
-    expect(antigravity.sessionRecord(RUN).commands?.[0]).toMatchObject({
-      args: ['usage', '--json'],
-      env: { USERPROFILE: 'C:\\fleet\\runs\\t1\\home' },
-    });
-    const usageJson = readFileSync(
-      path.join(REPO_DIR, 'test', 'fixtures', 'adapters', 'antigravity-usage.json'),
-      'utf8',
-    );
-    const after: AfterTurnInput = {
-      outputs: {
-        usage: { stdout: usageJson, stderr: '', code: 0, signal: null, timedOut: false, ms: 1 },
-      },
-      files: [],
-    };
-    const usage = v.parse(UsageSchema, antigravity.sessionUsage(RUN, input(NONE, after)));
-    expect(usage).toMatchObject({ unit: 'runs', source: 'estimated', amounts: { runs: 1 } });
-    expect(usage?.windows?.length).toBeGreaterThan(0);
-  });
-});
-
-describe("a headless turn's final text, for antctl ask (ADR-0017, FR-14.03, P11 point 0.6)", () => {
-  it("is each tool's last answer in its recorded turn", () => {
-    for (const [name, adapter] of Object.entries(ADAPTERS)) {
-      const turn = out(fixture(`${name}-turn.jsonl`));
-      const text = v.parse(ReportTextSchema, adapter.finalText(turn)).text;
-      expect(text, name).toBeTruthy();
-      expect(text, name).toBe(adapter.parseReport(turn).text);
-    }
-    expect(claude.finalText(out('')).text).toBeNull();
   });
 });

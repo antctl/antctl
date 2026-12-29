@@ -135,7 +135,7 @@ async function change(
               : []),
             ...(closed.stopping.length > 0
               ? [
-                  `  the daemon ends the runs of ${closed.stopping.map(shortId).join(', ')}, which then are cancelled`,
+                  `  the background helper ends the runs of ${closed.stopping.map(shortId).join(', ')}, which then are cancelled`,
                 ]
               : []),
           ];
@@ -161,9 +161,6 @@ async function change(
 
 export const goalCommand: CommandSpec = {
   name: 'goal',
-  // A priority is yours only on a goal someone else created; whose goal isn't known up front.
-  yours: (args) => args[1] === 'priority',
-  hardToUndo: (args) => args[1] === 'cancel',
   summary: 'add a goal, set its priority, cancel it or close it as done',
   needsHome: true,
   configure(command) {

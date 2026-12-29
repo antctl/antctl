@@ -49,7 +49,7 @@ function listingLines(listing: ReviewListing): string[] {
     for (const proposal of listing.proposals) {
       lines.push(
         `  request ${shortId(proposal.request)}: ${proposal.person}'s lesson ${shortId(proposal.lesson)}, ${proposal.path}`,
-        `    answer: ${COMMAND} decide ${shortId(proposal.request)} share|keep|drop`,
+        `    answer: ${COMMAND} answer ${shortId(proposal.request)} share|keep|drop`,
       );
     }
   }
@@ -173,7 +173,6 @@ const LESSON_ARG = "the end of the lesson's id (6 or more characters), or its fi
 
 const keepCommand: CommandSpec = {
   name: 'keep',
-  yours: true,
   summary: 'keep a lesson as it is: it becomes reviewed, and your text',
   needsHome: true,
   configure(command) {
@@ -184,7 +183,6 @@ const keepCommand: CommandSpec = {
 
 const editCommand: CommandSpec = {
   name: 'edit',
-  yours: true,
   // Without --file it opens your editor, in your terminal.
   terminal: (_args, options) => (options.file === undefined ? { kind: 'prompt' } : undefined),
   summary: 'change a lesson (from --file, or in your editor): it becomes reviewed',
@@ -206,7 +204,6 @@ const editCommand: CommandSpec = {
 
 const dropCommand: CommandSpec = {
   name: 'drop',
-  yours: true,
   summary: 'delete a lesson (file history keeps it)',
   needsHome: true,
   configure(command) {
@@ -223,7 +220,6 @@ const dropCommand: CommandSpec = {
 
 const promoteCommand: CommandSpec = {
   name: 'promote',
-  yours: true,
   summary: "move a lesson into the person's knowledge, the team's, or a project's",
   needsHome: true,
   configure(command) {

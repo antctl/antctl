@@ -388,8 +388,3 @@ export async function reviewAction(
   );
   return { action: action.action, path: target.path, ...(moved ? { moved } : {}), recorded };
 }
-
-/** How many lessons wait for your review: the unreviewed ones whose files are there. */
-export async function unreviewedCount(ledger: Ledger): Promise<number> {
-  return (await ledger.lessons()).filter((lesson) => lesson.status === 'unreviewed').length;
-}

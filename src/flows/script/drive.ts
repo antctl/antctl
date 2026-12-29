@@ -6,7 +6,7 @@
 // Beside that it does what no agent does: starts a flow that is a part of another, joins copies, runs
 // the check a run was started with, and wakes the flow's lead when its plan turns out wrong.
 import { allowedCompanies, outsiders } from '../../limits/companies.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { AppError } from '../../errors.js';
 import { readLanes } from '../../lanes/lanes-file.js';
 import { isCapped } from '../../lanes/caps.js';
@@ -729,7 +729,3 @@ function lastWhy(lead: ScriptCallRow): string {
   const match = /^# (?:What went wrong|The doubt)\n([\s\S]*?)\n\n# /m.exec(lead.call.text);
   return (match?.[1] ?? 'its plan').split('\n')[0]!;
 }
-
-/** Whether a colony has any script at all, for messages. */
-export const hasScripts = (home: string): boolean =>
-  existsSync(home) && flowFiles(home).some((one) => one.form === 'script');

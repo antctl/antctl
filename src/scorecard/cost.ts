@@ -161,22 +161,6 @@ export function costGroups(
   return [...groups.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
-/**
- * A money figure in plain form, one figure in dollars (P30 point 5): `$1.96`, `$0.42`, and under
- * 1.5 cents in words: `about 1 cent`, or `less than 1 cent` for a smaller one. Another currency
- * reads `1.96 EUR`.
- */
-export function moneyText(money: Pick<Money, 'currency' | 'amount'>): string {
-  const rounded = Math.round(money.amount * 100) / 100;
-  if (money.currency !== 'USD') {
-    const figure = money.amount > 0 && money.amount < 0.01 ? '<0.01' : rounded.toFixed(2);
-    return `${figure} ${money.currency}`;
-  }
-  if (money.amount > 0 && money.amount < 0.005) return 'less than 1 cent';
-  if (money.amount >= 0.005 && money.amount < 0.015) return 'about 1 cent';
-  return `$${rounded.toFixed(2)}`;
-}
-
 /** A plan pool's name as a person says it: `claude-plan` is "Claude". */
 function planName(pool: string): string {
   const name = pool.replace(/[-_ ]?plan$/i, '').replace(/[-_]+/g, ' ');
@@ -195,30 +179,6 @@ export function planShareLine(weekly: { pool: string; used: number }): string {
 /** The lane's model, from its lane name: `claude-code/haiku` is `haiku`. */
 function modelOf(lane: string): string {
   return lane.split('/').slice(1).join('/') || lane;
-}
-
-/**
- * Money per model (P30 point 5): the compact `stats --cost` view. Each lane's money in dollars (a
- * lane with no money figure shows `-`), summed over the lanes of one model.
- */
-export function moneyPerModel(groups: readonly CostGroup[]): string[][] {
-  const rows = new Map<string, { runs: number; money: Money[] }>();
-  for (const group of groups) {
-    const model = modelOf(group.key);
-    const row = rows.get(model) ?? { runs: 0, money: [] };
-    row.runs += group.runs;
-    for (const one of group.money) {
-      const same = row.money.find((m) => m.currency === one.currency);
-      if (same) same.amount += one.amount;
-      else row.money.push({ ...one });
-    }
-    rows.set(model, row);
-  }
-  return [...rows].map(([model, row]) => [
-    model,
-    String(row.runs),
-    row.money.length > 0 ? row.money.map(moneyText).join(' + ') : '-',
-  ]);
 }
 
 /**

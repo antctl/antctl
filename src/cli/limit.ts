@@ -85,8 +85,6 @@ async function run(ctx: Context, asked: LimitRequest): Promise<void> {
 
 const setCommand: CommandSpec = {
   name: 'set',
-  // Loosening one you set takes your typed code; whether it loosens is known only as it runs.
-  hardToUndo: true,
   terminal: { kind: 'prompt' },
   summary: 'set or change a limit',
   needsHome: true,
@@ -112,7 +110,6 @@ const setCommand: CommandSpec = {
 
 const removeCommand: CommandSpec = {
   name: 'remove',
-  hardToUndo: true,
   terminal: { kind: 'prompt' },
   summary: 'remove a limit',
   needsHome: true,

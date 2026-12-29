@@ -12,6 +12,7 @@ import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { plainText } from '../files/text.js';
 import type { WaitingItem } from './deliver.js';
+import { durationText } from '../units.js';
 
 /** What a session was last told, beside its `session.told` rows. */
 export interface Said {
@@ -86,21 +87,18 @@ export function ownTurn(
   return turn >= last + 2 ? 'took' : 'not-yet';
 }
 
-/** `1d 3h`, `2h 5m`, `40m`: how long something has waited. */
-export function waitedText(since: string, now: number = Date.now()): string {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
-  const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)];
-  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  const rest = minutes % 60;
-  return hours > 0 ? (rest > 0 ? `${hours}h ${rest}m` : `${hours}h`) : `${rest}m`;
-}
-
 /** How much of a question a reminder repeats; the whole of it was told before. */
 const QUESTION_CHARS = 160;
 
 function shortQuestion(question: string): string {
   const text = plainText(question).trim().replace(/\s+/g, ' ');
   return text.length <= QUESTION_CHARS ? text : `${text.slice(0, QUESTION_CHARS - 1).trimEnd()}…`;
+}
+
+/** `1d 3h`, `2h 5m`, `40m`: how long something has waited, in whole minutes. */
+export function waitedText(since: string, now: number = Date.now()): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
+  return minutes === 0 ? '0m' : durationText(minutes * 60_000);
 }
 
 /** Each item in one line with the command that answers it under it. */

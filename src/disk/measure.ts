@@ -10,6 +10,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Ledger } from '../ledger/ledger.js';
 import { WORK_DIR, worktreeDir } from '../worktrees/worktrees.js';
+import { folderKey } from '../files/folders.js';
 
 /** Browser copies of tasks: `browser/_tmp/<task-id>/` (ADR-0016). */
 export const BROWSER_COPIES = path.join('browser', '_tmp');
@@ -69,7 +70,7 @@ class Walker {
     let sum = 0;
     for (const name of names) {
       const child = path.join(at, name);
-      if (skip.has(path.resolve(child).toLowerCase())) continue;
+      if (skip.has(folderKey(child))) continue;
       let inner: BigIntStats;
       try {
         inner = await lstat(child, { bigint: true });
@@ -81,8 +82,6 @@ class Walker {
     return sum;
   }
 }
-
-const key = (dir: string): string => path.resolve(dir).toLowerCase();
 
 /** Each project's folder of shared stores under `work/`. */
 async function storeDirs(home: string): Promise<string[]> {
@@ -103,11 +102,11 @@ export async function measureNow(ledger: Ledger, home: string, now: number): Pro
   const use: DiskUse = { at: now, worktrees: {}, browser: {}, stores: 0, total: 0 };
   const stores = await storeDirs(home);
   for (const dir of stores) use.stores += await walker.walk(dir);
-  const done = new Set(stores.map(key));
+  const done = new Set(stores.map(folderKey));
   for (const row of await ledger.worktrees()) {
     const dir = worktreeDir(home, row.path);
     use.worktrees[row.path] = await walker.walk(dir);
-    done.add(key(dir));
+    done.add(folderKey(dir));
   }
   const copies = path.join(home, BROWSER_COPIES);
   if (existsSync(copies)) {
@@ -192,16 +191,4 @@ export async function forgetRemoved(
   }
   kept.total = Math.max(0, kept.total - freed - removed.bytes);
   await ledger.setCursor(CURSOR, JSON.stringify(kept));
-}
-
-/** A size in bytes for messages: `1.5 GB`, `20 MB`, `300 B`. */
-export function sizeText(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${unit === 0 ? value : value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }

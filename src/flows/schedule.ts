@@ -137,3 +137,29 @@ export async function startScheduledFlows(
   }
   return nextAt === undefined ? {} : { nextAt };
 }
+
+/** The flow whose schedule comes first, for `status`; a file that can't be read is left out. */
+export async function nextScheduledFlow(
+  ledger: Ledger,
+  home: string,
+  now = Date.now(),
+): Promise<{ name: string; at: string; due: boolean } | undefined> {
+  const folder = path.join(home, FLOWS_FOLDER);
+  if (!existsSync(folder)) return undefined;
+  let first: { name: string; at: string; due: boolean } | undefined;
+  for (const file of readdirSync(folder)) {
+    if (!/\.(toml|js)$/.test(file) || file.startsWith('.')) continue;
+    const name = file.replace(/\.(toml|js)$/, '');
+    try {
+      const text = await readTextFile(path.join(folder, file));
+      const one = flowSchedule(
+        file.endsWith('.js') ? headerOf(text).header.starts : parseFlow(text, file).flow['when'],
+      );
+      const next = one ? await nextFlowStart(ledger, name, one, now) : undefined;
+      if (next && (!first || next.at < first.at)) first = { name, ...next };
+    } catch {
+      // `doctor` and `flow check` say what is wrong with it.
+    }
+  }
+  return first;
+}

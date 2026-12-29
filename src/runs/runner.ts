@@ -12,7 +12,7 @@
 // setup that isn't only antctl's refuses the run (`refused`, FR-09.18).
 import { wentToWriters } from '../lanes/review.js';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import * as v from 'valibot';
 import {
@@ -52,7 +52,7 @@ import { runCaller, type RunIdentity, type RunKind } from '../cli/caller.js';
 import { APP_DIR } from '../app.js';
 import { AppError, RefusedError } from '../errors.js';
 import { recordFolder } from '../history/recorder.js';
-import { folderWrites } from '../history/writes.js';
+import { folderWrites, withCommandWrites } from '../history/writes.js';
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import { effortUsed, type Effort } from '../lanes/effort.js';
 import { pauseForAdapter } from '../lanes/healing.js';
@@ -121,6 +121,20 @@ import { RunLog } from './logs.js';
 import { findNewestFiles, findSessionFiles, readSessionFiles } from './session-files.js';
 import { reviewReply, saying, type Look } from '../review/builtin.js';
 import { tokenForTurn } from './token.js';
+import {
+  CHECK_TAIL_CHARS,
+  missingPrompt,
+  checkPrompt,
+  adapterFault,
+  fileSize,
+  REPLY_CHARS,
+  addUsage,
+  moveTotals,
+  markerOf,
+  paidCost,
+} from './turn-words.js';
+
+export { missingPrompt, checkPrompt } from './turn-words.js';
 
 /**
  * Extracts a short live progress line from one raw stream line of an agent tool (P18 phase 3,
@@ -491,42 +505,6 @@ export interface RunOutcome {
   error?: unknown;
 }
 
-/** How much of a check's output its agent and its assigner see: the end of it. */
-const CHECK_TAIL_CHARS = 3000;
-
-/** How a report is handed in again, at `level`. */
-const reportAgain = (level: ToolLevel): string =>
-  level === 'full' || level === 'shell'
-    ? `Then hand in your whole report again with \`${REPORT_USAGE}\`.`
-    : 'Then end your reply with your whole report block again.';
-
-/** Sent back once: a report says done and names files that aren't there (P71 point 1). */
-export function missingPrompt(missing: readonly string[], level: ToolLevel = 'full'): string {
-  return [
-    `Your report says done, but ${missing.length === 1 ? 'this file' : 'these files'} it names under OUTPUTS ${missing.length === 1 ? "doesn't" : "don't"} exist: ${missing.join(', ')}.`,
-    'Make what is missing, or correct the path, or leave it out and say in the summary why, e.g. that you deleted it.',
-    reportAgain(level),
-  ].join('\n');
-}
-
-/** Sent back once: the job's check failed (P71 point 3). */
-export function checkPrompt(
-  command: string,
-  code: number,
-  tail: string,
-  level: ToolLevel = 'full',
-  failedLine?: string,
-): string {
-  return [
-    `Your report says done, but this job's check failed: \`${command}\` ended with exit code ${code}.${failedLine === undefined ? '' : ` Its ${failedLine}.`} The end of its output:`,
-    '',
-    tail.trim() === '' ? '(it printed nothing)' : tail.trim(),
-    '',
-    "Fix the cause, not the check. If it fails for a reason that isn't yours, say so in the summary.",
-    reportAgain(level),
-  ].join('\n');
-}
-
 /** Asked of a run whose turn ended without a report (ADR-0025 point 3). */
 export function redoPrompt(level: ToolLevel = 'full'): string {
   // Without a shell (P22) the command can't run: the reply's last block is the report.
@@ -540,76 +518,6 @@ export function redoPrompt(level: ToolLevel = 'full'): string {
     `Your turn ended without a report. Hand it in now by running \`${REPORT_USAGE}\`, ` +
     'or report STATUS blocked or needs-decision with your question in UNSURE.'
   );
-}
-
-/**
- * A failure that points at the adapter (FR-08.18): its own call failed. A call cut off with the
- * modification host isn't one, nor one its adapter says lacks something outside it (ADR-0010).
- */
-function adapterFault(error: unknown): error is HostCallError {
-  return error instanceof HostCallError && error.code !== 'cut-off' && error.code !== 'unavailable';
-}
-
-/** The size of a file in bytes, 0 when it isn't there (a flow step's file output). */
-function fileSize(file: string): number {
-  try {
-    return statSync(file).size;
-  } catch {
-    return 0;
-  }
-}
-
-/** The most of a reply kept with a run's end. */
-const REPLY_CHARS = 60_000;
-
-/** Adds `usage` to the run's total so far. */
-function addUsage(
-  total: NonNullable<Usage> | undefined,
-  turn: NonNullable<Usage>,
-): NonNullable<Usage> {
-  if (!total) return { ...turn, amounts: { ...turn.amounts } };
-  const amounts = { ...total.amounts };
-  for (const [key, value] of Object.entries(turn.amounts))
-    amounts[key] = (amounts[key] ?? 0) + value;
-  const merged: NonNullable<Usage> = {
-    unit: total.unit === 'tokens' || turn.unit === 'tokens' ? 'tokens' : 'runs',
-    source: total.source === 'reported' && turn.source === 'reported' ? 'reported' : 'estimated',
-    amounts,
-  };
-  const totals = turn.totals ?? total.totals;
-  if (totals) merged.totals = totals;
-  const windows: ReportedWindow[] | undefined = turn.windows ?? total.windows;
-  if (windows) merged.windows = windows;
-  if (turn.context !== undefined) merged.context = turn.context;
-  return merged;
-}
-
-/** A session's running totals moved on by a turn's `amounts`. */
-function moveTotals(
-  totals: Record<string, number> | null,
-  amounts: Record<string, number>,
-): Record<string, number> {
-  const moved = { ...totals };
-  for (const [key, value] of Object.entries(amounts)) moved[key] = (moved[key] ?? 0) + value;
-  return moved;
-}
-
-/** The expression of an adapter's `paid_marker`; none when it says none or a broken one. */
-function markerOf(source: string | undefined): RegExp | undefined {
-  if (source === undefined) return undefined;
-  try {
-    return new RegExp(source);
-  } catch {
-    return undefined;
-  }
-}
-
-/** What a run on paid use cost, as far as its tool says. */
-function paidCost(usage: NonNullable<Usage> | undefined): string {
-  const cost = usage?.source === 'reported' ? usage.amounts.cost_usd : undefined;
-  return cost === undefined
-    ? "the tool didn't say what it cost"
-    : `the tool puts the whole run at $${cost.toFixed(2)}, and not which part of it was paid`;
 }
 
 /** An estimate from the turn's own input and output sizes (ADR-0030 point 1): ~4 characters a token. */
@@ -1454,6 +1362,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         if (!adapterFault(error)) throw error;
         parsed.failure = { kind: 'adapter', message: error.message };
       }
+      parsed.actions = parsed.actions.map(withCommandWrites);
       const shown = parsed.actions.map((action) => renderAction(log.action(turn, action)));
       outcome.shown = shown;
       // After the actions are logged, so none is ever missing from both files.
@@ -1952,8 +1861,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
 }
 
 /**
- * Runs a tool's steps (`afterTurn`'s, or an interactive session's `sessionRecord`, P11 point 0.6) and
- * reads the session files they name, for the usage readers.
+ * Runs a tool's steps (`afterTurn`'s) and reads the session files they name, for the usage readers.
  */
 export async function readToolSteps(
   steps: ToolSteps,

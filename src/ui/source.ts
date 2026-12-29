@@ -8,6 +8,8 @@ import { keptOutputFile, liveOutputFile } from '../flows/live-output.js';
 import type { Context } from '../cli/context.js';
 import { withLedger } from '../cli/open.js';
 import { appVersion } from '../app.js';
+import { readDaemonFile } from '../daemon/daemon-file.js';
+import { pingPipe } from '../pipe/raw.js';
 import { ledgerFile, nestDir } from '../home/home.js';
 import { newerVersion, readUpdateState, updateCheckOffByEnv } from '../update/update.js';
 import { openLedger, type Ledger } from '../ledger/ledger.js';
@@ -21,6 +23,7 @@ import { loadScreenKit, type ScreenKitLoad } from '../terminals/kit.js';
 import { ChatLog, JoinedChat, type ChatPart, type ChatView } from './chat.js';
 import { runChatFile, runLogLines } from './log.js';
 import { RunScreen, type RunTarget } from './run-screen.js';
+import type { ReadyHere } from './first-screen.js';
 import type { SetupSource } from './setup/types.js';
 import { shortId } from '../cli/ids.js';
 import { clockText } from './model.js';
@@ -31,6 +34,9 @@ const OUTPUT_BYTES = 64 * 1024;
 
 /** How long a read of the tree goes on before it lets the screen take keys and clicks. */
 const SLICE_MS = 8;
+
+/** How long the background helper may take to answer: a busy one is still there. */
+const PING_WAIT_MS = 500;
 
 /** How many agents' chats are kept in memory. */
 const CHATS_KEPT = 8;
@@ -75,6 +81,10 @@ export interface UiSource {
   timeline?(node: TreeNode, kids: readonly TreeNode[], hold: string | null): Promise<Timeline>;
   /** Whether the background helper runs (the header says so when it doesn't). */
   daemon?(): Promise<boolean>;
+  /** Whether anything runs, waits its turn or is scheduled: only then does a stopped helper matter. */
+  helperNeeded?(): Promise<boolean>;
+  /** The tools and the model ready on this computer, for the first screen. */
+  ready?(): Promise<ReadyHere>;
   /** Whether a `stop --all` is in force, so nothing starts (the header says so). */
   stopped?(): Promise<boolean>;
   /** A newer antctl on npm, from the file the background helper keeps (P53); none when off. */
@@ -115,19 +125,22 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     await ledger.close();
     throw error;
   }
+  // The background helper is asked itself, over its pipe: an open UI starts no program to look for
+  // it, and one that died no longer answers.
   const pipeOf = async (): Promise<string | undefined> => {
-    const daemon = await ledger.daemon();
-    if (!daemon?.pipe) return undefined;
-    return (await ledger.holderAlive(daemon.holder)) ? daemon.pipe : undefined;
+    const pipe = readDaemonFile(home)?.pipe ?? (await ledger.daemon())?.pipe;
+    if (!pipe) return undefined;
+    const pong = await pingPipe(pipe, { connectMs: PING_WAIT_MS, answerMs: PING_WAIT_MS });
+    return pong ? pipe : undefined;
   };
   let client: HerdrClient | undefined;
   const program = findHc(ctx.io.env);
   const screen = new RunScreen({
     screens: await screens,
-    attach: async (terminal, size) => {
+    attach: async (terminal) => {
       const pipe = await pipeOf();
-      if (!pipe) throw new Error('the daemon is off');
-      return attachTerminal(pipe, { terminal, caller, ...size });
+      if (!pipe) throw new Error('the background helper is off');
+      return attachTerminal(pipe, { terminal, caller });
     },
     ...(program
       ? {
@@ -289,6 +302,8 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     async daemon() {
       return (await pipeOf()) !== undefined;
     },
+    helperNeeded: async () => (await import('./ready.js')).helperNeeded(ledger, home),
+    ready: async () => (await import('./ready.js')).readyHere(ledger, home),
     async stopped() {
       return (await ledger.hold()) !== undefined;
     },

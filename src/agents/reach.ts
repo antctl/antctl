@@ -3,11 +3,11 @@
 // what a run gets of them depends on its `own_setup` and on what its tool can load (ADR-0020). It's said once per project folder, at that folder's first job or
 // flow start, and never again in `status`; `doctor --verbose` keeps it.
 import { createHash } from 'node:crypto';
-import path from 'node:path';
 import { nameOf } from '../adapters/facts.js';
 import type { ToolLevel } from '../adapters/contract.js';
 import { COMMAND } from '../name.js';
 import type { Ledger } from '../ledger/ledger.js';
+import { storedFolderKey } from '../files/folders.js';
 
 /** The one line (DESIGN A8 "Agents are yours"). */
 export const REACH_LINE = 'agents act as you: they can read and change what you can';
@@ -61,8 +61,7 @@ export function toolsRunInWords(asked: ToolLevel, used: ToolLevel, limit?: strin
  * is told once more.
  */
 function folderKey(folder: string): string {
-  const resolved = path.resolve(folder);
-  const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  const key = storedFolderKey(folder);
   return `first_reach_${createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
 }
 

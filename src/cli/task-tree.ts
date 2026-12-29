@@ -96,7 +96,7 @@ export function holdText(taskState: string | null | undefined): string | undefin
     case 'blocked':
       return 'blocked';
     case 'waiting-decision':
-      return 'needs you';
+      return 'waits for you';
     case 'waiting-quota':
     case 'queued':
       return 'waiting';

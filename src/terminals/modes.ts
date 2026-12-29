@@ -1,6 +1,6 @@
 // Terminal modes a program may turn on, and the one list that turns them all off (P12 phase 2, P14
-// phase 3): `antctl desk` writes it when it detaches, and the console when it closes, hands the
-// terminal over or fails, so your terminal is given back as it was however either ends.
+// phase 3): the UI writes it when it closes, hands the
+// terminal over or fails, so your terminal is given back as it was however it ends.
 
 /** Turns off what a program may have turned on: mouse reports, focus, pasting, keyboard modes. */
 export const RESET_MODES = [

@@ -3,6 +3,7 @@
 // in a run's last output (the fallback).
 import { COMMAND } from '../name.js';
 import { BUILT_IN_OUTPUT_TYPES, type OutputTypes } from './types.js';
+import { readSpan } from '../units.js';
 
 export const STATUSES = ['done', 'partial', 'blocked', 'failed', 'needs-decision'] as const;
 export type ReportStatus = (typeof STATUSES)[number];
@@ -254,11 +255,9 @@ export function checkReport(
   };
 }
 
-const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
-
 /**
  * `--waits-for <kind> <value>` (ADR-0025 point 5): `task <id>`, `request <id>`, `message
- * <person|you>` or `time <when>`, `<when>` an ISO time or `+<n>m|h|d` from `now`; or why not.
+ * <person|you>` or `time <when>`, `<when>` an ISO time or `+<span>` (`readSpan`) from `now`; or why not.
  */
 export function parseWaits(text: string, now: number = Date.now()): Waits | string {
   const match = /^\s*(\S+)\s+(\S.*?)\s*$/.exec(text);
@@ -270,14 +269,14 @@ export function parseWaits(text: string, now: number = Date.now()): Waits | stri
     return `"${kind}" isn't something to wait for: use one of ${kinds}`;
   }
   if (kind !== 'time') return { kind: kind as Waits['kind'], value };
-  const relative = /^\+(\d+(?:\.\d+)?)([mhd])$/.exec(value);
-  if (relative) {
-    const ms = Number(relative[1]) * UNIT_MS[relative[2] as keyof typeof UNIT_MS];
+  const ms = value.startsWith('+') ? readSpan(value.slice(1)) : undefined;
+  // More than a date can hold is no time either.
+  if (ms !== undefined && ms <= 3.2e13) {
     return { kind: 'time', value: new Date(now + ms).toISOString() };
   }
   const at = Date.parse(value);
   if (!/^\d{4}-\d{2}-\d{2}/.test(value) || !Number.isFinite(at)) {
-    return `"${value}" isn't a time: give an ISO time (e.g. 2026-12-24T09:00) or +<n>m, +<n>h, +<n>d`;
+    return `"${value}" isn't a time: give an ISO time (e.g. 2026-12-24T09:00) or +<n> with ms, s, m, h, d or w (e.g. +30m)`;
   }
   return { kind: 'time', value: new Date(at).toISOString() };
 }

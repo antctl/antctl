@@ -22,9 +22,6 @@ import {
   type Encoding,
 } from './store.js';
 
-/** The rows after which the known values are read again. */
-export const CREDENTIAL_CHANGES: readonly string[] = [CREDENTIAL_EVENTS.set, GRANT_EVENTS.given];
-
 /** A row's credential name, when it names one. */
 function nameOf(row: HistoryRow): string | undefined {
   const body = row.body as { name?: unknown; kind?: unknown };
@@ -249,10 +246,5 @@ export class CredentialValues {
   /** A name's value, if it has one. */
   get(name: string): CredentialValue | undefined {
     return this.values.get(name);
-  }
-
-  /** Every known value, by name: what redaction hides (ADR-0012 §6). */
-  all(): ReadonlyMap<string, CredentialValue> {
-    return this.values;
   }
 }

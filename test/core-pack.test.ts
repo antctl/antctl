@@ -307,7 +307,7 @@ describe('the core pack at work, with the fake tool (B1, B5, B10)', () => {
     const text = (row!.body as { text: string }).text;
     expect(text).toContain(`Request ${request.id.slice(-8)} from person:ana: Blue or green?`);
     expect(text).toContain(`\`${COMMAND} ledger show ${task.slice(-8)}\``);
-    expect(text).toContain(`\`${COMMAND} decide ${request.id.slice(-8)} <answer> --why <why>\``);
+    expect(text).toContain(`\`${COMMAND} answer ${request.id.slice(-8)} <answer> --why <why>\``);
     expect(eventTypeOf(row!)).toBe('hook.notice');
   });
 

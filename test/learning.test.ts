@@ -138,12 +138,11 @@ describe('the learning ability (FR-04.04, FR-04.02, P09 point 0.10)', () => {
     );
     const { context } = await runTask(f, 'bo', 'fake/report', 'nothing much');
     expect(context).toContain(LEARNING_LINE);
-    expect(context).toMatch(/learning: .* \(full text: .*learning[\\/]ability\.md\)/);
-    // Its full text stays in its file.
-    const full = readFileSync(
-      /full text: (\S+learning[\\/]ability\.md)/.exec(context)![1]!,
-      'utf8',
-    );
+    expect(context).toMatch(/`<name>\/ability\.md` under the folder its line is listed under/);
+    // Its full text stays in its file, where the index says it is.
+    const listed = /^In (.*abilities):\n(?:- .*\n)*- learning: /m.exec(context);
+    expect(listed).not.toBeNull();
+    const full = readFileSync(path.join(listed![1]!, 'learning', 'ability.md'), 'utf8');
     expect(full).toContain('# Learning');
     expect(full).toContain('lesson add');
     expect(context).not.toContain('# Learning');

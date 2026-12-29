@@ -1,11 +1,8 @@
 // Markdown with TOML front matter between `+++` lines, for lessons and anything else that needs a
 // header (ADR-0005).
-import { stringify } from 'smol-toml';
 import type * as v from 'valibot';
 import { FileError } from './file-error.js';
-import { readTextFile } from './text.js';
 import { parseToml, validateToml, type TomlTable } from './toml.js';
-import { writeTextFile } from './write.js';
 
 const FENCE = '+++';
 
@@ -56,25 +53,4 @@ export function parseMarkdown<S extends v.GenericSchema = v.GenericSchema<TomlTa
     data: schema ? validateToml(schema, data, frontMatter, file, 1) : data,
     body,
   };
-}
-
-export function formatMarkdown(data: TomlTable | undefined, body: string): string {
-  if (data === undefined) return body;
-  const toml = stringify(data).trimEnd();
-  return `${FENCE}\n${toml ? `${toml}\n` : ''}${FENCE}\n${body}`;
-}
-
-export async function readMarkdownFile<S extends v.GenericSchema = v.GenericSchema<TomlTable>>(
-  file: string,
-  schema?: S,
-): Promise<MarkdownFile<v.InferOutput<S>>> {
-  return parseMarkdown(await readTextFile(file), file, schema);
-}
-
-export async function writeMarkdownFile(
-  file: string,
-  data: TomlTable | undefined,
-  body: string,
-): Promise<void> {
-  await writeTextFile(file, formatMarkdown(data, body));
 }

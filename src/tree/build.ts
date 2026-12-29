@@ -40,7 +40,7 @@ import { usageTokens } from '../scorecard/tokens.js';
 import { checkedOf, checkedWords } from '../reports/checked.js';
 import { notSavedIn, notSavedWords } from '../reports/saved.js';
 import { sessionName } from '../sessions/names.js';
-import { folderWithin, sessionAlive, sessionOpen } from '../sessions/outside.js';
+import { sessionAlive, sessionOpen } from '../sessions/outside.js';
 import { visibleFor, type Visible } from '../ledger/visible.js';
 import { projectOfFolder } from '../sync/proposals.js';
 import { routedQuestions } from '../sessions/route.js';
@@ -57,6 +57,7 @@ import {
 } from './flow-rows.js';
 import { waitsUntil } from '../flows/script/calls.js';
 import { TREE_EVENTS } from './events.js';
+import { folderWithin } from '../files/folders.js';
 
 export const NODE_STATES = [
   'working',

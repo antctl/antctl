@@ -5,7 +5,7 @@ import { isMainColony } from '../home/home.js';
 import { coloniesFile, noteColonyOpened } from '../home/known.js';
 import { closeNest } from '../home/private.js';
 import { setUpFolder, type SetUp } from '../home/setup.js';
-import { pruneFullLogs, sizeText } from '../runs/prune.js';
+import { pruneFullLogs } from '../runs/prune.js';
 import { countsText } from '../lanes/upkeep.js';
 import { LANES_FILE, readLanes } from '../lanes/lanes-file.js';
 import { COLONY_ENV, COMMAND } from '../name.js';
@@ -16,6 +16,7 @@ import { doctorChecks } from './doctor.js';
 import { endLeftovers } from './leftovers.js';
 import type { LaneStateChange } from '../ledger/ledger.js';
 import { appFacts, redactionNotices, withLedger } from './open.js';
+import { sizeText } from '../units.js';
 
 const lines = (out: string[]): string => out.map((line) => `${line}\n`).join('');
 

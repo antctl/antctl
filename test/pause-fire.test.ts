@@ -139,7 +139,7 @@ describe('pause and resume an agent (FR-11.32)', () => {
       paused: { by: 'you', why: 'a test' },
     });
     expect(status.agents.find((one) => one.name === 'bo')?.state).toBe('ready');
-    expect(await ok(f.home, ['status'])).toMatch(/ana: paused by you, .* \(a test\); /);
+    expect(await ok(f.home, ['status', '--all'])).toMatch(/ana: paused by you, .* \(a test\); /);
     expect(await ok(f.home, ['status', 'ana'])).toContain('  paused by you, ');
     // A second pause leaves the first as it is.
     expect(await ok(f.home, ['pause', 'ana'])).toMatch(/is paused already \(by you\)/);
@@ -258,7 +258,7 @@ describe('fire <process> (FR-11.33)', () => {
     const out = await ok(f.home, ['fire', 'tidy']);
     expect(out).toMatch(
       new RegExp(
-        `^fired process tidy: task [0-9a-f]{8} on fake/report; it starts once the daemon runs \\(\`${COMMAND} daemon --detach\`\\)\\n$`,
+        `^fired process tidy: task [0-9a-f]{8} on fake/report; it starts once the background helper runs \\(\`${COMMAND} daemon --detach\`\\)\\n$`,
       ),
     );
     const fired = (await f.ledger.history({ type: PROCESS_EVENTS.fired })).at(-1)!;
@@ -296,7 +296,9 @@ describe('fire <process> (FR-11.33)', () => {
     await makeProcess(f, 'tidy', ['--mode', 'ongoing', '--messages', '--lane', 'fake/report']);
     await daemonHere(f);
     const ana = await liveRun(f.home, 'person:ana');
-    expect(await ok(f.home, ['fire', 'tidy'], ana.env)).toMatch(/; the daemon starts it\n$/);
+    expect(await ok(f.home, ['fire', 'tidy'], ana.env)).toMatch(
+      /; the background helper starts it\n$/,
+    );
     const fired = (await f.ledger.history({ type: PROCESS_EVENTS.fired })).at(-1)!;
     expect(fired.body).toMatchObject({ cause: 'command', by: 'person:ana' });
     const taskId = (fired.body as { task: string }).task;

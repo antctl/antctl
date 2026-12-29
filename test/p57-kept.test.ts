@@ -21,12 +21,12 @@ describe('antctl on, sleep and off (P57)', () => {
     expect(await ok(home, ['on', 'ana'])).toContain('on already');
     await ok(home, ['on', 'ana', '--goal', goal]);
     expect(await withCore(home, (ledger) => ledger.kept())).toHaveLength(2);
-    expect(await ok(home, ['status'])).toMatch(/ana: on, waiting; 0 turns/);
+    expect(await ok(home, ['status', '--all'])).toMatch(/ana: on, waiting; 0 turns/);
     // Two places: which one has to be said.
     expect((await cli(home, ['off', 'ana'])).code).not.toBe(0);
     await ok(home, ['off', 'ana', '--goal', goal]);
     expect(await ok(home, ['sleep', 'ana'])).toContain('sleeps');
-    expect(await ok(home, ['status'])).toMatch(/ana: sleeps/);
+    expect(await ok(home, ['status', '--all'])).toMatch(/ana: sleeps/);
     expect(await ok(home, ['on', 'ana'])).toContain('on again');
     await ok(home, ['off', 'ana']);
     expect(await withCore(home, (ledger) => ledger.kept())).toEqual([]);

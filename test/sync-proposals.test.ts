@@ -91,6 +91,20 @@ describe('a proposed flow or setup (FR-14.16, FR-16.24)', () => {
     }
   });
 
+  it('is refused when its command answers for you: `answer`, `decide` or `flow answer`', () => {
+    const under = (argv: string[]) => ({ kind: 'setting', title: 'x', from: ['s1'], argv });
+    for (const before of [[], ['--safe'], ['--colony', 'c']]) {
+      for (const command of ['answer', 'decide']) {
+        refused(under([...before, command, 'abc123', 'all'])).toThrow(
+          /a proposal's command can't be one of answer, /,
+        );
+      }
+      refused(under([...before, 'flow', 'answer', 'abc123', 'yes'])).toThrow(
+        /a proposal can't answer a flow for you/,
+      );
+    }
+  });
+
   it('is one of at most three flows and setups together', () => {
     const three = [flow('a', 'a.toml'), flow('b', 'b.toml'), setup('reviewer')];
     expect(parseProposals([...three, person('dee')])).toHaveLength(4);

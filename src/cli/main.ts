@@ -156,50 +156,6 @@ export function commandProgram(commands: CommandSpec[] = COMMANDS): Command {
   return buildProgram(quietIo(), commands);
 }
 
-/** A call parsed as `antctl` parses it, without running it. */
-export interface ParsedCall {
-  spec: CommandSpec;
-  /** Its names, e.g. `['ledger', 'feed']`. */
-  path: string[];
-  /** Its arguments and options, as its `run` would get them. */
-  args: unknown[];
-  options: Record<string, unknown>;
-}
-
-/**
- * Parses `argv` (after `antctl`) with the same parser, options and arguments as a run of it, and
- * returns the command it names, without running it or setting anything up; undefined when it
- * doesn't parse (a wrong command or option, `--help`).
- */
-export async function parseCall(
-  argv: readonly string[],
-  commands: CommandSpec[] = COMMANDS,
-): Promise<ParsedCall | undefined> {
-  let parsed: ParsedCall | undefined;
-  const capture = (spec: CommandSpec, path: string[]): CommandSpec => ({
-    ...spec,
-    needsHome: false,
-    ...(spec.subcommands
-      ? {
-          subcommands: spec.subcommands.map((child) => capture(child, [...path, child.name])),
-        }
-      : {}),
-    run: (_ctx, args, options) => {
-      parsed = { spec, path, args, options };
-    },
-  });
-  const program = buildProgram(
-    quietIo(),
-    commands.map((spec) => capture(spec, [spec.name])),
-  );
-  try {
-    await program.parseAsync([...argv], { from: 'user' });
-  } catch {
-    return undefined;
-  }
-  return parsed;
-}
-
 /** Runs one `antctl` call and returns its exit code. Never throws. */
 export async function main(
   argv: string[],

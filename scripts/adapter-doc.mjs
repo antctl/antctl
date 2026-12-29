@@ -14,7 +14,7 @@ const START = '<!-- tables: made by scripts/adapter-doc.mjs, do not change by ha
 const END = '<!-- end of the tables -->';
 
 /** Functions of the contract that antctl itself never calls, so writing one has no effect. */
-const UNUSED = ['abilityConfig', 'sessionRecord', 'sessionUsage', 'finalText', 'trustFolder'];
+const UNUSED = ['abilityConfig'];
 
 /** What each function returns, as the schema the result is checked against. */
 const RETURNS = {

@@ -314,16 +314,6 @@ export async function readPoolViews(
   return out;
 }
 
-/** A window as a short phrase: `five_hour 25% (resets …)`, or `seven_day unknown`. */
-export function windowPhrase(window: WindowState): string {
-  if (!window.known) return `${window.name} unknown`;
-  const resets =
-    window.resetsAt === null
-      ? ''
-      : ` (resets ${new Date(window.resetsAt).toISOString().slice(0, 16).replace('T', ' ')}Z)`;
-  return `${window.name} ${Math.round(window.used * 100)}%${resets}`;
-}
-
 /** What `checkThresholds` wrote: each pool that crossed its threshold, and which way. */
 export type Crossing = { pool: string; to: 'above' | 'below'; percent: number };
 

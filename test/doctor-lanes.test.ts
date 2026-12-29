@@ -306,7 +306,7 @@ describe("doctor's lane upkeep (FR-08.02, FR-15.09, FR-15.10, FR-15.13)", () => 
   it('runs in `antctl doctor`: lanes of tools not found are disabled, and it exits 0', async () => {
     const { home } = await folder(READY);
     let stdout = '';
-    const code = await main(['doctor', '--colony', home], {
+    const code = await main(['doctor', '--verbose', '--colony', home], {
       stdout: (text) => void (stdout += text),
       stderr: () => undefined,
       env: {},

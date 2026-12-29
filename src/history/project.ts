@@ -12,7 +12,6 @@
 import { readFile, lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { outsideCaller } from '../cli/caller.js';
-import { sizeText } from '../disk/measure.js';
 import type { FileChange, Ledger, RunFile, RunRow } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
 import { readRecipe } from '../worktrees/recipe.js';
@@ -31,10 +30,8 @@ import {
   type SeenFile,
   wantBlob,
 } from './store.js';
-
-/** Paths on Windows compare without case. */
-const FOLD = process.platform === 'win32';
-const fold = (text: string): string => (FOLD ? text.toLowerCase() : text);
+import { foldCase, folderKey } from '../files/folders.js';
+import { sizeText } from '../units.js';
 
 /** Records at most this many changes per transaction (may change). */
 export const BATCH = 200;
@@ -139,7 +136,7 @@ const GIT_OWN = '.git';
 
 /** True for a path in a folder that is git's own. */
 export function isGitOwn(rel: string): boolean {
-  return rel.split('/').some((part) => fold(part) === GIT_OWN);
+  return rel.split('/').some((part) => foldCase(part) === GIT_OWN);
 }
 
 /**
@@ -151,9 +148,9 @@ export async function walkFolder(
   leftOut: LeftOut,
   skip: readonly string[],
 ): Promise<Map<string, Found>> {
-  const names = new Set(leftOut.names.map(fold));
-  const paths = new Set(leftOut.paths.map(fold));
-  const skipped = new Set(skip.map((one) => fold(path.resolve(one))));
+  const names = new Set(leftOut.names.map(foldCase));
+  const paths = new Set(leftOut.paths.map(foldCase));
+  const skipped = new Set(skip.map((one) => folderKey(one)));
   const found = new Map<string, Found>();
   const walk = async (dir: string, prefix: string): Promise<void> => {
     let entries;
@@ -165,10 +162,10 @@ export async function walkFolder(
     for (const entry of entries) {
       const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
       const abs = path.join(dir, entry.name);
-      if (entry.isSymbolicLink() || fold(entry.name) === GIT_OWN) continue;
+      if (entry.isSymbolicLink() || foldCase(entry.name) === GIT_OWN) continue;
       if (entry.isDirectory()) {
-        if (names.has(fold(entry.name)) || paths.has(fold(rel))) continue;
-        if (skipped.has(fold(path.resolve(abs)))) continue;
+        if (names.has(foldCase(entry.name)) || paths.has(foldCase(rel))) continue;
+        if (skipped.has(folderKey(abs))) continue;
         await walk(abs, rel);
       } else if (entry.isFile()) {
         const stat = await lstat(abs).catch(() => undefined);

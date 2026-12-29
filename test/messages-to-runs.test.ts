@@ -457,7 +457,12 @@ describe('status lists the live runs (P33 point 5)', () => {
     await withCore(home, (ledger) =>
       ledger.startRun({ kind: 'desk', lane: 'claude-code/haiku', why: 'test', effort: 'low' }),
     );
-    const text = await ok(home, ['status']);
+    // The everyday view shows the jobs at work, by the task's id.
+    const now = await ok(home, ['status']);
+    expect(now).toMatch(new RegExp(`^  ${short(a.task)}  ana: first job +\\d+s$`, 'm'));
+    expect(now).toMatch(new RegExp(`^  ${short(b.task)}  bo: second job +\\d+s$`, 'm'));
+    // The run ids, to message one, are in --lanes (FR-12.17).
+    const text = await ok(home, ['status', '--lanes']);
     for (const run of [a, b]) {
       expect(text).toContain(short(run.run.run));
       expect(text).toContain(short(run.task));

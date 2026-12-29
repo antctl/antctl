@@ -1,19 +1,17 @@
-// A main session's file history (P23 point 4): the files a main session's tool changes in its space are
-// recorded as the desk run's file changes, the same mechanism as a run in a folder without version
-// control. The daemon looks at the space: once when the desk opens (the baseline, copying its files
-// into the colony's store), when Enter is typed into the main session's terminal (at most one look per
-// 2 s), on each full cycle while the desk is live, and once when it ends. A look lists the files
-// again (in a git folder, only the files git sees), reads only those whose size or time changed,
-// and records what differs from the last look, with the turn number: the count of Enters so far, an
-// Enter's look made before the count goes up. A space inside your colony or the nest is left to the
-// colony's own recorder. While a run holds the project's folder, the main session doesn't look: the run's
-// end records what changed, and a new baseline is taken once the folder is free.
+// The looks at a version-controlled folder a run works in (P36 point 1), recorded as the run's file
+// changes, the same mechanism as a run in a folder without version control: once when the run starts
+// (the baseline, copying its files into the colony's store), after each turn and once when it ends.
+// A look lists the files again (in a git folder, only the files git sees), reads only those whose
+// size or time changed, and records what differs from the last look, with the turn number. A space
+// inside your colony or the nest is left to the colony's own recorder. While another run holds the
+// project's folder, nothing is looked at: that run's end records what changed, and a new baseline is
+// taken once the folder is free.
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { localCaller, outsideCaller } from '../cli/caller.js';
 import { projectName } from '../agents/create.js';
 import { addProject } from '../agents/project.js';
-import { diskUse, sizeText } from '../disk/measure.js';
+import { diskUse } from '../disk/measure.js';
 import {
   BATCH,
   folderHolder,
@@ -39,11 +37,10 @@ import {
 } from '../history/store.js';
 import type { FileChange, Ledger, RunFile } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
-import { folderWithin, projectOfFolder } from '../sync/proposals.js';
+import { projectOfFolder } from '../sync/proposals.js';
 import { git, gitEnvOf, gitWhy } from '../worktrees/git.js';
-
-/** At most one look per this long for Enters typed. */
-const ENTER_WINDOW_MS = 2000;
+import { folderWithin } from '../files/folders.js';
+import { sizeText } from '../units.js';
 
 export interface ChatHistoryDeps {
   /** The ledger as the harness. */
@@ -53,9 +50,9 @@ export interface ChatHistoryDeps {
   /** The nest's folder. */
   nest: string;
   env: NodeJS.ProcessEnv;
-  /** The desk's run: the changes are its own. */
+  /** The run: the changes are its own. */
   run: string;
-  /** The desk's space: the folder its tool works in. */
+  /** The folder its tool works in. */
   space: string;
   settings: () => Settings;
   log: (line: string) => void;
@@ -77,7 +74,7 @@ interface Change {
   now: Seen | undefined;
 }
 
-/** The main session's file history, one per live desk. */
+/** The file history of a run's folder. */
 export class ChatHistory {
   /** True for a space the colony's own recorder covers: nothing is looked at. */
   readonly skipped: boolean;
@@ -87,12 +84,6 @@ export class ChatHistory {
   private state: Map<string, Seen> | undefined;
   /** Set while a run held the project's folder: the next look takes a new baseline. */
   private stale = false;
-  private turn = 0;
-  /** Enters typed that no look has counted yet. */
-  private owed = 0;
-  private lastEnterLook = 0;
-  private timer: NodeJS.Timeout | undefined;
-  private ended = false;
   /** The looks, one after another. */
   private chain: Promise<void> = Promise.resolve();
 
@@ -108,23 +99,6 @@ export class ChatHistory {
     });
   }
 
-  /** Enter was typed: a look now, or at the end of the window when one was made less than 2 s ago. */
-  enter(): void {
-    if (this.skipped || this.ended) return;
-    this.owed++;
-    if (this.timer) return;
-    const wait = this.lastEnterLook + ENTER_WINDOW_MS - Date.now();
-    if (wait <= 0) {
-      void this.enterLook();
-      return;
-    }
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      void this.enterLook();
-    }, wait);
-    this.timer.unref();
-  }
-
   /** The files recorded as this run's so far, by path (a task's run lists them in its report). */
   recorded(): RunFile[] {
     return [...this.recordedFiles.values()].sort((a, b) =>
@@ -132,34 +106,21 @@ export class ChatHistory {
     );
   }
 
-  /** One look, for the daemon's full cycle: under the turn now, or the turn given (a task's run counts its own). */
-  look(turn?: number): Promise<void> {
-    return this.queue(() => this.lookNow(turn ?? this.turn));
+  /** One look, under the run's turn number. */
+  look(turn: number): Promise<void> {
+    return this.queue(() => this.lookNow(turn));
   }
 
-  /** One last look, as the desk (or a task's run) ends. */
-  final(turn?: number): Promise<void> {
-    this.ended = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
-    return this.queue(() => this.lookNow(turn ?? this.turn));
-  }
-
-  private enterLook(): Promise<void> {
-    this.lastEnterLook = Date.now();
-    return this.queue(async () => {
-      const typed = this.owed;
-      this.owed = 0;
-      await this.lookNow(this.turn);
-      this.turn += typed;
-    });
+  /** One last look, as the run ends. */
+  final(turn: number): Promise<void> {
+    return this.look(turn);
   }
 
   /** Runs `step` after the looks before it; its failure is logged, and never stops the next. */
   private queue(step: () => Promise<void>): Promise<void> {
     const next = this.chain.then(step).catch((error: unknown) => {
       this.deps.log(
-        `main session history of ${this.deps.space}: ${error instanceof Error ? error.message : String(error)}`,
+        `file history of ${this.deps.space}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
     this.chain = next;
@@ -194,7 +155,7 @@ export class ChatHistory {
         }
         return found;
       }
-      this.deps.log(`main session history of ${space}: git couldn't list it (${gitWhy(result)})`);
+      this.deps.log(`file history of ${space}: git couldn't list it (${gitWhy(result)})`);
     }
     return walkFolder(space, leftOut, [home]);
   }
@@ -337,7 +298,7 @@ export class ChatHistory {
     const used = (await diskUse(ledger, home)).total + (await storeBytes(home));
     if (used + adding > budget) {
       log(
-        `main session history of ${space}: ${sizeText(adding)} more in file history's store is over the disk budget (${sizeText(budget)}, ${sizeText(used)} used): its changes are listed, not copied, so they can't be undone`,
+        `file history of ${space}: ${sizeText(adding)} more in file history's store is over the disk budget (${sizeText(budget)}, ${sizeText(used)} used): its changes are listed, not copied, so they can't be undone`,
       );
       return;
     }

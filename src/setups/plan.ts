@@ -17,10 +17,11 @@ import { parseFlowValue } from '../flows/parse.js';
 import type { Lane } from '../lanes/lanes-file.js';
 import type { PickFacts } from '../lanes/pick.js';
 import type { Ledger } from '../ledger/ledger.js';
-import { folderWithin, projectOfFolder } from '../sync/proposals.js';
+import { projectOfFolder } from '../sync/proposals.js';
 import { fillSetup, partNames, usesProject, type PartNames } from './fill.js';
 import { setupFit } from './fit.js';
 import type { Setup } from './read.js';
+import { folderWithin } from '../files/folders.js';
 
 /** What an empty slot holds in the planned fleet: a lane's shape, which settings files accept. */
 const NO_LANE = 'none/no-model';

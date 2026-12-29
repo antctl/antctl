@@ -88,9 +88,11 @@ export interface DispatchDeps extends StartDeps {
   cmd?: (input: TaskStart) => Promise<{ run: RunRow; done: Promise<unknown> }>;
   /**
    * Why no run can start in the runtime asked for now (a forced terminal manager that isn't
-   * running, P07 point 0.3): tasks stay `queued` and items pending, and nothing starts.
+   * running, P07 point 0.3): tasks stay `queued` and items pending, and nothing starts. A function
+   * is asked only when something is there to start, so an idle pass asks the terminal manager
+   * nothing.
    */
-  runtimeDown?: string;
+  runtimeDown?: string | (() => Promise<string | undefined>);
   /**
    * The disk cleanup job, run once in a pass when a budget is used up (ADR-0013 §9); the full job
    * by default, tests fake it.
@@ -193,10 +195,17 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     result.hold = hold;
     return result;
   }
-  if (deps.runtimeDown !== undefined) {
+  if (typeof deps.runtimeDown === 'string') {
     result.runtimeWait = deps.runtimeDown;
     return result;
   }
+  const runtimeDown = async (): Promise<boolean> => {
+    if (typeof deps.runtimeDown !== 'function') return false;
+    const why = await deps.runtimeDown();
+    if (why === undefined) return false;
+    result.runtimeWait = why;
+    return true;
+  };
   // Blocked tasks whose time has come are queued first (FR-09.27).
   await ledger.arriveTimes(new Date(now).toISOString());
   // Parents that ended their turn go on once a helper has news (P57).
@@ -227,7 +236,6 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   // A run's end asks the lane picker after out-of-quota or an adapter failure (FR-13.10).
   const start =
     deps.start ?? startThroughRunner({ ...deps, pickLane: deps.pickLane ?? endPicker(deps) });
-  const lastStarts = await ledger.goalLastStarts();
   const candidates = await readyTasks(deps);
   const backlog = await ledger.backlog();
   for (const one of candidates) one.first = backlog.first.get(one.id) ?? 0;
@@ -246,6 +254,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
   }
   const wakeStart = deps.wake ?? wakeThroughRunner(deps);
   const cmdStart = deps.cmd ?? cmdThroughRunner(deps);
+  const lastStarts = await ledger.goalLastStarts(candidates.flatMap((one) => one.goal ?? []));
   const agents = await loadAgents({
     home: deps.home,
     lanes: facts.lanes,
@@ -287,7 +296,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       await noteRenewal(ledger, kept, kept.runs.at(-1)!, due.why, '');
       return false;
     }
-    if (rate.full(due.lane)) return false;
+    if (rate.full(due.lane) || (await runtimeDown())) return false;
     try {
       const { run, done } = await wakeStart({
         person: kept.agent.slice(kept.agent.indexOf(':') + 1),
@@ -340,6 +349,7 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     if (await storeProblem()) continue;
     await renewFirst(kept);
   }
+  if (candidates.length > 0 && (await runtimeDown())) return result;
   while (candidates.length > 0) {
     // Queue order (point 0.15), worked out again after each start so goals take turns.
     candidates.sort((a, b) => order(a, b, lastStarts));
@@ -402,14 +412,17 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         continue;
       }
       try {
-        const { run, done } = await cmdStart({ task, why: 'a cmd step: the daemon runs it' });
+        const { run, done } = await cmdStart({
+          task,
+          why: 'a cmd step: the background helper runs it',
+        });
         await turns.take(task);
         result.done.push(done.catch(() => undefined));
         result.started.push({
           task: task.id,
           run: run.id,
           lane: run.lane,
-          why: 'a cmd step: the daemon runs it',
+          why: 'a cmd step: the background helper runs it',
         });
       } catch (error) {
         result.held.push({

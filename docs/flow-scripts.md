@@ -94,7 +94,7 @@ A waiting run shows when it goes on, e.g. `waits until 14:20`. The time is set w
 
 ## Long runs and budgets
 
-A run is held after 1,000 steps, so a script that never ends stops. `antctl flow answer <run> go` gives it 1,000 more, as often as you want.
+A run is held after 1,000 steps, so a script that never ends stops. `antctl answer <run> go` gives it 1,000 more, as often as you want.
 
 Nothing limits the tokens of a run unless you say so:
 
@@ -102,7 +102,7 @@ Nothing limits the tokens of a run unless you say so:
 antctl flow start until-done --input "…" --budget 2M
 ```
 
-When the agents of the run have used that many, no new agent starts; those at work finish, then the run is held and says how much was used. Commands still run. A job that an agent of the run hands out may still start while that agent is at work, but once the run is held for its budget, no job or wake of it starts until `antctl flow answer <run> go`, which gives the same amount again. A run can go a little over, since tokens are counted when an agent ends. Counted are input, output and cache writes, not cached reads, and the flows that are part of the run count too. `antctl flow show` tells where it stands.
+When the agents of the run have used that many, no new agent starts; those at work finish, then the run is held and says how much was used. Commands still run. A job that an agent of the run hands out may still start while that agent is at work, but once the run is held for its budget, no job or wake of it starts until `antctl answer <run> go`, which gives the same amount again. A run can go a little over, since tokens are counted when an agent ends. Counted are input, output and cache writes, not cached reads, and the flows that are part of the run count too. `antctl flow show` tells where it stands.
 
 ## Working at the same time
 
@@ -136,7 +136,7 @@ antctl flow change <run> -f fixed.js --dry-run   # what it keeps
 antctl flow change <run> -f fixed.js
 ```
 
-- **It ran for 1,000 steps, or used its budget.** It is held; `antctl flow answer <run> go` goes on.
+- **It ran for 1,000 steps, or used its budget.** It is held; `antctl answer <run> go` goes on.
 - **The work must pass a check.** `--check "npm test"` runs it at the end. The run is only done when it passes.
 
 ## Letting the plan change while it runs

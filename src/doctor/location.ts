@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statfsSync } from 'node:fs';
 import path from 'node:path';
 import { systemProgram } from '../proc/env.js';
+import { folderWithin } from '../files/folders.js';
 
 /** How long one OS query may take before it counts as failed. */
 const QUERY_TIMEOUT_MS = 15_000;
@@ -64,12 +65,6 @@ export interface Location {
   synced?: { provider: string; root: string };
   /** Queries that failed, so the answer may be incomplete. */
   unsure: string[];
-}
-
-/** True when `child` is `parent` or inside it, by the rules of the path module given. */
-export function isInside(child: string, parent: string, paths: path.PlatformPath = path): boolean {
-  const relative = paths.relative(paths.resolve(parent), paths.resolve(child));
-  return relative === '' || (relative.split(paths.sep)[0] !== '..' && !paths.isAbsolute(relative));
 }
 
 /** The real path of the part of `dir` that exists, with the rest added back. */
@@ -194,7 +189,7 @@ async function windowsLocation(dir: string, deps: LocationDeps): Promise<Locatio
     if (deps.exists(root)) roots.push({ provider: 'iCloud', root });
   }
   // path.win32 compares without case, as Windows does.
-  const synced = roots.find((root) => isInside(real, root.root, paths));
+  const synced = roots.find((root) => folderWithin(real, root.root, paths));
   if (synced) result.synced = synced;
   return result;
 }
@@ -238,7 +233,7 @@ async function linuxLocation(dir: string, deps: LocationDeps): Promise<Location>
     const root = paths.join(deps.homedir, name);
     if (deps.exists(root)) roots.push({ provider, root });
   }
-  const synced = roots.find((root) => isInside(real, root.root, paths));
+  const synced = roots.find((root) => folderWithin(real, root.root, paths));
   if (synced) result.synced = synced;
   return result;
 }
@@ -256,7 +251,7 @@ export function parseMacMount(
     const match = /^.* on (.+) \(([^,)]+)/.exec(line);
     if (!match) continue;
     const mount = match[1]!;
-    if (isInside(dir, mount, path.posix) && (!best || mount.length > best.mount.length)) {
+    if (folderWithin(dir, mount, path.posix) && (!best || mount.length > best.mount.length)) {
       best = { mount, type: match[2]!.trim() };
     }
   }
@@ -288,7 +283,7 @@ async function macLocation(dir: string, deps: LocationDeps): Promise<Location> {
     roots.push({ provider: 'iCloud Desktop & Documents', root: paths.join(home, 'Desktop') });
     roots.push({ provider: 'iCloud Desktop & Documents', root: paths.join(home, 'Documents') });
   }
-  const synced = roots.find((root) => isInside(real, root.root, paths));
+  const synced = roots.find((root) => folderWithin(real, root.root, paths));
   if (synced) result.synced = synced;
   return result;
 }

@@ -80,7 +80,7 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 | --------------------------- | --------------------------------------------------------- |
 | `antctl`                    | Open the UI: watch your agents and their work.            |
 | `antctl assign "<job>"`     | Give a job to an agent. It runs in the background.        |
-| `antctl status`             | What is running, what is done and what needs you.         |
+| `antctl status`             | What waits for you, what is running and what is done.         |
 | `antctl wait <id>`          | Wait for a task to finish, then print its result.         |
 | `antctl doctor`             | Check this machine and your agent tools.                  |
 | `antctl here`               | What runs in this folder and what waits for this session. |

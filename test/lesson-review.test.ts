@@ -397,7 +397,9 @@ describe('the actions, yours only (FR-02.10, FR-03.23)', () => {
   it('status and your inbox point at review', async () => {
     const home = await fleet();
     await addLesson(home, (await liveRun(home, 'person:ana')).env, 'Point');
-    expect(await ok(home, ['status'])).toContain('ana: 1 unreviewed lesson (antctl review)');
+    expect(await ok(home, ['status', '--all'])).toContain(
+      'ana: 1 unreviewed lesson (antctl review)',
+    );
     expect(await ok(home, ['status', 'ana'])).toContain('lessons: 1, 1 unreviewed');
     expect(await ok(home, ['inbox'])).toContain('1 unreviewed lesson: `antctl review` lists them');
   });

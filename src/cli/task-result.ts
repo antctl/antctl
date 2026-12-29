@@ -157,7 +157,7 @@ export interface ResultDeps {
 
 /** What `whyNotStarting` says after a `stop --all`, and with the background helper off. */
 export const ON_HOLD = 'everything is on hold';
-export const NO_DAEMON = 'no daemon is running';
+export const NO_DAEMON = 'no background helper is running';
 
 /** Why queued work won't start now, or undefined when something will start it. */
 export async function whyNotStarting(ledger: Ledger): Promise<string | undefined> {
@@ -236,7 +236,10 @@ async function taskOutcome(
         // Only the last line's `<id>`: a proposal's own text may hold one.
         const last = lines.pop()!;
         lines.push(
-          last.replace(`${COMMAND} decide <id> all`, `${COMMAND} decide ${shortId(open.id)} all`),
+          last.replace(
+            new RegExp(`${COMMAND} (?:decide|answer) <id> all`),
+            `${COMMAND} answer ${shortId(open.id)} all`,
+          ),
         );
         return { outcome: 'needs-you', why: lines.join('\n') };
       }
@@ -685,7 +688,9 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
   const label =
     result.outcome === 'needs-you' && result.why?.includes('you gave it out')
       ? 'decide'
-      : result.outcome;
+      : result.outcome === 'needs-you'
+        ? 'waits for you'
+        : result.outcome;
   if (result.why) lines.push(...block(label, result.why, indent));
   if (result.report) {
     const report = result.report;

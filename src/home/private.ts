@@ -7,6 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, statSync, writeFileSync } 
 import path from 'node:path';
 import { NEST_FOLDER, PRODUCT_NAME } from '../name.js';
 import { nestDir } from './home.js';
+import { folderWithin } from '../files/folders.js';
 
 /** Its presence in the nest says that this was done. */
 const DONE_FILE = '.closed-to-others';
@@ -16,7 +17,7 @@ function isYours(nest: string, homedir: string, colony: string): boolean {
   const at = lstatSync(nest);
   return (
     nest === path.join(homedir, NEST_FOLDER) &&
-    !path.relative(nest, colony).startsWith('..') &&
+    folderWithin(colony, nest) &&
     at.isDirectory() &&
     at.uid === process.getuid?.()
   );

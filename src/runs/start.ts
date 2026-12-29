@@ -9,7 +9,6 @@
 // other file that changed, the repo's included, passed in; otherwise it starts fresh with a summary
 // of the earlier runs, built from the ledger. Answers to the task's requests and messages for it go
 // in too, and a message that comes while the run is live is its next turn.
-import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +22,6 @@ import { runCredentials } from '../credentials/run.js';
 import { loadAgents, type AgentInfo } from '../agents/load.js';
 import { parseAgentRef, type AgentRef } from '../agents/names.js';
 import type { RunKind } from '../cli/caller.js';
-import { itemText } from '../cli/inbox.js';
 import { shortId } from '../cli/ids.js';
 import {
   buildContext,
@@ -51,7 +49,7 @@ import {
   type RunRow,
   type TaskRow,
 } from '../ledger/ledger.js';
-import { projectOfItem, Visible } from '../ledger/visible.js';
+import { Visible } from '../ledger/visible.js';
 import { ownForRun } from '../own/for-run.js';
 import { beyond, ownNote, skillsSection } from '../own/plan.js';
 import { ownSetupOf, staysWithin, type OwnSetup } from '../own/setting.js';
@@ -131,6 +129,18 @@ import {
   uncommitted,
   type PreparedWorktree,
 } from '../worktrees/worktrees.js';
+import {
+  INPUTS_LINE,
+  SCRIPT_INPUTS_LINE,
+  copyLines,
+  folderLines,
+  answerLines,
+  allowedItems,
+  itemLines,
+  earlierRuns,
+} from './start-words.js';
+
+export { earlierRuns } from './start-words.js';
 
 /** What starting a run needs: the runner's own, and the parts loader for adapters and abilities. */
 export interface StartDeps extends RunnerDeps {
@@ -251,7 +261,7 @@ async function unsupportedNeeds(
 }
 
 /** Where a task's run works when it has no worktree (DESIGN A3, P16 phase 2, P36 point 1). */
-interface InFolder {
+export interface InFolder {
   /** Its project's own folder. */
   folder: string;
   /** The folder has version control (a git repository); file history records the run either way. */
@@ -313,26 +323,6 @@ export async function worktreeFor(
     if (!(error instanceof AppError)) throw error;
     return { refused: `its worktree couldn't be made: ${error.message}` };
   }
-}
-
-/**
- * What a run is told about inputs its brief names (P19 point 6): a suggestion, not a limit. It
- * reports blocked rather than search the disk for what isn't in its folder.
- */
-const INPUTS_LINE =
-  "If the files your brief names aren't in this folder, don't search elsewhere for them: hand in your report with STATUS blocked and say what is missing.";
-
-/** The same for a step of a flow script, whose whole reply is its answer. */
-const SCRIPT_INPUTS_LINE =
-  "If the files you were told of aren't in this folder, don't search elsewhere for them: say what is missing and end with the line `ANSWER: blocked`.";
-
-/** What a step of a flow script is told of the copy it works in (P74). */
-function copyLines(worktree: PreparedWorktree): string[] {
-  return [
-    `You work in ${worktree.dir}, a copy of the project's folder as it was when the copy was made. Others may work in copies of their own; what you change here is joined with theirs later.`,
-    "Change files only here, never in the project's own folder. Don't commit: what you leave here is taken as it is.",
-    SCRIPT_INPUTS_LINE,
-  ];
 }
 
 /** What a run's prompt says about its worktree. */
@@ -399,21 +389,6 @@ export async function handInWork(
   const head = await gitOut(git, dir, ['rev-parse', 'HEAD']);
   if (base !== null && head === base) return inner;
   return { commit_output: `${branch} ${head}`, ...inner };
-}
-
-/** What a run's prompt says about working in its project's folder itself (DESIGN A3). */
-function folderLines(project: string, place: InFolder, inputs = INPUTS_LINE): string[] {
-  return [
-    `You work in project ${project}'s own folder, ${place.folder}${place.note ? ` (${place.note})` : ''}, alongside its owner and other agents, who may change files there at the same time.`,
-    ...(place.versionControl
-      ? [
-          "It has version control, but there's no branch or worktree for you: don't commit unless your brief says so. Every file you change, add or remove is recorded in file history with its earlier content, so it can be undone, and the list is added to your report.",
-        ]
-      : [
-          'It has no version control: work in place. Every file you change, add or remove is recorded in file history with its earlier content, so it can be undone, and the list is added to your report; hand in the files you changed.',
-        ]),
-    inputs,
-  ];
 }
 
 /** What a run of a task with no project is told: its scratch folder, and where files for you go. */
@@ -548,89 +523,6 @@ function changeSections(
       removed.map((file) => `- no longer applies: ${file.path} (layer ${file.layer})`),
     ),
   ];
-}
-
-/** The answers to a task's requests since its last run (FR-10.19), as prompt lines. */
-async function answerLines(deps: StartDeps, task: string): Promise<string[]> {
-  return (await deps.ledger.answersFor(task)).map(
-    (request) =>
-      `- You asked ${request.addressee}: ${request.question}\n  The answer (from ${request.answeredBy ?? request.addressee}): ${request.answer ?? ''}`,
-  );
-}
-
-/**
- * The items a run on `lane` may be handed. One about a project whose companies leave the lane out
- * fails, and its sender hears why; its text goes nowhere.
- */
-async function allowedItems(
-  ledger: Ledger,
-  lane: { name: string; vendor: string; run_by?: string | undefined },
-  items: readonly InboxItem[],
-): Promise<InboxItem[]> {
-  const out: InboxItem[] = [];
-  for (const item of items) {
-    const project = await projectOfItem(ledger, item);
-    const not = project ? outsiders(await allowedCompanies(ledger, project), lane) : [];
-    if (not.length === 0) out.push(item);
-    else {
-      await ledger.failItem(
-        item,
-        `item ${shortId(item.id)} for ${item.recipient} is about project ${project}, which ${not.join(' and ')} may not see (model ${lane.name})`,
-      );
-    }
-  }
-  return out;
-}
-
-/** Items for the run as prompt lines, each with its sender. */
-async function itemLines(deps: StartDeps, items: readonly InboxItem[]): Promise<string[]> {
-  const lines: string[] = [];
-  for (const item of items) {
-    // A message from a run shows it, so `message --run` can answer (P33 point 3).
-    const run = item.kind === 'message' && item.byRun ? ` (run ${shortId(item.byRun)})` : '';
-    // A question from an agent you started (P38 point 3): how to answer it comes with it.
-    const asked = item.kind === 'request' && item.request !== null ? item.request : undefined;
-    const how =
-      asked === undefined
-        ? ''
-        : ` (question ${shortId(asked)}: answer it with \`${COMMAND} answer ${shortId(asked)} "<answer>"\`, or pass it up with \`${COMMAND} answer ${shortId(asked)} --up\`)`;
-    lines.push(
-      `- From ${item.sender}${run}${how}: ${await itemText(deps.ledger, item, deps.settings)}`,
-    );
-  }
-  return lines;
-}
-
-/**
- * A summary of a task's earlier runs (FR-09.09, FR-13.10), built from the ledger with no model
- * call: each run's lane, effort, end reason and report, and the answers and messages it was given.
- */
-export async function earlierRuns(deps: StartDeps, task: string): Promise<string[]> {
-  const { ledger } = deps;
-  const lines: string[] = [];
-  for (const run of await ledger.runs(task)) {
-    if (run.state !== 'ended') continue;
-    const report = await ledger.report(run.id);
-    const parts = [
-      `- Run ${shortId(run.id)} on ${run.lane}${run.effortUsed ? ` at ${run.effortUsed}` : run.effort ? ` at ${run.effort}` : ''} ended ${run.endReason ?? 'without a reason'}`,
-    ];
-    if (report) {
-      parts.push(`  It reported ${report.status ?? '?'}: ${report.summary ?? ''}`);
-      if (report.unsure && report.unsure !== 'none') parts.push(`  Unsure: ${report.unsure}`);
-      if (report.next && report.next !== 'none') parts.push(`  Next: ${report.next}`);
-    }
-    // The files it changed in its project's folder, as the harness listed them (P16 phase 2).
-    const files = report?.files ?? (await ledger.runFiles(run.id));
-    if (files) parts.push(`  Files it changed: ${filesLine(files)}`);
-    lines.push(parts.join('\n'));
-  }
-  for (const request of (await ledger.requests({ task })).reverse()) {
-    if (request.state !== 'answered') continue;
-    lines.push(
-      `- Asked ${request.addressee}: ${request.question}\n  Answer: ${request.answer ?? ''}`,
-    );
-  }
-  return lines;
 }
 
 /** What a later turn ends with; below a shell (P22) the report is the reply's last block. */
@@ -1184,6 +1076,10 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     };
   }
   if (kept) resumeFolder = kept.id;
+  // The brief once: the start-up text leaves it out where the session's first message holds it. A
+  // person that is on has one conversation for many briefs, and a flow's step may go on in an
+  // earlier step's session: their start-up text keeps it.
+  const sent = kept || (resume && plan) ? context : context.briefFirst;
 
   let started: RunRow | undefined;
   // The worktree's owner lease, held by the run's launcher while it works there (FR-11.21).
@@ -1374,7 +1270,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       why: input.why ?? `the task's lane, as its assigner ${task.assigner} chose it`,
       ...(input.skipped?.length ? { skipped: input.skipped } : {}),
       prompt,
-      context: context.text,
+      context: sent.text,
       goal: task.goal,
       outputTypes: await loadOutputTypes(deps.loader, project),
       needs: needs.prepared,
@@ -1488,7 +1384,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
             files: keptFiles(context),
             brief_hash: briefHash,
             abilities: runAbilities,
-            size: context.size,
+            size: sent.size,
             own: { line: own.line, without: own.without },
             items: items.map((item) => item.id),
             ...(resumedFrom ? { resumed_from: resumedFrom, session: resume!.session } : {}),
@@ -1876,6 +1772,8 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
     if (resume) resume.prompt = input.handover ? 'Reply with only the word NONE.\n' : prompt;
   }
   if (input.handover && !resume) throw new AppError('there is no session to write a note');
+  // As a task's run: what woke a person is its first message, unless it is on and has many.
+  const sent = kept ? context : context.briefFirst;
   // A goal's wake run holds the goal's claim, its launcher the holder, so two never plan one goal
   // at once (ADR-0028, P06 point 0.17). One that is on and plans nothing there holds none.
   const plans = !input.handover && (kept === undefined || goal?.planner === info.ref);
@@ -1905,7 +1803,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
       program: tool.program,
       why: input.why ?? `${input.person}'s default lane`,
       prompt,
-      context: context.text,
+      context: sent.text,
       goal: input.goal ?? NO_GOAL,
       ...(resume ? { resume } : {}),
       ...(kept ? { folder: kept.id } : {}),
@@ -1928,7 +1826,7 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
             brief_hash: sha256(prompt),
             abilities: info.person?.abilities ?? [],
             own: { line: own.line, without: own.without },
-            size: context.size,
+            size: sent.size,
             items: [...input.items],
             goal: input.goal,
           },

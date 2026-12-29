@@ -9,6 +9,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
+import { storedFolderKey } from '../files/folders.js';
 
 /** The colony's folder for file history's own copies. */
 export const HISTORY_DIR = 'history';
@@ -96,8 +97,7 @@ const JUST_CHANGED_MS = 2_000;
 
 /** Where a folder's list is kept. */
 function seenFile(home: string, folder: string): string {
-  const at = path.resolve(folder);
-  const key = sha256(Buffer.from(process.platform === 'win32' ? at.toLowerCase() : at));
+  const key = sha256(Buffer.from(storedFolderKey(folder)));
   return path.join(home, HISTORY_DIR, SEEN_DIR, `${key.slice(0, 16)}.json`);
 }
 

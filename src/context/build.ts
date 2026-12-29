@@ -31,6 +31,7 @@ import {
   type Reach,
 } from './on-demand.js';
 import type { RepoPlace } from './repo.js';
+import { foldCase, folderWithin, pathIn } from '../files/folders.js';
 
 /** Whose context it is. */
 export type ContextAgent =
@@ -126,7 +127,15 @@ export interface StartupContext {
   leftOut: LeftOut[];
   /** Characters, and an estimate of tokens (ADR-0008 point 8). */
   size: { chars: number; tokens: number };
+  /**
+   * The same without the brief's text, for a run whose session's first message holds it (every
+   * first prompt starts with the brief), so the agent gets it once.
+   */
+  briefFirst: { text: string; size: { chars: number; tokens: number } };
 }
+
+/** Stands for the brief where the session's first message holds it. */
+export const BRIEF_FIRST_LINE = 'The brief is your first message.';
 
 /** Characters per token for the estimate (may change). */
 export const CHARS_PER_TOKEN = 4;
@@ -257,7 +266,7 @@ export async function buildContext(
     const whole = found.filter((file) => 'text' in file.read && !file.imports);
     for (const file of found) {
       const { read } = file;
-      const inRepo = !path.relative(repo.root, file.abs).startsWith('..');
+      const inRepo = folderWithin(file.abs, repo.root);
       if (inRepo && request.own?.toolReads.includes(path.basename(file.abs))) {
         leftOut.push({ layer: 3, path: file.path, why: 'your tool reads it itself' });
         continue;
@@ -365,7 +374,11 @@ export async function buildContext(
 
   // The abilities' short index, after the layers and before the brief (P08 point 0.3).
   if (request.agent.kind !== 'bare' && request.abilities && reach !== 'none') {
-    const index = indexText(indexEntries(request.abilities.parts, request.abilities.own));
+    // Work is given out with commands, so one that can't run any gets no rule for it.
+    const index = indexText(
+      indexEntries(request.abilities.parts, request.abilities.own),
+      reach === 'commands',
+    );
     if (index !== '') sections.push(index);
   }
 
@@ -380,26 +393,28 @@ export async function buildContext(
     const file = `processes/${processName}/process.md`;
     await loadFolderFiles(5, isFile(home, file) ? [file] : [], five);
   }
-  five.push(`### The brief\n\n${request.brief.trimEnd()}`);
-  sections.push(...layerSection(5, undefined, five));
-
-  if (leftOut.length > 0) {
-    sections.push(
-      [
-        '## Left out',
-        '',
-        ...leftOut.map((one) => `- ${one.path} (layer ${one.layer}): ${one.why}`),
-      ].join('\n'),
-    );
-  }
-
-  const text = `${sections.join('\n\n')}\n`;
+  const after =
+    leftOut.length === 0
+      ? []
+      : [
+          [
+            '## Left out',
+            '',
+            ...leftOut.map((one) => `- ${one.path} (layer ${one.layer}): ${one.why}`),
+          ].join('\n'),
+        ];
+  /** The whole text with `brief` as layer 5's brief, and its size. */
+  const withBrief = (brief: string): { text: string; size: { chars: number; tokens: number } } => {
+    const last = layerSection(5, undefined, [...five, `### The brief\n\n${brief}`]);
+    const text = `${[...sections, ...last, ...after].join('\n\n')}\n`;
+    return { text, size: { chars: text.length, tokens: Math.ceil(text.length / CHARS_PER_TOKEN) } };
+  };
   return {
-    text,
+    ...withBrief(request.brief.trimEnd()),
+    briefFirst: withBrief(BRIEF_FIRST_LINE),
     files,
     notes,
     leftOut,
-    size: { chars: text.length, tokens: Math.ceil(text.length / CHARS_PER_TOKEN) },
   };
 }
 
@@ -460,8 +475,7 @@ export function renderFile(entry: LoadedFile, text: string, withLayer = false): 
   return `${label}\n\n${body.trimEnd()}`;
 }
 
-const sameName = (a: string, b: string): boolean =>
-  process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+const sameName = (a: string, b: string): boolean => foldCase(a) === foldCase(b);
 
 /** The file called `name` in `dir`, if it's there. */
 function fileIn(dir: string, name: string): string | undefined {
@@ -485,8 +499,7 @@ export function repoInstructionFiles(
   names: readonly string[],
 ): { path: string; abs: string }[] {
   const root = path.resolve(repo.root);
-  const relative = path.relative(root, path.resolve(repo.work));
-  const steps = relative === '' || relative.startsWith('..') ? [] : relative.split(path.sep);
+  const steps = pathIn(root, repo.work)?.split('/') ?? [];
   const roots = [root, ...(repo.fallbackRoot ? [path.resolve(repo.fallbackRoot)] : [])];
   const out: { path: string; abs: string }[] = [];
   for (let i = 0; i <= steps.length; i += 1) {

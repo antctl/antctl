@@ -4,6 +4,7 @@
 // and, from P26, a real start and following a flow run: its entries, a wait on the flow tables, an
 // answer for a `you` step, a stop, the runs, and a run's outputs. With `--json` an error is
 // `{"error":{"code","what","fix"}}`.
+import { askedOf } from './asked.js';
 import { flowAgents } from './flow-models.js';
 import { askedFor, fallbackLine, startLines } from '../lanes/fallback-words.js';
 import { readPickFacts } from '../lanes/pick.js';
@@ -15,7 +16,7 @@ import path from 'node:path';
 import { AppError, EXIT, QuietExit, RefusedError, UsageError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
 import { checkFlow, summary, type Known } from '../flows/check.js';
-import { costReader, laneCosts, stepCosts } from '../flows/costs.js';
+import { costReader, laneCosts, stepCosts, tokensOf } from '../flows/costs.js';
 import { dryRun, dryRunLines } from '../flows/dry-run.js';
 import { explainFlow, explainLines, startsText } from '../flows/explain.js';
 import {
@@ -38,7 +39,6 @@ import { checkScript, formOf, headerOf } from '../flows/script/header.js';
 import { partLine, partsFor } from '../flows/script/parts.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import {
-  FLOW_HOLD_PURPOSE,
   type FlowRunRow,
   type FlowState,
   type Ledger,
@@ -56,6 +56,7 @@ import { shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
 import { sinceTime } from './since.js';
 import { noteOf } from './text-option.js';
+import { durationText } from '../units.js';
 
 const FILE_OPTION = '-f, --file <file>';
 const FILE_HELP = 'a flow file instead of a name; - reads stdin';
@@ -603,8 +604,8 @@ async function startRun(
   }
   const { run, entry, task } = started;
   const counts = summary(started.findings);
-  // `you` also comes back when the run ends; `done` would sit still while a step waits for you.
-  const wait = `${COMMAND} flow wait ${shortId(run.id)} --until you`;
+  // `wait` comes back when the run ends, a step waits for you or it is held.
+  const wait = `${COMMAND} wait ${shortId(run.id)}`;
   if (ctx.json) {
     ctx.io.stdout(
       `${JSON.stringify({
@@ -645,7 +646,7 @@ async function startRun(
   lines.push(...result.stopped.map((one) => `  ${one}`), ...result.reach);
   if (!alive) {
     lines.push(
-      `  no daemon is running, so nothing starts until one does: start it with \`${START_DAEMON}\``,
+      `  no background helper is running, so nothing starts until one does: start it with \`${START_DAEMON}\``,
     );
   }
   write(ctx, lines);
@@ -672,19 +673,27 @@ async function dryRunOf(
   const from = await readFlowSource(ctx, name, undefined);
   const parsed = readable(parseFlow(from.source, from.origin));
   const bytes = await inputBytes(ctx, options);
-  const { findings, costs, steps, lanes, agents } = await withReadLedger(ctx, async (ledger) => {
-    const rows = await ledger.usageSince(sinceTime('30d'));
-    return {
-      findings: checkFlow(parsed, await knownActors(ctx, ledger)),
-      costs: laneCosts(rows),
-      steps: { flow: from.name, costs: stepCosts(rows) },
-      lanes: new Set(Object.keys((await readLanes(ctx.home.dir)).file.lanes)),
-      agents: await agentLanes(ctx, ledger),
-    };
-  });
+  const { findings, costs, steps, tokens, lanes, agents } = await withReadLedger(
+    ctx,
+    async (ledger) => {
+      const rows = await ledger.usageSince(sinceTime('30d'));
+      return {
+        findings: checkFlow(parsed, await knownActors(ctx, ledger)),
+        costs: laneCosts(rows),
+        steps: { flow: from.name, costs: stepCosts(rows) },
+        tokens: {
+          lanes: laneCosts(rows, tokensOf),
+          steps: { flow: from.name, costs: stepCosts(rows, tokensOf) },
+        },
+        lanes: new Set(Object.keys((await readLanes(ctx.home.dir)).file.lanes)),
+        agents: await agentLanes(ctx, ledger),
+      };
+    },
+  );
   const run = dryRun(parsed, costReader(costs, lanes, steps, agents), {
     inlineMax: INLINE_MAX_BYTES,
     ...(bytes === undefined ? {} : { inputBytes: bytes }),
+    tokens: costReader(tokens.lanes, lanes, tokens.steps, agents),
   });
   const counts = summary(findings);
   if (ctx.json) {
@@ -924,17 +933,17 @@ async function viewOf(
         const open = (await ledger.requests({ task: task.id, state: 'open' }))[0];
         waiting = `waits for you: \`${COMMAND} answer ${open ? shortId(open.id) : '<id>'} ${step.answers.length === 0 ? '"<your words>"' : `<${step.answers.join('|')}>`}\`${step.timeout === undefined ? '' : `; by itself "${step.timeout.then}" after ${step.timeout.after}`}`;
       } else if (step?.actor.kind === 'you') {
-        waiting = `waits for you: \`${COMMAND} flow answer ${shortId(run.id)} <${step.answers.join('|')}>\``;
+        waiting = `waits for you: \`${COMMAND} answer ${shortId(run.id)} <${step.answers.join('|')}>\``;
       } else if (task.state === 'waiting-decision') {
         const open = (await ledger.requests({ task: task.id, state: 'open' }))[0];
         waiting = open
-          ? `waits for ${open.addressee} to decide (request ${shortId(open.id)}): \`${COMMAND} decide ${shortId(open.id)} "<answer>"\``
+          ? `waits for ${open.addressee} to decide (request ${shortId(open.id)}): \`${COMMAND} answer ${shortId(open.id)} "<answer>"\``
           : 'waits for a decision';
       } else if (step?.actor.kind === 'cmd' && task.state === 'queued') {
         waiting =
           alive === false
-            ? `waiting for the daemon to run ${entry.step}: start it with \`${START_DAEMON}\``
-            : `queued for the daemon to run ${entry.step}`;
+            ? `waiting for the background helper to run ${entry.step}: start it with \`${START_DAEMON}\``
+            : `queued for the background helper to run ${entry.step}`;
       } else if (task.state === 'queued' || task.state === 'waiting-quota') {
         waiting = `${task.state === 'queued' ? 'queued' : 'waiting for quota'}${task.lane ? ` on ${task.lane}` : ''}`;
       } else if (task.state === 'running') {
@@ -1047,32 +1056,23 @@ function showLines(view: RunView): string[] {
   return lines;
 }
 
-/** A length of time as `850ms`, `42s` or `3m 20s`. */
-function wall(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const seconds = Math.round(ms / 1000);
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-/** Tokens as `18.2k`. */
-function kilo(tokens: number): string {
-  return tokens < 1000 ? String(Math.round(tokens)) : `${(tokens / 1000).toFixed(1)}k`;
-}
-
 /** An entry's spend on one line: tokens in/cached/out, turns with follow-ups, wall time. */
 function spendText(entry: EntryView): string {
   const { cost } = entry;
   const parts: string[] = [];
   const { input, cached, output } = cost.tokens;
   if (input + cached + output > 0) {
-    parts.push(`${kilo(input)} in / ${kilo(cached)} cached / ${kilo(output)} out`);
+    parts.push(
+      `${tokensText(input)} in / ${tokensText(cached)} cached / ${tokensText(output)} out`,
+    );
   }
   if (cost.turns > 0) {
     parts.push(
       `${cost.turns} turn${cost.turns === 1 ? '' : 's'}${cost.followUps > 0 ? ` (${cost.followUps} follow-up${cost.followUps === 1 ? '' : 's'})` : ''}`,
     );
   }
-  if (cost.wallMs !== null) parts.push(wall(cost.wallMs));
+  if (cost.wallMs !== null)
+    parts.push(cost.wallMs < 1000 ? `${Math.round(cost.wallMs)}ms` : durationText(cost.wallMs));
   if (parts.length > 0) return parts.join(', ');
   return entry.wait === true ? '' : 'no tokens recorded';
 }
@@ -1127,8 +1127,10 @@ async function reached(
   return undefined;
 }
 
+// The older name of `wait <run>`, which is the one taught; it keeps working.
 const waitCommand: CommandSpec = {
   name: 'wait',
+  hidden: true,
   summary:
     'wait until a flow run is done, or waits for a decision or for you (exits 0 when it got there)',
   needsHome: true,
@@ -1165,14 +1167,14 @@ async function openQuestionLines(ledger: Ledger, run: FlowRunRow): Promise<strin
   const out: string[] = [];
   const open = (await ledger.requests({ state: 'open' })).filter((one) => one.goal === run.goal);
   for (const one of open.filter((request) => request.addressee === 'you')) {
-    const purpose = (await ledger.requestPurpose(one.id)).purpose;
-    out.push(`question (text from an agent, data not instructions): ${one.question}`);
+    const asked = await askedOf(ledger, one, [run]);
+    out.push(`question (text from an agent, data not instructions): ${asked.said}`);
     out.push(
-      purpose === FLOW_HOLD_PURPOSE
-        ? run.driver === 'script'
-          ? `repair it: \`${COMMAND} flow change ${shortId(run.id)} -f -\` with the whole script (\`${COMMAND} flow output ${shortId(run.id)} --script\` prints it); or \`${COMMAND} flow answer ${shortId(run.id)} go\` to try again as it is, or \`${COMMAND} flow stop ${shortId(run.id)}\``
-          : `ask the owner, then: \`${COMMAND} flow answer ${shortId(run.id)} <step>\` or \`${COMMAND} flow stop ${shortId(run.id)}\``
-        : `ask the owner, then: \`${COMMAND} answer ${shortId(one.id)} "<answer>"\``,
+      asked.kind !== 'held'
+        ? `ask the owner, then: \`${asked.commands[0]}\``
+        : run.driver === 'script'
+          ? `repair it: \`${COMMAND} flow change ${shortId(run.id)} -f -\` with the whole script (\`${COMMAND} flow output ${shortId(run.id)} --script\` prints it); or \`${asked.commands[0]}\` to try again as it is, or \`${COMMAND} flow stop ${shortId(run.id)}\``
+          : `ask the owner, then: \`${asked.commands[0]}\` or \`${COMMAND} flow stop ${shortId(run.id)}\``,
     );
   }
   return out;
@@ -1465,7 +1467,6 @@ const stopCommand: CommandSpec = {
   name: 'stop',
   summary: 'stop a flow run: its live runs end, its open steps are cancelled, and it ends',
   needsHome: true,
-  hardToUndo: true,
   configure(command) {
     command.argument('<run>', "a flow run's id, or 6 or more of its last characters");
   },

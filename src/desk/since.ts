@@ -7,15 +7,8 @@
 // paused lanes, pools out of quota, switched-off modifications); what finished (tasks and goals
 // done); then one line counting the other rows. Nothing since the cursor is "nothing new". What a
 // run's lane may not see is counted as hidden (ADR-0018).
-import {
-  firstLine,
-  howToAnswer,
-  inboxStandings,
-  itemText,
-  standingOf,
-  taskMerged,
-} from '../cli/inbox.js';
-import { hasUnmergedWork, mergeLookup, mergeStateOf } from '../merge/state.js';
+import { firstLine, commandFor, itemText, standingOf, taskMerged } from '../cli/inbox.js';
+import { mergeLookup } from '../merge/state.js';
 import { shortId } from '../cli/ids.js';
 import {
   DESK_EVENTS,
@@ -29,7 +22,7 @@ import { COMMAND } from '../name.js';
 import { tokensPhrase, usageTokens } from '../scorecard/tokens.js';
 
 /** The daemon's line when it's off. */
-export const DAEMON_OFF = 'the daemon is off: work waits in the ledger';
+export const DAEMON_OFF = 'the background helper is off: work waits in the ledger';
 export const NOTHING_NEW = 'nothing new';
 
 /** Why a task's move to its assigner counts as failed or stuck. */
@@ -187,11 +180,11 @@ export async function sinceYouLooked(
   }
   const merges = mergeLookup(ledger);
   // Your items raised since, still waiting, in the inbox's order: urgent first, then by time.
-  // Skip plain `done` reports/notices that are already listed under Finished (matches Home Needs you, R06 M4).
+  // Skip plain `done` reports/notices that are already listed under Finished (matches the list of what waits for you, R06 M4).
   for (const item of await ledger.inbox('you')) {
     if (!items.has(item.id)) continue;
     const taskRow = item.task ? await ledger.task(item.task) : undefined;
-    // Reports and notices of finished work are listed under Finished, not as needing you (P30 point 2).
+    // Reports and notices of finished work are listed under Finished, not as waiting for you (P30 point 2).
     const standing = await standingOf(ledger, item, merges);
     if (standing !== 'needs-you' && standing !== 'note') continue;
     const project = taskRow
@@ -206,7 +199,7 @@ export async function sinceYouLooked(
     }
     const what = item.kind === 'request' ? 'request' : item.kind;
     since.needsYou.push(
-      `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item, undefined, { merges }))}; ${howToAnswer(item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id, merges)))}`,
+      `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item, undefined, { merges }))}; ${await commandFor(ledger, item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id, merges)))}`,
     );
   }
   if (paused.size > 0) {
@@ -229,7 +222,7 @@ export function sinceLines(since: Since, visible: Visible): string[] {
   const out: string[] = [];
   if (since.daemonOff) out.push(DAEMON_OFF, '');
   const sections: [string, string[]][] = [
-    ['Needs you:', since.needsYou],
+    ['Waits for you:', since.needsYou],
     ['Failed or stuck:', since.failed],
     ['Finished:', since.finished],
     ['Notes:', since.notes],
@@ -245,110 +238,12 @@ export function sinceLines(since: Since, visible: Visible): string[] {
   // A first look has no "since then" to count (R05 m2).
   if (since.others > 0 && since.last) {
     out.push(
-      `${since.others} other change${since.others === 1 ? '' : 's'} since then, none that needs you`,
+      `${since.others} other change${since.others === 1 ? '' : 's'} since then, none that waits for you`,
     );
   }
   out.push(...visible.lines());
   while (out.at(-1) === '') out.pop();
   return out;
-}
-
-/** How many finished tasks the plain summary lists before it says how many more. */
-const SUMMARY_LISTED = 10;
-
-/**
- * "Since you last looked" in plain text, for `status` to print first (P30 point 1): the work that
- * finished (merged or not, each not-yet-merged one with its merge command), what it cost, what
- * failed, and what waits for you. Read-only: it never writes the last-looked mark. `daemonUp` is the
- * state `status` already knows (adjustment 1), never the holder's start-time walk; leave it out to
- * say nothing about the background helper. `inbox` is your items when they are read already. Empty
- * when there is nothing to say.
- */
-export async function sinceSummaryLines(
-  ledger: Ledger,
-  visible: Visible,
-  options: { daemonUp?: boolean; inbox?: Awaited<ReturnType<typeof inboxStandings>> } = {},
-): Promise<string[]> {
-  const last = await ledger.lastLooked();
-  const place = await ledger.historyEnd();
-  const rows = await ledger.historyOfAfter(['transition'], last?.place ?? 0, place);
-  const doneTasks = new Set<string>();
-  const failedTasks = new Set<string>();
-  for (const row of rows) {
-    const body = (row.body ?? {}) as Record<string, unknown>;
-    if (body.entity !== 'task' || typeof body.id !== 'string') continue;
-    if (body.to === 'done') doneTasks.add(body.id);
-    else if (body.to === 'failed') failedTasks.add(body.id);
-  }
-  const finished: string[] = [];
-  const failed: string[] = [];
-  let listed = 0;
-  let more = 0;
-  let tokens = 0;
-  for (const id of doneTasks) {
-    const task = await ledger.task(id);
-    if (!task || task.state !== 'done' || (await visible.hide(task.project))) continue;
-    if (listed >= SUMMARY_LISTED) {
-      more += 1;
-      continue;
-    }
-    listed += 1;
-    const short = shortId(id);
-    const merge = await mergeStateOf(ledger, id);
-    const unmerged = await hasUnmergedWork(ledger, id);
-    const how =
-      merge === 'merged'
-        ? 'merged'
-        : merge === 'undone'
-          ? `merge undone: \`${COMMAND} merge ${short}\` applies it again`
-          : unmerged
-            ? `not merged yet: \`${COMMAND} merge ${short}\` brings it in (\`${COMMAND} diff ${short}\` shows it first)`
-            : `done: \`${COMMAND} outputs ${short}\` shows what it made`;
-    const spent = await taskSpent(ledger, id);
-    tokens += spent;
-    finished.push(
-      `- ${clip(task.title, 60)} (task ${short}): ${how}${spent > 0 ? `; ${tokensPhrase(spent)}` : ''}`,
-    );
-  }
-  if (more > 0) finished.push(`- and ${more} more finished`);
-  for (const id of failedTasks) {
-    const task = await ledger.task(id);
-    if (!task || task.state !== 'failed' || (await visible.hide(task.project))) continue;
-    failed.push(
-      `- ${clip(task.title, 60)} (task ${shortId(id)}) failed: \`${COMMAND} task ${shortId(id)}\``,
-    );
-  }
-  // What waits for you: only what needs a decision or an answer, with its command.
-  const waiting: string[] = [];
-  const merges = mergeLookup(ledger);
-  for (const { item, standing } of options.inbox ?? (await inboxStandings(ledger))) {
-    if (standing !== 'needs-you') continue;
-    const taskRow = item.task ? await ledger.task(item.task) : undefined;
-    const project = taskRow
-      ? taskRow.project
-      : item.goal
-        ? (await ledger.goal(item.goal))?.project
-        : undefined;
-    if (await visible.hide(project)) continue;
-    waiting.push(
-      `- ${clip(await itemText(ledger, item, undefined, { commands: false, merges }))}: ${howToAnswer(item, taskRow?.state)}`,
-    );
-  }
-  const out: string[] = [];
-  const when = last ? minute(last.at) : 'the first time';
-  if (finished.length > 0) {
-    out.push('finished:', ...finished);
-    if (tokens > 0) out.push(`tokens for that: ${tokensPhrase(tokens)}`);
-  }
-  if (failed.length > 0) out.push('failed:', ...failed);
-  if (waiting.length > 0) out.push(`waiting for you (${waiting.length}):`, ...waiting);
-  if (out.length === 0) return [];
-  if (options.daemonUp === false) {
-    out.push(
-      `the background helper isn't running, so queued work waits: \`${COMMAND} daemon --detach\``,
-    );
-  }
-  return [`since you last looked (${when}):`, ...out];
 }
 
 /** The section's heading: since when. */

@@ -9,10 +9,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DetectPlanSchema, type ParsedTurn, type TurnOutput } from '../src/adapters/contract.js';
 import { coreCaller, localCaller, resolveCaller, type RunIdentity } from '../src/cli/caller.js';
 import { recordFolder } from '../src/history/recorder.js';
-import { coversFile, folderWrites } from '../src/history/writes.js';
+import { coversFile, folderWrites, withCommandWrites } from '../src/history/writes.js';
 import { callChecked, ModHost } from '../src/host/client.js';
 import { ledgerFile } from '../src/home/home.js';
 import { MIGRATIONS_DIR } from '../src/ledger/db.js';
+import { NO_DISK_WAIT_ENV } from '../src/name.js';
 import { FILE_CHANGED, openLedger, type Ledger } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
 import * as antigravity from '../src/parts/adapters/antigravity/index.js';
@@ -29,6 +30,9 @@ import { addFakeTool } from './fake-adapter.js';
 import { REPO_DIR, tempDir } from './helpers.js';
 import { cli, folder } from './work-helpers.js';
 
+// Keeps the full disk wait: it is about what was written before what, to the millisecond.
+delete process.env[NO_DISK_WAIT_ENV];
+
 const FIXTURES = path.join(REPO_DIR, 'test', 'fixtures', 'runs');
 const out = (name: string): TurnOutput => ({
   stdout: readFileSync(path.join(FIXTURES, name), 'utf8'),
@@ -37,7 +41,9 @@ const out = (name: string): TurnOutput => ({
   signal: null,
   timedOut: false,
 });
-const writesOf = (turn: ParsedTurn): string[] => turn.actions.flatMap((a) => a.writes ?? []);
+/** A turn's writes as the app keeps them: the adapter's, and those its commands show. */
+const writesOf = (turn: ParsedTurn): string[] =>
+  turn.actions.map(withCommandWrites).flatMap((a) => a.writes ?? []);
 
 describe("each adapter reads a turn's writes (P05 point 0.14)", () => {
   // Claude Code's and Codex's are recorded from one real turn each (on Windows: Codex writes
@@ -49,11 +55,9 @@ describe("each adapter reads a turn's writes (P05 point 0.14)", () => {
   it('Claude Code: Write, Edit and a Bash redirection', () => {
     const turn = claude.parseTurn(out('claude-code-edit.jsonl'));
     expect(writesOf(turn)).toEqual([notes('claude-code'), notes('claude-code'), 'log.txt']);
-    expect(turn.actions.filter((a) => a.writes).map((a) => a.kind)).toEqual([
-      'tool',
-      'tool',
-      'command',
-    ]);
+    const kept = turn.actions.map(withCommandWrites);
+    expect(kept.some((a) => 'command' in a)).toBe(false);
+    expect(kept.filter((a) => a.writes).map((a) => a.kind)).toEqual(['tool', 'tool', 'command']);
   });
 
   it("Codex: PowerShell's Set-Content, piped too, and cmd's redirection", () => {
@@ -231,6 +235,9 @@ describe('changes no run accounts for (FR-12.11)', () => {
       expect((await ledger.fileAuthor('rules.md'))?.text).toBe('learned');
       // Once it ended, a later hand edit is yours again.
       await ledger.endRun(run, { reason: 'interrupted', task: 'awaiting-assigner' });
+      await recordFolder(ledger, home);
+      // Not in the same millisecond as the run's end.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       await recordFolder(ledger, home);
       put(home, 'rules.md', 'by hand, later\n');
       await recordFolder(ledger, home);

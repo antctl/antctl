@@ -9,7 +9,9 @@ import type { Context } from './context.js';
  */
 export class InjectedLedgerError extends Error {
   constructor(what: string) {
-    super(`internal error: a command run by the daemon asked to ${what}, which a read never does`);
+    super(
+      `internal error: a command run by the background helper asked to ${what}, which a read never does`,
+    );
     this.name = 'InjectedLedgerError';
   }
 }

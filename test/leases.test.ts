@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { resolveCaller } from '../src/cli/caller.js';
 import { LEDGER_DIR } from '../src/home/home.js';
 import { LEASES, openLedger, type LedgerOptions } from '../src/ledger/ledger.js';
-import { LEDGER_FILE } from '../src/name.js';
+import { LEDGER_FILE, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { ownStartTime, type ProcessId } from '../src/proc/start-time.js';
 import { REPO_DIR, tempDir } from './helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 const children: ChildProcess[] = [];
 // Runs before the temp folders are removed (after-hooks run in reverse), so no child still has
@@ -88,18 +91,13 @@ describe('taking, renewing and releasing (ADR-0028)', () => {
     await ledger.close();
   });
 
-  it('renews and releases only for the holder', async () => {
+  it('releases only for the holder', async () => {
     const ledger = await newLedger({ isAlive: async () => true });
     const other = { pid: 4242, startedAt: 1_700_000_000_000 };
     const taken = await ledger.takeLease('merge', { holder: other });
     expect(taken.taken).toBe(true);
-    expect(await ledger.renewLease('merge')).toBe(false);
     expect(await ledger.releaseLease('merge')).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(await ledger.renewLease('merge', { holder: other })).toBe(true);
-    const renewed = await ledger.lease('merge');
-    expect(renewed!.renewedAt > taken.lease.renewedAt).toBe(true);
-    expect(renewed!.takenAt).toBe(taken.lease.takenAt);
     expect(await ledger.releaseLease('merge', { holder: other })).toBe(true);
     await ledger.close();
   });

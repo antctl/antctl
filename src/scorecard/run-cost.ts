@@ -7,7 +7,7 @@ import { cacheReadWeight, type LanesFile } from '../lanes/lanes-file.js';
 import type { Ledger, UsageRow } from '../ledger/ledger.js';
 import { weightedAmount } from '../limits/check.js';
 import { readPoolViews, type WindowState } from '../quota/windows.js';
-import { amount, currencyOf, planShareLine, splitOf, type Money } from './cost.js';
+import { currencyOf, planShareLine, splitOf, type Money } from './cost.js';
 import { tokenCount, tokensPhrase, usageTokens } from './tokens.js';
 
 /** A share of one pool window's limit. */
@@ -76,38 +76,6 @@ export const NO_COST: Cost = {
   split: { input: 0, cached: 0, output: 0 },
   text: 'nothing recorded yet',
 };
-
-/** The weekly limit as a phrase: `1% of the weekly limit (12% used)`, or `weekly limit 12% used`. */
-export function weeklyText(weekly: WeeklyLimit): string {
-  return weekly.own !== undefined
-    ? `${shareText(weekly.own)} of the weekly limit, ${shareText(weekly.used)} used`
-    : `weekly limit ${shareText(weekly.used)} used`;
-}
-
-/**
- * The tokens behind a cost: `420 tokens: 120 new, 300 output; 4,000 more read again from a cache`;
- * empty when none are named.
- */
-export function tokenDetail(cost: Pick<Cost, 'tokens' | 'estimated' | 'split'>): string {
-  const total = cost.tokens + cost.estimated;
-  if (total <= 0) return '';
-  const named = cost.split.input + cost.split.cached + cost.split.output;
-  if (named <= 0) return `${amount(total)} tokens`;
-  const parts = [
-    ...(cost.split.input > 0 ? [`${amount(cost.split.input)} new`] : []),
-    ...(cost.split.output > 0 ? [`${amount(cost.split.output)} output`] : []),
-  ];
-  const again =
-    cost.split.cached > 0 ? `; ${amount(cost.split.cached)} more read again from a cache` : '';
-  return `${amount(total)} tokens: ${parts.join(', ')}${cost.tokens === 0 ? ' (estimated)' : ''}${again}`;
-}
-
-/** A share as a percentage: `2%`, `<1%`. */
-export function shareText(share: number): string {
-  const percent = share * 100;
-  if (percent > 0 && percent < 1) return '<1%';
-  return `${Math.round(percent)}%`;
-}
 
 /**
  * The plan's share as its own line, labelled as the plan's: `your Claude plan this week: 56% used`
@@ -222,20 +190,4 @@ export async function runCosts(
     if (usage) out.set(run, await costOf(ledger, lanes, [usage]));
   }
   return out;
-}
-
-/** The cost of every run of `tasks`, together. */
-export async function tasksCost(
-  ledger: Ledger,
-  lanes: LanesFile,
-  tasks: readonly string[],
-): Promise<Cost> {
-  const rows: UsageRow[] = [];
-  for (const task of tasks) {
-    for (const run of await ledger.runs(task)) {
-      const usage = await ledger.usage(run.id);
-      if (usage) rows.push(usage);
-    }
-  }
-  return costOf(ledger, lanes, rows);
 }

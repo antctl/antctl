@@ -413,10 +413,6 @@ export function keyNotSelf(key: string): boolean {
   return rule(key).notSelf === true;
 }
 
-export function keyWhat(key: string): string {
-  return rule(key).what;
-}
-
 /** `raw` as `key`'s value; throws an Error saying what's wrong. */
 export function parseLimit(key: string, raw: unknown): LimitValue {
   try {

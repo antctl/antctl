@@ -27,6 +27,7 @@ import { SETTINGS_FILE } from '../name.js';
 import { settingsDifferingFromDefaults } from '../settings/fleet.js';
 import { commonLane, machineOnly, readyToShare } from './share.js';
 import { FLEETS_FOLDER, FLOWS_FOLDER } from './apply.js';
+import { pathIn } from '../files/folders.js';
 
 export interface SaveEnv {
   home: string;
@@ -343,10 +344,9 @@ export async function saveFleet(env: SaveEnv, name: string, out?: string): Promi
     throw new UsageError(`can't name a fleet "${name}": ${bad}`, { fix: 'pick another name' });
   const saved = await buildFleet(env, name);
   const target = path.resolve(out ?? path.join(env.home, FLEETS_FOLDER, `${name}.toml`));
-  const rel = path.relative(env.home, target).split(path.sep).join('/');
-  const inside = rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const rel = pathIn(env.home, target);
   let recorded: RecordedFile[] = [];
-  if (inside) {
+  if (rel !== undefined) {
     recorded = await writeRecorded(env.ledger, env.home, async () => {
       await writeTextFile(target, saved.text);
       return [rel];
@@ -354,5 +354,5 @@ export async function saveFleet(env: SaveEnv, name: string, out?: string): Promi
   } else {
     await writeTextFile(target, saved.text);
   }
-  return { ...saved, file: inside ? rel : target, recorded };
+  return { ...saved, file: rel ?? target, recorded };
 }

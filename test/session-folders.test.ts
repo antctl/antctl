@@ -46,7 +46,9 @@ describe('the sessions in status (FR-12.17)', () => {
     };
     const states = Object.fromEntries(full.sessions.map((one) => [one.id, one.state]));
     expect(states).toEqual({ [started.here]: 'open', [started.left]: 'left' });
-    const text = await ok(home, ['status']);
+    // The everyday view counts the open ones; --all lists them.
+    expect(await ok(home, ['status'])).toContain(' · 1 session open · ');
+    const text = await ok(home, ['status', '--all']);
     expect(text).toMatch(/^session +agent tool +last active +state$/m);
     expect(text).toMatch(/^claude session .* open$/m);
   });

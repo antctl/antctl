@@ -41,14 +41,6 @@ export interface TurnOptions {
   onStart?: (pid: number, startedAt: number) => void;
   /** Stops the turn with everything it started, e.g. when the command is stopped (FR-11.11). */
   signal?: AbortSignal | undefined;
-  /**
-   * The tool's own interactive mode, attached to the launcher's terminal (a desk, P11 point 0.4):
-   * your keyboard is its input and its screen its output, nothing is relayed, and no time limit
-   * applies.
-   */
-  attached?: boolean | undefined;
-  /** For an attached turn: text printed to the launcher's terminal before the tool starts. */
-  print?: string | undefined;
 }
 
 export interface TurnResult {
@@ -95,26 +87,6 @@ export interface StartedLauncher {
   /** Its terminal under a terminal manager: address and name. */
   terminal?: { address: string; name: string | null };
 }
-
-/**
- * A desk's place (P11 point 0.4): `launcher.js <pipe> <handle>` with this Node, as a child attached
- * to this command's terminal, so the tool it starts is too.
- */
-export const ATTACHED_PLACE: LaunchPlace = {
-  start: ({ pipe, handle, entry }) => {
-    const child = spawn(process.execPath, [entry, pipe, handle], { stdio: 'inherit' });
-    const exited = new Promise<string>((resolve) => {
-      child.once('error', (error) => resolve(error.message));
-      child.once('exit', (code) => resolve(`it exited (code ${String(code)})`));
-    });
-    return Promise.resolve({
-      abandon: async () => {
-        if (child.pid !== undefined && child.exitCode === null) await killTree(child.pid);
-      },
-      exited,
-    });
-  },
-};
 
 /** The native runtime's place: `launcher.js <pipe> <handle>` with this Node, as a hidden child. */
 export const NATIVE_PLACE: LaunchPlace = {
@@ -181,10 +153,6 @@ export class Launcher {
       this.ping = setInterval(() => this.send({ v: PIPE_INTERFACE, type: 'ping' }), heartbeatMs);
       this.ping.unref();
     }
-  }
-
-  get alive(): boolean {
-    return !this.closed;
   }
 
   private send(message: ServerSays): void {
@@ -290,8 +258,6 @@ export class Launcher {
         stdin: options.stdin,
         timeoutMs: options.timeoutMs,
         startTimeoutMs: options.startTimeoutMs,
-        ...(options.attached ? { attached: true } : {}),
-        ...(options.attached && options.print ? { print: options.print } : {}),
       });
       if (options.signal?.aborted) stop();
     });

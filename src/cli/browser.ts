@@ -163,7 +163,6 @@ async function openTask(
 
 const openCommand: CommandSpec = {
   name: 'open',
-  yours: true,
   // It asks whether to keep a login, and waits for the window you log in through.
   terminal: { kind: 'prompt' },
   summary: `open a browser window on ${PRODUCT_NAME}'s profile, or on a task's copy (--task)`,

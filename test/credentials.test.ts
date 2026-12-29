@@ -219,11 +219,6 @@ describe('the values the serving process holds (ADR-0012 §1)', () => {
         'granted-only',
         'in-file',
       ]);
-      expect(Object.fromEntries(values.all())).toEqual({
-        'db-password': { value: 'v2', from: 'store' },
-        'deploy-token': { value: 'v1', from: 'store' },
-        'in-file': { value: 'from-env', from: 'environment' },
-      });
       expect(values.get('granted-only')).toBeUndefined();
     } finally {
       await ledger.close();

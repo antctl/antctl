@@ -110,7 +110,7 @@ removed. Nothing is made until the owner answers. Each session is read only on t
    `{{command}} request you "Proposals for <folder>, from <n> sessions and <m> commits" --proposals
    "${{env_prefix}}OUTPUTS/proposals.json"`.
    Nothing worth proposing: report `done` with why. A refused request says why: fix it and hand it in again.
-5. **The answer** says what was made: each accepted proposal is made as the owner by `{{command}} decide <id> <answer>`, not by
+5. **The answer** says what was made: each accepted proposal is made as the owner by `{{command}} answer <id> <answer>`, not by
    you. A diff named `stale` changed since: make it again from the file's current content and hand it in as a new
    request, the same way. Then report `done` with what was made; that moves the folder's sync cursors, so the next
    sync reads only what's new.

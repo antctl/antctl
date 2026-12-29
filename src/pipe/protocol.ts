@@ -111,7 +111,6 @@ export type MergeCall = v.InferOutput<typeof MergeCallSchema>;
  * (P06 point 0.21). It carries nothing and changes nothing, so it needs no token.
  */
 export const PokeSchema = v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('poke') });
-export type Poke = v.InferOutput<typeof PokeSchema>;
 
 /**
  * caller → the daemon's pipe: `antctl daemon stop` (FR-11.31). The command writes who asked
@@ -119,14 +118,12 @@ export type Poke = v.InferOutput<typeof PokeSchema>;
  * refuses it.
  */
 export const StopSchema = v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('stop') });
-export type Stop = v.InferOutput<typeof StopSchema>;
 
 /**
  * caller → the daemon's pipe: is it there, and which build is it (P25). The thin client and the
  * liveness check send it; the reply is `pong`.
  */
 export const PingSchema = v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('ping') });
-export type Ping = v.InferOutput<typeof PingSchema>;
 
 /**
  * caller → the daemon's pipe: run a read command in the daemon (P25), with the caller's folder,
@@ -351,13 +348,6 @@ export const ServerSaysSchema = v.variant('type', [
     stdin: v.string(),
     timeoutMs: v.pipe(v.number(), v.minValue(1)),
     startTimeoutMs: v.pipe(v.number(), v.minValue(1)),
-    /** The tool's interactive mode attached to the launcher's terminal (a desk, P11 point 0.4). */
-    attached: v.optional(v.boolean()),
-    /**
-     * Text the launcher prints to its terminal before an attached turn's tool starts: a desk's
-     * "since you last looked" in the daemon's terminal (ADR-0020, P12 phase 2).
-     */
-    print: v.optional(v.string()),
   }),
   v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('stop'), turn: turnNumber }),
   v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('ping') }),
@@ -414,9 +404,8 @@ export class LineReader {
 /**
  * A console's messages on the pipe (ADR-0032 point 2; P12 phase 1): one JSON object per line, each
  * with the interface version, on the daemon's pipe. A console's first line is `terminals` (the
- * list, answered once) or `attach` (a terminal and the console's size), with its run token if it
- * has one and its pid, from which the daemon tells whether it's inside a run. An attached console
- * then sends `input`, `resize` and `detach`. */
+ * list, answered once) or `attach` (a terminal), with its run token if it has one and its pid, from
+ * which the daemon tells whether it's inside a run. An attached console then sends `detach`. */
 const terminalSize = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000));
 const consoleCaller = { token: v.optional(v.string()), pid };
 
@@ -426,32 +415,20 @@ export const ConsoleCallSchema = v.variant('type', [
     v: v.literal(PIPE_INTERFACE),
     type: v.literal('attach'),
     terminal: v.string(),
-    cols: terminalSize,
-    rows: terminalSize,
     ...consoleCaller,
   }),
 ]);
 export type ConsoleCall = v.InferOutput<typeof ConsoleCallSchema>;
 
-export const ConsoleSaysSchema = v.variant('type', [
-  v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('input'), data: v.string() }),
-  v.object({
-    v: v.literal(PIPE_INTERFACE),
-    type: v.literal('resize'),
-    cols: terminalSize,
-    rows: terminalSize,
-  }),
-  v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('detach') }),
-]);
+export const ConsoleSaysSchema = v.object({
+  v: v.literal(PIPE_INTERFACE),
+  type: v.literal('detach'),
+});
 export type ConsoleSays = v.InferOutput<typeof ConsoleSaysSchema>;
-
-/** What a caller may do with a terminal: type into it, watch it, or neither. */
-export const TERMINAL_ACCESS = ['type', 'watch', 'none'] as const;
-export type TerminalAccess = (typeof TERMINAL_ACCESS)[number];
 
 export const TerminalInfoSchema = v.object({
   id: v.string(),
-  kind: v.picklist(['desk', 'run']),
+  kind: v.literal('run'),
   labels: v.record(v.string(), v.string()),
   program: v.string(),
   /** The program's pid; 0 until it has started (Windows tells it a moment later). */
@@ -460,8 +437,8 @@ export const TerminalInfoSchema = v.object({
   cols: terminalSize,
   rows: terminalSize,
   attached: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  /** What this caller may do with it. */
-  access: v.picklist(TERMINAL_ACCESS),
+  /** What a console may do with it. */
+  access: v.literal('watch'),
 });
 export type TerminalListing = v.InferOutput<typeof TerminalInfoSchema>;
 
@@ -491,14 +468,6 @@ export const HostSaysSchema = v.variant('type', [
     rows: terminalSize,
   }),
   v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('output'), data: v.string() }),
-  v.object({
-    v: v.literal(PIPE_INTERFACE),
-    type: v.literal('resized'),
-    cols: terminalSize,
-    rows: terminalSize,
-  }),
-  /** An `input` or `resize` the terminal didn't take; the console stays attached. */
-  v.object({ v: v.literal(PIPE_INTERFACE), type: v.literal('denied'), why: v.string() }),
   /** The program ended; the connection ends after this. */
   v.object({
     v: v.literal(PIPE_INTERFACE),

@@ -138,7 +138,7 @@ describe('daemon stop (FR-11.31)', () => {
       expect(f.daemon.terminals.list()).toEqual([]);
       expect(await processesGone([agent])).toEqual([]);
       expect(await f.ledger.lease(LEASES.daemon)).toBeUndefined();
-      expect(await ok(f.home, ['status'])).toMatch(/^background helper: not running/);
+      expect(await ok(f.home, ['status'])).toMatch(/^fleet · .* · helper off$/m);
       // This process is still here: the daemon stopped, nothing was killed.
       expect(await isAlive(pids[0]!)).toBe(true);
       // Nothing left to stop.
@@ -194,6 +194,9 @@ describe('daemon stop (FR-11.31)', () => {
     expect(stopped.code, stopped.stderr).toBe(0);
     expect(stopped.stdout).toMatch(new RegExp(`^stopped the background helper \\(pid ${pid}\\)`));
     expect(await processesGone([daemon!])).toEqual([]);
-    expect(runNode(['--colony', home, 'status']).stdout).toMatch(/^background helper: not running/);
+    // Nothing waits for it, so a stopped helper is only named in the first line (P89 question a).
+    const status = runNode(['--colony', home, 'status']).stdout;
+    expect(status).toMatch(/ · helper off$/m);
+    expect(status).not.toContain('background helper is stopped');
   }, 60_000);
 });

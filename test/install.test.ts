@@ -129,7 +129,7 @@ describe('the packed package (P01 phase 9)', () => {
     expect(init.status, init.stderr).toBe(0);
     expect(init.stdout).toContain(`setting up ${home}… done`);
     expect(existsSync(path.join(home, SETTINGS_FILE))).toBe(true);
-    const doctor = run(['doctor', '--colony', home]);
+    const doctor = run(['doctor', '--verbose', '--colony', home]);
     expect(doctor.status, doctor.stdout + doctor.stderr).toBe(0);
     expect(doctor.stdout).toMatch(/checksum chain verified in full/);
     expect(run(['--version']).stdout.trim()).toBe(pkgVersion());

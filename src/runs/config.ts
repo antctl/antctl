@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
+import { pathIn } from '../files/folders.js';
 
 /** A config file an adapter asks for. */
 export interface ConfigFile {
@@ -24,8 +25,7 @@ export function insideDir(dir: string, relative: string): string {
     throw new AppError(`the config path ${JSON.stringify(relative)} must be relative`);
   }
   const abs = path.resolve(dir, relative);
-  const rel = path.relative(dir, abs);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (pathIn(dir, abs) === undefined) {
     throw new AppError(`the config path ${JSON.stringify(relative)} leaves the task's folder`);
   }
   return abs;

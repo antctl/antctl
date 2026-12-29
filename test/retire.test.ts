@@ -255,8 +255,12 @@ describe('a process running as a retired person is held (FR-14.10, P05 point 0.1
     expect(held.state).toBe('held');
     expect(held.held).toMatchObject({ person: 'bo' });
     expect(held.grants).toEqual([]);
-    expect((await cli(home, ['status'])).stdout).toMatch(
+    expect((await cli(home, ['status', '--all'])).stdout).toMatch(
       /morning: held: it ran as person:bo, which is retired/,
+    );
+    // The everyday status names it too, and where the why is.
+    expect((await cli(home, ['status'])).stdout).toMatch(
+      /^! morning can't run: `antctl status --all`/m,
     );
     expect(
       readFileSync(path.join(home, 'processes', 'morning', 'process.toml'), 'utf8'),

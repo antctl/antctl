@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { BUILT_IN_REVIEW, REVIEW_SHAPE } from '../../review/shape.js';
 import { shapeProblem } from './shape.js';
+import { readSpan } from '../../units.js';
 
 /** What the parent writes to stdin. */
 export interface ReplayInput {
@@ -320,8 +321,10 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
       if ((after === undefined) !== (then === undefined)) {
         wrong('ask takes after and then together: how long to wait, and the answer to go on with');
       }
-      if (after !== undefined && !/^\d+(\.\d+)?\s*[smhd]$/i.test(String(after))) {
-        wrong(`ask's after is a time like '30m' or '2h', not "${String(after)}"`);
+      if (after !== undefined && readSpan(String(after)) === undefined) {
+        wrong(
+          `ask's after is a time like '30m', '2h', '1d', '1w', '30s' or '500ms', not "${String(after)}"`,
+        );
       }
       if (then !== undefined && Array.isArray(answers) && !answers.includes(then)) {
         wrong(`ask's then is one of its answers: ${answers.join(', ')}`);
@@ -330,11 +333,12 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
     },
     wait(time: unknown, given?: unknown): Promise<unknown> {
       const text = typeof time === 'string' ? time.trim() : '';
-      const match = /^(\d+(?:\.\d+)?)\s*([smhd])$/i.exec(text);
-      const days: Record<string, number> = { s: 1 / 86_400, m: 1 / 1440, h: 1 / 24, d: 1 };
-      if (match === null) {
-        wrong(`wait takes a time like '30s', '20m', '2h' or '1d', not ${JSON.stringify(time)}`);
-      } else if (Number(match[1]) * days[match[2]!.toLowerCase()]! > 366) {
+      const ms = readSpan(text);
+      if (ms === undefined) {
+        wrong(
+          `wait takes a time like '30s', '20m', '2h', '1d', '1w' or '500ms', not ${JSON.stringify(time)}`,
+        );
+      } else if (ms > 366 * 86_400_000) {
         wrong(`wait takes a year at most, not "${text}"`);
       }
       const options = checkOptions('wait', given);

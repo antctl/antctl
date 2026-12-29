@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { coreCaller, runCaller } from '../src/cli/caller.js';
 import { startCmd } from '../src/flows/cmd.js';
 import { FLOW_EVENTS, QUOTA_EVENTS, WORK_EVENTS, type Ledger } from '../src/ledger/ledger.js';
-import { PIPE_ENV, RUN_TOKEN_ENV } from '../src/name.js';
+import { PIPE_ENV, RUN_TOKEN_ENV, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { PipeServer } from '../src/pipe/server.js';
 import { endLeftoverRuns } from '../src/runs/leftovers.js';
 import { tokenForTurn } from '../src/runs/token.js';
@@ -26,6 +26,9 @@ import {
   TWO_STEPS,
 } from './p26-helpers.js';
 import { cli } from './work-helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -383,7 +386,6 @@ who = "${LANE}"
       entries: await ledger.flowEntries(run.id),
       outputs: await ledger.flowOutputs(run.id),
       cost: await ledger.flowCost(run.id),
-      versions: await ledger.latestFlowVersion('f'),
     });
     const before = await picture();
     expect(before.entries.map((one) => [one.step, one.answer])).toEqual([
@@ -411,7 +413,7 @@ id = "after"
 who = "${LANE}"
 `;
 
-  it('is a request in your inbox, answered with `flow answer`; another word is refused with the list', async () => {
+  it('is a request in your inbox, answered with `answer` or `flow answer`; another word is refused with the list', async () => {
     const home = await fleet([]);
     const ledger = await harness(home);
     const { run, entry } = await startFlow(ledger, YOU);
@@ -419,8 +421,7 @@ who = "${LANE}"
     const open = (await ledger.requests({ state: 'open' })).filter((one) => one.goal === run.goal);
     expect(open).toHaveLength(1);
     expect(open[0]!.addressee).toBe('you');
-    expect(open[0]!.question).toContain('flow answer');
-    expect(open[0]!.question).toContain('yes|no');
+    expect(open[0]!.question).toContain(`antctl answer ${run.id} <yes|no>`);
 
     const bad = await cli(home, ['flow', 'answer', run.id, 'maybe']);
     expect(bad.code).not.toBe(0);
@@ -473,6 +474,24 @@ who = "${LANE}"
     }
   });
 
+  it('refuses a choice the step does not take, also through `decide`, the older name of `answer`', async () => {
+    const home = await fleet([]);
+    const ledger = await harness(home);
+    const { run } = await startFlow(ledger, YOU);
+    const asked = (await ledger.requests({ state: 'open' })).find((one) => one.goal === run.goal)!;
+    for (const command of ['answer', 'decide']) {
+      const bad = await cli(home, [command, asked.id.slice(-8), 'maybe']);
+      expect(bad.code, command).not.toBe(0);
+      expect(bad.stderr, command).toContain('"yes", "no"');
+      expect((await ledger.request(asked.id))!.state, command).toBe('open');
+    }
+    const good = await cli(home, ['decide', asked.id.slice(-8), 'no']);
+    expect(good.code, good.stderr).toBe(0);
+    expect(good.stdout).toContain(`request ${asked.id.slice(-8)} is answered`);
+    expect((await ledger.request(asked.id))!.answer).toBe('no');
+    expect((await ledger.flowRun(run.id))!.state).toBe('ended');
+  });
+
   it('gives an agent that asks in a flow the note with the answer', async () => {
     const home = await fleet(['ana']);
     const ledger = await harness(home);
@@ -491,7 +510,7 @@ who = "${LANE}"
     const file = path.join(home, 'flows', 'job.toml');
     writeFileSync(file, '[[step]]\nwho = "ana"\ndoes = "Look."\n');
     expect(await ok(home, ['flow', 'start', '-f', file])).toMatch(
-      /wait: {4}antctl flow wait [0-9a-f]{8} --until you$/m,
+      /wait: {4}antctl wait [0-9a-f]{8}$/m,
     );
   });
 
@@ -515,7 +534,61 @@ who = "${LANE}"
 });
 
 describe('a held run (FR-18.24, FR-18.32, FR-18.33)', () => {
-  it('`flow show` says why, a request is raised, `flow answer <step>` goes on, `flow stop` ends it', async () => {
+  async function held(home: string, ledger: Ledger) {
+    const { run, entry } = await startFlow(ledger, TWO_STEPS);
+    await endEntry(ledger, entry, { reason: 'report', report: answerReport('blocked') });
+    const asked = (await ledger.requests({ state: 'open' })).find((one) => one.goal === run.goal)!;
+    return { run, asked, id: asked.id.slice(-8) };
+  }
+
+  it('is answered with `answer` and the step to go on at; a wrong step is refused and it stays open', async () => {
+    const home = await fleet([]);
+    const ledger = await harness(home);
+    const { run, asked, id } = await held(home, ledger);
+    const bad = await cli(home, ['answer', id, 'nowhere']);
+    expect(bad.code).not.toBe(0);
+    expect((await ledger.request(asked.id))!.state).toBe('open');
+    expect((await ledger.flowRun(run.id))!.state).toBe('held');
+    expect((await ledger.flowEntries(run.id)).map((one) => one.step)).toEqual(['a']);
+
+    const good = await cli(home, ['answer', id, 'b']);
+    expect(good.code, good.stderr).toBe(0);
+    expect(good.stdout).toContain(
+      `request ${id} is answered; flow run ${run.id.slice(-8)} is running`,
+    );
+    expect((await ledger.request(asked.id))!.state).not.toBe('open');
+    expect((await ledger.flowEntries(run.id)).map((one) => one.step)).toEqual(['a', 'b']);
+  });
+
+  it('ends the run when the answer is `end`', async () => {
+    const home = await fleet([]);
+    const ledger = await harness(home);
+    const { run, asked, id } = await held(home, ledger);
+    const ended = await cli(home, ['answer', id, 'end']);
+    expect(ended.code, ended.stderr).toBe(0);
+    expect((await ledger.flowRun(run.id))!.state).toBe('ended');
+    expect((await ledger.request(asked.id))!.state).not.toBe('open');
+  });
+
+  it('shows in `status` with its number among the flow’s runs and the step that failed', async () => {
+    const home = await fleet([]);
+    const ledger = await harness(home);
+    const source = `[[step]]\nid = "lint"\ncmd = "node -e 1"\n\n[[step]]\nid = "after"\nwho = "${LANE}"\n`;
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const { run, entry } = await startFlow(ledger, source, { name: 'nightly' });
+      await endEntry(ledger, entry, { reason: 'finished', command: true, exit: 3 });
+      const asked = (await ledger.requests({ state: 'open' })).find(
+        (one) => one.goal === run.goal,
+      )!;
+      ids.push(asked.id.slice(-8));
+    }
+    const status = (await ok(home, ['status'])).split('\n');
+    expect(status).toContain(`  ${ids[0]}  nightly #1: lint failed (exit 3)`);
+    expect(status).toContain(`  ${ids[1]}  nightly #2: lint failed (exit 3)`);
+  });
+
+  it('`flow show` says why, a request with no command in it is raised, `flow answer <step>` goes on, `flow stop` ends it', async () => {
     const home = await fleet([]);
     const ledger = await harness(home);
     const { run, entry } = await startFlow(ledger, TWO_STEPS);
@@ -525,18 +598,17 @@ describe('a held run (FR-18.24, FR-18.32, FR-18.33)', () => {
     const requests = (await ledger.requests({ state: 'open' })).filter(
       (one) => one.goal === run.goal,
     );
-    expect(requests[0]!.question).toContain(`flow answer ${run.id} <step>`);
-    expect(requests[0]!.question).toContain(`flow stop ${run.id}`);
-    // Where the question is cut, a command in it shows whole or not at all.
-    const pieces = (line: string): number => line.split('`').length;
+    // Stored without commands: whoever shows it adds the right one (P89 phase 1).
+    expect(requests[0]!.question).toBe('flow f holds at a: blocked');
+    const id = requests[0]!.id.slice(-8);
     const status = (await ok(home, ['status'])).split('\n');
-    const waits = status.find((line) => line.startsWith('- flow f holds at a: '))!;
-    expect(waits).toMatch(/[^`]…: antctl decide \w{8} "<answer>"$/);
-    expect(waits).not.toContain('`');
+    expect(status).toContain(`  ${id}  f #1 holds at a: blocked`);
+    expect(status).toContain('  a held run: antctl answer <id> "<step>" goes on there, or "end"');
     const inbox = (await ok(home, ['inbox'])).split('\n');
-    const asked = inbox.find((line) => line.trim().startsWith('flow f holds at a: '))!;
-    expect(asked).toContain(`\`antctl flow answer ${run.id} <step>\` goes on there`);
-    expect(pieces(asked) % 2).toBe(1);
+    expect(inbox).toContain('  flow f holds at a: blocked');
+    expect(inbox).toContain(
+      `  answer: antctl answer ${id} "<step>", or antctl flow stop ${run.id.slice(-8)}`,
+    );
 
     const waited = await cli(home, [
       'flow',
@@ -661,7 +733,6 @@ describe('`flow show`, `runs` and `output` (FR-18.30, FR-18.34, FR-18.35, FR-18.
     expect((await ledger.flowEntries(first.run.id)).map((one) => one.step)).toEqual(['a', 'b']);
     await endEntry(ledger, second.entry, { reason: 'report', report: answerReport('pass') });
     expect((await ledger.flowEntries(second.run.id)).map((one) => one.step)).toEqual(['a', 'c']);
-    expect((await ledger.latestFlowVersion('f'))!.hash).toBe(second.run.version);
   });
 });
 
@@ -764,7 +835,7 @@ who = "${LANE}"
     expect((await ledger.task(entry.task))!.state).toBe('queued');
     expect((await ledger.task(entry.task))!.lane).toBe('cmd/local');
     const text = await ok(home, ['flow', 'show', run.id]);
-    expect(text).toContain('waiting for the daemon to run run');
+    expect(text).toContain('waiting for the background helper to run run');
     expect(text).toContain('daemon --detach');
     const json = JSON.parse(await ok(home, ['flow', 'show', run.id, '--json']));
     expect(json.entries[0].waiting).toContain('daemon --detach');

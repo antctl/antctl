@@ -6,7 +6,6 @@ import { daemonAlive } from '../daemon/alive.js';
 import { AppError, UsageError } from '../errors.js';
 import type { KeptCheck, KeptRow, Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
-import { durationText } from '../runs/doing.js';
 import { keptWait } from '../runs/kept.js';
 import { tokensAmount, tokensText } from '../scorecard/tokens.js';
 import { loadSettings } from '../settings/settings.js';
@@ -14,6 +13,7 @@ import type { CommandSpec, Context } from './context.js';
 import { startHelperFor } from './helper.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
+import { durationText } from '../units.js';
 
 const nameOf = (kept: KeptRow): string => kept.agent.slice(kept.agent.indexOf(':') + 1);
 

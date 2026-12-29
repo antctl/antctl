@@ -436,10 +436,15 @@ export const ParsedTurnSchema = v.object({
       text: v.string(),
       ok: v.optional(v.boolean()),
       /**
+       * The shell command it ran, whole (bash or PowerShell). The app reads which files it writes
+       * from it, so an adapter doesn't work that out itself.
+       */
+      command: v.optional(v.string()),
+      /**
        * The files it wrote, created or removed, as the tool gave them (absolute, or relative to
-       * the turn's working folder): an edit or write tool call's, or a command's the adapter reads
-       * as writing (ADR-0029 point 3, P05 point 0.14). File history counts a changed file as the
-       * run's only when one of its actions shows it.
+       * the turn's working folder): an edit or write tool call's (ADR-0029 point 3, P05 point
+       * 0.14). File history counts a changed file as the run's only when one of its actions shows
+       * it, here or in its `command`.
        */
       writes: v.optional(v.array(v.string())),
     }),
@@ -539,15 +544,6 @@ export const LimitSchema = v.object({
  * reset check (ADR-0030 point 6); none when they show none.
  */
 export const WindowSharesSchema = v.array(ReportedWindowSchema);
-
-/**
- * What `sessionUsage(run, input)` reads (P11 point 0.6): what `sessionRecord`'s steps gave before the
- * interactive session started (its commands; the files of a resumed session) and after it ended.
- */
-export interface SessionRecordInput {
-  before: AfterTurnInput;
-  after: AfterTurnInput;
-}
 
 /**
  * What `permissionFlags()` returns: arguments every turn's argv must hold, in this order; empty for
@@ -761,8 +757,6 @@ export const ParsedSessionSchema = v.object({
   messages: v.array(SessionMessageSchema),
 });
 
-export type ProgramSpec = v.InferOutput<typeof ProgramSpecSchema>;
-export type DetectCommand = v.InferOutput<typeof DetectCommandSchema>;
 export type DetectPlan = v.InferOutput<typeof DetectPlanSchema>;
 export type ModelInfo = v.InferOutput<typeof ModelInfoSchema>;
 export type PoolInfo = v.InferOutput<typeof PoolInfoSchema>;
@@ -782,7 +776,6 @@ export type AbilityConfig = v.InferOutput<typeof AbilityConfigSchema>;
 export type HistorySource = v.InferOutput<typeof HistorySourceSchema>;
 export type SessionFilesPlace = v.InferOutput<typeof SessionFilesPlaceSchema>;
 export type SessionDatabasePlace = v.InferOutput<typeof SessionDatabasePlaceSchema>;
-export type ToolFilesPlace = v.InferOutput<typeof ToolFilesPlaceSchema>;
 export type SessionMessage = v.InferOutput<typeof SessionMessageSchema>;
 export type ParsedSession = v.InferOutput<typeof ParsedSessionSchema>;
 
@@ -914,32 +907,11 @@ export const ADAPTER_FUNCTIONS = {
     returns: 'your user-level files of the tool',
     without: "changes to your own files of the tool aren't noted",
   },
-  sessionRecord: {
-    takes: 'the run and the session id',
-    returns: "what tells a finished interactive session's usage",
-    without: "the use of a session you run by hand isn't read",
-  },
-  sessionUsage: {
-    takes: "the run, and what sessionRecord's steps read before and after",
-    returns: "an interactive session's tokens or runs, from its record before and after",
-    without: "the use of a session you run by hand isn't counted from its record",
-  },
-  finalText: {
-    takes: "the turn's output",
-    returns: "a headless turn's last answer",
-    without: 'its last answer is what parseReport finds',
-  },
   historySource: {
     takes: 'the folder',
     returns:
       "where the tool keeps a folder's sessions, how one is matched, and its own instruction and memory files",
     without: 'it has no history of past sessions to read',
-  },
-  trustFolder: {
-    takes: "the folder, your home folder, the platform and the tool's variables",
-    returns:
-      "the edits to the tool's own settings that mark a folder trusted, before a main session opens",
-    without: 'it may ask you to trust a folder when its terminal opens',
   },
   parseSession: {
     takes: "a session's text",
@@ -1073,46 +1045,13 @@ export interface Adapter {
   cleanup?(run: RunSpec): ToolSteps;
   /** Optional: without it changes to your own files of the tool aren't noted. */
   userFiles?(): string[];
-  /** Optional, with `sessionUsage`: without them a desk counts as one estimated run. */
-  sessionRecord?(run: RunSpec, session: string): ToolSteps;
-  sessionUsage?(run: RunSpec, input: SessionRecordInput): Usage;
-  /** Optional: without it, `antctl ask` prints what `parseReport` finds. */
-  finalText?(output: TurnOutput): ReportText;
   /**
    * Optional, with `parseSession` (FR-08.26): without them the tool has no history source.
    * `folder` is absolute, as the harness was given it.
    */
   historySource?(folder: string): HistorySource;
   parseSession?(text: string): ParsedSession;
-  /**
-   * Optional (FR-17.34, ADR-0021): the edits that mark `input.folder` trusted in the tool's own
-   * settings, so its interactive mode opens without asking; none when it never asks.
-   */
-  trustFolder?(input: TrustInput): TrustEdit[];
 }
 
 /** A shipped adapter: it also has every function the app has only a default for. */
 export type AdapterModule = Adapter & Required<Pick<Adapter, keyof typeof ADAPTER_DEFAULTS>>;
-
-/** What `trustFolder` is asked about: the main session's folder, your home folder and the tool's variables. */
-export interface TrustInput {
-  folder: string;
-  homedir: string;
-  platform: NodeJS.Platform;
-  /** The tool's own setting variables as the main session would get them (e.g. one moving its config). */
-  env: Record<string, string>;
-}
-
-/**
- * One edit `trustFolder` returns (FR-17.34, ADR-0021): set the value at `path` (keys from the top)
- * in the tool's own settings file, a JSON or TOML file, unless it's already set. The harness makes
- * the edit, never rewriting what else the file holds.
- */
-export const TrustEditSchema = v.object({
-  file: text,
-  format: v.picklist(['json', 'toml']),
-  path: v.pipe(v.array(text), v.minLength(1)),
-  value: v.union([v.string(), v.boolean(), v.number()]),
-});
-export type TrustEdit = v.InferOutput<typeof TrustEditSchema>;
-export const TrustEditsSchema = v.array(TrustEditSchema);

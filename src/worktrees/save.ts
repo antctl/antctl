@@ -9,6 +9,7 @@ import { AppError } from '../errors.js';
 import { COMMAND } from '../name.js';
 import { heldBack } from './copied.js';
 import { git, gitOut, gitWhy, type GitEnv } from './git.js';
+import { folderWithin } from '../files/folders.js';
 
 /** How long reading an inner repository's files may take: it can be large. */
 const INNER_TIMEOUT_MS = 10 * 60_000;
@@ -68,8 +69,7 @@ function ownRepository(root: string, common: string, name: string): boolean {
   if (statSync(dot).isDirectory()) return true;
   const link = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, 'utf8'))?.[1];
   if (link === undefined) return false;
-  const rel = path.relative(common, path.resolve(root, name, link));
-  return rel.startsWith('..') || path.isAbsolute(rel);
+  return !folderWithin(path.resolve(root, name, link), common);
 }
 
 /** The folders a `git add --all` of `root` could not take: a repository with no commit stops it. */

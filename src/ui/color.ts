@@ -8,10 +8,12 @@ import type { Tone } from './model.js';
 export type ColorDepth = 'none' | '16' | '256' | 'truecolor';
 
 /** A tone's exact value and the nearest of the 16 basic colours. */
-const TONES: Record<Tone, { hex: string; basic: string }> = {
+type Palette = Record<Tone, { hex: string; basic: string }>;
+
+const DARK: Palette = {
   text: { hex: '#e8dcc4', basic: 'white' },
   muted: { hex: '#8f8573', basic: 'gray' },
-  dim: { hex: '#5f574a', basic: 'gray' },
+  dim: { hex: '#7d7362', basic: 'gray' },
   accent: { hex: '#f2b84b', basic: 'yellow' },
   ok: { hex: '#a7c080', basic: 'green' },
   run: { hex: '#7fbbb3', basic: 'cyan' },
@@ -27,6 +29,31 @@ const TONES: Record<Tone, { hex: string; basic: string }> = {
   // P37: the ant mark's green, for the logo and the name in the header.
   brand: { hex: LOGO_COLOR.hex, basic: LOGO_COLOR.basic },
 };
+
+/** The same tones for a terminal with a light background, each easy to read on white. */
+const LIGHT: Palette = {
+  text: { hex: '#2b2620', basic: 'black' },
+  muted: { hex: '#554d42', basic: 'gray' },
+  dim: { hex: '#6b6255', basic: 'gray' },
+  accent: { hex: '#8a5a00', basic: 'yellow' },
+  ok: { hex: '#4b6b1f', basic: 'green' },
+  run: { hex: '#1f6f68', basic: 'cyan' },
+  wait: { hex: '#a8441a', basic: 'magenta' },
+  bad: { hex: '#b3262b', basic: 'red' },
+  stopped: { hex: '#8a4446', basic: 'red' },
+  this: { hex: '#1f6b45', basic: 'green' },
+  model: { hex: '#2f5fa8', basic: 'blue' },
+  you: { hex: '#9a3f70', basic: 'magenta' },
+  cmd: { hex: '#2f6f45', basic: 'cyan' },
+  brand: { hex: '#0f6b4f', basic: LOGO_COLOR.basic },
+};
+
+let light = false;
+
+/** Which set of colours is drawn with: the one for a light background, or for a dark one. */
+export function setLight(on: boolean): void {
+  light = on;
+}
 
 /** The depth your terminal supports: none when `NO_COLOR` is set (no-color.org), else what Node reads. */
 export function colorDepth(
@@ -47,12 +74,16 @@ export function setColorDepth(depth: ColorDepth): void {
 /** The value Ink takes for a tone at `depth`; undefined draws no colour. */
 export function toneColor(tone: Tone, depth: ColorDepth): string | undefined {
   if (depth === 'none') return undefined;
-  return depth === '16' ? TONES[tone].basic : TONES[tone].hex;
+  const tones = light ? LIGHT : DARK;
+  return depth === '16' ? tones[tone].basic : tones[tone].hex;
 }
 
 /** The one background a selected row is drawn on, across the whole width of its lines (P42). */
-export const selectionColor = (depth: ColorDepth): string | undefined =>
-  depth === 'none' ? undefined : depth === '16' ? 'blackBright' : '#3d3628';
+export const selectionColor = (depth: ColorDepth): string | undefined => {
+  if (depth === 'none') return undefined;
+  if (depth === '16') return light ? 'white' : 'blackBright';
+  return light ? '#efe6d2' : '#3d3628';
+};
 
 /**
  * A tone drawn on the selection: the same colour, except the dim ones, which would sink into the

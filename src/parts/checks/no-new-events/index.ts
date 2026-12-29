@@ -13,7 +13,7 @@ interface CheckInput {
 
 export function check(input: CheckInput): { skip: boolean; why: string } {
   const events = input.events;
-  if (!events) return { skip: false, why: "the daemon didn't say what's new; it runs" };
+  if (!events) return { skip: false, why: "the background helper didn't say what's new; it runs" };
   if (events.since === null) return { skip: false, why: "it hasn't fired before" };
   if (events.count === 0) {
     return { skip: true, why: `nothing new in the ledger since its last firing (${events.since})` };

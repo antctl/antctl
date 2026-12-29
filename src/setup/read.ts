@@ -44,7 +44,6 @@ import { LedgerGuard, partFiles } from '../mods/guard.js';
 import { PartsLoader } from '../mods/loader.js';
 import { COMMAND } from '../name.js';
 import { readPlanStates } from '../quota/plan-words.js';
-import { folderWithin } from '../sessions/outside.js';
 import type {
   SetupAgent,
   SetupFact,
@@ -83,6 +82,7 @@ import {
   tierWords,
   usedWords,
 } from './words.js';
+import { folderWithin } from '../files/folders.js';
 
 /** What one read looked at: a stamp for each path, and where the ledger's history ended. */
 /** A flow of the colony as its file has it, whichever way it is written (P74). */

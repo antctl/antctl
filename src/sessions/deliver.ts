@@ -8,13 +8,8 @@
 // words, once per tap and not one the session was shown already.
 import path from 'node:path';
 import { agentName } from '../tree/build.js';
-import {
-  FLOW_HOLD_PURPOSE,
-  FLOW_YOU_PURPOSE,
-  type Ledger,
-  type RequestRow,
-  type SessionRow,
-} from '../ledger/ledger.js';
+import type { Ledger, RequestRow, SessionRow } from '../ledger/ledger.js';
+import { askedOf } from '../cli/asked.js';
 import { shortId } from '../cli/ids.js';
 import { plainText } from '../files/text.js';
 import { COMMAND } from '../name.js';
@@ -45,63 +40,32 @@ export interface WaitingItem {
   createdAt: string;
 }
 
-/** The answers a step for you takes, from its question (`<go|stop>`); none when it names none. */
-function answersOf(question: string): string[] {
-  const match = /<([^<>]*\|[^<>]*|[^<>|]+)>`?\.?\s*$/.exec(question);
-  return match ? match[1]!.split('|').map((one) => one.trim()) : [];
-}
-
 /** The item a request makes. */
 async function itemOf(
   ledger: Ledger,
   request: RequestRow,
   runs: Awaited<ReturnType<Ledger['flowRuns']>>,
 ): Promise<WaitingItem> {
-  const purpose = (await ledger.requestPurpose(request.id)).purpose;
-  const id = shortId(request.id);
-  const base = { id: request.id, createdAt: request.createdAt };
-  if (purpose === FLOW_HOLD_PURPOSE) {
-    const run = runs.find((one) => one.goal === request.goal);
+  const asked = await askedOf(ledger, request, runs);
+  const base = {
+    id: request.id,
+    createdAt: request.createdAt,
+    kind: asked.kind,
+    question: asked.text,
+    answers: asked.answers,
+    commands: asked.commands,
+  };
+  const { run } = asked;
+  if (asked.kind === 'held') {
     const at = run ? shortId(run.id) : '<run>';
-    return {
-      ...base,
-      kind: 'held',
-      what: `flow run ${at}${run ? ` (${run.flow})` : ''} is held`,
-      question: request.question,
-      answers: [],
-      commands: [
-        ...(run?.driver === 'script'
-          ? [`${COMMAND} flow change ${at} -f <script>`, `${COMMAND} flow answer ${at} go`]
-          : [`${COMMAND} flow answer ${at} <step>`]),
-        `${COMMAND} flow stop ${at}`,
-      ],
-    };
+    return { ...base, what: `flow run ${at}${run ? ` (${run.flow})` : ''} is held` };
   }
-  if (purpose === FLOW_YOU_PURPOSE) {
-    const run = runs.find((one) => one.goal === request.goal);
-    const answers = answersOf(request.question);
-    return {
-      ...base,
-      kind: 'step',
-      what: `${run ? `flow ${run.flow}` : 'a flow'} waits for you at a step`,
-      question: request.question.replace(/\s*Answer with `[^`]*`\.?\s*$/, ''),
-      answers,
-      commands: [`${COMMAND} answer ${id} "<${answers.length > 0 ? 'answer' : 'text'}>"`],
-    };
+  if (asked.kind === 'step') {
+    return { ...base, what: `${run ? `flow ${run.flow}` : 'a flow'} waits for you at a step` };
   }
   const task = request.task === null ? undefined : await ledger.task(request.task);
-  const run = task ? (await ledger.runs(task.id)).at(-1) : undefined;
-  const who = task ? agentName(task, run) : request.asker;
-  // A lesson or sync proposal, a quota question: answered with `decide`, as its own text says.
-  const command = purpose === undefined ? 'answer' : 'decide';
-  return {
-    ...base,
-    kind: 'question',
-    what: `${who} asks`,
-    question: request.question,
-    answers: [],
-    commands: [`${COMMAND} ${command} ${id} "<answer>"`],
-  };
+  const last = task ? (await ledger.runs(task.id)).at(-1) : undefined;
+  return { ...base, what: `${task ? agentName(task, last) : request.asker} asks` };
 }
 
 /**

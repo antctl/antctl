@@ -14,7 +14,7 @@ resumed one included; nothing expires on its own.
   of its id, or its file), or `--propose` on `lesson add`. It goes into the team's knowledge at once, or to whoever
   your creator named to look at proposals first, or to your owner when it came from outside content; your turn goes
   on, and the lesson stays yours meanwhile.
-- **A proposal to you:** answer it with `{{command}} decide <id> share|keep|drop` after reading the lesson: `share`
+- **A proposal to you:** answer it with `{{command}} answer <id> share|keep|drop` after reading the lesson: `share`
   puts it in the team's knowledge, `keep` leaves it personal, `drop` deletes it.
 - **Review:** `{{command}} review` lists the unreviewed lessons by person. Keeping, editing, dropping and promoting
   them are your owner's; a lesson your owner kept, edited or promoted is their text and wins over learned ones.

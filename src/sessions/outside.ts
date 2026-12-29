@@ -7,6 +7,7 @@
 import path from 'node:path';
 import { shippedFacts, toolFacts, type ToolFacts } from '../adapters/facts.js';
 import type { Ledger, SessionRow } from '../ledger/ledger.js';
+import { folderWithin, sameFolder } from '../files/folders.js';
 
 /** What the environment says about the session a call comes from. */
 export interface FoundSession {
@@ -43,6 +44,9 @@ const NO_ADAPTER: readonly KnownTool[] = [
  * with both their variables set, so the order stays the same whatever adapters are added.
  */
 const ORDER = ['claude', 'codex', 'gemini', 'opencode', 'cursor'];
+
+/** The order the shipped tools are named in where a person reads them; any other comes after. */
+export const NAMED_ORDER: readonly string[] = ['claude-code', 'codex', 'antigravity', 'opencode'];
 
 const built = new WeakMap<readonly ToolFacts[], readonly KnownTool[]>();
 
@@ -139,25 +143,6 @@ export function pidAlive(pid: number | null): boolean {
     // No permission to signal it still means it exists.
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
-}
-
-/** True when `inner` is the folder `outer` or inside it (case-blind on Windows). */
-export function folderWithin(inner: string, outer: string): boolean {
-  const key = (folder: string): string => {
-    const resolved = path.resolve(folder);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-  const rel = path.relative(key(outer), key(inner));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
-/** True when two folders are the same one (case-blind on Windows). */
-export function sameFolder(a: string, b: string): boolean {
-  const key = (folder: string): string => {
-    const resolved = path.resolve(folder);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-  return key(a) === key(b);
 }
 
 /** The folders a project covers around `folder`: the roots of the projects holding it, else the folder itself. */

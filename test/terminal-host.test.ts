@@ -1,13 +1,15 @@
 // P12 phase 1: the terminal host (FR-11.30, FR-17.01, FR-17.02, FR-17.03, FR-17.06; ADR-0032,
 // ADR-0003, ADR-0023). A fake interactive program runs in a real pseudo-terminal in the host, and
 // consoles attach to it over the pipe: it keeps running with none attached; two consoles attached
-// one after the other get the same screen; what's typed reaches it; the terminal's size follows the
-// console that typed last; its exit code comes back; an agent's terminal is for watching only; a
-// caller inside a run can't attach to a main session's; the scrollback setting holds; the daemon
-// owns the host and ends its terminals when it stops. Where the pseudo-terminal can't load, the
+// one after the other get the same screen; its exit code comes back; a terminal is for watching
+// only, keeps the size it was opened with, and a call with an unknown run token is refused; the
+// scrollback setting holds; the daemon owns the host and ends its terminals when it stops. Where the pseudo-terminal can't load, the
 // host is off and says why, and doctor says the UI shows an agent's log. The tests that
 // need a pseudo-terminal skip only on a platform the package ships no binary for.
+import { appendFileSync } from 'node:fs';
+import net from 'node:net';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -17,8 +19,9 @@ import { checkTerminals } from '../src/doctor/terminals.js';
 import { AppError } from '../src/errors.js';
 import { ledgerFile } from '../src/home/home.js';
 import { ModHost } from '../src/host/client.js';
-import { CALL_EVENTS, openLedger, type Ledger } from '../src/ledger/ledger.js';
+import { CALL_EVENTS, WORK_EVENTS, openLedger, type Ledger } from '../src/ledger/ledger.js';
 import { PartsLoader } from '../src/mods/loader.js';
+import { PIPE_INTERFACE } from '../src/pipe/protocol.js';
 import { PipeServer } from '../src/pipe/server.js';
 import { isAlive, startTimes } from '../src/proc/start-time.js';
 import type { ProcessInfo } from '../src/proc/tree.js';
@@ -27,6 +30,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
 import { attachTerminal, listTerminals, type TerminalAttachment } from '../src/terminals/client.js';
 import { TerminalHost, type OpenTerminal } from '../src/terminals/host.js';
 import { loadTerminalKit, type KitLoader } from '../src/terminals/kit.js';
+import { tempDir } from './helpers.js';
 import { folder } from './work-helpers.js';
 
 const FAKE_SCREEN = fileURLToPath(new URL('./fixtures/fake-screen.mjs', import.meta.url));
@@ -88,18 +92,9 @@ function render(data: string, cols: number, rows: number): Promise<string[]> {
 /** A console's view: its screen, then every output since, as text it can wait on. */
 function watch(attachment: TerminalAttachment) {
   let data = attachment.screen.data;
-  const denied: string[] = [];
-  const sizes: { cols: number; rows: number }[] = [];
-  let size = { cols: attachment.screen.cols, rows: attachment.screen.rows };
+  const size = { cols: attachment.screen.cols, rows: attachment.screen.rows };
   attachment.on('output', (chunk) => void (data += chunk));
-  attachment.on('denied', (why) => void denied.push(why));
-  attachment.on('resized', (next) => {
-    sizes.push(next);
-    size = next;
-  });
   return {
-    denied,
-    sizes,
     get data() {
       return data;
     },
@@ -123,11 +118,6 @@ function watch(attachment: TerminalAttachment) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     },
-    /** Where the output is now, for `sawSince`. */
-    mark: () => data.length,
-    /** Waits until the output since `mark` matches `pattern`. */
-    sawSince: (mark: number, pattern: RegExp) =>
-      until(`${pattern} on the screen`, () => pattern.test(data.slice(mark))),
   };
 }
 
@@ -173,10 +163,16 @@ function fake(host: TerminalHost, more: Partial<OpenTerminal> = {}, args: string
     env: process.env,
     cols: 80,
     rows: 24,
-    kind: 'desk',
     labels: { space: 'test' },
     ...more,
   });
+}
+
+/** The fake program, told what to do through a file: `type` adds to it. */
+function followed(host: TerminalHost) {
+  const file = path.join(tempDir(), 'typed');
+  const terminal = fake(host, {}, ['--follow', file]);
+  return { terminal, type: (text: string) => appendFileSync(file, text) };
 }
 
 describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout: 60_000 }, () => {
@@ -189,30 +185,30 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
 
   it('keeps a program running with no console attached, and two consoles attached one after the other see the same screen (FR-17.02, FR-17.03)', async () => {
     const { host, pipe } = await served();
-    const terminal = fake(host);
+    const { terminal, type } = followed(host);
     // Nobody attached: the program starts and draws anyway.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     expect(host.list()).toEqual([
       expect.objectContaining({
         id: terminal.id,
-        kind: 'desk',
         labels: { space: 'test' },
         attached: 0,
       }),
     ]);
 
-    const first = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 80,
-      rows: 24,
-      caller: OUTSIDE,
-    });
+    const first = await attachTerminal(pipe.address, { terminal: terminal.id, caller: OUTSIDE });
     expect(first.terminal).toEqual(
-      expect.objectContaining({ id: terminal.id, access: 'type', cols: 80, rows: 24 }),
+      expect.objectContaining({
+        id: terminal.id,
+        kind: 'run',
+        access: 'watch',
+        cols: 80,
+        rows: 24,
+      }),
     );
     const seen = watch(first);
     await seen.drawn((lines) => lines.includes('fake screen') && lines.includes('> '));
-    first.input('hello there\r');
+    type('hello there\r');
     // What the first console drew from its screen and the output since, once the program is done
     // drawing: the answer, the next prompt and the status line.
     const drawn = await seen.drawn(
@@ -232,43 +228,28 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
     ).toBe(true);
     expect(host.list()[0]?.attached).toBe(0);
 
-    const second = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 80,
-      rows: 24,
-      caller: OUTSIDE,
-    });
+    const second = await attachTerminal(pipe.address, { terminal: terminal.id, caller: OUTSIDE });
     expect(await render(second.screen.data, 80, 24)).toEqual(drawn);
-    const third = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 80,
-      rows: 24,
-      caller: OUTSIDE,
-    });
+    const third = await attachTerminal(pipe.address, { terminal: terminal.id, caller: OUTSIDE });
     expect(third.screen.data).toBe(second.screen.data);
     expect(host.list()[0]?.attached).toBe(2);
     // Both see what comes next.
     const two = watch(second);
     const three = watch(third);
-    second.input('again\r');
+    type('again\r');
     await two.saw('you said: again');
     await three.saw('you said: again');
     await second.detach();
     await third.detach();
   });
 
-  it('passes what is typed to the program, and gives back its exit code (FR-17.06)', async () => {
+  it('gives back the exit code of a program that ends, and its terminal is gone (FR-17.06)', async () => {
     const { host, pipe } = await served();
-    const terminal = fake(host);
-    const attached = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 80,
-      rows: 24,
-      caller: OUTSIDE,
-    });
+    const { terminal, type } = followed(host);
+    const attached = await attachTerminal(pipe.address, { terminal: terminal.id, caller: OUTSIDE });
     const seen = watch(attached);
     await seen.saw('ready');
-    attached.input('exit 3\r');
+    type('exit 3\r');
     await seen.saw('you said: exit 3');
     const end = await attached.ended;
     expect(end.exit).toEqual({ code: 3, signal: null });
@@ -276,79 +257,36 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
     expect(host.list()).toEqual([]);
     // An ended terminal is gone: attaching is refused.
     await expect(
-      attachTerminal(pipe.address, { terminal: terminal.id, cols: 80, rows: 24, caller: OUTSIDE }),
+      attachTerminal(pipe.address, { terminal: terminal.id, caller: OUTSIDE }),
     ).rejects.toThrow(`there's no live terminal ${terminal.id}`);
   });
 
-  it('follows the size of the console that typed last (ADR-0032 point 2)', async () => {
+  it('is for watching only: nothing a console sends reaches the program, and the size stays (ADR-0032 point 2)', async () => {
     const { host, pipe } = await served();
-    const terminal = fake(host);
-    const a = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 80,
-      rows: 24,
-      caller: OUTSIDE,
-    });
-    const seenA = watch(a);
-    await seenA.saw('ready 80x24');
-    // A second console before anyone typed: the terminal takes its size.
-    const b = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 100,
-      rows: 30,
-      caller: OUTSIDE,
-    });
-    expect(b.screen).toEqual(expect.objectContaining({ cols: 100, rows: 30 }));
-    const seenB = watch(b);
-    await until('a resized', () => seenA.sizes.some((s) => s.cols === 100 && s.rows === 30));
-    await seenB.saw('size 100x30');
-    // a types: the terminal follows a. The program hears of the new size and the keys in either
-    // order, and Windows' pseudo-terminal sends only the last of two quick draws of a line.
-    let mark = seenB.mark();
-    a.input('x\r');
-    await seenB.saw('you said: x');
-    await seenB.sawSince(mark, /(size|line\(s\)) 80x24/);
-    expect(seenB.sizes.at(-1)).toEqual({ cols: 80, rows: 24 });
-    // b resizing doesn't move it while a typed last...
-    b.resize({ cols: 120, rows: 40 });
+    const terminal = fake(host, { labels: { run: 'r1' } });
+    // A console of its own, which also says what no console of antctl's can.
+    let said = '';
+    const socket = net.createConnection(pipe.address);
+    cleanups.push(async () => void socket.destroy());
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => void (said += chunk));
+    const say = (message: object) => socket.write(`${JSON.stringify(message)}\n`);
+    say({ v: PIPE_INTERFACE, type: 'attach', terminal: terminal.id, ...OUTSIDE });
+    await until('the screen', () => said.includes('ready 80x24'));
+    say({ v: PIPE_INTERFACE, type: 'input', data: 'sneaky\r' });
+    say({ v: PIPE_INTERFACE, type: 'resize', cols: 50, rows: 10 });
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(host.get(terminal.id)?.info()).toEqual(expect.objectContaining({ cols: 80, rows: 24 }));
-    // ...until b types.
-    mark = seenA.mark();
-    b.input('y\r');
-    await seenA.saw('you said: y');
-    await seenA.sawSince(mark, /(size|line\(s\)) 120x40/);
-    expect(seenA.sizes.at(-1)).toEqual({ cols: 120, rows: 40 });
-    expect(seenA.denied).toEqual([]);
-    await a.detach();
-    await b.detach();
+    expect(said).not.toContain('sneaky');
+    expect(said).not.toContain('50x10');
+    expect(host.get(terminal.id)?.info()).toEqual(
+      expect.objectContaining({ cols: 80, rows: 24, attached: 1 }),
+    );
+    // Detaching is all it can say.
+    say({ v: PIPE_INTERFACE, type: 'detach' });
+    await until('the detach', () => host.get(terminal.id)?.info().attached === 0);
   });
 
-  it("keeps an agent's terminal for watching only: nothing typed reaches it (ADR-0032 point 2)", async () => {
-    const { host, pipe } = await served();
-    const terminal = fake(host, { kind: 'run', labels: { run: 'r1' } });
-    const watcher = await attachTerminal(pipe.address, {
-      terminal: terminal.id,
-      cols: 100,
-      rows: 30,
-      caller: OUTSIDE,
-    });
-    expect(watcher.typing).toBe(false);
-    // Watching doesn't size the terminal.
-    expect(watcher.screen).toEqual(expect.objectContaining({ cols: 80, rows: 24 }));
-    const seen = watch(watcher);
-    await seen.saw('ready');
-    watcher.input('sneaky\r');
-    watcher.resize({ cols: 50, rows: 10 });
-    await until('the denial', () => seen.denied.length > 0);
-    expect(seen.denied[0]).toContain('for watching only');
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(seen.data).not.toContain('sneaky');
-    expect(host.get(terminal.id)?.info()).toEqual(expect.objectContaining({ cols: 80, rows: 24 }));
-    await watcher.detach();
-  });
-
-  it("refuses a caller inside a run a main session's terminal, by its token or its process tree (ADR-0023)", async () => {
+  it('lets every caller watch, and refuses a run token it does not know (ADR-0023)', async () => {
     // A check run with its agent recorded; the "caller" walks up to that agent.
     const agentPid = 424_242;
     const agentStart = Date.now() - 10_000;
@@ -376,59 +314,27 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
     const identity: RunIdentity = { run: run.id, task: task.id, runKind: 'check', turn: 1 };
     const { token } = await tokenForTurn(ledger, identity);
 
-    const desk = fake(host);
-    const agent = fake(host, { kind: 'run' });
+    const terminal = fake(host);
     const inside = { pid: callerPid };
-    const size = { cols: 80, rows: 24 };
 
-    // The list says what each caller may do.
-    const listed = await listTerminals(pipe.address, inside);
-    expect(listed.on).toBe(true);
-    expect(Object.fromEntries(listed.terminals.map((one) => [one.id, one.access]))).toEqual({
-      [desk.id]: 'none',
-      [agent.id]: 'watch',
-    });
-    const yours = await listTerminals(pipe.address, OUTSIDE);
-    expect(Object.fromEntries(yours.terminals.map((one) => [one.id, one.access]))).toEqual({
-      [desk.id]: 'type',
-      [agent.id]: 'watch',
-    });
+    // Inside a run or outside, the list says watching.
+    for (const caller of [inside, OUTSIDE, { token, pid: process.pid }]) {
+      const listed = await listTerminals(pipe.address, caller);
+      expect(listed.on).toBe(true);
+      expect(listed.terminals.map((one) => [one.id, one.access])).toEqual([[terminal.id, 'watch']]);
+      const watching = await attachTerminal(pipe.address, { terminal: terminal.id, caller });
+      expect(watching.terminal.access).toBe('watch');
+      await watching.detach();
+    }
 
+    // An unknown token is refused outright, never taken as you, and recorded.
+    const unknown = { token: 'ant_not-a-token', pid: process.pid };
+    await expect(listTerminals(pipe.address, unknown)).rejects.toThrow("the run token isn't valid");
     await expect(
-      attachTerminal(pipe.address, { terminal: desk.id, ...size, caller: inside }),
-    ).rejects.toThrow(`inside run ${run.id}`);
-    await expect(
-      attachTerminal(pipe.address, {
-        terminal: desk.id,
-        ...size,
-        caller: { token, pid: process.pid },
-      }),
-    ).rejects.toThrow(`inside run ${run.id}`);
-    // An unknown token is refused outright, never taken as you.
-    await expect(
-      attachTerminal(pipe.address, {
-        terminal: desk.id,
-        ...size,
-        caller: { token: 'ant_not-a-token', pid: process.pid },
-      }),
+      attachTerminal(pipe.address, { terminal: terminal.id, caller: unknown }),
     ).rejects.toThrow("the run token isn't valid");
-    const refusals = (await ledger.history({ type: CALL_EVENTS.refused })).filter(
-      (row) => (row.body as { command?: string }).command === 'attach',
-    );
-    expect(refusals).toHaveLength(2);
-
-    // Watching an agent's terminal from inside a run is fine.
-    const watching = await attachTerminal(pipe.address, {
-      terminal: agent.id,
-      ...size,
-      caller: inside,
-    });
-    expect(watching.typing).toBe(false);
-    await watching.detach();
-    // You, outside every run, attach and type.
-    const you = await attachTerminal(pipe.address, { terminal: desk.id, ...size, caller: OUTSIDE });
-    expect(you.typing).toBe(true);
-    await you.detach();
+    expect(await ledger.history({ type: WORK_EVENTS.tokenRefused })).toHaveLength(2);
+    expect(await ledger.history({ type: CALL_EVENTS.refused })).toEqual([]);
   });
 
   it('keeps as much scrollback as `[ui] scrollback` says (ADR-0032 point 1)', async () => {
@@ -439,8 +345,6 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
       const terminal = fake(host, {}, ['60']);
       const attached = await attachTerminal(pipe.address, {
         terminal: terminal.id,
-        cols: 80,
-        rows: 24,
         caller: OUTSIDE,
       });
       await watch(attached).saw('ready');
@@ -448,8 +352,6 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
       // A console attaching now gets what the host kept.
       const later = await attachTerminal(pipe.address, {
         terminal: terminal.id,
-        cols: 80,
-        rows: 24,
         caller: OUTSIDE,
       });
       const lines = await render(later.screen.data, 80, 24);
@@ -498,8 +400,6 @@ describe.skipIf(!HAS_BINARY)('the terminal host (ADR-0032; FR-11.30)', { timeout
     expect(listed.terminals.map((one) => one.id)).toEqual([terminal.id]);
     const attached = await attachTerminal(pipe!, {
       terminal: terminal.id,
-      cols: 80,
-      rows: 24,
       caller: OUTSIDE,
     });
     await watch(attached).saw('ready');
@@ -532,9 +432,9 @@ describe("when the pseudo-terminal can't load (ADR-0032 point 4)", () => {
       why: 'no binary for this machine (a test)',
       terminals: [],
     });
-    await expect(
-      attachTerminal(pipe.address, { terminal: 'x', cols: 80, rows: 24, caller: OUTSIDE }),
-    ).rejects.toThrow('the terminal host is off: no binary for this machine');
+    await expect(attachTerminal(pipe.address, { terminal: 'x', caller: OUTSIDE })).rejects.toThrow(
+      'the terminal host is off: no binary for this machine',
+    );
   });
 
   it('a pipe that serves no terminals refuses consoles', async () => {

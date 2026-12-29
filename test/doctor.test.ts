@@ -27,8 +27,11 @@ import { setUpFolder } from '../src/home/setup.js';
 import { loadMigrations } from '../src/ledger/db.js';
 import { CHAIN_EVENTS, openLedger } from '../src/ledger/ledger.js';
 import { loadSqlite } from '../src/ledger/sqlite.js';
-import { COLONY_ENV } from '../src/name.js';
+import { COLONY_ENV, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { envWith, runNode, tempDir, withoutAgentTools } from './helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 /** This app's ledger schema version. */
 const APP = loadMigrations().length;
@@ -397,7 +400,7 @@ describe('doctor on your colony and the ledger', () => {
     const low = await doctor(home, { freeBytes: () => 200 * 1024 ** 2 });
     expect(low.find((f) => f.check === 'disk')).toMatchObject({
       level: 'warning',
-      message: 'only 0.2 GB free on the disk of your colony',
+      message: 'only 200 MB free on the disk of your colony',
     });
     const file = path.join(tempDir(), 'a-file');
     writeFileSync(file, '');
@@ -430,14 +433,18 @@ describe('antctl doctor', () => {
     const code = await main(['doctor', '--colony', home], io);
     expect(code).toBe(EXIT.failed);
     expect(stdout, stderr).toContain(`problem  ${home} is a file, not a folder; `);
-    // Notes are hidden by default, with a count (P30 point 4).
-    expect(stdout).toMatch(/\d+ notes? you can't act on: `antctl doctor --verbose` shows/);
+    // Only what needs attention is listed, then how many checks there are (FR-15.09).
+    expect(stdout).not.toMatch(/^(ok|note) /m);
+    const counted =
+      /^(\d+) checks, the rest are fine \(`antctl doctor --verbose` shows every one\)$/m;
+    const total = Number(counted.exec(stdout)?.[1]);
     expect(stderr, stdout).toBe(
       'error: doctor found 1 problem(s); fix each as its line says, then run doctor again\n',
     );
     stdout = '';
     await main(['doctor', '--json', '--colony', home], io);
     const findings = JSON.parse(stdout) as Finding[];
+    expect(total).toBe(findings.length);
     expect(findings.map((f) => f.check)).toEqual([
       'node',
       'version',

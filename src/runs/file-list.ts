@@ -31,6 +31,19 @@ function walk(dir: string): string[] {
   return out;
 }
 
+/** A line for each folder with its files, so a folder's name is said once; the top one first. */
+function byFolder(files: readonly string[]): string[] {
+  const folders = new Map<string, string[]>();
+  for (const file of files) {
+    const at = file.lastIndexOf('/') + 1;
+    const folder = file.slice(0, at);
+    folders.set(folder, [...(folders.get(folder) ?? []), file.slice(at)]);
+  }
+  return [...folders]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([folder, names]) => `- ${folder === '' ? '(top)' : folder}: ${names.join(', ')}`);
+}
+
 /** The files of `dir` as prompt lines: git's list where there is one, else the folder's. */
 export async function fileListLines(env: GitEnv, dir: string): Promise<string[]> {
   const listed = await git(env, dir, [
@@ -43,9 +56,9 @@ export async function fileListLines(env: GitEnv, dir: string): Promise<string[]>
     listed?.code === 0 ? listed.stdout.split(/\r?\n/).filter((one) => one !== '') : walk(dir);
   if (files.length === 0) return [];
   return [
-    'You can open files and not list or search a folder, so these are the files there:',
+    'You can open files and not list or search a folder, so these are the files there, a line for each folder:',
     '',
-    ...files.slice(0, MOST).map((file) => `- ${file}`),
+    ...byFolder(files.slice(0, MOST)),
     ...(files.length > MOST ? [`- and ${files.length - MOST} more`] : []),
   ];
 }

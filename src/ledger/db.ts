@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { AppError } from '../errors.js';
+import { NEST_ENV, NO_DISK_WAIT_ENV } from '../name.js';
 import { DEFAULT_SETTINGS } from '../settings/settings.js';
 
 /** The busy timeout when the caller gives none: the settings file's default (ADR-0028, P01 check 0.1). */
@@ -10,6 +13,21 @@ export const DEFAULT_BUSY_TIMEOUT_MS = DEFAULT_SETTINGS.ledger.busyTimeoutMs;
 export const SLOW_TRANSACTION_MS = 1_000;
 /** How many times a write is retried after the busy timeout ran out (may change). */
 export const BUSY_RETRIES = 2;
+
+/**
+ * Whether a commit to the ledger at `file` waits until it is on the disk: always, except in tests.
+ * Leaving the wait out takes the tests' variable and also a nest and a ledger both inside the
+ * system's temp folder, so a colony anyone keeps has the wait whatever its environment says.
+ */
+export function synchronousMode(
+  file: string,
+  env: NodeJS.ProcessEnv = process.env,
+): 'FULL' | 'OFF' {
+  const nest = env[NEST_ENV];
+  if (env[NO_DISK_WAIT_ENV] !== '1' || !nest) return 'FULL';
+  const temp = path.resolve(tmpdir()) + path.sep;
+  return [nest, file].every((one) => path.resolve(one).startsWith(temp)) ? 'OFF' : 'FULL';
+}
 
 export interface DbOptions {
   busyTimeoutMs: number;
@@ -117,7 +135,7 @@ export interface Migration {
  * constant, so an open compares the stored version with it and reads the migration files only when
  * they differ (P20 phase 2). Raise it with every new migration file.
  */
-export const LATEST_SCHEMA = 30;
+export const LATEST_SCHEMA = 31;
 
 /** The app's own migrations, next to this module (copied into dist/ by the build). */
 export const MIGRATIONS_DIR = fileURLToPath(new URL('./migrations/', import.meta.url));

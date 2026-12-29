@@ -14,8 +14,6 @@ export interface PtyProcess {
   readonly pid: number;
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (exit: { exitCode: number; signal?: number }) => void): { dispose(): void };
-  write(data: string): void;
-  resize(cols: number, rows: number): void;
   kill(signal?: string): void;
 }
 
@@ -35,7 +33,6 @@ export interface Emulator {
   readonly cols: number;
   readonly rows: number;
   write(data: string, callback?: () => void): void;
-  resize(cols: number, rows: number): void;
   dispose(): void;
 }
 
@@ -88,39 +85,15 @@ export interface ScreenCopy {
   readonly cols: number;
   readonly rows: number;
   write(data: string, callback?: () => void): void;
-  resize(cols: number, rows: number): void;
   dispose(): void;
-  /**
-   * Rows `from` to `from + count` of what's on screen, each cut to `cols` columns; a row above
-   * the screen (`from` below 0, down to `-history()`) is one of the lines kept above it.
-   */
+  /** Rows `from` to `from + count` of what's on screen, each cut to `cols` columns. */
   rowsOf(from: number, count: number, cols: number): CellRun[][];
-  /** How many lines are kept above the screen (none on the program's other screen). */
-  history(): number;
   /** The cursor on screen (0-based). */
   cursor(): { x: number; y: number };
-  /** The modes the program set that change what a key, a paste, the mouse or a focus change sends. */
-  modes(): ScreenModes;
 }
 
-/** The modes a program set on its terminal that change what's sent to it. */
-export interface ScreenModes {
-  applicationCursorKeys: boolean;
-  bracketedPaste: boolean;
-  /** Which mouse reports it asked for (`?9`, `?1000`, `?1002`, `?1003`), and in which encoding. */
-  mouse: 'none' | 'x10' | 'vt200' | 'drag' | 'any';
-  /** The extended encoding (`?1006`). */
-  sgrMouse: boolean;
-  /** Focus events (`?1004`). */
-  focus: boolean;
-}
-
-/** A new screen copy of `cols` × `rows`, keeping `scrollback` lines above the screen (none by default). */
-export type NewScreenCopy = (size: {
-  cols: number;
-  rows: number;
-  scrollback?: number;
-}) => ScreenCopy;
+/** A new screen copy of `cols` × `rows`. */
+export type NewScreenCopy = (size: { cols: number; rows: number }) => ScreenCopy;
 
 /** The screen copy, or why it can't load. */
 export type ScreenKitLoad = { on: true; screen: NewScreenCopy } | { on: false; why: string };
@@ -156,19 +129,6 @@ interface HeadlessScreen extends Emulator {
       ): { getCell(x: number, cell?: HeadlessCell): HeadlessCell | undefined } | undefined;
       getNullCell(): HeadlessCell;
     };
-  };
-  modes: {
-    applicationCursorKeysMode: boolean;
-    bracketedPasteMode: boolean;
-    mouseTrackingMode: ScreenModes['mouse'];
-    sendFocusMode: boolean;
-  };
-  parser: {
-    registerCsiHandler(
-      id: { prefix?: string; final: string },
-      callback: (params: (number | number[])[]) => boolean,
-    ): unknown;
-    registerEscHandler(id: { final: string }, handler: () => boolean): unknown;
   };
 }
 
@@ -209,19 +169,6 @@ export function sameStyle(a: CellStyle, b: CellStyle): boolean {
 
 /** A screen copy over a headless emulator. */
 function screenCopy(term: HeadlessScreen): ScreenCopy {
-  // The emulator says which mouse reports the program asked for, not their encoding: `?1006` is
-  // followed here (the handlers only look; the emulator still acts on it), and a reset clears it.
-  let sgrMouse = false;
-  const sgr = (on: boolean) => (params: (number | number[])[]) => {
-    if (params.some((param) => param === 1006)) sgrMouse = on;
-    return false;
-  };
-  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, sgr(true));
-  term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, sgr(false));
-  term.parser.registerEscHandler({ final: 'c' }, () => {
-    sgrMouse = false;
-    return false;
-  });
   return {
     get cols() {
       return term.cols;
@@ -230,7 +177,6 @@ function screenCopy(term: HeadlessScreen): ScreenCopy {
       return term.rows;
     },
     write: (data, callback) => term.write(data, callback),
-    resize: (cols, rows) => term.resize(cols, rows),
     dispose: () => term.dispose(),
     rowsOf: (from, count, cols) => {
       const buffer = term.buffer.active;
@@ -262,15 +208,7 @@ function screenCopy(term: HeadlessScreen): ScreenCopy {
       }
       return out;
     },
-    history: () => term.buffer.active.baseY,
     cursor: () => ({ x: term.buffer.active.cursorX, y: term.buffer.active.cursorY }),
-    modes: () => ({
-      applicationCursorKeys: term.modes.applicationCursorKeysMode,
-      bracketedPaste: term.modes.bracketedPasteMode,
-      mouse: term.modes.mouseTrackingMode,
-      sgrMouse,
-      focus: term.modes.sendFocusMode,
-    }),
   };
 }
 
@@ -295,12 +233,12 @@ export async function loadScreenKit(): Promise<ScreenKitLoad> {
       : {};
   return {
     on: true,
-    screen: ({ cols, rows, scrollback = 0 }) =>
+    screen: ({ cols, rows }) =>
       screenCopy(
         new headless.Terminal({
           cols,
           rows,
-          scrollback,
+          scrollback: 0,
           allowProposedApi: true,
           ...windowsPty,
         }) as unknown as HeadlessScreen,

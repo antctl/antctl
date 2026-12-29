@@ -139,27 +139,6 @@ export function titleLine(
   );
 }
 
-/** An agent's name and short id, padded to `space`: `haiku 09d8d74d`. */
-export function nameSegs(
-  name: string,
-  id: string,
-  more: string,
-  space: number,
-  tone: Tone,
-  bold: boolean,
-): Line {
-  const idText = id === '' ? '' : ` ${id}`;
-  const nameRoom = Math.max(1, space - textWidth(idText) - textWidth(more));
-  const shownName = fit(name, nameRoom);
-  const used = textWidth(shownName) + textWidth(idText) + textWidth(more);
-  return [
-    { t: shownName, tone, bold },
-    ...(idText === '' ? [] : [{ t: idText, tone: 'dim' as const }]),
-    ...(more === '' ? [] : [{ t: more, tone }]),
-    { t: ' '.repeat(Math.max(0, space - used)) },
-  ];
-}
-
 /** A line of coloured pieces wrapped at its spaces into lines of at most `width` columns. */
 export function wrapLine(line: Line, width: number): Line[] {
   if (lineWidth(line) <= width) return [line];
@@ -270,10 +249,6 @@ export function wrapParts(text: string, width: number, indent = ''): WrappedLine
   }
   return out;
 }
-
-/** `wrapParts` as plain texts. */
-export const wrap = (text: string, width: number, indent = ''): string[] =>
-  wrapParts(text, width, indent).map((one) => one.indent + one.text);
 
 /**
  * A text wrapped as coloured lines: the first after `first`, the next ones after `next` (an indent as

@@ -3,7 +3,6 @@
 // holds its own grants; a process running as a person (an `as` grant) also holds that person's
 // credentials and sites. A process whose `as` person was retired is held, not run, until it's
 // granted `as` another person or is retired (P05 point 0.13).
-import { parseAgentRef } from '../agents/names.js';
 import { GRANT_EVENTS, writtenAt, type HistoryRow, type Ledger } from '../ledger/ledger.js';
 import { formatTomlValue } from '../files/toml-edit.js';
 import type { Setter } from '../limits/rules.js';
@@ -168,9 +167,4 @@ export function grantLines(holding: Pick<Holding, 'own' | 'fromPerson' | 'as'>):
     lines.push(`# and through person:${holding.as.name}, which it runs as: ${names.join(', ')}`);
   }
   return lines;
-}
-
-/** The name `ref` stands for, when it's a person or process. */
-export function agentName(ref: string): string | undefined {
-  return parseAgentRef(ref)?.name;
 }

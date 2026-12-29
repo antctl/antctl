@@ -33,6 +33,7 @@ import { WORK_DIR } from './worktrees.js';
 import type { Dep, Recipe } from './recipe.js';
 import { commandLine, recipePath } from './recipe.js';
 import { forgetCopied, noteCopied } from './copied.js';
+import { folderWithin, sameFolder } from '../files/folders.js';
 
 /** The folder of shared stores and folders of a project: `work/<project>/_deps/`. */
 export function depsDir(home: string, project: string): string {
@@ -88,11 +89,6 @@ function linkFolder(shared: string, target: string): void {
   symlinkSync(shared, target, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
-const same = (a: string, b: string): boolean =>
-  process.platform === 'win32'
-    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
-    : path.resolve(a) === path.resolve(b);
-
 /** A file credential's source as a path: a relative one is in the project's folder. */
 export function sourcePath(repo: string, source: string): string {
   return path.resolve(repo, source);
@@ -143,15 +139,16 @@ function sharedFolder(input: DepsInput, dep: Dep, deps: string): SharedFolder | 
   const shared = sharedCopy(dep.tool, lockfile, deps);
   const target = path.join(input.worktree, dep.folder!);
   // The next copies would get the file, also for an agent that wasn't given it.
-  const holds = input.recipe.copy?.find(
-    (copy) => path.relative(dep.folder!, copy.to).split(path.sep)[0] !== '..',
-  );
+  const holds = input.recipe.copy?.find((copy) => folderWithin(copy.to, dep.folder!));
   if (holds !== undefined) {
     if (isLink(target)) unlinkSync(target);
     return `${dep.folder} isn't shared: ${holds.to} is copied into it`;
   }
   // A link to the copy of another lockfile goes: the run installs afresh.
-  if (isLink(target) && !same(path.resolve(path.dirname(target), readlinkSync(target)), shared)) {
+  if (
+    isLink(target) &&
+    !sameFolder(path.resolve(path.dirname(target), readlinkSync(target)), shared)
+  ) {
     unlinkSync(target);
   }
   if (!existsSync(target) && existsSync(shared)) linkFolder(shared, target);
@@ -188,7 +185,7 @@ function copyFiles(input: DepsInput): string[] {
     if (
       copy.from !== undefined &&
       source !== undefined &&
-      !same(sourcePath(input.repo, copy.from), source)
+      !sameFolder(sourcePath(input.repo, copy.from), source)
     ) {
       lines.push(
         `${copy.to} isn't copied: its from (${copy.from}) isn't credential ${copy.credential}'s source in credentials.toml`,

@@ -8,14 +8,6 @@ import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { keptItems, keptOfTask } from './kept.js';
 
-/** Something a parent waits for, by full id. */
-export type HelperRef =
-  | `task:${string}`
-  | `goal:${string}`
-  | `flow:${string}`
-  /** An answer from someone it wrote to: `from:person:coder`. */
-  | `from:${string}`;
-
 /** What is new about a helper for the task `me` that waits for it; undefined while it just works. */
 export async function newsOf(ledger: Ledger, ref: string, me: string): Promise<string | undefined> {
   const id = ref.slice(ref.indexOf(':') + 1);

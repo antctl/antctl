@@ -39,6 +39,9 @@ import type { SessionMessage } from '../adapters/contract.js';
 import { inScope } from '../sessions/outside.js';
 import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { projectOfFolder } from './proposals.js';
+import { tokensText } from '../scorecard/tokens.js';
+
+export { tokensText };
 
 /** The rows a sync writes (ADR-0034 points 4 and 8). */
 export const SYNC_EVENTS = {
@@ -537,13 +540,6 @@ async function chooseSessions(
     source.sessions.push(one.sync);
     if (!one.sync.hinted) source.newest = later(source.newest, one.sync.end);
   }
-}
-
-/** Tokens as people read them: 900, 12k, 1.2M. */
-export function tokensText(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
-  return String(tokens);
 }
 
 export interface Estimate {

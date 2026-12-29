@@ -73,7 +73,7 @@ describe('`antctl status` in a terminal of 80 columns', () => {
     const home = await fleet([name]);
     await addGoal(home, ['Check every page of the shop for its words and its colours']);
     let stdout = '';
-    const code = await main(['status', '--colony', home], {
+    const code = await main(['status', '--all', '--colony', home], {
       stdout: (text) => void (stdout += text),
       stderr: () => undefined,
       env: { COLUMNS: '80' },

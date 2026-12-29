@@ -1,4 +1,4 @@
-// One switch per agent tool (R04 M4): `lane pause|resume|toggle <tool>` act on all its lanes, and a
+// One switch per agent tool (R04 M4): `lane pause|resume <tool>` act on all its lanes, and a
 // lane added later for a tool whose lanes are all paused starts paused.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -78,14 +78,6 @@ describe('a tool as one switch', () => {
     expect(now.filter((one) => one.endsWith('=ready')).length).toBe(FAKE_MODES.length - 1);
     const bad = await run(home, ['lane', 'pause', 'nothing']);
     expect(bad.code).not.toBe(EXIT.ok);
-  });
-
-  it("toggles the selected lane's whole tool", async () => {
-    const home = await readyFleet();
-    await run(home, ['lane', 'toggle', 'fake/report']);
-    expect((await states(home)).every((one) => one.endsWith('=paused'))).toBe(true);
-    await run(home, ['lane', 'toggle', 'fake/report']);
-    expect((await states(home)).every((one) => one.endsWith('=ready'))).toBe(true);
   });
 
   it('switching a tool on checks it first: a model it gained comes on with it (P31)', async () => {

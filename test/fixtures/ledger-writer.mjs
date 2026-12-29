@@ -21,6 +21,6 @@ for (let n = 0; n < Number(writes); n++) {
   }
   waits.push(performance.now() - started);
 }
-const stats = ledger.stats();
+const { busyRetries, slowTransactions } = ledger.db;
 await ledger.close();
-process.stdout.write(`${JSON.stringify({ waits, errors, ...stats })}\n`);
+process.stdout.write(`${JSON.stringify({ waits, errors, busyRetries, slowTransactions })}\n`);

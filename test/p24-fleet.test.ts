@@ -500,10 +500,10 @@ describe('procedures live in persons/<name>/procedures/ and old flows/ folders s
   it('doctor notes an older flows/ folder with the one move that fixes it, and nothing for procedures/', async () => {
     const home = await colony();
     await ok(home, ['create', 'person', 'x', '--lane', 'claude-code/haiku', '--everywhere']);
-    expect(await ok(home, ['doctor'])).not.toMatch(/holds procedures/);
+    expect(await ok(home, ['doctor', '--verbose'])).not.toMatch(/holds procedures/);
     mkdirSync(path.join(home, 'persons', 'x', 'flows'), { recursive: true });
     writeFileSync(path.join(home, 'persons', 'x', 'flows', 'deploy.md'), 'Deploy\n');
-    const out = await ok(home, ['doctor']);
+    const out = await ok(home, ['doctor', '--verbose']);
     expect(out).toMatch(
       /info\s+persons\/x\/flows\/ holds procedures: move it to persons\/x\/procedures\//,
     );

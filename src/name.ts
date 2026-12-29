@@ -36,6 +36,12 @@ export const SETTINGS_FILE = `${COMMAND}.toml`;
 /** Environment variable naming the nest itself, instead of `~/.antctl` (ADR-0004; tests set it). */
 export const NEST_ENV = `${ENV_PREFIX}HOME`;
 
+/**
+ * Set by antctl's own tests so their throwaway colonies don't wait for the disk; it counts only for
+ * a nest and a ledger in the system's temp folder (`synchronousMode`, ledger/db.ts).
+ */
+export const NO_DISK_WAIT_ENV = `${ENV_PREFIX}TEST_NO_DISK_WAIT`;
+
 /** Environment variable naming the colony, by name or path, as `--colony` does (ADR-0004). */
 export const COLONY_ENV = `${ENV_PREFIX}COLONY`;
 

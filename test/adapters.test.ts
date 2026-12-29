@@ -361,11 +361,7 @@ describe('the contract (ADR-0017)', () => {
       'parseQuota',
       'cleanup',
       'userFiles',
-      'sessionRecord',
-      'sessionUsage',
-      'finalText',
       'historySource',
-      'trustFolder',
       'parseSession',
     ]);
   });

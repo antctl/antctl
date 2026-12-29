@@ -8,7 +8,7 @@ import type { Line } from '../src/ui/model.js';
 import { charsInPart } from '../src/ui/select.js';
 import { picked } from '../src/ui/setup/draw.js';
 
-const { fit, fitLine, isOneColumn, lineWidth, nameSegs, pad, padLeft, wrapLine, wrapParts } = lines;
+const { fit, fitLine, isOneColumn, lineWidth, pad, padLeft, wrapLine, wrapParts } = lines;
 const text = (line: Line): string => line.map((s) => s.t).join('');
 const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
 const samples = [
@@ -75,11 +75,6 @@ describe('widths in columns', () => {
         .map((p) => p.text)
         .join(''),
     ).toBe('日本');
-  });
-  it('nameSegs fills its space exactly', () => {
-    for (const name of ['haiku', '日本語の名前', 'ant 🐜 one']) {
-      expect(stringWidth(text(nameSegs(name, '09d8d74d', ' +2', 24, 'accent', false)))).toBe(24);
-    }
   });
   it('fitLine puts nothing after a cut: a column a wide letter leaves free stays free', () => {
     const cut = (texts: string[], width: number) =>

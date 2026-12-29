@@ -445,8 +445,3 @@ export async function loadAgents(env: LoadEnv): Promise<AgentInfo[]> {
   if (env.ledger) await settleEverywhere(env.ledger, env.home, infos);
   return infos;
 }
-
-/** One person or process by name, retired ones included; undefined when there's none. */
-export async function loadAgent(env: LoadEnv, name: string): Promise<AgentInfo | undefined> {
-  return (await loadAgents(env)).find((info) => info.name === name);
-}

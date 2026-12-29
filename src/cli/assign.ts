@@ -15,6 +15,7 @@
 // report goes to the caller, and with no `--task` it does its usual job. With no daemon running it says the task waits for one. `--expect <time>` says
 // how long the job should take, so its assigner is told when it runs far longer.
 import type { OwnSetup } from '../own/value.js';
+import type { ModHost } from '../host/client.js';
 import { allowedEnvironment } from '../proc/env.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { setupPath } from '../files/setup-path.js';
@@ -53,7 +54,7 @@ import { taskHints } from '../scorecard/scorecard.js';
 import { projectName } from '../agents/create.js';
 import { addProject } from '../agents/project.js';
 import { nestDir } from '../home/home.js';
-import { folderWithin, projectOfFolder } from '../sync/proposals.js';
+import { projectOfFolder } from '../sync/proposals.js';
 import { WORKTREE_CHOICES, choiceOf, worktreeDir } from '../worktrees/worktrees.js';
 import { loadEnv } from './agents-status.js';
 import { callingSession } from './session.js';
@@ -62,7 +63,8 @@ import { openUiNow, uiToOpen, type UiOpen } from '../ui/auto-open.js';
 import type { KeptRow } from '../ledger/ledger.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
-import { withLedger } from './open.js';
+import { pokeDaemon, withLedger } from './open.js';
+import { folderWithin } from '../files/folders.js';
 
 export interface AssignOptions {
   /** `antctl later` (P55): it waits for spare quota, and `inPlace` keeps it in the project's folder. */
@@ -136,7 +138,7 @@ function toolsAndBase(ctx: Context, options: AssignOptions): Asked {
  * the level worded as it runs on that lane, with what was asked when the tool can't keep to it (P50).
  */
 async function trimWarnings(
-  ctx: Context,
+  host: ModHost,
   assign: AssignDeps,
   task: TaskRow,
   asked: Asked,
@@ -149,8 +151,7 @@ async function trimWarnings(
   if (wanted.tools === 'full' && wanted.base === 'full') return said;
   const resolution = await assign.loader.resolve('adapter', lane.tool);
   if (!resolution) return said;
-  const { withHost } = await import('./host.js');
-  const trim = await withHost(ctx, (host) => trimOf(host, resolution.part), assign.settings);
+  const trim = await trimOf(host, resolution.part);
   const run = toolsRun(lane.tool, wanted, trim);
   return {
     notes: trimNotes(lane.tool, wanted, trim),
@@ -757,7 +758,7 @@ export async function assignWith(
           effort,
           why: options.why,
         });
-        return {
+        const moved = {
           task,
           goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), false),
           moved: true,
@@ -766,6 +767,8 @@ export async function assignWith(
           notes,
           hints: await taskHints(ledger, [task], assign.lanes, assign.settings),
         };
+        await pokeDaemon(ledger);
+        return moved;
       }
       if (options.bare && options.lane === undefined) {
         throw new UsageError('a task given to a model directly needs the model', {
@@ -849,47 +852,62 @@ export async function assignWith(
         throw error;
       });
       uiFolder = await uiToOpen(ctx, ledger, noted?.session, task);
-      // The tool can't do what was asked (P22): said now, from the lane known now.
-      const trimmed = await trimWarnings(ctx, assign, task, asked);
-      notes.push(...trimmed.notes);
-      notes.push(...(await ownWarnings(ctx, ledger, assign, task)));
-      if (options.review !== undefined) notes.push(...(await reviewerNotes(ctx, assign, task)));
       // The first job in a folder says what agents can reach, once, naming its tool (P30 point 5): the
       // project's folder, else the folder you gave it from (each job without a project has its own
       // scratch folder, which would say it every time).
       const projectRow = task.project === null ? undefined : await ledger.project(task.project);
       const { rulesAboveOf } = await import('./project.js');
       const jobLane = assign.lanes.lanes[task.lane ?? ''];
-      notes.push(
-        ...(await firstJobLines(ledger, {
-          folder: projectRow?.path ?? ctx.io.cwd,
-          tool: jobLane?.tool,
-          project: task.project ?? undefined,
-          budgetHolds: async () => {
-            if (!jobLane) return false;
-            const { budgetHolds, canHold } = await import('../quota/estimate.js');
-            return (await budgetHolds(ledger, assign.lanes, [jobLane.pool])).some(canHold);
-          },
-          rulesAbove: () => rulesAboveOf(ctx, ledger, projectRow?.path),
-        })),
-      );
-      const canDo = trimmed.canDo;
+      const reach = await firstJobLines(ledger, {
+        folder: projectRow?.path ?? ctx.io.cwd,
+        tool: jobLane?.tool,
+        project: task.project ?? undefined,
+        budgetHolds: async () => {
+          if (!jobLane) return false;
+          const { budgetHolds, canHold } = await import('../quota/estimate.js');
+          return (await budgetHolds(ledger, assign.lanes, [jobLane.pool])).some(canHold);
+        },
+        rulesAbove: () => rulesAboveOf(ctx, ledger, projectRow?.path),
+      });
       const running = await helperRuns(ctx, ledger);
       const hold = await ledger.hold();
-      if (hold) notes.push(stoppedText(hold));
-      return {
+      // Read before the helper is woken: it may start the job while the notes below are worked out.
+      const written = {
         task,
         goal: goalOf(task.goal === null ? undefined : await ledger.goal(task.goal), !inGoal),
         moved: false,
         daemon: running ? { running } : { running, start: START_DAEMON },
         ...(await workPlace(ledger, ctx.home.dir, task)),
-        notes,
         hints: await taskHints(ledger, [task], assign.lanes, assign.settings),
+      };
+      await pokeDaemon(ledger);
+      // What the job goes without, with one modification host for all of it, started only when one
+      // of these asks it something.
+      const { withHost } = await import('./host.js');
+      const canDo = await withHost(
+        ctx,
+        async (host) => {
+          // The tool can't do what was asked (P22): said now, from the lane known now.
+          const trimmed = await trimWarnings(host, assign, task, asked);
+          notes.push(...trimmed.notes);
+          notes.push(...(await ownWarnings(ctx, host, ledger, assign, task)));
+          if (options.review !== undefined) {
+            notes.push(...(await reviewerNotes(host, assign, task)));
+          }
+          return trimmed.canDo;
+        },
+        assign.settings,
+      );
+      notes.push(...reach);
+      if (hold) notes.push(stoppedText(hold));
+      return {
+        ...written,
+        notes,
         ...(reviewLines.length > 0 ? { review: reviewLines } : {}),
         canDo,
       };
     },
-    { record: true, poke: true },
+    { record: true },
   );
   // Opening the UI never fails or slows `assign` (P38 point 7).
   if (uiFolder !== undefined) await openUiNow(ctx, uiFolder);
@@ -955,7 +973,7 @@ export async function assignWith(
 
 /** Who reviews a `--review built-in` job, said before it starts. */
 async function reviewerNotes(
-  ctx: Context,
+  host: ModHost,
   assign: Parameters<typeof assignTask>[0],
   task: TaskRow,
 ): Promise<string[]> {
@@ -963,10 +981,9 @@ async function reviewerNotes(
   const part = lane && (await assign.loader.effective('adapter')).get(lane.tool)?.part;
   if (!part) return [];
   const title = (part.manifest.sections.adapter as { tool?: string } | undefined)?.tool;
-  const { withHost } = await import('./host.js');
   const { reviewerOf } = await import('../review/reviewer.js');
   const { reviewLine } = await import('../review/builtin.js');
-  const found = await withHost(ctx, (host) => reviewerOf({ host }, { part }));
+  const found = await reviewerOf({ host }, { part });
   return [`${reviewLine(title ?? lane.tool, found)} It only reads and changes no file.`];
 }
 
@@ -976,6 +993,7 @@ async function reviewerNotes(
  */
 async function ownWarnings(
   ctx: Context,
+  host: ModHost,
   ledger: Ledger,
   assign: Parameters<typeof assignTask>[0],
   task: TaskRow,
@@ -994,24 +1012,21 @@ async function ownWarnings(
   );
   if (!lane || !Array.isArray(setting)) return [];
   const folder = project === undefined ? undefined : (await ledger.project(project))?.path;
-  const { withHost } = await import('./host.js');
   const { ownForRun } = await import('../own/for-run.js');
   const { repoOfFolder } = await import('../context/repo.js');
-  const plan = await withHost(ctx, (host) =>
-    ownForRun({
-      host,
-      loader: assign.loader,
-      ledger,
-      setting,
-      adapter: lane.tool,
-      level: 'full',
-      homedir: ctx.io.homedir,
-      env: allowedEnvironment(assign.settings.runs.baseEnvironment, ctx.io.env),
-      ...(folder ? { repo: repoOfFolder(folder) } : {}),
-      project,
-      lane,
-    }),
-  );
+  const plan = await ownForRun({
+    host,
+    loader: assign.loader,
+    ledger,
+    setting,
+    adapter: lane.tool,
+    level: 'full',
+    homedir: ctx.io.homedir,
+    env: allowedEnvironment(assign.settings.runs.baseEnvironment, ctx.io.env),
+    ...(folder ? { repo: repoOfFolder(folder) } : {}),
+    project,
+    lane,
+  });
   return [...plan.without, ...plan.stays];
 }
 

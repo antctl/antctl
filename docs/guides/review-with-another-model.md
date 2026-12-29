@@ -117,10 +117,10 @@ cat second-opinion.toml | antctl create flow second-opinion -f -
 antctl flow start second-opinion --input "Add count(items) to price.js: how many things are in the basket."
 ```
 
-The start prints the run's id. Follow it in the UI (`antctl`), or wait until it needs you:
+The start prints the run's id. Follow it in the UI (`antctl`), or wait until it waits for you:
 
 ```sh
-antctl flow wait <run> --until you
+antctl wait <run>
 ```
 
 ## What happened in a real run
@@ -134,7 +134,7 @@ review pass 1: answered fail; 11s
 build pass 1 #2: answered done; 9s
 test pass 2 #2: answered pass (exit); 1s
 review pass 2 #2: answered pass; 11s
-keep pass 1: waits for you: `antctl flow answer 4368c4e4 <yes|no>`
+keep pass 1: waits for you: `antctl answer 4368c4e4 <yes|no>`
 ```
 
 Gemini failed the first version: "`count(items)` at `price.js:14` lacks a comment describing what it returns." Claude added the comment, the tests ran again, and the second review passed. `antctl flow output <run> review` prints the last review in full.
@@ -142,7 +142,7 @@ Gemini failed the first version: "`count(items)` at `price.js:14` lacks a commen
 Then you answer:
 
 ```sh
-antctl flow answer <run> yes
+antctl answer <run> yes
 ```
 
 The changes are in your folder, not committed. Your answer is recorded; it doesn't commit or undo anything by itself.

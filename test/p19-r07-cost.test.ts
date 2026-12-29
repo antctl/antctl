@@ -10,7 +10,7 @@ import { QUOTA_EVENTS, type Ledger } from '../src/ledger/ledger.js';
 import { checkBudget } from '../src/limits/check.js';
 import { budgetInput } from '../src/limits/check-data.js';
 import { PartsLoader } from '../src/mods/loader.js';
-import { tokenDetail, type Cost } from '../src/scorecard/run-cost.js';
+import type { Cost } from '../src/scorecard/run-cost.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
 import { agentOfOwner } from '../src/runs/start.js';
 import { assign, core, fleet, ok, withCore } from './goal-helpers.js';
@@ -94,18 +94,6 @@ describe('cost: money first, the tokens behind it split (FR-13.22, P19 point 10)
     };
     expect(json.cost.text).toBe('1.3k tokens');
     expect(json.cost.split).toEqual({ input: 1_000, cached: 4_000, output: 300 });
-  });
-
-  it('without a money figure the share or the tokens say it, and the split still shows', () => {
-    const none = { tokens: 0, estimated: 0, split: { input: 0, cached: 0, output: 0 } };
-    expect(tokenDetail(none)).toBe('');
-    expect(tokenDetail({ ...none, tokens: 1_234 })).toBe('1,234 tokens');
-    expect(
-      tokenDetail({ ...none, tokens: 5_300, split: { input: 1_000, cached: 4_000, output: 300 } }),
-    ).toBe('5,300 tokens: 1,000 new, 300 output; 4,000 more read again from a cache');
-    expect(
-      tokenDetail({ ...none, estimated: 900, split: { input: 900, cached: 0, output: 0 } }),
-    ).toBe('900 tokens: 900 new (estimated)');
   });
 });
 

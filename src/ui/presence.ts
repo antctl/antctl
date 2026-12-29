@@ -15,7 +15,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { folderWithin, pidAlive } from '../sessions/outside.js';
+import { pidAlive } from '../sessions/outside.js';
+import { folderWithin, storedFolderKey } from '../files/folders.js';
 
 /** How often an open UI touches its note, and how old a note may be and still count. */
 const TOUCH_MS = 60_000;
@@ -24,9 +25,7 @@ const FRESH_MS = 3 * TOUCH_MS;
 const dirOf = (home: string): string => path.join(home, 'ui');
 
 export function keyOf(folder: string): string {
-  const resolved = path.resolve(folder);
-  const text = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  return createHash('sha1').update(text).digest('hex').slice(0, 12);
+  return createHash('sha1').update(storedFolderKey(folder)).digest('hex').slice(0, 12);
 }
 
 function readJson(file: string): Record<string, unknown> | undefined {

@@ -1,5 +1,5 @@
 # {{product}}'s global settings: defaults that don't belong to one lane, person or project.
-# Every key is an ordinary default you can change. A change takes effect from the daemon's next cycle.
+# Every key is an ordinary default you can change. A change takes effect from the background helper's next cycle.
 # Values marked "may change" are first picks that later versions may tune.
 
 # How agents are started and watched: "auto" runs each new run in a terminal manager's live terminals when one is
@@ -34,7 +34,7 @@ update_check = true
 labels = []
 
 [daemon]
-# Seconds between the daemon's checks when nothing wakes it sooner (may change).
+# Seconds between the background helper's checks when nothing wakes it sooner (may change).
 cycle_seconds = 15
 # Minutes with no new action, no running command and no CPU use before an agent counts as quiet and its task's
 # assigner is woken. Persons and tasks can override it.
@@ -159,7 +159,7 @@ base_environment = [
 reset_check_minutes = [5, 15, 30, 60]
 # While the fleet is on and work is queued or running, or a UI is open, each ready agent tool's limits are checked again
 # when its latest report is older than this many minutes: with no model call where the tool allows it (its own usage report, or its own session records, yours
-# outside {{product}} included), and `{{command}} status` does the same when no daemon runs.
+# outside {{product}} included), and `{{command}} status` does the same when no background helper runs.
 refresh_minutes = 5
 # A tool that tells its limits only in a turn gets one one-word check turn on its cheapest lane when its latest report
 # is older than this many minutes. It costs a sliver of the limit and never runs while the fleet is off.
@@ -238,12 +238,15 @@ budget_tokens = 200000
 per_vendor = false
 
 [ui]
-# Lines of scrollback the daemon keeps for each live terminal (an agent's), so a UI that attaches gets them at once
+# Lines of scrollback the background helper keeps for each live terminal (an agent's), so a UI that attaches gets them at once
 # (may change).
 scrollback = 5000
 # Seconds between an open UI's reads of its data when nothing new is in the ledger, for values that change with
 # time, e.g. how long an agent has run (may change).
 refresh_seconds = 5
+# The UI's colours: "dark" or "light" for your terminal's background, or "auto", which asks your terminal when the
+# UI opens and stays dark without an answer (may change).
+colors = "auto"
 
 [modifications]
 # Failures in a row after which a modification is switched off (rolled back) and whoever made it is told.

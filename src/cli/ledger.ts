@@ -96,7 +96,6 @@ export const NO_REASON = 'no reason given';
 // `antctl ledger reanchor` (P01 phase 6; FR-12.16, ADR-0028). No confirmation.
 const reanchorCommand: CommandSpec = {
   name: 'reanchor',
-  yours: true,
   summary: 'accept the ledger as it is now as a new start for the checksum chain',
   needsHome: true,
   configure(command) {
@@ -117,7 +116,6 @@ const reanchorCommand: CommandSpec = {
 // `antctl ledger scrub <row>` (P01 phase 6; FR-12.15, ADR-0028). No confirmation.
 const scrubCommand: CommandSpec = {
   name: 'scrub',
-  yours: true,
   summary: "blank a row's content, such as a leaked secret, here and in every snapshot",
   needsHome: true,
   configure(command) {
@@ -186,7 +184,6 @@ const snapshotCommand: CommandSpec = {
 // here).
 const restoreCommand: CommandSpec = {
   name: 'restore',
-  yours: true,
   summary: 'restore a snapshot of the ledger, keeping the current one beside it',
   needsHome: true,
   configure(command) {

@@ -52,7 +52,6 @@ async function run(
 
 export const rateCommand: CommandSpec = {
   name: 'rate',
-  yours: true,
   summary: 'your rating of a task for the scorecard: good or bad (yours only)',
   needsHome: true,
   configure(command) {

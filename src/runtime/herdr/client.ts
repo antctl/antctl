@@ -179,6 +179,7 @@ export class HerdrClient {
   private link: Link | undefined;
   /** The shared connection once its `hello` answered. */
   private opened: Promise<{ link: Link; hello: HerdrHello }> | undefined;
+  private greeted: { link: Link; hello: HerdrHello } | undefined;
   /** The connections of the sends under way, until their children are gone. */
   private readonly sends = new Set<Link>();
   private nextId = 1;
@@ -191,9 +192,13 @@ export class HerdrClient {
 
   constructor(private readonly options: HerdrClientOptions) {}
 
-  /** The shared child's pid, if one runs. */
-  get pid(): number | undefined {
-    return this.link?.child.pid;
+  /**
+   * What the core said of itself on the shared connection, while that connection is open. An
+   * `hc connect` exits as soon as its core stops, and its exit clears this at once, so an open
+   * connection is proof the core runs.
+   */
+  get connected(): HerdrHello | undefined {
+    return this.link && this.link === this.greeted?.link ? this.greeted.hello : undefined;
   }
 
   /** The core's `hello`, opening the shared connection when none is open. */
@@ -227,6 +232,7 @@ export class HerdrClient {
     this.link = link;
     const hello = await this.greet(link);
     this.failures = 0;
+    this.greeted = { link, hello };
     return { link, hello };
   }
 

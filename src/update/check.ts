@@ -86,7 +86,8 @@ export async function checkForUpdate(deps: UpdateCheckDeps): Promise<UpdateCheck
 export async function colonyOfNest(colony: string, nest: string): Promise<boolean> {
   if (colonyName(colony, nest) !== undefined) return true;
   const { colonyKey, readKnownColonies } = await import('../home/known.js');
-  const key = colonyKey(colony).toLowerCase();
+  const { sameFolder } = await import('../files/folders.js');
+  const key = colonyKey(colony);
   const known = await readKnownColonies(path.join(nest, COLONIES_FILE));
-  return known.colonies.some((one) => colonyKey(one.path).toLowerCase() === key);
+  return known.colonies.some((one) => sameFolder(colonyKey(one.path), key));
 }

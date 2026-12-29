@@ -30,7 +30,6 @@
 // saw these taps, the caller records itself.
 // Anything other than the expected reply (a refusal, a closed connection, silence) means the same
 // as `fallback`.
-import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { localCaller, runCaller, type Caller } from '../cli/caller.js';
 import type { CommandSpec, Io } from '../cli/context.js';
@@ -52,6 +51,7 @@ import type { Settings } from '../settings/settings.js';
 import { leaveSeen, tapCaller, tapsFor } from '../sessions/taps.js';
 import { folderOpen } from '../sync/offer.js';
 import { currentBuild } from './daemon-file.js';
+import { sameFolder } from '../files/folders.js';
 
 /** A command running longer than this is written to the daemon's log (P25 question 3). */
 const SLOW_MS = 250;
@@ -105,13 +105,6 @@ function commandName(argv: readonly string[]): string | undefined {
     return arg;
   }
   return undefined;
-}
-
-/** The same folder, however each side spelled it. */
-function sameFolder(a: string, b: string): boolean {
-  const one = path.resolve(a);
-  const two = path.resolve(b);
-  return process.platform === 'win32' ? one.toLowerCase() === two.toLowerCase() : one === two;
 }
 
 /** Thrown inside a command to stop it: the daemon doesn't serve this call. */
@@ -169,7 +162,7 @@ export class CommandRunner {
 
   /** Runs `call`'s command and returns what it printed and how it ended, or `fallback`. */
   runCommand(call: CommandCall): Promise<DaemonReply> {
-    if (this.closed) return Promise.resolve(fallback('the daemon is stopping'));
+    if (this.closed) return Promise.resolve(fallback('the background helper is stopping'));
     return this.enqueue(async () => {
       try {
         return await this.execute(call);
@@ -180,7 +173,8 @@ export class CommandRunner {
   }
 
   private async execute(call: CommandCall): Promise<DaemonReply> {
-    if (call.build !== this.build) return fallback("the daemon's build isn't the caller's");
+    if (call.build !== this.build)
+      return fallback("the background helper's build isn't the caller's");
     const { argv } = call;
     const name = commandName(argv);
     if (name === undefined) return fallback('no command named');
@@ -228,7 +222,8 @@ export class CommandRunner {
         const need =
           typeof one.terminal === 'function' ? one.terminal(args, options) : one.terminal;
         if (need) decline('it needs the terminal');
-        if (!sameFolder(ctx.home.dir, this.deps.home)) decline("another colony than the daemon's");
+        if (!sameFolder(ctx.home.dir, this.deps.home))
+          decline("another colony than the background helper's");
         try {
           await one.run({ ...ctx, ledger, caller: () => caller }, args, options, command);
         } catch (error) {
@@ -353,8 +348,9 @@ export class CommandRunner {
    * connection closes. It sees what the caller may see (ADR-0018), as the caller's own `wait`.
    */
   async wait(call: WaitCall, gone: AbortSignal): Promise<DaemonReply> {
-    if (this.closed) return fallback('the daemon is stopping');
-    if (call.build !== this.build) return fallback("the daemon's build isn't the caller's");
+    if (this.closed) return fallback('the background helper is stopping');
+    if (call.build !== this.build)
+      return fallback("the background helper's build isn't the caller's");
     const since = new Date().toISOString();
     try {
       const who = await this.identify(call.token);
@@ -483,6 +479,6 @@ export class CommandRunner {
   /** The daemon is stopping: waits are answered `fallback` (their callers poll), and no new call is served. */
   close(): void {
     this.closed = true;
-    for (const waiter of [...this.waiters]) waiter.end('the daemon is stopping');
+    for (const waiter of [...this.waiters]) waiter.end('the background helper is stopping');
   }
 }

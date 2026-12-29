@@ -10,6 +10,7 @@ import { envValue } from '../proc/env.js';
 import { resolveProgram, shimTarget, type ResolvedProgram } from '../proc/resolve.js';
 import { runProgram, type RunResult } from '../proc/run.js';
 import { parseVersion } from './update.js';
+import { sameFolder } from '../files/folders.js';
 
 /** How long npm may take to answer a question. */
 const ASK_MS = 60_000;
@@ -101,7 +102,7 @@ export async function mustBeNpmGlobal(npm: Npm, appDir: string = APP_DIR): Promi
   }
   const installed = path.join(root, PACKAGE_NAME);
   const linked = lstatSync(installed, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
-  if (!linked && path.relative(real(installed), app) === '') return;
+  if (!linked && sameFolder(real(installed), app)) return;
   const parts = app.split(/[\\/]/);
   if (!parts.includes('node_modules')) {
     throw new AppError(`this ${PRODUCT_NAME} runs from a source folder, ${app}`, {

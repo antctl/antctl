@@ -10,12 +10,10 @@ import path from 'node:path';
 import { importsOnly } from '../files/imports-only.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { expand } from '../proc/resolve.js';
+import { sameFolder } from '../files/folders.js';
 
 /** The event type of a tool's user-level files' hashes. */
 export const TOOL_FILES = 'tool.files';
-
-const same = (a: string, b: string): boolean =>
-  process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 /** The repo root holding `dir`: the nearest folder, `dir` included, with a `.git`. */
 export function repoRoot(dir: string): string | undefined {
@@ -36,7 +34,7 @@ export function rulesAbove(folder: string, homedir: string, names: readonly stri
   const wanted = new Set(names.map((name) => name.toLowerCase()));
   const out: string[] = [];
   let dir = path.dirname(path.resolve(repoRoot(folder) ?? folder));
-  while (!same(dir, path.resolve(homedir)) && path.dirname(dir) !== dir) {
+  while (!sameFolder(dir, homedir) && path.dirname(dir) !== dir) {
     try {
       for (const name of readdirSync(dir)) {
         // One that only imports another (e.g. a `CLAUDE.md` with `@AGENTS.md`) says nothing itself.

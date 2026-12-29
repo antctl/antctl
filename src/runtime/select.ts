@@ -83,14 +83,36 @@ export interface RuntimePick {
 /** A serving process's runtimes: picks one per run, and holds the Herdr client they share. */
 export class Runtimes {
   private client: { program: ResolvedProgram; client: HerdrClient } | undefined;
+  /** The last look at Herdr that found its core running. */
+  private seen: HerdrFound | undefined;
 
   constructor(private readonly options: RuntimesOptions) {}
+
+  /** True while a connection to Herdr's core is open, so asking it starts no program. */
+  get connected(): boolean {
+    return this.client?.client.connected !== undefined;
+  }
+
+  /**
+   * Herdr now. While the connection to its core is open nothing is asked: the core runs, or the
+   * connection would be gone (its `hc connect` exits with the core). Otherwise `hc` is asked.
+   */
+  private async find(): Promise<HerdrFound> {
+    const hello = this.client?.client.connected;
+    const seen = this.seen;
+    if (hello && seen?.installed && seen.core.running) {
+      return { ...seen, core: { ...seen.core, version: hello.version, id: hello.core.id } };
+    }
+    const found = await (this.options.detect ?? detectHerdr)(this.options.env);
+    this.seen = found.installed && found.core.running ? found : undefined;
+    return found;
+  }
 
   /** The runtime a run starting now gets under `settings` (P07 point 0.3). */
   async pick(settings: Settings): Promise<RuntimePick> {
     let found: HerdrFound | undefined;
     const choice = await chooseRuntime(settings.runtime, async () => {
-      found = await (this.options.detect ?? detectHerdr)(this.options.env);
+      found = await this.find();
       return found;
     });
     if (choice.name === null) return { runtime: null, why: choice.why };
@@ -106,7 +128,7 @@ export class Runtimes {
    * undefined when `hc` isn't there or no core runs. Never starts a core.
    */
   async herdrClient(): Promise<HerdrClient | undefined> {
-    const found = await (this.options.detect ?? detectHerdr)(this.options.env);
+    const found = await this.find();
     if (!found.installed || !found.core.running) return undefined;
     return this.clientFor(found.program);
   }
@@ -130,18 +152,19 @@ export class Runtimes {
     home: string,
     ended: ReadonlySet<string> = new Set(),
   ): Promise<TerminalCleared[]> {
-    const found = await (this.options.detect ?? detectHerdr)(this.options.env);
+    const found = await this.find();
     if (!found.installed || !found.core.running) return [];
     const client = await this.clientFor(found.program);
     return new HerdrRuntime(client, { labels: [] }).reconcile(ledger, home, ended);
   }
 
   /**
-   * Removes this folder's finished terminals whose task is final (P07 point 0.7), when a terminal
-   * manager has been used; the terminals removed.
+   * Removes this folder's finished terminals whose task is final (P07 point 0.7), while the
+   * terminal manager is connected; the terminals removed. Never opens a connection: that would
+   * start a program each time, and could start a core you closed.
    */
   async tidy(ledger: Ledger, home: string): Promise<string[]> {
-    if (!this.client) return [];
+    if (!this.client || !this.connected) return [];
     return new HerdrRuntime(this.client.client, { labels: [] }).tidy(ledger, home);
   }
 

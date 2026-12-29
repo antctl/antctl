@@ -53,7 +53,6 @@ async function credentialsText(
 
 const setCommand: CommandSpec = {
   name: 'set',
-  yours: true,
   terminal: { kind: 'prompt' },
   summary: "store a credential's value, typed at a hidden prompt",
   needsHome: true,

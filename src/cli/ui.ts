@@ -49,7 +49,6 @@ async function viewerOf(ctx: Context, named: string | undefined): Promise<string
 
 export const uiCommand: CommandSpec = {
   name: 'ui',
-  yours: true,
   terminal: { kind: 'holds', hint: 'this is the UI' },
   summary: `open the UI (also \`${COMMAND}\` alone in a terminal): the agents under your sessions, what the selected one says and does, and your setup`,
   needsHome: true,

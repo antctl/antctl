@@ -153,7 +153,7 @@ describe('flow start with no daemon says so and how to start one (FR-18.11)', ()
     const started = await cli(home, ['flow', 'start', 'small', '--input', 'go']);
     expect(started.code, started.stderr).toBe(0);
     expect(started.stdout).toContain(
-      `no daemon is running, so nothing starts until one does: start it with \`${COMMAND} daemon --detach\``,
+      `no background helper is running, so nothing starts until one does: start it with \`${COMMAND} daemon --detach\``,
     );
   });
 });

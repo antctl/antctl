@@ -4,7 +4,20 @@ import { describe, expect, it } from 'vitest';
 import { COMMANDS } from '../src/cli/main.js';
 import { runNode } from './helpers.js';
 
-const EVERYDAY = ['ui', 'assign', 'wait', 'task', 'diff', 'merge', 'status', 'doctor'];
+const EVERYDAY = [
+  'ui',
+  'assign',
+  'wait',
+  'task',
+  'diff',
+  'merge',
+  'status',
+  'doctor',
+  'stop',
+  'answer',
+  'inbox',
+  'here',
+];
 
 /** The command names `--help` lists in its sections (not the options, "Start here" or `help`). */
 function listed(text: string): string[] {
@@ -22,7 +35,7 @@ function listed(text: string): string[] {
 }
 
 describe('--help lists the everyday commands, --help all the rest (FR-15.30, P19 point 11)', () => {
-  it('--help lists exactly the eight everyday commands, and says how to see all', () => {
+  it('--help lists exactly the everyday commands, and says how to see all', () => {
     const help = runNode(['--help']);
     expect(help.code).toBe(0);
     expect(listed(help.stdout).sort()).toEqual([...EVERYDAY].sort());
@@ -35,7 +48,14 @@ describe('--help lists the everyday commands, --help all the rest (FR-15.30, P19
     const all = runNode(['--help', 'all']);
     expect(all.code).toBe(0);
     const names = listed(all.stdout);
-    const top = COMMANDS.map((spec) => spec.name);
+    // A hidden command, an older name, is in no list and still works.
+    const hidden = COMMANDS.filter((spec) => spec.hidden).map((spec) => spec.name);
+    expect(hidden).toContain('decide');
+    for (const name of hidden) {
+      expect(names, name).not.toContain(name);
+      expect(runNode([name, '--help']).stdout).toContain(`Usage: antctl ${name}`);
+    }
+    const top = COMMANDS.filter((spec) => !spec.hidden).map((spec) => spec.name);
     expect(top.length).toBeGreaterThan(EVERYDAY.length + 20);
     for (const name of top) expect(names, name).toContain(name);
     for (const name of EVERYDAY) expect(names).toContain(name);

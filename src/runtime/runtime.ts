@@ -81,7 +81,7 @@ export interface Runtime {
   release?(ledger: Ledger, run: RunRow, home: string): Promise<void>;
 }
 
-/** The size a run's terminal in the daemon's host has; a watching console never changes it. */
+/** The size a run's terminal in the daemon's host has. */
 export const RUN_TERMINAL_SIZE: TerminalSize = { cols: 120, rows: 36 };
 
 /** Where the native runtime starts launchers: the daemon's terminal host, and its environment. */
@@ -97,8 +97,8 @@ export interface NativeHosting {
  * A run's launcher in a new terminal of the daemon's host (ADR-0032 points 1 and 2): `launcher.js
  * --pipe <pipe>` with its handle in the environment, as in a terminal manager's terminal, so it
  * prints the run's actions as the serving side sends them (rendered and redacted); labelled with
- * the run, its kind, its agent, task and goal. Nothing typed reaches it (the pipe lets consoles
- * only watch a run's terminal), and it ends with its launcher.
+ * the run, its kind, its agent, task and goal. Consoles only watch it, and it ends with its
+ * launcher.
  */
 export function hostedPlace(hosting: NativeHosting, request: LaunchRequest): LaunchPlace {
   return {
@@ -108,7 +108,6 @@ export function hostedPlace(hosting: NativeHosting, request: LaunchRequest): Lau
         cwd: request.cwd,
         env: { ...hosting.env, [LAUNCH_HANDLE_ENV]: handle },
         ...RUN_TERMINAL_SIZE,
-        kind: 'run',
         labels: terminalLabels(request.run, request, []),
       });
       hosting.opened?.(request.run.id, terminal);

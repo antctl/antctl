@@ -50,9 +50,10 @@ describe('a setting nothing reads (P58)', () => {
   it('is never one of the schema: every key has a reader in the code', () => {
     const src = path.join(REPO_DIR, 'src');
     const code = readdirSync(src, { recursive: true, withFileTypes: true })
-      .filter((one) => one.isFile() && one.name.endsWith('.ts'))
+      .filter((one) => one.isFile() && one.name.endsWith('.ts') && one.name !== 'settings.ts')
       .map((one) => readFileSync(path.join(one.parentPath, one.name), 'utf8'))
       .join('\n');
+    const schema = readFileSync(path.join(src, 'settings', 'settings.ts'), 'utf8');
     interface Shape {
       type: string;
       entries?: Record<string, Shape>;
@@ -68,10 +69,12 @@ describe('a setting nothing reads (P58)', () => {
     };
     walk(SettingsFileSchema as unknown as Shape);
     expect(keys.length).toBeGreaterThan(30);
-    // Once in the schema, and at least once where it is read.
-    const unread = keys.filter(
-      (key) => (code.match(new RegExp(`\\b${key}\\b`, 'g')) ?? []).length < 2,
-    );
+    // A key is written once, with the name the code reads it by; that name is used somewhere else.
+    const unread = keys.filter((key) => {
+      const name =
+        new RegExp(`\\b${key}: (?:key|maybe|minutes|\\w+)\\(\\s*'(\\w+)'`).exec(schema)?.[1] ?? key;
+      return !new RegExp(`\\b${name}\\b`).test(code);
+    });
     expect(unread).toEqual([]);
   });
 

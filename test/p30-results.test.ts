@@ -1,7 +1,7 @@
 // P30 point 1 (docs/plans/P30-r09-fixes.md): where a finished result is. A finished git task ends
 // `wait` and `task` with the next line (FR-12.35); a result file whose copy of the folder is removed
 // is shown from its branch, never as "gone" (FR-12.35); `outputs <task> <file>` prints it from the
-// commit (FR-12.34); `status` opens with "since you last looked" and writes nothing (FR-12.33).
+// commit (FR-12.34); `status` says what is done since you last looked and writes nothing (FR-12.33).
 // Runs are made straight in the ledger and the work is a branch in a scratch repository; no model.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -168,7 +168,7 @@ describe('a result file whose copy of the folder is removed (FR-12.35, FR-12.34,
 });
 
 describe('status opens with "since you last looked" (FR-12.33, P30 point 1)', () => {
-  it('lists both finished jobs, the unmerged one with its merge command, their tokens, and needs you at 0', async () => {
+  it('lists both finished jobs, the unmerged one with its merge command, their tokens, and nothing waiting', async () => {
     const f = await finishedGit({ title: 'first job', cost: 0.42, file: 'a.txt' });
     const second = await finishedIn(f.home, f.repo, f.main, {
       title: 'second job',
@@ -177,32 +177,35 @@ describe('status opens with "since you last looked" (FR-12.33, P30 point 1)', ()
     });
     expect((await withGit(f.home, ['merge', f.short])).code).toBe(0);
     const text = (await withGit(f.home, ['status'])).stdout;
-    expect(text.startsWith('since you last looked')).toBe(true);
-    expect(text).toMatch(/^finished:$/m);
-    expect(text).toContain(`- first job (task ${f.short}): merged`);
-    expect(text).toContain(
-      `- second job (task ${second.short}): not merged yet: \`antctl merge ${second.short}\``,
+    // The heading counts both and says what that work used.
+    expect(text).toMatch(/^done since you last looked \(2\) +2\.6k tokens$/m);
+    expect(text).toMatch(
+      new RegExp(
+        `^  ${second.short}  second job +not in your folder: antctl merge ${second.short}$`,
+        'm',
+      ),
     );
-    expect(text).toContain(`\`antctl diff ${second.short}\``);
-    // The merged one offers no merge command.
+    // The merged one is counted, not named, and offers no merge command.
+    expect(text).toContain('  1 more, nothing to do: `antctl tree` lists them');
+    expect(text).not.toContain('first job');
     expect(text).not.toContain(`antctl merge ${f.short}`);
-    // What that work cost, and nothing waits for you.
-    expect(text).toMatch(/^tokens for that: 2\.6k tokens$/m);
-    expect(text).not.toMatch(/waiting for you/);
-    expect(text).not.toMatch(/^needs you:/m);
+    // Nothing waits for you.
+    expect(text).not.toMatch(/waits for you/);
+    expect(text).not.toMatch(/^to decide/m);
     const json = JSON.parse((await withGit(f.home, ['status', '--json'])).stdout) as {
       needsYou: number;
     };
     expect(json.needsYou).toBe(0);
   });
 
-  it('two finished unmerged jobs are both listed with their own commands, and nothing needs you', async () => {
+  it('two finished unmerged jobs are both listed with their own commands, and nothing waits for you', async () => {
     const f = await finishedGit({ title: 'job one', file: 'a.txt' });
     const second = await finishedIn(f.home, f.repo, f.main, { title: 'job two', file: 'b.txt' });
     const text = (await withGit(f.home, ['status'])).stdout;
     expect(text).toContain(`antctl merge ${f.short}`);
     expect(text).toContain(`antctl merge ${second.short}`);
-    expect(text).not.toMatch(/needs you/);
+    expect(text).toMatch(/^done since you last looked \(2\)/m);
+    expect(text).not.toMatch(/waits for you/);
   });
 
   it('writes nothing: the ledger is unchanged by status, and a second status says the same (FR-12.33)', async () => {
@@ -214,8 +217,8 @@ describe('status opens with "since you last looked" (FR-12.33, P30 point 1)', ()
     expect(first.code, first.stderr).toBe(0);
     expect(json.code).toBe(0);
     expect(await ledgerEnd(f.home)).toBe(before);
-    // Still "the first time": status never writes the last-looked mark.
-    expect(first.stdout.split('\n')[0]).toBe('since you last looked (the first time):');
+    // The job stays "since you last looked": status never writes the last-looked mark.
+    expect(first.stdout).toMatch(/^done since you last looked \(1\)/m);
     expect(again.stdout).toBe(first.stdout);
   });
 
@@ -231,10 +234,13 @@ describe('status opens with "since you last looked" (FR-12.33, P30 point 1)', ()
     }
   });
 
-  it('lists a merged job as merged (FR-12.33)', async () => {
+  it('counts a merged job as done with nothing to do (FR-12.33)', async () => {
     const f = await finishedGit();
     expect((await withGit(f.home, ['merge', f.short])).code).toBe(0);
-    expect((await withGit(f.home, ['status'])).stdout).toContain(`(task ${f.short}): merged`);
+    const text = (await withGit(f.home, ['status'])).stdout;
+    expect(text).toMatch(/^done since you last looked \(1\)/m);
+    expect(text).toContain('  nothing to do about them: `antctl tree` lists them');
+    expect(text).not.toContain(`antctl merge ${f.short}`);
   });
 
   it('shows a merge that was undone as undone, with the command that applies it again (FR-12.33, FR-06.24)', async () => {
@@ -242,8 +248,8 @@ describe('status opens with "since you last looked" (FR-12.33, P30 point 1)', ()
     await withGit(f.home, ['merge', f.short]);
     await withGit(f.home, ['merge', '--undo', f.short]);
     const text = (await withGit(f.home, ['status'])).stdout;
-    expect(text).toContain(
-      `(task ${f.short}): merge undone: \`antctl merge ${f.short}\` applies it again`,
+    expect(text).toMatch(
+      new RegExp(`^  ${f.short}  .+ +merge undone: antctl merge ${f.short}$`, 'm'),
     );
   });
 

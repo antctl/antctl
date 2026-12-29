@@ -7,9 +7,14 @@ import { describe, expect, it } from 'vitest';
 import { resolveCaller } from '../src/cli/caller.js';
 import { main } from '../src/cli/main.js';
 import { setUpFolder } from '../src/home/setup.js';
-import { SETTINGS_FILE } from '../src/name.js';
+import { NEST_ENV, SETTINGS_FILE, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { DEFAULT_SETTINGS, loadSettings } from '../src/settings/settings.js';
+import { synchronousMode } from '../src/ledger/db.js';
+import { readSpan } from '../src/units.js';
 import { tempDir } from './helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 async function folder() {
   const home = path.join(tempDir(), 'fleet');
@@ -23,6 +28,31 @@ function edit(home: string, from: string, to: string): void {
   expect(text).toContain(from);
   writeFileSync(file, text.replace(from, to));
 }
+
+describe('one reader of lengths of time', () => {
+  it('takes ms, s, m, h, d and w, and a bare number as seconds', () => {
+    expect(['500ms', '30s', '20m', '2h', '1.5d', '1w', '45', ' 2H '].map(readSpan)).toEqual([
+      500, 30_000, 1_200_000, 7_200_000, 129_600_000, 604_800_000, 45_000, 7_200_000,
+    ]);
+    for (const bad of ['', 'm', '-1m', '1y', '1h 5m', 'soon']) {
+      expect(readSpan(bad), bad).toBeUndefined();
+    }
+  });
+});
+
+describe('the tests’ switch for not waiting for the disk', () => {
+  it('works only with the nest and the ledger both in the system’s temp folder', () => {
+    const nest = tempDir();
+    const file = path.join(nest, 'colony', 'ledger.db');
+    const env = { [NO_DISK_WAIT_ENV]: '1', [NEST_ENV]: nest };
+    expect(synchronousMode(file, env)).toBe('OFF');
+    const kept = path.resolve('/', 'somewhere', 'nest');
+    expect(synchronousMode(file, { ...env, [NEST_ENV]: kept })).toBe('FULL');
+    expect(synchronousMode(path.join(kept, 'ledger.db'), env)).toBe('FULL');
+    expect(synchronousMode(file, { [NEST_ENV]: nest })).toBe('FULL');
+    expect(synchronousMode(file, { [NO_DISK_WAIT_ENV]: '1' })).toBe('FULL');
+  });
+});
 
 describe('reading the settings file', () => {
   it('gives the defaults for the file as init wrote it, and for no file', async () => {

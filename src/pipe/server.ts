@@ -6,8 +6,7 @@
 // when the run's current agent process is among them (P05 point 0.3). It takes their `antctl
 // request` calls the same way (ADR-0024, P06 point 0.11): recorded as the run's, the turn ends on
 // it, and the run hands in no report after it. On the daemon's pipe it also serves consoles: the
-// list of its live terminals, attaching to one, and a space's main session opened in one or found
-// (ADR-0032 point 2, `terminals/serve.ts`).
+// list of its live terminals and attaching to one (ADR-0032 point 2, `terminals/serve.ts`).
 import { createHash, randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
@@ -407,7 +406,7 @@ export class PipeServer implements ReportReceiver {
   /** Closes the pipe, ending every launcher on it; calls on it fail from then on. */
   async stop(): Promise<void> {
     this.live.clear();
-    this.terminals?.closeAll('the daemon is stopping');
+    this.terminals?.closeAll('the background helper is stopping');
     await Promise.all([...this.launchers].map((launcher) => launcher.end()));
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
     if (this.where.dir) rmSync(this.where.dir, { recursive: true, force: true });
@@ -449,7 +448,7 @@ export class PipeServer implements ReportReceiver {
       if (consoleCall) {
         if (this.terminals) this.terminals.serve(socket, consoleCall, buffer.slice(end + 1));
         else {
-          const why = 'this pipe serves no terminals: only the daemon keeps them';
+          const why = 'this pipe serves no terminals: only the background helper keeps them';
           socket.end(`${JSON.stringify({ v: PIPE_INTERFACE, type: 'refused', why })}
 `);
         }
@@ -535,7 +534,8 @@ export class PipeServer implements ReportReceiver {
       return { v: PIPE_INTERFACE, ok: true };
     }
     if (call.output.type === 'stop') {
-      if (!this.stopListener) return refused("this pipe isn't the daemon's: nothing here stops");
+      if (!this.stopListener)
+        return refused("this pipe isn't the background helper's: nothing here stops");
       // Answered first: the daemon closes this pipe as it stops.
       setImmediate(this.stopListener);
       return { v: PIPE_INTERFACE, ok: true };
@@ -546,12 +546,12 @@ export class PipeServer implements ReportReceiver {
     if (call.output.type === 'command') {
       return this.commandServe
         ? this.commandServe(call.output)
-        : fallback("this pipe isn't the daemon's: it runs no commands");
+        : fallback("this pipe isn't the background helper's: it runs no commands");
     }
     if (call.output.type === 'wait') {
       return this.waitServe
         ? this.waitServe(call.output, gone)
-        : fallback("this pipe isn't the daemon's: it answers no waits");
+        : fallback("this pipe isn't the background helper's: it answers no waits");
     }
     if (call.output.type === 'request') return this.raise(call.output);
     if (call.output.type === 'merge') return this.merge(call.output);

@@ -7,6 +7,7 @@ import { readdirSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expand } from '../proc/resolve.js';
+import { folderKey, sameFolder } from '../files/folders.js';
 
 export interface SessionFilesSpec {
   dir: string;
@@ -36,7 +37,7 @@ function roots(specs: readonly SessionFilesSpec[], env: NodeJS.ProcessEnv): Sess
   for (const spec of specs) {
     const dir = expand(spec.dir, env);
     if (dir === undefined || !path.isAbsolute(dir)) continue;
-    const key = process.platform === 'win32' ? dir.toLowerCase() : dir;
+    const key = folderKey(dir);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ ...spec, dir });
@@ -160,7 +161,7 @@ export function removeSessionFiles(found: readonly Found[]): string[] {
     rmSync(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     removed.push(file);
     const parent = path.dirname(file);
-    if (removeEmpty && path.resolve(parent) !== path.resolve(root) && onlyEmptyFolders(parent)) {
+    if (removeEmpty && !sameFolder(parent, root) && onlyEmptyFolders(parent)) {
       rmSync(parent, { recursive: true, force: true });
       removed.push(parent);
     }

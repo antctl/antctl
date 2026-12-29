@@ -101,7 +101,7 @@ export function partsSection(parts: readonly FlowPart[], shell: boolean): string
       ? [`- and ${sorted.length - shown.length} more: \`${COMMAND} flow parts\``]
       : []),
     shell
-      ? `Run one: \`${COMMAND} flow start <name> --input "<what it needs to know>"\`, then \`${COMMAND} flow wait <run>\`.`
+      ? `Run one: \`${COMMAND} flow start <name> --input "<what it needs to know>"\`, then \`${COMMAND} wait <run>\`.`
       : "You can't run one with the tools you have; say in your report which one belongs.",
     ...(important
       ? [

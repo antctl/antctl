@@ -100,15 +100,26 @@ export async function readTimeline(
       }
     }
     out.asks.sort((a, b) => a.asked.localeCompare(b.asked));
-    if (node.kind === 'task') return out;
+    if (node.kind === 'task') {
+      // The whole job: the row keeps its first line only.
+      out.input = (await ledger.task(node.id))?.title ?? null;
+      return out;
+    }
   }
   const run = node.flow?.run;
   if (run === undefined) return out;
   if (node.kind === 'flow-run') out.input = (await ledger.flowRun(run))?.input ?? null;
   const entries = await ledger.flowEntriesOf([run]);
   const outputs = await ledger.flowOutputsOf([run], 400);
-  if (node.kind === 'flow-step' && node.flow?.command != null) {
-    const mine = entries.find((one) => one.task === node.id);
+  // A command step's own output, whole; a held run's is its latest step's, shown by its end.
+  const step =
+    node.kind === 'flow-step'
+      ? node
+      : node.flow?.waitingFor?.startsWith('held') === true
+        ? kids.find((kid) => kid.id === entries.at(-1)?.task)
+        : undefined;
+  if (step?.flow?.command != null) {
+    const mine = entries.find((one) => one.task === step.id);
     const given = (await ledger.flowOutputsOf([run]))
       .filter((one) => one.entry === mine?.id)
       .at(-1);

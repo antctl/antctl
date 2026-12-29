@@ -245,8 +245,6 @@ const applyCommand: CommandSpec = {
   name: 'apply',
   summary: "write a fleet file's persons, processes, flows and settings, all or none",
   needsHome: true,
-  // Loosening a limit takes your typed code; whether it does is known only as it runs.
-  hardToUndo: (_args, options) => options.dryRun !== true,
   reads: (_args, options) => options.dryRun === true,
   readsSpec: { only: ['--dry-run'] },
   terminal: (_args, options) => (options.dryRun === true ? undefined : { kind: 'prompt' }),

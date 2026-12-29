@@ -153,7 +153,8 @@ export async function endLeftoverRuns(deps: LeftoverDeps): Promise<RunRow[]> {
       const step = flowRun
         ? (await ledger.flowSnapshot(flowRun.id)).steps.find((one) => one.id === entry!.step)
         : undefined;
-      const why = broken ?? `the daemon running it (pid ${run.holder?.pid ?? '?'}) is gone`;
+      const why =
+        broken ?? `the background helper running it (pid ${run.holder?.pid ?? '?'}) is gone`;
       const failed = broken !== undefined && (await brokeBefore(ledger, run));
       const again = step?.idempotent === true && !failed;
       try {

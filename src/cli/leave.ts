@@ -3,6 +3,7 @@
 // delivery, the banner, the sidebar, acting on limits), and what it started keeps running under it.
 // It stays out while it only reads, and comes back with `join` or by starting new work.
 import { RefusedError } from '../errors.js';
+import { askedOf } from './asked.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { clearSessionLabels, sessionName } from '../sessions/names.js';
 import { clockOf, leave, movedLines, ownQuestions } from '../sessions/leave.js';
@@ -89,7 +90,10 @@ async function joinRun(ctx: Context): Promise<void> {
       const before = await recordedSession(ctx, ledger);
       const noted = await callingSession(ctx, ledger, { join: true, say: false });
       if (!noted) throw new RefusedError('this call comes from no session that can join');
-      const own = await ownQuestions(ledger, noted.session);
+      const own = [];
+      for (const one of await ownQuestions(ledger, noted.session)) {
+        own.push({ ...one, asked: await askedOf(ledger, one.request) });
+      }
       return { session: noted.session, wasLeft: before?.leftAt != null, own };
     },
     { poke: true },
@@ -115,8 +119,9 @@ async function joinRun(ctx: Context): Promise<void> {
             `${out.own.length} open question${out.own.length === 1 ? '' : 's'} ${out.own.length === 1 ? 'is' : 'are'} its own now:`,
             ...out.own.map((one) => {
               const id = shortId(one.request.id);
-              const text = one.request.question.trim().split(/\r?\n/)[0] ?? '';
-              return `  ${id}: ${text}  (\`${COMMAND} answer ${id} "<answer>"\`)`;
+              const text = one.asked.said.trim().split(/\r?\n/)[0] ?? '';
+              const how = one.asked.commands.map((command) => `\`${command}\``).join(', or ');
+              return `  ${id}: ${text}  (${how})`;
             }),
           ]),
     ].join('\n')}\n`,
@@ -127,7 +132,6 @@ export const leaveCommand: CommandSpec = {
   name: 'leave',
   summary: `take this session out of ${PRODUCT_NAME} without closing it (its open questions go to another session)`,
   needsHome: true,
-  yours: true,
   async run(ctx) {
     await leaveRun(ctx);
   },
@@ -137,7 +141,6 @@ export const joinCommand: CommandSpec = {
   name: 'join',
   summary: `bring this session back into ${PRODUCT_NAME} after \`leave\``,
   needsHome: true,
-  yours: true,
   async run(ctx) {
     await joinRun(ctx);
   },

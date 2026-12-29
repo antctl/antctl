@@ -19,10 +19,13 @@ import {
   openLedger,
   type Ledger,
 } from '../src/ledger/ledger.js';
-import { RUN_TOKEN_ENV } from '../src/name.js';
+import { RUN_TOKEN_ENV, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { isAlive, startTimes } from '../src/proc/start-time.js';
 import { tokenForTurn } from '../src/runs/token.js';
 import { cli, folder } from './work-helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 const LANES = `
 [lanes."claude-code/haiku"]

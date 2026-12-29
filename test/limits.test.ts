@@ -20,9 +20,7 @@ import {
   inheritedValue,
   parseLimit,
   sameLimit,
-  type LimitValue,
 } from '../src/limits/keys.js';
-import { bothAgents } from '../src/limits/limits.js';
 import { decide } from '../src/limits/rules.js';
 import { replaceTable } from '../src/limits/copies.js';
 import { RUN_TOKEN_ENV } from '../src/name.js';
@@ -213,22 +211,6 @@ describe('the limit keys (FR-03.02, FR-03.03, P05 point 0.7)', () => {
     ).toEqual(['claude-code/haiku']);
   });
 
-  it("bind a process running as a person by both its own and the person's (ADR-0009 §4)", () => {
-    const own = new Map<string, LimitValue>([
-      ['max_effort', 'high'],
-      ['max_parallel', 1],
-    ]);
-    const as = new Map<string, LimitValue>([
-      ['max_effort', 'medium'],
-      ['allowed_lanes', ['codex/*']],
-    ]);
-    expect(Object.fromEntries(bothAgents(own, as))).toEqual({
-      max_effort: 'medium',
-      max_parallel: 1,
-      allowed_lanes: ['codex/*'],
-    });
-  });
-
   it('pass to a creation: copied, one hop less depth, and the tree-counted ones not at all', () => {
     expect(inheritedValue('max_effort', 'high')).toBe('high');
     expect(inheritedValue('max_depth', 2)).toBe(1);
@@ -320,7 +302,7 @@ describe('limits in the ledger (FR-03.01, FR-03.04, FR-03.14)', () => {
     const file = path.join(home, 'persons', 'ana', 'person.toml');
     expect(readFileSync(file, 'utf8')).toContain('max_parallel = 2  # set by you');
     writeFileSync(file, readFileSync(file, 'utf8').replace(/^max_parallel = .*\n/m, ''));
-    const status = await cli(home, ['status']);
+    const status = await cli(home, ['status', '--all']);
     expect(status.code, status.stderr).toBe(0);
     expect(status.stdout).toMatch(
       /ana: mismatch: max_parallel: the file's copy says nothing; antctl's own record holds 2, which is what applies/,

@@ -604,7 +604,7 @@ describe("the daemon's command runner (P25 point 3)", () => {
       // A part of yours: its files are recorded first, as whose they are, before it loads.
       { argv: ['status', '--lanes'], before: (home: string) => void addFakeTool(home) },
       {
-        argv: ['status'],
+        argv: ['status', '--all'],
         before: async (home: string) => {
           const local = inProcess(home, tempDir());
           const lane =
@@ -830,8 +830,14 @@ describe('a real daemon: reads give the same output with and without it (P25 "Ch
 
   it("fits the caller's terminal, also when COLUMNS says nothing of it", async () => {
     const { home } = await withDaemon();
+    // Its tables fit; the line on the background helper isn't one.
     const wide = (text: string | undefined): number =>
-      Math.max(...(text ?? '').split('\n').map((line) => line.length));
+      Math.max(
+        ...(text ?? '')
+          .split('\n')
+          .filter((line) => !line.startsWith('background helper:'))
+          .map((line) => line.length),
+      );
     const at = async (told: string): Promise<string | undefined> =>
       (await viaPipe(home, ['status', '--lanes'], { told, real: 40 })).stdout;
     const fitted = await at('40');
@@ -875,10 +881,12 @@ describe('a real daemon: reads give the same output with and without it (P25 "Ch
     expect((await viaPipe(home, ['project', 'list'])).stdout).toBe(projects.stdout);
     const own = await withoutDaemonFile(home, () => bin(['project', 'list', '--colony', home]));
     expect(projects).toEqual(own);
-    // And the goal shows in `status`, as it does locally.
-    const status = await bin(['status', '--colony', home]);
+    // And the goal shows in `status --all`, as it does locally.
+    const status = await bin(['status', '--all', '--colony', home]);
     expect(status.stdout).toContain('a fresh goal');
-    expect(status).toEqual(await withoutDaemonFile(home, () => bin(['status', '--colony', home])));
+    expect(status).toEqual(
+      await withoutDaemonFile(home, () => bin(['status', '--all', '--colony', home])),
+    );
   }, 60_000);
 
   it('a client falls back to running itself once the daemon is gone (no file, or a stale one)', async () => {

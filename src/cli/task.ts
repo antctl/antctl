@@ -15,7 +15,7 @@ import { reviewStatus, reviewText } from '../lanes/review.js';
 import { TASK_CHOICES, type Ledger, type TaskChoice, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { quotaWaitText } from '../quota/wait.js';
-import { durationText, lastText, nowText, readDoing } from '../runs/doing.js';
+import { lastText, nowText, readDoing } from '../runs/doing.js';
 import { moveUpHints, moveUpLine, moveUpLines } from '../runs/escalation.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
@@ -23,6 +23,7 @@ import { withReadLedger } from './read-ledger.js';
 import { visibleFor } from '../ledger/visible.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import { resultLines, runLine, stateWords, taskResult, type TaskResult } from './task-result.js';
+import { durationText } from '../units.js';
 
 interface TaskOptions {
   lane?: string;
@@ -276,7 +277,6 @@ async function run(
 
 export const taskCommand: CommandSpec = {
   name: 'task',
-  hardToUndo: (args) => args[1] === 'fail' || args[1] === 'drop',
   // Showing a task only reads; a decision changes it.
   reads: (args) => args[1] === undefined,
   readsSpec: { maxArgs: 1 },

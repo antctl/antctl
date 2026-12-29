@@ -10,6 +10,7 @@ import {
   SETTINGS_FILE,
 } from '../name.js';
 import { envValue } from '../proc/env.js';
+import { sameFolder } from '../files/folders.js';
 
 export interface Home {
   /** Absolute path of the colony: one fleet with its own folder, ledger and daemon. */
@@ -115,5 +116,5 @@ export function isMainColony(
   io: { env: NodeJS.ProcessEnv; cwd: string; homedir: string },
 ): boolean {
   const main = namedColonyDir(nestDir(io.env, io.homedir, io.cwd), DEFAULT_COLONY);
-  return path.relative(main, dir) === '';
+  return sameFolder(main, dir);
 }

@@ -31,7 +31,6 @@ import { fullCommit, handedIn, type HandedIn } from '../host-api/handed-in.js';
 import { hostCall, projectRepo, type HostDeps, type ProjectRepo } from '../host-api/requests.js';
 import { MERGE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
-import { sameFolder } from '../tool-history/places.js';
 import { git, gitOut, gitWhy } from '../worktrees/git.js';
 import { WORK_DIR } from '../worktrees/worktrees.js';
 import { copyBase, joinTask } from './join.js';
@@ -40,6 +39,7 @@ import { fastForward, keptWords } from '../worktrees/aside.js';
 import { keptRules, readRules, type MergeRules } from './rules.js';
 import { undoToReapply } from './state.js';
 import { projectFolder } from '../history/project.js';
+import { sameFolder } from '../files/folders.js';
 
 /**
  * What a merge came to; `in-place` for a task of a project folder without version control, whose
@@ -425,7 +425,7 @@ export function sameCheckout(a: string, b: string): boolean {
   } catch {
     // One is gone: their names then.
   }
-  return sameFolder(path.resolve(a), path.resolve(b));
+  return sameFolder(a, b);
 }
 
 /** Where `branch` is checked out: the worktrees `git worktree list` names on it. */

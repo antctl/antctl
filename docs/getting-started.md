@@ -68,11 +68,11 @@ antctl setups use second-opinion --set test="npm test"
 antctl flow start second-opinion --input "Add price.js with total(items), the sum of price times count, and a test."
 ```
 
-The start names the two models and prints the run's id. Watch it in the UI, or wait until it needs you:
+The start names the two models and prints the run's id. Watch it in the UI, or wait until it waits for you:
 
 ```sh
-antctl flow wait <run> --until you
-antctl flow answer <run> yes
+antctl wait <run>
+antctl answer <run> yes
 ```
 
 In a real run it took under a minute and about 70,000 tokens, more than half of them re-read from the cache. The reviewer sent the first version back once, because the function had no comment that says what it returns. The new files are in the folder, not committed. When you are done, delete the folder, and the flow's file `~/.antctl/colonies/main/flows/second-opinion.toml`.
@@ -138,7 +138,7 @@ Your stored passwords are hidden in what it reads (they show as `[hidden: <name>
 ## Watching it
 
 - Open the UI with `antctl`. Pick an agent in the tree to follow what it says and does.
-- `antctl status` lists what is running, what is done and what needs you.
+- `antctl status` lists what is running, what is done and what waits for you.
 - `antctl wait <id>` waits until the task is done or needs someone, then prints its result. It exits 0 when the task ended done.
 - `antctl diff <id>` shows what a task changed.
 

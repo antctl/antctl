@@ -12,13 +12,11 @@ import { asText } from '../history/recorder.js';
 import { COMMAND } from '../name.js';
 import { resolveId } from '../cli/ids.js';
 import { formatLesson, parseLesson, type LessonHeader, type ParsedLesson } from './file.js';
+import { pathIn } from '../files/folders.js';
 
 /** `text` as a path from your colony (forward slashes), or undefined when it's outside it. */
 export function folderPath(home: string, cwd: string, text: string): string | undefined {
-  const abs = path.resolve(cwd, text);
-  const relative = path.relative(home, abs);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return undefined;
-  return relative.split(path.sep).join('/');
+  return pathIn(home, path.resolve(cwd, text));
 }
 
 /** True when `text` names a file rather than the end of an id. */

@@ -26,7 +26,6 @@ import type {
   Reviewer,
   RunNeeds,
   RunSpec,
-  SessionRecordInput,
   Supports,
   ToolLevel,
   ToolSteps,
@@ -34,8 +33,6 @@ import type {
   TurnCommand,
   TurnOutput,
   Usage,
-  TrustEdit,
-  TrustInput,
 } from '../../../adapters/contract.js';
 
 const POOL = 'claude-plan';
@@ -690,101 +687,6 @@ function lastLine(text: string): string {
   );
 }
 
-/** Where a redirection's output goes that isn't a file. */
-const NOT_A_FILE = /^(\/dev\/(null|stdout|stderr)|\$null|nul)$/i;
-/** Commands that write, create or remove each file they name. */
-const WRITES_EACH = new Set(['tee', 'touch', 'rm', 'del', 'erase', 'rmdir', 'rd', 'mv', 'move']);
-/** Commands whose last file named is the one written. */
-const WRITES_LAST = new Set(['cp', 'copy', 'copy-item', 'cpi']);
-/** PowerShell's, which write the file their path option (or first argument) names. */
-const WRITES_PATH = new Set([
-  'set-content',
-  'sc',
-  'add-content',
-  'ac',
-  'out-file',
-  'new-item',
-  'ni',
-  'clear-content',
-  'clc',
-  'remove-item',
-  'ri',
-  'move-item',
-  'mi',
-]);
-const PATH_OPTIONS = new Set(['-path', '-literalpath', '-filepath', '-destination']);
-/** PowerShell options that take no value, so the word after one can be the path. */
-const SWITCHES = new Set([
-  '-force',
-  '-recurse',
-  '-nonewline',
-  '-append',
-  '-noclobber',
-  '-passthru',
-]);
-
-const unquote = (word: string): string => word.replace(/^(["'])([\s\S]*)\1$/, '$2');
-
-/**
- * The files a shell command writes, as far as its text shows (P05 point 0.14): redirections
- * (`>`, `>>`), and the commands that write or remove the files they name (`tee`, `touch`, `rm`,
- * `mv`, `cp`, `sed -i`, PowerShell's `Set-Content`, `Out-File` and the like), in the command and in
- * each quoted script inside it (`bash -lc '…'`, `powershell -Command "…"`). Anything else it
- * writes isn't shown, so a change it makes counts as made outside.
- */
-function commandWrites(command: string): string[] {
-  const found = new Set<string>();
-  const texts = [command];
-  for (let at = 0; at < texts.length && at < 20; at++) {
-    const text = texts[at]!;
-    for (const quoted of text.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
-      const inner = quoted[1] ?? quoted[2] ?? '';
-      if (/\s/.test(inner)) texts.push(inner);
-    }
-    for (const match of text.matchAll(/(?<![<>&\d])>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>()'"]+)/g)) {
-      const target = unquote(match[1]!);
-      if (!NOT_A_FILE.test(target)) found.add(target);
-    }
-    // Words, quoted ones whole, split into commands at `;`, `&&`, `||`, `|` and line ends.
-    const segments: string[][] = [[]];
-    for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^\s;|"']+/g)) {
-      if (/^(?:&&|\|\||[;|\n])$/.test(token)) segments.push([]);
-      else segments.at(-1)!.push(token);
-    }
-    for (const words of segments) {
-      const verb = unquote(words[0] ?? '')
-        .replace(/^\(+/, '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/\.exe$/i, '')
-        .toLowerCase();
-      const args = words.slice(1).filter((word) => !word.includes('>'));
-      const files = args.filter((word) => !word.startsWith('-')).map(unquote);
-      if (WRITES_EACH.has(verb)) {
-        for (const file of files) found.add(file);
-      } else if (WRITES_LAST.has(verb) && files.length >= 2) {
-        found.add(files.at(-1)!);
-      } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => /^-[a-z]*i/i.test(a))) {
-        if (files.length >= 2) found.add(files.at(-1)!);
-      } else if (WRITES_PATH.has(verb)) {
-        const option = args.findIndex((word) => PATH_OPTIONS.has(word.toLowerCase()));
-        const named =
-          option >= 0
-            ? args[option + 1]
-            : args.find((word, i) => {
-                const before = args[i - 1]?.toLowerCase();
-                return !word.startsWith('-') && (!before?.startsWith('-') || SWITCHES.has(before));
-              });
-        if (named !== undefined) found.add(unquote(named));
-        if (verb === 'move-item' || verb === 'mi') {
-          const to = args.findIndex((word) => word.toLowerCase() === '-destination');
-          if (to >= 0 && args[to + 1]) found.add(unquote(args[to + 1]!));
-        }
-      }
-    }
-  }
-  return [...found].filter((file) => file !== '');
-}
-
 /** Claude Code's tools that write the file they name (P05 point 0.14). */
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -829,7 +731,8 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
           kind: command ? 'command' : 'tool',
           text: clip(`${name}: ${command ? String(input.command) : JSON.stringify(input)}`),
         };
-        const writes = command ? commandWrites(String(input.command)) : toolWrites(name, input);
+        const writes = command ? [] : toolWrites(name, input);
+        if (command) action.command = String(input.command);
         if (writes.length > 0) action.writes = writes;
         turn.actions.push(action);
       } else if (item.type === 'text' && event.type === 'assistant') {
@@ -1022,55 +925,6 @@ export function cleanup(run: RunSpec): ToolSteps {
   return { files: PROJECTS.map((dir) => ({ dir, depth: 2, removeEmpty: true })) };
 }
 
-/** An interactive session's record (P11 point 0.6): its transcript, named after the session. */
-export function sessionRecord(): ToolSteps {
-  return { files: PROJECTS.map((dir) => ({ dir, depth: 2 })) };
-}
-
-/** Tokens per assistant message in a transcript; one message's lines repeat its usage. */
-function transcriptUsage(files: AfterTurnInput['files']): Record<string, number> {
-  const amounts = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
-  const seen = new Set<string>();
-  for (const file of files.filter((one) => one.path.endsWith('.jsonl'))) {
-    for (const line of file.content.split('\n')) {
-      if (!line.startsWith('{')) continue;
-      let entry: { type?: string; message?: { id?: string; usage?: Record<string, number> } };
-      try {
-        entry = JSON.parse(line) as typeof entry;
-      } catch {
-        continue;
-      }
-      const usage = entry.message?.usage;
-      if (entry.type !== 'assistant' || !usage) continue;
-      const id = entry.message?.id ?? line;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      amounts.input += usage.input_tokens ?? 0;
-      amounts.output += usage.output_tokens ?? 0;
-      amounts.cache_read += usage.cache_read_input_tokens ?? 0;
-      amounts.cache_write += usage.cache_creation_input_tokens ?? 0;
-    }
-  }
-  return amounts;
-}
-
-/** What the session added to its transcript (P11 point 0.6); none when there's none. */
-export function sessionUsage(run: RunSpec, input: SessionRecordInput): Usage {
-  if (!input.after.files.some((one) => one.path.endsWith('.jsonl'))) return null;
-  const after = transcriptUsage(input.after.files);
-  const before = transcriptUsage(input.before.files);
-  const amounts: Record<string, number> = {};
-  for (const [key, value] of Object.entries(after)) {
-    amounts[key] = Math.max(0, value - (before[key as keyof typeof before] ?? 0));
-  }
-  return { unit: 'tokens', source: 'reported', amounts };
-}
-
-/** A headless turn's last answer, for `antctl ask` (P11 point 0.6). */
-export function finalText(output: TurnOutput): ReportText {
-  return parseReport(output);
-}
-
 export function userFiles(): string[] {
   return ['settings.json', 'CLAUDE.md'].flatMap((file) => [
     `\${USERPROFILE}/.claude/${file}`,
@@ -1210,23 +1064,6 @@ export function parseSession(text: string): ParsedSession {
   return session;
 }
 
-/**
- * The main session's folder marked trusted (FR-17.34, ADR-0021): Claude Code asks in a folder it hasn't
- * been told to trust, "No, exit" first. It keeps that per folder in its user config
- * (`~/.claude.json`, under `CLAUDE_CONFIG_DIR` when that's set): `projects.<folder>
- * .hasTrustDialogAccepted`, the folder with forward slashes on Windows (2.1.299).
- */
-export function trustFolder(input: TrustInput): TrustEdit[] {
-  const win = input.platform === 'win32';
-  const sep = win ? '\\' : '/';
-  const dir = input.env.CLAUDE_CONFIG_DIR || input.homedir;
-  const file = `${dir.replace(/[\\/]+$/, '')}${sep}.claude.json`;
-  const folder = win ? input.folder.replace(/\\/g, '/') : input.folder;
-  return [
-    { file, format: 'json', path: ['projects', folder, 'hasTrustDialogAccepted'], value: true },
-  ];
-}
-
 // The module checked against the contract.
 export default {
   ownSetup,
@@ -1251,10 +1088,6 @@ export default {
   parseQuota,
   cleanup,
   userFiles,
-  sessionRecord,
-  sessionUsage,
-  finalText,
   historySource,
   parseSession,
-  trustFolder,
 } satisfies AdapterModule;

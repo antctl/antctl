@@ -320,14 +320,14 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
         ? `fired ${name}: task ${short}\n` +
             `run \`${COMMAND} wait ${short}\` in the background: it comes back with the proposals. Then show the user ` +
             `each one in plain words (what was seen, what it does, who does it, the cost), and run ` +
-            `\`${COMMAND} decide\` with their choice only after their answer.\n`
+            `\`${COMMAND} answer\` with their choice only after their answer.\n`
         : `fired ${name}: task ${short}; its proposals come to your inbox as one request\n`,
     );
     return !(await daemonIsUp(core));
   });
   if (startDaemon) {
     await detach(ctx);
-    ctx.io.stdout('started the daemon, which runs it\n');
+    ctx.io.stdout('started the background helper, which runs it\n');
   }
 }
 
@@ -411,7 +411,6 @@ export const syncCommand: CommandSpec = {
   summary:
     'set this folder up from its history, or sync what is new since its last sync: `sync ["hint"] [--since 14d]` (e.g. when asked to resync)',
   needsHome: true,
-  yours: (_args, options) => options.setupAnswer !== undefined,
   reads: (_args, options) => options.list === true || options.show !== undefined,
   // No `readsSpec`: even its reads start a parts host, so they never go through the daemon.
   terminal: (_args, options) =>

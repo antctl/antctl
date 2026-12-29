@@ -130,7 +130,7 @@ describe('what a person that is on does by itself (P57)', () => {
       const scan = await scanWakes({ ledger, settings: DEFAULT_SETTINGS }, now);
       expect(scan.ready[0]?.kept?.agent).toBe('person:ana');
     });
-    expect(await ok(home, ['status'])).toContain('looks by itself next');
+    expect(await ok(home, ['status', '--all'])).toContain('looks by itself next');
     await ok(home, ['on', 'ana', '--only-wait']);
     expect((await withCore(home, (ledger) => ledger.kept()))[0]?.check).toBeUndefined();
   });

@@ -35,7 +35,6 @@ async function run(ctx: Context, kind: AgentKind, name: string): Promise<void> {
 const kindCommand = (kind: AgentKind): CommandSpec => ({
   name: kind,
   summary: `archive a ${kind} to ${kind === 'person' ? 'persons' : 'processes'}/_retired/ and hand over what it was responsible for`,
-  hardToUndo: true,
   needsHome: true,
   configure(command) {
     command.argument('<name>', `the ${kind}'s name`);

@@ -13,8 +13,11 @@ import { rowDigest, storedRowDigest } from '../src/ledger/canonical.js';
 import { uuidv7 } from '../src/ledger/ids.js';
 import { CHAIN_EVENTS, WORK_EVENTS, openLedger, type Ledger } from '../src/ledger/ledger.js';
 import { loadSqlite } from '../src/ledger/sqlite.js';
-import { SETTINGS_FILE } from '../src/name.js';
+import { SETTINGS_FILE, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { tempDir } from './helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 type Sql = InstanceType<Awaited<ReturnType<typeof loadSqlite>>['DatabaseSync']>;
 

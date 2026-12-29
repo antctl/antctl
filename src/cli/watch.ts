@@ -20,7 +20,7 @@ import type { Ledger, RunRow } from '../ledger/ledger.js';
 import { mustSee, projectOfRun, visibleFor, type Visible } from '../ledger/visible.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
-import { durationText, readDoing } from '../runs/doing.js';
+import { readDoing } from '../runs/doing.js';
 import { readRunLog, runLogFile, runLogGoal, type LoggedAction } from '../runs/logs.js';
 import { renderAction } from '../runs/render.js';
 import { HerdrClient } from '../runtime/herdr/client.js';
@@ -28,6 +28,7 @@ import { findHc, HC } from '../runtime/herdr/detect.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
 import { withLedger } from './open.js';
+import { durationText } from '../units.js';
 
 /** How often the logs and the runs are looked at, in ms. */
 export const WATCH_POLL_MS = 250;
@@ -232,16 +233,10 @@ export interface RunTail {
   lines: string[];
 }
 
-/** How long from `from` to `to` (or now): `40s`, `12m`, `3h 5m`. */
+/** How long from `from` to `to` (or now). */
 function spanText(from: string, to: string | null): string {
-  const seconds = Math.max(
-    0,
-    Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000),
-  );
-  if (!Number.isFinite(seconds)) return 'a while';
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const ms = (to ? Date.parse(to) : Date.now()) - Date.parse(from);
+  return Number.isFinite(ms) ? durationText(ms) : 'a while';
 }
 
 /**

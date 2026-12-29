@@ -66,20 +66,29 @@ export function indexEntries(
 
 /**
  * The index as a start-up context's section (Markdown), the cheap-work rule first; empty when there
- * are no abilities.
+ * are no abilities. An agent that can't give out work (`givesOut` false) gets no rule for it. The
+ * folders that hold the abilities are named once each, not on every line.
  */
-export function indexText(entries: readonly IndexEntry[]): string {
+export function indexText(entries: readonly IndexEntry[], givesOut = true): string {
   if (entries.length === 0) return '';
+  const folders = new Map<string, string[]>();
+  for (const entry of entries) {
+    const own = path.dirname(entry.text);
+    // Every ability is `<name>/ability.md`; one that isn't keeps its whole path.
+    const usual = path.basename(own) === entry.name;
+    const folder = usual ? path.dirname(own) : '';
+    const line = `- ${entry.name}${entry.own ? ' (given to you)' : ''}: ${entry.description}${usual ? '' : ` (full text: ${entry.text})`}`;
+    folders.set(folder, [...(folders.get(folder) ?? []), line]);
+  }
   return [
     '## Abilities',
     '',
-    ...CHEAP_WORK_RULE,
-    '',
-    `Every ability you can be given, one line each; those marked "given to you" are on for you. ${INDEX_RULE}`,
-    '',
-    ...entries.map(
-      (entry) =>
-        `- ${entry.name}${entry.own ? ' (given to you)' : ''}: ${entry.description} (full text: ${entry.text})`,
-    ),
+    ...(givesOut ? [...CHEAP_WORK_RULE, ''] : []),
+    `Every ability you can be given, one line each; those marked "given to you" are on for you. ${INDEX_RULE} It is in \`<name>/${ABILITY_TEXT}\` under the folder its line is listed under.`,
+    ...[...folders].flatMap(([folder, lines]) => [
+      '',
+      ...(folder === '' ? [] : [`In ${folder}:`]),
+      ...lines,
+    ]),
   ].join('\n');
 }

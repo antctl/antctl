@@ -138,7 +138,7 @@ async function trace(ledger: Ledger, run: RunRow): Promise<unknown> {
 
 describe("agents' runs in the daemon's terminal host (FR-11.02; ADR-0032 points 1, 2 and 4)", () => {
   it.skipIf(!HAS_BINARY)(
-    "a native run's launcher runs in a labelled terminal; a console watches it live, and nothing typed reaches it",
+    "a native run's launcher runs in a labelled terminal; a console watches it live, and can't type into it",
     async () => {
       const f = await fleet('fake/wait-go');
       const id = await task(f.home, 'wait for go');
@@ -147,9 +147,7 @@ describe("agents' runs in the daemon's terminal host (FR-11.02; ADR-0032 points 
       );
       // The run's terminal, labelled with the run, its kind and its agent.
       const terminal = await until('its terminal', () =>
-        Promise.resolve(
-          f.daemon.terminals.list().find((one) => one.kind === 'run' && one.labels.run === run.id),
-        ),
+        Promise.resolve(f.daemon.terminals.list().find((one) => one.labels.run === run.id)),
       );
       expect(terminal.labels).toMatchObject({ run: run.id, kind: 'task', person: 'ana' });
       expect(terminal.program).toBe(process.execPath);
@@ -170,10 +168,9 @@ describe("agents' runs in the daemon's terminal host (FR-11.02; ADR-0032 points 
       const attached = await attachTerminal(pipe, {
         terminal: terminal.id,
         caller,
-        cols: 80,
-        rows: 24,
       });
-      expect(attached.typing).toBe(false);
+      // Watching is all it can do: nothing it has types into the terminal.
+      expect(attached).not.toHaveProperty('input');
       const copy = kit.screen({ cols: attached.screen.cols, rows: attached.screen.rows });
       copy.write(attached.screen.data);
       attached.on('output', (data) => copy.write(data));
@@ -188,13 +185,9 @@ describe("agents' runs in the daemon's terminal host (FR-11.02; ADR-0032 points 
             /turn 1 .*started/.test(text()),
         ),
       );
-      // Typing is refused, and the run goes on untouched.
-      const denied = new Promise<string>((resolve) => attached.on('denied', resolve));
-      attached.input('take\r');
-      expect(await denied).toMatch(/watching only|nothing typed/);
+      // Watched, the run goes on untouched.
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect((await f.ledger.run(run.id))!.state).toBe('running');
-      expect(text()).not.toContain('taking this over');
       // The daemon stopping ends the run, and its terminal with it (ADR-0032 point 5).
       const ended = new Promise<unknown>((resolve) => attached.on('end', resolve));
       await f.stop();

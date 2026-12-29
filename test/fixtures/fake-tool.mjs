@@ -321,8 +321,8 @@ process.stdin.on('end', () => {
   const contextText =
     contextFile && existsSync(contextFile) ? readFileSync(contextFile, 'utf8') : '';
   const decide = /fake:decide=([a-z]+)/.exec(`${input}\n${contextText}`)?.[1];
-  const request = /decide ([0-9a-f]{6,}) /.exec(input)?.[1];
-  if (decide && request) antctl(['decide', request, decide]);
+  const request = /antctl answer ([0-9a-f]{6,}) /.exec(input)?.[1];
+  if (decide && request) antctl(['answer', request, decide]);
   // `fake:server`: leaves a build server running, its pid beside its sessions in `server.pid`.
   if (/fake:server\b/.test(input) && sessions) {
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], {

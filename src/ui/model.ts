@@ -20,6 +20,7 @@ import {
 } from '../tree/build.js';
 import { COMMAND, WORDMARK } from '../name.js';
 import { fitLine, lineWidth, textWidth } from './lines.js';
+import { shortDuration } from '../units.js';
 
 /** The pager row's id, and how many older roots a page shows (P45). */
 export const PAGER = 'pager:roots';
@@ -472,28 +473,12 @@ const nameOf = (data: TreeData, id: string | null): string => {
   return node ? rowName(node) : 'an agent';
 };
 
-/** `12m`, `1h 5m` between two ISO times (or until `now`). */
-export function spanText(from: string | null, to: string | null, now: string): string {
-  if (from === null) return '';
-  const ms = Date.parse(to ?? now) - Date.parse(from);
-  if (!Number.isFinite(ms)) return '';
-  const m = Math.max(0, Math.floor(ms / 60_000));
-  if (m < 1) return '<1m';
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
-}
-
 /** A span in one human unit: `16s`, `4m`, `5h`, `2d` (P42 point 1). */
 export function durationText(from: string | null, to: string | null, now: string): string {
   if (from === null) return '';
   const ms = Date.parse(to ?? now) - Date.parse(from);
   if (!Number.isFinite(ms)) return '';
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86_400)}d`;
+  return shortDuration(ms);
 }
 
 export { agoText } from './ago.js';
@@ -541,7 +526,7 @@ export const STATE_WORDS: { icon: string; word: string; tone: Tone; means: strin
     icon: '?',
     word: 'waits',
     tone: 'wait',
-    means: 'needs your answer; it went to the session its work came from',
+    means: 'waits for your answer; it went to the session its work came from',
   },
   { icon: '!', word: 'held', tone: 'wait', means: 'a flow run held until you go on or stop it' },
   { icon: '◌', word: 'on', tone: 'accent', means: 'stays on: it waits, and nothing runs' },
@@ -720,9 +705,86 @@ export function answerIn(data: TreeData, question: string | null | undefined): s
   const session = data.questions.find((q) => q.id === question)?.session ?? null;
   const root = session === null ? undefined : data.roots.find((r) => r.session?.id === session);
   return root === undefined
-    ? 'no session is open to answer it'
+    ? 'open a session in this folder to answer'
     : `answer in '${root.session?.name ?? root.label}'`;
 }
+
+/** A held flow run: it waits until you say how it goes on. */
+export const isHeld = (node: TreeNode): boolean =>
+  node.kind === 'flow-run' && node.flow?.waitingFor?.startsWith('held') === true;
+
+/** The latest step a run entered. */
+export function lastStep(data: TreeData, run: TreeNode): TreeNode | undefined {
+  return (childrenOf(data).get(run.id) ?? []).reduce<TreeNode | undefined>(
+    (a, b) => (a === undefined || (b.flow?.seq ?? 0) > (a.flow?.seq ?? 0) ? b : a),
+    undefined,
+  );
+}
+
+/** A command step that didn't pass: what it printed matters at its end. */
+export const failedCommand = (node: TreeNode): boolean =>
+  node.flow?.command != null &&
+  (node.state === 'failed' || node.flow.answer === 'error' || node.flow.answer === 'fail');
+
+/**
+ * Why a held run waits, in a few words, from the run's own facts (never from the stored question,
+ * which may carry commands): `lint failed (exit 3)`.
+ */
+export function heldReason(data: TreeData, run: TreeNode): string {
+  const flow = run.flow!;
+  const step = lastStep(data, run);
+  const name = step?.flow?.step ?? flow.step ?? 'the run';
+  // `held: <why> at <step>`, as the run's row carries it.
+  let why = (flow.waitingFor ?? '').replace(/^held:?\s*/, '');
+  if (flow.step !== null && why.endsWith(` at ${flow.step}`)) {
+    why = why.slice(0, -` at ${flow.step}`.length);
+  } else if (why === `at ${flow.step ?? ''}`) why = '';
+  const failure = step?.failure ?? '';
+  const failed = step !== undefined && (step.state === 'failed' || step.flow?.answer === 'error');
+  const exit = /\bexit (-?\d+)\b/.exec(failure)?.[1];
+  if (step?.flow?.command != null && failed && exit !== undefined) {
+    return `${name} failed (exit ${exit})`;
+  }
+  if (why === 'needs-decision') return `${name} needs a decision`;
+  if (why === 'blocked') return `${name} is blocked`;
+  if (why === 'timeout') return `${name} ran past its time`;
+  if (why === 'step-missing') return `the step to go on at after ${name} is missing`;
+  if (failed && failure !== '') return `${name} failed: ${failure}`;
+  return why === '' ? `${name} is held` : `${name}: ${why}`;
+}
+
+/** A question in one line, who asks first, with no command in it; a held run's is its reason. */
+export function questionWords(data: TreeData, question: { from: string; text: string }): string {
+  const node = nodeOf(data, question.from);
+  if (node && isHeld(node)) {
+    const n = node.flow!.n == null ? '' : ` #${node.flow!.n}`;
+    return `${node.flow!.name}${n}: ${heldReason(data, node)}`;
+  }
+  return `${askerOf(data, question.from)}: ${withoutCommand(question.text).split(/\r?\n/)[0] ?? ''}`;
+}
+
+/** A question as stored, without the closing `Answer with …` some carry: you answer in your session. */
+export const withoutCommand = (text: string): string =>
+  text.replace(/\s*Answer with `[^`]*`\.?\s*$/, '');
+
+/** The ended work under a root that waits for you to accept, retry or drop it. */
+export function toDecideIn(data: TreeData, ids: ReadonlySet<string>): number {
+  return data.toDecide.filter((one) => ids.has(one.task)).length;
+}
+
+/** `1 to decide`. */
+export const decideText = (n: number): string => `${n} to decide`;
+
+/** Every task or run under the root `id`, by id. */
+export const idsUnder = (data: TreeData, id: string): Set<string> =>
+  new Set(below(data, id).map((n) => n.id));
+
+/** A folder written one way, to see whether two are the same. */
+const folderKey = (folder: string): string => {
+  const path = folder.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[A-Za-z]:/.test(path) ? path.toLowerCase() : path;
+};
+export const sameFolder = (a: string, b: string): boolean => folderKey(a) === folderKey(b);
 
 /**
  * A work row's second line, dim under the first (P42 point 1): when it started and ended, what
@@ -733,6 +795,7 @@ export function secondLine(data: TreeData, row: Row): string {
   if (row.root !== undefined) {
     const s = row.root.session;
     const badges = rootBadges(data, row.root.id);
+    const decide = toDecideIn(data, idsUnder(data, row.root.id));
     const parts = [
       ...(s === null ? [] : [spanClock(s.started, s.alive ? null : s.ended, data.now)]),
       ...(s === null || s.alive
@@ -741,6 +804,7 @@ export function secondLine(data: TreeData, row: Row): string {
           ? [s.left === null ? 'closed' : `left ${at(s.left)}`]
           : []),
       ...(badges.waits > 0 ? [waitsText(badges.waits)] : []),
+      ...(decide > 0 ? [decideText(decide)] : []),
       ...(badges.working > 0 ? [`${badges.working} working`] : []),
       ...(badges.queued > 0 ? [`${badges.queued} queued`] : []),
       ...(badges.on > 0 ? [`${badges.on} on`] : []),
@@ -766,6 +830,8 @@ export function secondLine(data: TreeData, row: Row): string {
   const rootOf = data.roots.find((r) => r.id === n.root);
   const rootStarter = rootOf === undefined ? 'your session' : rootOf.label;
   const by = (): string[] => {
+    // A step stands under its run: that its flow started it needs no words.
+    if (n.kind === 'flow-step') return [];
     const starter = startedBy(data, n);
     return starter === rootStarter ? [] : [`by ${starter}`];
   };
@@ -887,6 +953,8 @@ const SUGGEST_BUTTON = '[ Suggest flows ]';
 /** The header line, and the columns of its Setup button, counted from 0, up to not including `to`. */
 export interface Header {
   line: Line;
+  /** The columns of `N wait for you`, when something does. */
+  waits?: Area;
   button?: { from: number; to: number };
   /** The columns of its Suggest flows button. */
   suggest?: { from: number; to: number };
@@ -907,6 +975,8 @@ export function headerLine(
   setup = false,
   suggest = false,
   stopped = false,
+  // Nothing runs, waits its turn or is scheduled: a stopped helper asks for nothing.
+  idle = false,
 ): Header {
   const name: Line = [
     { t: WORDMARK[0], tone: 'text', bold: true },
@@ -914,12 +984,19 @@ export function headerLine(
     { t: '  ' },
     { t: folderName(folder), bold: true },
   ];
-  const left: Line = [...name, ...projectWords(data, folder), { t: `  ${folder}`, tone: 'dim' }];
-  if (!data) return { line: fitLine(left, width) };
+  const short: Line = [...name, ...projectWords(data, folder)];
+  // The folder's path only where all of it fits: a cut one says nothing.
+  const withPath = (room: number): Line => {
+    const long: Line = [...short, { t: `  ${folder}`, tone: 'dim' }];
+    return lineWidth(long) <= room ? long : short;
+  };
+  if (!data) return { line: fitLine(withPath(width), width) };
   const f = headerFacts(data);
   // How many of the things a narrow window gives up are gone: in this order, the update notice, the
   // tokens, the clock, the session count, the long wait text, the long warning, the queued count,
   // the working count.
+  // With nothing run in the folder there is nothing to count.
+  const fresh = data.nodes.length === 0;
   const rightSide = (gone: number): Line => {
     const queued = f.queued > 0 && gone < 7 ? ` · ${f.queued} queued` : '';
     const answer = f.waiting > 0 && gone < 5 ? ' · answer in the session named on each' : '';
@@ -931,13 +1008,13 @@ export function headerLine(
             tone: 'bad',
           },
         ]
-      : daemon === false
+      : daemon === false && !(idle && f.working === 0 && f.queued === 0)
         ? [{ t: `  ⚠ helper off${gone < 6 ? `: ${COMMAND} daemon --detach` : ''}`, tone: 'bad' }]
         : [];
     // `N working` is what really runs; `N wait for you` what needs you now, answered in the session
     // each went to (P41 point 1, P42 point 3, P46 point 3).
     const right: Line = [
-      ...(gone >= 4
+      ...(gone >= 4 || (fresh && f.open === 0)
         ? []
         : [
             f.open > 0
@@ -946,10 +1023,21 @@ export function headerLine(
           ]),
       // With the session count gone, the warning moves behind what waits.
       ...(gone >= 4 ? [] : warning),
-      ...(gone >= 8 ? [] : [{ t: `  ${f.working} working${queued}`, tone: 'run' as const }]),
-      { t: `  ${waitsText(f.waiting)}${answer}`, tone: f.waiting > 0 ? 'wait' : 'muted' },
+      ...(gone >= 8 || fresh
+        ? []
+        : [{ t: `  ${f.working} working${queued}`, tone: 'run' as const }]),
+      ...(fresh
+        ? []
+        : [
+            {
+              t: `  ${waitsText(f.waiting)}${answer}`,
+              tone: f.waiting > 0 ? ('wait' as const) : ('muted' as const),
+            },
+          ]),
       ...(gone >= 4 ? warning : []),
-      ...(gone >= 2 ? [] : [{ t: `  ${tokensText(f.tokens)} tokens`, tone: 'muted' as const }]),
+      ...(gone >= 2 || fresh
+        ? []
+        : [{ t: `  ${tokensText(f.tokens)} tokens`, tone: 'muted' as const }]),
       ...(update === undefined || gone >= 1
         ? []
         : [{ t: `  update: ${update}`, tone: 'muted' as const }]),
@@ -961,7 +1049,7 @@ export function headerLine(
     ];
     // Whatever comes first starts without the gap before it.
     const [first, ...rest] = right;
-    return [{ ...first!, t: first!.t.trimStart() }, ...rest];
+    return first === undefined ? [] : [{ ...first, t: first.t.trimStart() }, ...rest];
   };
   let gone = 0;
   let right = rightSide(gone);
@@ -969,15 +1057,30 @@ export function headerLine(
     right = rightSide(++gone);
   }
   const room = Math.max(0, width - lineWidth(right) - 1);
-  const line = fitLine([...fitLine(left, room), { t: ' ' }, ...right], width);
-  if (!setup) return { line };
-  const place = (text: string): { from: number; to: number } | undefined => {
+  const line = fitLine([...fitLine(withPath(room), room), { t: ' ' }, ...right], width);
+  const place = (text: string): Area | undefined => {
     const at = right.findIndex((s) => s.t === text);
     const from = room + 1 + lineWidth(right.slice(0, at));
     return at < 0 ? undefined : { from, to: from + textWidth(text) };
   };
+  // Counted past the gap before the words, and without the hint after them.
+  const counted = right.find((s) => s.t.trimStart().startsWith(waitsText(f.waiting)));
+  const whole = f.waiting > 0 && counted ? place(counted.t) : undefined;
+  const lead = counted ? textWidth(counted.t) - textWidth(counted.t.trimStart()) : 0;
+  const waits = whole && {
+    from: whole.from + lead,
+    to: whole.from + lead + textWidth(waitsText(f.waiting)),
+  };
+  const found = waits ? { waits } : {};
+  if (!setup) return { line, ...found };
   const first = place(SUGGEST_BUTTON);
-  return { line, button: place(SETUP_BUTTON)!, ...(first ? { suggest: first } : {}) };
+  return { line, ...found, button: place(SETUP_BUTTON)!, ...(first ? { suggest: first } : {}) };
+}
+
+/** Where the header's `N wait for you` stands, from column `from` up to `to`, counted from 0. */
+export interface Area {
+  from: number;
+  to: number;
 }
 
 /** Where a jump to what waits for you lands, and what has to open for it to show. */
@@ -991,19 +1094,23 @@ export interface Jump {
 }
 
 /**
- * The first row that waits for you, with the folds above it opened, the hidden rows shown when it
- * is one of them, and as many pages of older sessions as it takes. Undefined when nothing waits.
+ * The next row that waits for you after the row `after` (the first, without one, and again after
+ * the last), with the folds above it opened, the hidden rows shown when it is one of them, and as
+ * many pages of older sessions as it takes. Undefined when nothing waits.
  */
-export function firstWaiting(
+export function nextWaiting(
   data: TreeData,
   folded: ReadonlySet<string>,
   hide: ReadonlySet<string>,
   showHidden: boolean,
   pages: number,
+  after = '',
 ): Jump | undefined {
   const find = (hidden: boolean) => {
     const all = rowsOf(data, new Set(), hide, hidden);
-    const row = all.find((r) => r.node !== undefined && waitsNow(r.node));
+    const from = all.findIndex((r) => r.id === after);
+    const waits = (r: Row): boolean => r.node !== undefined && waitsNow(r.node);
+    const row = all.find((r, i) => i > from && waits(r)) ?? all.find(waits);
     return row && { all, row, hidden };
   };
   const found = find(showHidden) ?? find(true);
@@ -1041,59 +1148,31 @@ function underText(nodes: readonly TreeNode[]): string {
   return `${agents.length} agent${agents.length === 1 ? '' : 's'}: ${[...parts, ...flows].join(', ')}`;
 }
 
-/** A root: who it is, what is under it, what waits, and for a session what it must answer (P40 point 1, P46). */
+/** A root in three lines: since when, what is under it, what waits for you. */
 export function rootSummary(data: TreeData, root: TreeRoot): { label: string; value: string }[] {
   const mine = data.nodes.filter((n) => n.root === root.id);
-  const ids = new Set(mine.map((n) => n.id));
-  const asking = data.questions.filter((q) => ids.has(q.from));
-  const running = mine.filter((n) => n.kind !== 'flow-run' && n.state === 'working').length;
-  const here =
-    root.session === null
-      ? []
-      : data.questions.filter((q) => q.to === TO_YOU && q.session === root.session!.id);
+  const badges = rootBadges(data, root.id);
+  const decide = toDecideIn(data, new Set(mine.map((n) => n.id)));
+  const s = root.session;
+  const since =
+    s === null
+      ? root.label
+      : [
+          spanClock(s.started, s.alive ? null : s.ended, data.now),
+          s.tool.replace(/-(code|cli)$/, ''),
+          s.left !== null ? 'left' : s.alive ? 'open' : 'closed',
+        ].join(' · ');
   return [
-    ...(root.session === null
-      ? [{ label: 'started by', value: root.label }]
-      : [
-          {
-            label: 'session',
-            value: `${root.session.tool.replace(/-(code|cli)$/, '')} · ${root.current ? 'this session · ' : ''}${root.session.left !== null ? 'left' : root.session.alive ? 'open' : 'closed'}`,
-          },
-        ]),
-    ...(root.folder === null ? [] : [{ label: 'folder', value: root.folder }]),
-    ...(root.process === null ? [] : [{ label: 'process', value: root.process }]),
-    ...(root.session === null
-      ? []
-      : [
-          {
-            label: 'since',
-            value: spanClock(
-              root.session.started,
-              root.session.alive ? null : root.session.ended,
-              data.now,
-            ),
-          },
-        ]),
+    { label: s === null ? 'started by' : 'since', value: since },
     { label: 'under it', value: underText(mine) },
-    { label: 'running', value: String(running) },
     {
-      label: 'waiting',
+      label: 'waits',
       value:
-        asking.length === 0
-          ? 'nothing'
-          : `${asking.length} question${asking.length === 1 ? '' : 's'}`,
+        [
+          ...(badges.waits > 0 ? [`${badges.waits} for you`] : []),
+          ...(decide > 0 ? [decideText(decide)] : []),
+        ].join(' · ') || 'nothing',
     },
-    ...(root.session === null || !root.session.alive
-      ? []
-      : [
-          {
-            label: 'answers',
-            value:
-              here.length === 0
-                ? 'none waiting for you here'
-                : `${here.length} waiting for you here`,
-          },
-        ]),
   ];
 }
 
@@ -1222,6 +1301,15 @@ export function keyHints(
   ];
 }
 
+/** The keys in the bar of the first screen, before anything has run in the folder. */
+export function firstHints(setup: boolean): { key: string; label: string; right?: boolean }[] {
+  return [
+    ...(setup ? [{ key: 'tab', label: 'setup', right: true }] : []),
+    { key: '?', label: 'help', right: true },
+    { key: 'q', label: 'close', right: true },
+  ];
+}
+
 /** The keys in the bar while the help is open. */
 export function helpHints(setup: boolean): { key: string; label: string; right?: boolean }[] {
   return [
@@ -1238,6 +1326,7 @@ export const HELP_LINES: [string, string][] = [
   ['enter', "what it said and did, or a command step's output, full size; esc goes back"],
   ['t', 'open or close every `▸ N tool uses` of the agent; a click opens one'],
   ['s', 'stop the agent, or the flow run, and everything under it (not on a group row)'],
+  ['w', 'go to the next row that waits for you (or click `N wait for you`)'],
   ['pgup pgdn', 'page the tree by a screen (the full-size view after enter: scroll it)'],
   ['[ ]', 'scroll the right side (the wheel over it too)'],
   ['home end', 'the first and the last row (g and G do the same)'],
@@ -1289,13 +1378,4 @@ export function geometry(cols: number, rows: number, zoom: boolean): Geometry {
     ? { x: 1, y: bodyY + leftH, w: cols, h: bh - leftH }
     : { x: leftW + 2, y: bodyY, w: cols - leftW - 1, h: bh };
   return { cols, rows, stacked, tree, live, zoom };
-}
-
-/** The window of `count` rows that keeps `at` in view, from a first row `top`. */
-export function scrollTop(top: number, at: number, height: number, count: number): number {
-  if (count <= height) return 0;
-  let t = Math.min(top, count - height);
-  if (at < t) t = at;
-  if (at >= t + height) t = at - height + 1;
-  return Math.max(0, t);
 }

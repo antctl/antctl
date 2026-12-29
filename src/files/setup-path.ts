@@ -8,7 +8,7 @@ import { APP_DIR } from '../app.js';
 import { RefusedError } from '../errors.js';
 import { nestDir } from '../home/home.js';
 import { COMMAND } from '../name.js';
-import { folderWithin } from '../sessions/outside.js';
+import { folderWithin } from './folders.js';
 
 /** What a setup path is checked against: the command's folder, its colony and environment. */
 export interface SetupPlace {

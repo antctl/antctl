@@ -39,10 +39,6 @@ export function manifestFile(kind: Kind): string {
   return `${kind}.toml`;
 }
 
-export function isKind(value: string): value is Kind {
-  return (KINDS as readonly string[]).includes(value);
-}
-
 /** The kind whose folder is `folder` (e.g. `adapters`), if any. */
 export function kindOfFolder(folder: string): Kind | undefined {
   return KINDS.find((kind) => KIND_FOLDERS[kind] === folder);

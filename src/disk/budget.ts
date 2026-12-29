@@ -13,7 +13,8 @@ import { treeInput } from '../limits/check-data.js';
 import { bytes } from '../limits/keys.js';
 import type { Settings } from '../settings/settings.js';
 import { choiceOf, handedFrom, personWorktreePath, worktreeDir } from '../worktrees/worktrees.js';
-import { sizeText, type DiskUse } from './measure.js';
+import type { DiskUse } from './measure.js';
+import { sizeText } from '../units.js';
 
 /** A budget that's used up: which, how much, and why in one line. */
 export interface DiskOver {

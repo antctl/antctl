@@ -28,9 +28,12 @@ import {
   openLedger,
   type Ledger,
 } from '../src/ledger/ledger.js';
-import { SETTINGS_FILE } from '../src/name.js';
+import { SETTINGS_FILE, NO_DISK_WAIT_ENV } from '../src/name.js';
 import { tokenForTurn } from '../src/runs/token.js';
 import { REPO_DIR, tempDir } from './helpers.js';
+
+// Keeps the full disk wait: this file is about what survives (crashes, locks, snapshots).
+delete process.env[NO_DISK_WAIT_ENV];
 
 const children: ChildProcess[] = [];
 afterEach(async () => {

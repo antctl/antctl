@@ -742,7 +742,7 @@ function checkStep(c: Checker, step: ParsedStep, ids: string[]): void {
       step,
       'timeout',
       `\`timeout.after\` = ${JSON.stringify(after)} ${UNREAD_TIME}`,
-      'write a number and a unit, e.g. `30s`, `15m`, `24h`, `2d` or `1w`',
+      'write a number and a unit (ms, s, m, h, d or w), e.g. `30s`, `15m`, `24h`, `2d` or `1w`',
     );
   }
 

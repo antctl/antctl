@@ -15,13 +15,8 @@ import { describe, expect, it } from 'vitest';
 import { APP_DIR } from '../src/app.js';
 import { EXIT, RefusedError } from '../src/errors.js';
 import { FileError } from '../src/files/file-error.js';
-import { LastValid, tomlFile } from '../src/files/last-valid.js';
-import {
-  formatMarkdown,
-  parseMarkdown,
-  readMarkdownFile,
-  writeMarkdownFile,
-} from '../src/files/markdown.js';
+import { caseless, folderWithin } from '../src/files/folders.js';
+import { parseMarkdown } from '../src/files/markdown.js';
 import { decodeText, readTextFile } from '../src/files/text.js';
 import { loadTomlFile, parseToml } from '../src/files/toml.js';
 import { editTomlFile, setTomlValue } from '../src/files/toml-edit.js';
@@ -69,6 +64,24 @@ async function fileError(fn: () => unknown): Promise<FileError> {
   }
   throw new Error('expected a FileError');
 }
+
+describe('one comparison of folders', () => {
+  it('knows which systems tell /Shop from /shop', () => {
+    expect([caseless('linux'), caseless('win32'), caseless('darwin')]).toEqual([false, true, true]);
+  });
+
+  it('compares by the rules of the paths given: Linux’s keep the case, Windows’ don’t', () => {
+    // On macOS the POSIX paths are this system's own, which compares without case.
+    expect(folderWithin('/work/Shop/a', '/work/shop', path.posix)).toBe(
+      process.platform === 'darwin',
+    );
+    expect(folderWithin('/work/shop/a', '/work/shop', path.posix)).toBe(true);
+    expect(folderWithin('C:\\Work\\Shop\\a', 'c:\\work\\shop', path.win32)).toBe(true);
+    expect(folderWithin('C:\\work\\shop2', 'C:\\work\\shop', path.win32)).toBe(false);
+    expect(folderWithin('/work/shop', '/work/shop', path.posix)).toBe(true);
+    expect(folderWithin('/work', '/work/shop', path.posix)).toBe(false);
+  });
+});
 
 describe('TOML files with a schema (ADR-0005)', () => {
   it('loads a good file', async () => {
@@ -219,38 +232,6 @@ describe('encoding (ADR-0005)', () => {
   });
 });
 
-describe('the last valid version stays in use (ADR-0005)', () => {
-  it('returns the last valid value with the error, until the file is fixed', async () => {
-    const file = write(tempDir(), 'antctl.toml', GOOD);
-    const settings = tomlFile(file, SettingsSchema);
-    expect((await settings.read()).value?.quiet_minutes).toBe(10);
-
-    writeFileSync(file, GOOD.replace('quiet_minutes = 10', 'quiet_minutes = = 5'));
-    const broken = await settings.read();
-    expect(broken.value?.quiet_minutes).toBe(10);
-    expect(broken.error).toBeInstanceOf(FileError);
-    expect(broken.error?.message).toContain('line 2, key quiet_minutes');
-
-    writeFileSync(file, GOOD.replace('quiet_minutes = 10', 'quiet_minutes = 5'));
-    expect(await settings.read()).toEqual({
-      value: expect.objectContaining({ quiet_minutes: 5 }),
-      error: undefined,
-    });
-  });
-
-  it('has no value when the file was never valid', async () => {
-    const settings = tomlFile(path.join(tempDir(), 'missing.toml'), SettingsSchema);
-    const result = await settings.read();
-    expect(result.value).toBeUndefined();
-    expect(result.error?.message).toContain('the file is missing');
-  });
-
-  it('lets unexpected errors through', async () => {
-    const loader = new LastValid(() => Promise.reject(new TypeError('bug')));
-    await expect(loader.read()).rejects.toThrow(TypeError);
-  });
-});
-
 describe('editing keeps your comments (ADR-0005)', () => {
   it('changes a value in place, keeping every comment and line', () => {
     const edited = setTomlValue(GOOD, ['quiet_minutes'], 15);
@@ -323,14 +304,6 @@ describe('Markdown with TOML front matter (ADR-0005)', () => {
   const LessonSchema = v.object({ status: v.string(), person: v.string() });
   const LESSON = '+++\nstatus = "new"\nperson = "coder"\n+++\n# Use the fast lane\n\nBody.\n';
 
-  it('reads front matter and body', async () => {
-    const file = write(tempDir(), 'lesson.md', LESSON);
-    expect(await readMarkdownFile(file, LessonSchema)).toEqual({
-      data: { status: 'new', person: 'coder' },
-      body: '# Use the fast lane\n\nBody.\n',
-    });
-  });
-
   it('reads a file without front matter, and CRLF', () => {
     expect(parseMarkdown('# Title\n', 'a.md')).toEqual({ data: undefined, body: '# Title\n' });
     expect(
@@ -371,18 +344,6 @@ describe('Markdown with TOML front matter (ADR-0005)', () => {
     expect(yaml).toMatchObject({ line: 1, detail: expect.stringContaining('YAML') });
     expect(yaml?.fix).toBe('write it as TOML between +++ lines');
     expect(() => parseMarkdown('+++\nstatus = "new"\n', 'l.md')).toThrow(/no closing \+\+\+/);
-  });
-
-  it('writes front matter and body that read back the same', async () => {
-    const file = path.join(tempDir(), 'lesson.md');
-    const at = new Date('2026-12-08T10:00:00Z');
-    await writeMarkdownFile(file, { status: 'new', person: 'coder', date: at }, '# Title\n');
-    const text = readFileSync(file, 'utf8');
-    expect(text.startsWith('+++\nstatus = "new"\n')).toBe(true);
-    const back = await readMarkdownFile(file);
-    expect(back.body).toBe('# Title\n');
-    expect((back.data?.date as Date).toISOString()).toBe(at.toISOString());
-    expect(formatMarkdown(undefined, 'plain\n')).toBe('plain\n');
   });
 });
 

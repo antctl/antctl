@@ -137,7 +137,7 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
   const flow = entry ? await ledger.flowRun(entry.run) : undefined;
   const held =
     entry && flow?.state === 'running'
-      ? `flow run ${flow.id} holds at step ${entry.step}; \`${COMMAND} flow answer ${flow.id} <step>\` goes on`
+      ? `flow run ${flow.id} holds at step ${entry.step}; \`${COMMAND} answer ${flow.id} <step>\` goes on`
       : undefined;
   const stopped = await ledger.stopTask(id, why);
   if (task && held === undefined) await tellParent(ledger, task, partLines.length);
@@ -170,8 +170,6 @@ async function resume(ctx: Context, options: { why?: string }): Promise<void> {
 
 export const stopCommand: CommandSpec = {
   name: 'stop',
-  // A console key running it shows it and waits for Enter: a stopped run doesn't come back.
-  hardToUndo: true,
   summary: 'stop a task and every task under it, or everything with --all (any agent or you)',
   needsHome: true,
   configure(command) {
@@ -191,9 +189,6 @@ export const stopCommand: CommandSpec = {
 
 export const resumeCommand: CommandSpec = {
   name: 'resume',
-  // Yours after your own `stop --all`, or for an agent you paused (FR-03.23); whose stop or pause
-  // it was isn't known before it runs.
-  yours: true,
   summary:
     'start things again after stop --all, or let a paused agent run (yours only after your own)',
   needsHome: true,

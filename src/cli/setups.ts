@@ -380,8 +380,6 @@ const useCommand: CommandSpec = {
   name: 'use',
   summary: "make a ready setup's persons, processes and flows, all or none",
   needsHome: true,
-  yours: true,
-  hardToUndo: true,
   configure: choices,
   async run(ctx, args, options) {
     await runUse(ctx, String(args[0]), options);

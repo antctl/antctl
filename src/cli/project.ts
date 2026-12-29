@@ -28,9 +28,8 @@ import { projectFiles } from '../agents/project.js';
 import { editTomlFile } from '../files/toml-edit.js';
 import { writeTextFile } from '../files/write.js';
 import { writeRecorded } from '../history/recorder.js';
-import { keptUse, sizeText } from '../disk/measure.js';
+import { keptUse } from '../disk/measure.js';
 import { nestDir } from '../home/home.js';
-import { folderWithin } from '../sync/proposals.js';
 import { localMinute } from '../ui/ago.js';
 import { AppError, UsageError } from '../errors.js';
 import type { Ledger, ProjectRow } from '../ledger/ledger.js';
@@ -50,6 +49,8 @@ import { shortId } from './ids.js';
 import { redactionNotices, withLedger } from './open.js';
 import { withReadLedger } from './read-ledger.js';
 import { table } from './status.js';
+import { folderWithin } from '../files/folders.js';
+import { sizeText } from '../units.js';
 
 /**
  * Refuses a project folder that is the nest or inside it, as for your colony; a folder below your

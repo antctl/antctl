@@ -10,8 +10,11 @@ import {
   below,
   headerFacts,
   headerLine,
+  heldReason,
   herdrStateOf,
   lookOf,
+  nextWaiting,
+  questionWords,
   rootBadges,
   rootSummary,
   rowsOf,
@@ -313,6 +316,49 @@ describe('how ended agents and steps read in the tree', () => {
     expect(line('q-held', null)).toMatch(/^q-held from flow ship: Go on\?/);
     expect(line('q-step', 's1')).toMatch(/^q-step from step check of flow ship: Go on\?/);
     expect(line('q-ana', 'ana')).toMatch(/^q-ana from ana: Go on\?/);
+  });
+
+  it('says why a held run waits from its facts: the step that failed and its exit code', () => {
+    const run = node('run', null, {
+      kind: 'flow-run',
+      state: 'asking',
+      running: false,
+      flow: {
+        ...flowInfo()!,
+        step: 'lint',
+        waitingFor: 'held: the command exited with an error code at lint',
+      },
+    });
+    const lint = node('s1', 'run', {
+      kind: 'flow-step',
+      state: 'done',
+      failure: 'exit 3',
+      flow: { ...flowInfo('error')!, step: 'lint', command: 'npm run lint' },
+    });
+    const tree = data([run, lint]);
+    expect(heldReason(tree, run)).toBe('lint failed (exit 3)');
+    expect(questionWords(tree, { from: 'run', text: 'flow ship holds' })).toBe(
+      'ship #1: lint failed (exit 3)',
+    );
+  });
+
+  it('jumps to the next row that waits for you, opening what is above it (the w key)', () => {
+    const waits = (id: string, parent: string | null): TreeNode =>
+      node(id, parent, { state: 'asking', running: false, waitsForYou: true });
+    const tree = data([node('p', null), waits('w1', 'p'), waits('w2', null)]);
+    const none = new Set<string>();
+    const first = nextWaiting(tree, new Set([ROOT.id, 'p']), none, false, 0)!;
+    expect(first.opened).toEqual(expect.arrayContaining([ROOT.id, 'p']));
+    expect([...first.folded]).toEqual([]);
+    expect(rowsOf(tree, first.folded).map((r) => r.id)).toContain(first.select);
+    const second = nextWaiting(tree, none, none, false, 0, first.select)!;
+    expect([first.select, second.select].sort()).toEqual(['w1', 'w2']);
+    // After the last one comes the first again.
+    expect(nextWaiting(tree, none, none, false, 0, second.select)!.select).toBe(first.select);
+    // What waits for you can't be hidden away, so nothing hidden has to be shown for it.
+    const hidden = nextWaiting(tree, none, new Set(['w1', 'w2']), false, 0)!;
+    expect([hidden.select, hidden.showHidden]).toEqual([first.select, false]);
+    expect(nextWaiting(data([node('a', null)]), none, none, false, 0)).toBeUndefined();
   });
 
   it('colours a bad end red and a good one green', () => {

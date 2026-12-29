@@ -31,7 +31,6 @@ import { projectRepo } from '../host-api/requests.js';
 import { LEASES, type HistoryRow, type Ledger } from '../ledger/ledger.js';
 import { mustSee, projectOfRun, visibleFor } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
-import { sameFolder } from '../tool-history/places.js';
 import { gitOut } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
 import { parseNumstat, seenChanges } from './diff.js';
@@ -40,6 +39,7 @@ import { localTime } from './ledger.js';
 import { cliHostDeps } from './merge.js';
 import { redactionNotices, withLedger } from './open.js';
 import { withReadLedger } from './read-ledger.js';
+import { pathIn, sameFolder } from '../files/folders.js';
 
 /** A project folder's file's versions in file history's store (P16 phase 2). */
 interface Store {
@@ -72,26 +72,18 @@ const bodyOf = (row: HistoryRow): FileBody => row.body as FileBody;
 
 /** `file` as a path inside your colony, relative with forward slashes. */
 export function folderPath(home: string, file: string): string {
-  const relative = path.relative(home, path.resolve(home, file));
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+  const normal = pathIn(home, path.resolve(home, file));
+  if (normal === undefined) {
     throw new UsageError(`${file} isn't a file in your colony`, {
       fix: 'give its path inside your colony, e.g. persons/ana/person.toml',
     });
   }
-  const normal = relative.split(path.sep).join('/');
   if (isLeftOut(normal)) {
     throw new UsageError(`${normal.split('/')[0]}/ is left out of file history`, {
       fix: 'file history covers your settings, persons, memory, knowledge, rules and the like',
     });
   }
   return normal;
-}
-
-/** `inner` relative to `outer` with forward slashes, when it's inside it. */
-function inside(outer: string, inner: string): string | undefined {
-  const relative = path.relative(path.resolve(outer), path.resolve(inner));
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return undefined;
-  return relative.split(path.sep).join('/');
 }
 
 /**
@@ -115,10 +107,10 @@ async function historyPath(
     return projectFilePath(parsed.project, parsed.rel);
   }
   const abs = path.resolve(cwd, file);
-  if (path.isAbsolute(file) || inside(home, cwd) === undefined) {
+  if (path.isAbsolute(file) || pathIn(home, cwd) === undefined) {
     for (const project of await ledger.projects()) {
-      if (!project.path || inside(home, abs) !== undefined) continue;
-      const rel = inside(project.path, abs);
+      if (!project.path || pathIn(home, abs) !== undefined) continue;
+      const rel = pathIn(project.path, abs);
       if (rel === undefined) continue;
       const named = projectFilePath(project.name, rel);
       if (path.isAbsolute(file) || existsSync(abs) || (await ledger.fileChanges(named)).length > 0)
@@ -597,8 +589,6 @@ function ledgerFor<T>(
 
 export const historyCommand: CommandSpec = {
   name: 'history',
-  yours: (_args, options) => options.undo !== undefined,
-  hardToUndo: (_args, options) => options.undo !== undefined,
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: (_args, options) => options.undo === undefined,
   readsSpec: { unless: ['--undo'] },

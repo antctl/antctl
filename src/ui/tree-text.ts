@@ -5,7 +5,10 @@ import { TO_YOU, type TreeData, type TreeNode } from '../tree/build.js';
 import {
   GROUP_LABEL,
   answerIn,
+  heldReason,
+  isHeld,
   lookOf,
+  withoutCommand,
   rootName,
   rowModel,
   rowName,
@@ -72,7 +75,8 @@ export function treeText(data: TreeData, tokens: (n: number) => string): string[
     const at = byId.get(q.from);
     const from = at?.kind === 'flow-step' ? `step ${at.title}` : (at?.agent ?? 'an agent');
     const to = q.to === TO_YOU ? `to you, ${answerIn(data, q.id)}` : 'to its parent';
-    lines.push(`question ${q.id.slice(-8)} from ${from} ${to}: ${first(q.text)}`);
+    const words = at && isHeld(at) ? heldReason(data, at) : first(withoutCommand(q.text));
+    lines.push(`question ${q.id.slice(-8)} from ${from} ${to}: ${words}`);
   }
   for (const d of data.toDecide) lines.push(`to decide: ${d.text}`);
   lines.push(...(data.hidden ?? []));

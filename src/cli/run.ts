@@ -118,7 +118,7 @@ export function processIo(): Io {
 export const START_HERE: readonly [string, string][] = [
   [COMMAND, 'open the UI: watch your agents and their work'],
   [`${COMMAND} assign "<job>"`, 'give a job to an agent; it runs in the background'],
-  [`${COMMAND} status`, "what's running, what's done and what needs you"],
+  [`${COMMAND} status`, "what's running, what's done and what waits for you"],
   [`${COMMAND} doctor`, 'check this machine and your agent tools'],
   [`${COMMAND} guide`, `for agents: how to work with ${PRODUCT_NAME}`],
 ];
@@ -142,7 +142,6 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
       'goal',
       'plan',
       'inbox',
-      'decide',
       'answer',
       'message',
       'outputs',
@@ -210,6 +209,10 @@ export const HELP_CORE: readonly string[] = [
   'merge',
   'status',
   'doctor',
+  'stop',
+  'answer',
+  'inbox',
+  'here',
 ];
 
 /** The group heading a top-level command goes under in `--help`. */
@@ -222,7 +225,7 @@ function startHere(): string {
   const width = Math.max(...START_HERE.map(([command]) => command.length));
   const rows = START_HERE.map(([command, what]) => `  ${command.padEnd(width)}  ${what}`);
   return [
-    `${PRODUCT_NAME}: a harness for agent fleets.`,
+    'Run your coding agents as one team.',
     '',
     'Start here:',
     ...rows,
@@ -331,6 +334,12 @@ function notASubcommand(command: Command, word: string): UsageError {
   const near = suggestions(word, names).replace(/^\n/, ' ');
   const list = command.commands.map((child) => child.name()).join(', ');
   const where = path.join(' ');
+  // `lane toggle` was taken out; a call from before says what does the same.
+  if (where === 'lane' && word === 'toggle') {
+    return new UsageError(`there's no ${where} ${word}`, {
+      fix: `use \`${COMMAND} lane pause <lane>\` or \`${COMMAND} lane resume <lane>\``,
+    });
+  }
   return new UsageError(`'${word}' isn't one of ${where}'s commands${near}: ${list}`, {
     fix: `see \`${COMMAND} ${where} --help\``,
   });
@@ -338,7 +347,7 @@ function notASubcommand(command: Command, word: string): UsageError {
 
 /** Adds `spec` and its own subcommands under `parent`. */
 function addCommand(parent: Command, spec: CommandSpec, io: Io, loadInit?: InitLoader): Command {
-  const sub = parent.command(spec.name).description(spec.summary);
+  const sub = parent.command(spec.name, { hidden: spec.hidden === true }).description(spec.summary);
   spec.configure?.(sub);
   const children = spec.subcommands ?? [];
   for (const child of children) addCommand(sub, child, io, loadInit);
@@ -450,6 +459,8 @@ async function setUpOnFirstRun(
  * init printed is shown (on stderr) only when the set-up failed.
  */
 export async function setUpQuietly(ctx: Context, initSpec: CommandSpec): Promise<void> {
+  // Said at once: nothing else comes until it is done.
+  ctx.io.stderr(`setting up ${COMMAND}, about 10 seconds…\n`);
   let held = '';
   const quiet: Context = {
     ...ctx,

@@ -12,6 +12,7 @@ import { COMMAND } from '../name.js';
 import { DECLARED_TYPES, parseDeclared, type DeclaredType, type Tighter } from '../limits/keys.js';
 import { KINDS, manifestFile, type Kind } from './kinds.js';
 import { parseRange, parseVersion } from './semver.js';
+import { folderWithin } from '../files/folders.js';
 
 /** The manifest schema version this app reads (ADR-0005). */
 export const MANIFEST_SCHEMA = 1;
@@ -274,8 +275,6 @@ const COMMON = v.object({
   ),
 });
 
-export type CommonManifest = v.InferOutput<typeof COMMON>;
-
 /** A part's manifest as the loader uses it. */
 export interface Manifest {
   name: string;
@@ -425,8 +424,7 @@ export function parseManifest(text: string, file: string, kind: Kind, dir: strin
   let entry: string | undefined;
   if (common.entry !== undefined) {
     entry = path.resolve(dir, common.entry);
-    const inside = path.relative(dir, entry);
-    if (inside.startsWith('..') || path.isAbsolute(inside)) {
+    if (!folderWithin(entry, dir)) {
       throw problem('entry', "must be a file inside the part's folder");
     }
     if (!existsSync(entry) || !statSync(entry).isFile()) {

@@ -6,11 +6,9 @@
 import { lstatSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { expand } from '../proc/resolve.js';
+import { caseless } from '../files/folders.js';
 
-/** True when the OS compares paths ignoring case. */
-export function caseless(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'win32' || platform === 'darwin';
-}
+export { caseless };
 
 /**
  * A folder as one key to compare by: a `file://` URI or a Windows long-path prefix taken off,

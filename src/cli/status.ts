@@ -1,16 +1,12 @@
 import { AppError, UsageError } from '../errors.js';
-import { sinceSummaryLines } from '../desk/since.js';
 import { checkupLine } from '../checkup/line.js';
 import { waitingCount } from '../checkup/kept.js';
-import { backlogLine } from '../goals/backlog.js';
-import { limitsThroughSessions, throughLines } from '../limits/through.js';
+import { limitsThroughSessions } from '../limits/through.js';
 import { daemonAlive } from '../daemon/alive.js';
 import { homeIsSetUp, ledgerFile, nestDir } from '../home/home.js';
 import { snapshotFiles } from '../ledger/backups.js';
-import { unknownSettings } from '../settings/unknown.js';
-import { unknownKeyText } from '../files/unknown-keys.js';
 import { COMMAND } from '../name.js';
-import { agoText, localTime, stoppedText } from '../ui/ago.js';
+import { localTime, stoppedText } from '../ui/ago.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
 import { envValue } from '../proc/env.js';
@@ -22,6 +18,7 @@ import { keptCopies } from '../worktrees/worktrees.js';
 import { withReadLedger } from './read-ledger.js';
 
 import { fromText, holdText, parentTask, treeRows } from './task-tree.js';
+import { durationText, sizeText } from '../units.js';
 
 // `status` only reads (P20 phase 2): it opens the ledger with `withReadLedger` and ends no leftover
 // run, clears no terminal and probes no terminal manager; the daemon's cycle and the commands that
@@ -196,15 +193,10 @@ export interface LiveRunStatus {
   taskState: string | null;
 }
 
-/** How long a run has run, as `1h 5m`, `3m 20s` or `12s`. */
+/** How long a run has run; `-` when its start can't be read. */
 function elapsed(startedAt: string, now: number = Date.now()): string {
   const started = Date.parse(startedAt);
-  if (!Number.isFinite(started)) return '-';
-  const seconds = Math.max(0, Math.round((now - started) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return Number.isFinite(started) ? durationText(now - started) : '-';
 }
 
 /** A task's short id and title as one cell, the title cut short. */
@@ -423,50 +415,6 @@ function poolLines(pools: readonly PoolStatus[], table: (rows: string[][]) => st
   return ['', ...table(rows), ...yours];
 }
 
-/** A window's name in plain words: `five_hour` is "5 hours", `seven_day` "7 days". */
-function plainWindowName(name: string): string {
-  const named: Record<string, string> = { five_hour: '5 hours', seven_day: '7 days' };
-  return named[name] ?? name.replace(/_/g, ' ');
-}
-
-/** A report older than this says how old it is. */
-const OLD_REPORT_MS = 60 * 60_000;
-
-/**
- * The plans' shares for the everyday view (P30 point 3): one line per plan, in the plan's own
- * terms ("your claude-plan: 5 hours 25% used"), never next to a task as if it used them.
- */
-function planLines(pools: readonly PoolStatus[], now = Date.now()): string[] {
-  const shown = pools.filter((pool) => pool.windows.some((window) => window.known));
-  if (shown.length === 0) return [];
-  return [
-    '',
-    'your plans (how much of each allowance is used):',
-    ...shown.map((pool) => {
-      const parts = pool.windows
-        .filter((window) => window.known)
-        .map((window) => {
-          const resets = window.resetsAt === null ? '' : `, resets ${minute(window.resetsAt)}`;
-          return `${plainWindowName(window.name)} ${Math.round(window.used * 100)}% used${resets}`;
-        });
-      const low = pool.spare ? '' : '; running low, so small jobs wait';
-      const out =
-        pool.state === 'out'
-          ? `; used up${pool.until ? ` until ${minute(pool.until)}` : ''}`
-          : pool.state === 'probing'
-            ? '; checking whether it is back'
-            : '';
-      // A report from a while ago says so: the share may have moved since.
-      const age = pool.reportedAt === null ? 0 : now - Date.parse(pool.reportedAt);
-      const told =
-        age >= OLD_REPORT_MS
-          ? ` (last reported ${agoText(pool.reportedAt, new Date(now).toISOString())})`
-          : '';
-      return `  ${pool.pool}: ${parts.join(', ')}${out || low}${told}`;
-    }),
-  ];
-}
-
 /** One line per budget that a plan can't be held to yet (FR-13.19); none when no budget is set. */
 async function budgetGapLines(ledger: Ledger, lanes: LanesFile): Promise<string[]> {
   const { budgetsSet } = await import('../limits/limits.js');
@@ -501,18 +449,10 @@ async function daemonStatus(colonyDir: string, ledger: Ledger): Promise<DaemonSt
   return { running: true, pid: alive.pid ?? daemon.holder.pid, since: daemon.since };
 }
 
-/**
- * The daemon's line: in plain words ("the background helper") unless `detailed` (`--lanes`)
- * (P30 point 3). The command in the hint stays as it is, so it can be copied.
- */
-function daemonText(daemon: DaemonStatus, detailed = false): string {
-  if (detailed) {
-    return daemon.running
-      ? `daemon: running (pid ${daemon.pid}, since ${minute(daemon.since!)})`
-      : `daemon: not running; work waits in the ledger until \`${COMMAND} daemon --detach\` starts it`;
-  }
+/** The daemon's line in `--lanes`. */
+function daemonText(daemon: DaemonStatus): string {
   return daemon.running
-    ? `background helper: running since ${minute(daemon.since!)}`
+    ? `background helper: running (pid ${daemon.pid}, since ${minute(daemon.since!)})`
     : `background helper: not running; work waits until \`${COMMAND} daemon --detach\` starts it`;
 }
 
@@ -699,6 +639,7 @@ function toolSummaryLines(lanes: readonly LaneStatus[], pools: readonly PoolStat
 
 interface StatusOptions {
   lanes?: boolean;
+  all?: boolean;
   full?: boolean;
   planVersion?: string;
   goal?: string;
@@ -767,7 +708,7 @@ export const statusCommand: CommandSpec = {
   reads: true,
   sameForAll: true,
   summary:
-    "what's running, what needs you, the goals and team, and the models per tool; or one agent or goal",
+    'what waits for you, what is running and what is done (--all: goals, agents and models too); or one agent or goal',
   needsHome: true,
   configure(command) {
     command
@@ -785,6 +726,7 @@ export const statusCommand: CommandSpec = {
         '--full',
         'with --json: the whole object (lanes, pools, team, goals, sessions, tasks), not the short summary',
       )
+      .option('--all', 'the goals, the agents and the models per tool too')
       .option('--lanes', 'every model (lane) in full, with its pool, quota and test tasks');
   },
   async run(ctx, args, rawOptions) {
@@ -833,19 +775,30 @@ export const statusCommand: CommandSpec = {
 `,
       );
     }
+    // The everyday text has its own reading, so nothing it doesn't show is worked out (P89).
+    const everyday = !ctx.json && options.lanes !== true;
+    let view: string[] = [];
+    if (everyday) {
+      const { statusLines } = await import('./status-view.js');
+      view = await statusLines(ctx, async (ledger) => {
+        const sessions = await sessionStatuses(ledger, ctx.io.cwd);
+        return sessions.filter((one) => one.state === 'open').length;
+      });
+      if (options.all !== true) {
+        ctx.io.stdout(view.map((line) => `${line}\n`).join(''));
+        return;
+      }
+    }
     const { DEFAULT_SPARE_THRESHOLD, readLanes } = await import('../lanes/lanes-file.js');
     const { capOf } = await import('../lanes/caps.js');
     const { yoursAgainstLearned } = await import('../quota/observe.js');
     const { readPoolViews } = await import('../quota/windows.js');
     const { learnedStrengths } = await import('../scorecard/strengths.js');
-    const { sizeText } = await import('../disk/measure.js');
     const { visibleFor } = await import('../ledger/visible.js');
     const { agentLines, agentStatuses, projectLines, projectStatuses } =
       await import('./agents-status.js');
     const { goalLines, goalStatuses } = await import('./goals-status.js');
     const { file } = await readLanes(ctx.home.dir);
-    // The everyday text; `--json` and `--lanes` show other parts, and only what shows is worked out.
-    const everyday = !ctx.json && options.lanes !== true;
     const {
       lanes,
       pools,
@@ -860,9 +813,7 @@ export const statusCommand: CommandSpec = {
       disk,
       hidden,
       counts,
-      since,
       limitChanges,
-      backlog,
       budgetGaps,
       keptCopies: kept,
       checkup,
@@ -1036,16 +987,8 @@ export const statusCommand: CommandSpec = {
         hidden: visible.lines(),
         // Your inbox's open items, for the line that says something needs you (R05 m6).
         counts: inbox === undefined ? null : countStandings(inbox),
-        // "Since you last looked" (P30 point 1): read-only, with the daemon state read above.
-        since: everyday
-          ? await sinceSummaryLines(ledger, visible, {
-              daemonUp: daemon.running,
-              ...(inbox === undefined ? {} : { inbox }),
-            })
-          : [],
         // Limits given through a session that acts for you (P44 point 1).
         limitChanges: await limitsThroughSessions(ledger),
-        backlog: everyday ? await backlogLine(ledger) : undefined,
         budgetGaps: everyday ? await budgetGapLines(ledger, file) : [],
         // The check-up's kept list, counted; a run isn't told.
         checkup: ledger.verifiedCaller.kind === 'run' ? 0 : await waitingCount(ledger, settings),
@@ -1101,7 +1044,7 @@ export const statusCommand: CommandSpec = {
       // Every lane, pool and test task in full (the view before R05 m6).
       // The internal words (lane, pool, daemon, worktree) belong here, not in the everyday view
       // (P30 point 3).
-      const out: string[] = [daemonText(daemon, true)];
+      const out: string[] = [daemonText(daemon)];
       if (hold) out.push(stoppedText(hold));
       const diskLine = diskText(disk, sizeText, true);
       if (diskLine) out.push(diskLine);
@@ -1119,44 +1062,18 @@ export const statusCommand: CommandSpec = {
       ctx.io.stdout(out.map((line) => `${line}\n`).join(''));
       return;
     }
-    // What matters first (R05 m6): the daemon, what needs you, the work; then the team, and the
-    // models one line per tool; the full lane and pool tables are behind `--lanes`.
-    const out: string[] = [];
-    out.push(...since);
-    out.push(daemonText(daemon));
-    if (hold) out.push(stoppedText(hold));
-    const unknown = (await unknownSettings(ctx.home.dir)).filter((one) => !one.retired);
-    if (unknown.length > 0) {
-      const [first] = unknown;
-      const more = unknown.length > 1 ? `, and ${unknown.length - 1} more` : '';
-      out.push(
-        `! ${unknownKeyText(first!.file, first!.one)}${more}; \`${COMMAND} doctor\` says more`,
-      );
-    }
-    out.push(...throughLines(limitChanges, new Date().toISOString()));
-    if (backlog !== undefined) out.push(backlog);
-    if (checkup > 0) out.push(checkupLine(checkup));
-    if (needsYou !== null && needsYou > 0) {
-      out.push(`needs you: ${needsYou} in your inbox (\`${COMMAND} inbox\`)`);
-    }
-    if (counts !== null && counts.notes > 0) {
-      out.push(`notes: ${counts.notes} in your inbox (\`${COMMAND} inbox\`)`);
-    }
-    const diskLine = diskText(disk, sizeText);
-    if (diskLine) out.push(diskLine);
-    for (const one of kept) out.push(`copy kept: ${one.dir} (${one.why})`);
+    // `--all`: the everyday view, then the team, the goals and the models one line per tool.
+    const out: string[] = [...view];
+    for (const one of kept) out.push('', `copy kept: ${one.dir} (${one.why})`);
     if (kept.length > 0) {
       out.push(`  \`${COMMAND} worktree remove <folder>\` removes one, unsaved work and all`);
     }
-    out.push(...liveLines(live, fitted));
     out.push(...goalLines(goals, fitted, false, minute));
     out.push(...agentLines(agents, fitted, minute));
     out.push(...projectLines(projects));
     out.push(...toolSummaryLines(lanes, pools));
-    out.push(...planLines(pools));
     out.push(...budgetGaps);
     out.push(...sessionLines(sessions, fitted));
-    out.push(...hidden);
     if (lanes.length > 0) {
       out.push(
         '',

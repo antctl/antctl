@@ -399,21 +399,6 @@ export async function adapterParts(loader: PartsLoader): Promise<[string, Loaded
     .map(([name, resolution]) => [name, resolution.part]);
 }
 
-/**
- * Every tool's history for the folder, for each adapter, installed or not (ADR-0034 point 2), in
- * adapter-name order.
- */
-export async function findHistories(
-  loader: PartsLoader,
-  options: HistoryOptions,
-): Promise<ToolHistory[]> {
-  const out: ToolHistory[] = [];
-  for (const [name, part] of await adapterParts(loader)) {
-    out.push(await findToolHistory(name, part, options));
-  }
-  return out;
-}
-
 /** A session's text as its adapter's parser takes it: the file, or its rows as JSON lines. */
 async function sessionText(ref: SessionRef): Promise<{ text: string; cut: boolean }> {
   if (ref.kind === 'file') {
@@ -487,11 +472,4 @@ export async function readToolSession(
     redactions,
     cut,
   };
-}
-
-/** Every session of these histories, oldest first. */
-export function allSessions(histories: readonly ToolHistory[]): ToolSession[] {
-  return histories
-    .flatMap((history) => history.sessions)
-    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 }

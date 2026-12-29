@@ -49,6 +49,13 @@ export interface WatcherDeps {
 /** A line that reads as a prompt waiting for an answer. */
 const PROMPT = /(\?|:|>|\[[yn]\/[yn]\]|\([yn]\/[yn]\))\s*$/i;
 
+/**
+ * How often the process table is read while a run is silent: it counts as quiet only after minutes,
+ * and what a read finds (a prompt, work left running) may be up to this much older. A run with a
+ * short quiet time has it read ten times in that time, so it isn't told much late.
+ */
+const TABLE_EVERY_MS = 60_000;
+
 /** Under this share of one CPU since the last read, an agent counts as idle. */
 const IDLE_SHARE = 0.01;
 
@@ -78,16 +85,11 @@ export class StuckWatcher implements RunWatch {
   private readonly clock: AwakeClock;
   /** What each run does, apart from `runs`: following one starts no quiet stretch. */
   private readonly trackers = new Map<string, { run: RunRow; tracker: DoingTracker }>();
-  /** Awake ms of the last process-table read: one at most each cycle's length (P20 phase 2). */
+  /** Awake ms of the last process-table read (P20 phase 2). */
   private readAt: number | undefined;
 
   constructor(private readonly deps: WatcherDeps) {
     this.clock = deps.clock ?? new AwakeClock();
-  }
-
-  /** The runs it watches now. */
-  watching(): string[] {
-    return [...this.runs.keys()];
   }
 
   follows(run: RunRow, tracker: DoingTracker): void {
@@ -209,17 +211,28 @@ export class StuckWatcher implements RunWatch {
 
   /**
    * One look at every live run (each full daemon cycle, never a poke's light pass). The process
-   * table is read at most once each `cycle_ms` of awake time, and what it holds of start times
-   * is kept for the liveness checks that follow (P20 phase 2).
+   * table is read at most once a minute of awake time (sooner for a short quiet time, never more
+   * than once each `cycle_ms`), and what it holds of start times is kept for the liveness checks
+   * that follow (P20 phase 2). A run is stopped only on a read made then.
    */
   async check(): Promise<void> {
     const settings = this.deps.settings();
     const now = this.clock.tick();
-    if (this.readAt !== undefined && now - this.readAt < settings.daemon.cycleMs) return;
+    const cycle = settings.daemon.cycleMs;
+    if (this.readAt !== undefined && now - this.readAt < cycle) return;
     const due = [...this.runs.values()]
       .filter((one) => one.agent && !one.stopped && now - one.lastAction >= settings.daemon.cycleMs)
       .map((one) => ({ one, agent: one.agent! }));
     if (due.length === 0) return;
+    let every = TABLE_EVERY_MS;
+    for (const { one } of due) {
+      // Its first silence is looked at now: what it started is known even when it ends soon after.
+      if (one.cpu === undefined) every = 0;
+      one.thresholdMs ??= await this.threshold(one.run);
+      every = Math.min(every, one.thresholdMs / 10);
+    }
+    // Half a cycle early is this cycle, not the next one.
+    if (this.readAt !== undefined && now - this.readAt < Math.max(cycle, every - cycle / 2)) return;
     const table = await (this.deps.readTable ?? (() => readProcessTable()))();
     this.readAt = now;
     seedStartTimes(

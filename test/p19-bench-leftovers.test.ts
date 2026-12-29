@@ -102,7 +102,7 @@ describe("the dry run and a person's lane (P19 point 13)", () => {
     expect(cost('on-lane')).toMatchObject({ basis: 'none', lane: 'claude-code/haiku' });
     expect(cost('own-lane')).toMatchObject({ lane: 'codex/luna' });
     expect(await ok(home, ['flow', 'start', 'priced', '--dry-run'])).toContain(
-      'by-ana: calls a model; cost no history on claude-code/haiku',
+      'by-ana: calls a model; tokens no history on claude-code/haiku',
     );
   });
 });

@@ -90,10 +90,3 @@ export async function dailyPrune(deps: {
   await deps.ledger.setCursor(PRUNE_CURSOR, new Date(now).toISOString());
   return removed;
 }
-
-/** Bytes as people read them: `1.2 MB`. */
-export function sizeText(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-}

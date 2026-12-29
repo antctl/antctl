@@ -9,7 +9,6 @@
 import type {
   AbilityConfig,
   AdapterModule,
-  AfterTurnInput,
   CommandOutput,
   DetectInput,
   DetectPlan,
@@ -28,7 +27,6 @@ import type {
   RunNeeds,
   RunSpec,
   SessionCheck,
-  SessionRecordInput,
   Supports,
   ToolLevel,
   ToolSteps,
@@ -36,8 +34,6 @@ import type {
   TurnCommand,
   TurnOutput,
   Usage,
-  TrustEdit,
-  TrustInput,
 } from '../../../adapters/contract.js';
 
 const INSTALL = 'install OpenCode with `npm install -g @opencode/cli`';
@@ -480,101 +476,6 @@ function lastLine(text: string): string {
 /** A refused permission's messages (P02 T4): an explicit deny, and an ask in a headless run. */
 const REFUSED = /permission denied|cannot ask the user for permission|was rejected/i;
 
-/** Where a redirection's output goes that isn't a file. */
-const NOT_A_FILE = /^(\/dev\/(null|stdout|stderr)|\$null|nul)$/i;
-/** Commands that write, create or remove each file they name. */
-const WRITES_EACH = new Set(['tee', 'touch', 'rm', 'del', 'erase', 'rmdir', 'rd', 'mv', 'move']);
-/** Commands whose last file named is the one written. */
-const WRITES_LAST = new Set(['cp', 'copy', 'copy-item', 'cpi']);
-/** PowerShell's, which write the file their path option (or first argument) names. */
-const WRITES_PATH = new Set([
-  'set-content',
-  'sc',
-  'add-content',
-  'ac',
-  'out-file',
-  'new-item',
-  'ni',
-  'clear-content',
-  'clc',
-  'remove-item',
-  'ri',
-  'move-item',
-  'mi',
-]);
-const PATH_OPTIONS = new Set(['-path', '-literalpath', '-filepath', '-destination']);
-/** PowerShell options that take no value, so the word after one can be the path. */
-const SWITCHES = new Set([
-  '-force',
-  '-recurse',
-  '-nonewline',
-  '-append',
-  '-noclobber',
-  '-passthru',
-]);
-
-const unquote = (word: string): string => word.replace(/^(["'])([\s\S]*)\1$/, '$2');
-
-/**
- * The files a shell command writes, as far as its text shows (P05 point 0.14): redirections
- * (`>`, `>>`), and the commands that write or remove the files they name (`tee`, `touch`, `rm`,
- * `mv`, `cp`, `sed -i`, PowerShell's `Set-Content`, `Out-File` and the like), in the command and in
- * each quoted script inside it (`bash -lc '…'`, `powershell -Command "…"`). Anything else it
- * writes isn't shown, so a change it makes counts as made outside.
- */
-function commandWrites(command: string): string[] {
-  const found = new Set<string>();
-  const texts = [command];
-  for (let at = 0; at < texts.length && at < 20; at++) {
-    const text = texts[at]!;
-    for (const quoted of text.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
-      const inner = quoted[1] ?? quoted[2] ?? '';
-      if (/\s/.test(inner)) texts.push(inner);
-    }
-    for (const match of text.matchAll(/(?<![<>&\d])>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>()'"]+)/g)) {
-      const target = unquote(match[1]!);
-      if (!NOT_A_FILE.test(target)) found.add(target);
-    }
-    // Words, quoted ones whole, split into commands at `;`, `&&`, `||`, `|` and line ends.
-    const segments: string[][] = [[]];
-    for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^\s;|"']+/g)) {
-      if (/^(?:&&|\|\||[;|\n])$/.test(token)) segments.push([]);
-      else segments.at(-1)!.push(token);
-    }
-    for (const words of segments) {
-      const verb = unquote(words[0] ?? '')
-        .replace(/^\(+/, '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/\.exe$/i, '')
-        .toLowerCase();
-      const args = words.slice(1).filter((word) => !word.includes('>'));
-      const files = args.filter((word) => !word.startsWith('-')).map(unquote);
-      if (WRITES_EACH.has(verb)) {
-        for (const file of files) found.add(file);
-      } else if (WRITES_LAST.has(verb) && files.length >= 2) {
-        found.add(files.at(-1)!);
-      } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => /^-[a-z]*i/i.test(a))) {
-        if (files.length >= 2) found.add(files.at(-1)!);
-      } else if (WRITES_PATH.has(verb)) {
-        const option = args.findIndex((word) => PATH_OPTIONS.has(word.toLowerCase()));
-        const named =
-          option >= 0
-            ? args[option + 1]
-            : args.find((word, i) => {
-                const before = args[i - 1]?.toLowerCase();
-                return !word.startsWith('-') && (!before?.startsWith('-') || SWITCHES.has(before));
-              });
-        if (named !== undefined) found.add(unquote(named));
-        if (verb === 'move-item' || verb === 'mi') {
-          const to = args.findIndex((word) => word.toLowerCase() === '-destination');
-          if (to >= 0 && args[to + 1]) found.add(unquote(args[to + 1]!));
-        }
-      }
-    }
-  }
-  return [...found].filter((file) => file !== '');
-}
-
 /** OpenCode's tools under its `edit` permission, which write the files they name (P05 point 0.14). */
 const WRITE_TOOLS = new Set(['write', 'edit', 'multiedit', 'patch', 'apply_patch']);
 
@@ -606,10 +507,8 @@ export function parseTurn(output: TurnOutput): ParsedTurn {
         text: clip(`${part.tool}: ${command}`),
         ok,
       };
-      const writes =
-        typeof input.command === 'string'
-          ? commandWrites(input.command)
-          : toolWrites(part.tool ?? '', input);
+      if (typeof input.command === 'string') action.command = input.command;
+      const writes = action.command === undefined ? toolWrites(part.tool ?? '', input) : [];
       if (writes.length > 0) action.writes = writes;
       turn.actions.push(action);
       if (!ok && REFUSED.test(part.state?.error ?? '')) {
@@ -701,8 +600,15 @@ export function parseUsage(output: TurnOutput): Usage {
  * it is there is asked first.
  */
 export function sessionCheck(run: RunSpec, session: string): SessionCheck {
-  const command = sessionRecord(run, session).commands![0]!;
-  return { command: { ...command, id: 'session' }, gone: 'Session not found' };
+  return {
+    command: {
+      id: 'session',
+      args: ['session', 'export', '--standalone', session],
+      env: { ...setup(run).env },
+      timeoutSeconds: 60,
+    },
+    gone: 'Session not found',
+  };
 }
 
 /** A provider's limit, as OpenCode names it; plain rate limits are retried by OpenCode itself. */
@@ -750,83 +656,6 @@ export function cleanup(run: RunSpec): ToolSteps {
       },
     ],
   };
-}
-
-/**
- * An interactive session's record (P11 point 0.6): `opencode session export`, beside its `session
- * delete`, in the run's config folder; to check by hand.
- */
-export function sessionRecord(run: RunSpec, session: string): ToolSteps {
-  return {
-    commands: [
-      {
-        id: 'export',
-        args: ['session', 'export', '--standalone', session],
-        env: { ...setup(run).env },
-        timeoutSeconds: 60,
-      },
-    ],
-  };
-}
-
-/** Every message's tokens and cost in an export, wherever they sit in it. */
-function exportTokens(stdout: string): Record<string, number> | undefined {
-  let data: unknown;
-  try {
-    data = JSON.parse(stdout);
-  } catch {
-    return undefined;
-  }
-  const amounts = { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0, cost_usd: 0 };
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      for (const one of value) walk(one);
-      return;
-    }
-    if (typeof value !== 'object' || value === null) return;
-    const node = value as {
-      tokens?: {
-        input?: number;
-        output?: number;
-        reasoning?: number;
-        cache?: { read?: number; write?: number };
-      };
-      cost?: number;
-    };
-    if (node.tokens && typeof node.tokens === 'object') {
-      amounts.input += node.tokens.input ?? 0;
-      amounts.output += node.tokens.output ?? 0;
-      amounts.reasoning += node.tokens.reasoning ?? 0;
-      amounts.cache_read += node.tokens.cache?.read ?? 0;
-      amounts.cache_write += node.tokens.cache?.write ?? 0;
-      if (typeof node.cost === 'number') amounts.cost_usd += node.cost;
-      return;
-    }
-    for (const inner of Object.values(node)) walk(inner);
-  };
-  walk(data);
-  return amounts;
-}
-
-/** What the session added (P11 point 0.6): the export after less the one before. */
-export function sessionUsage(run: RunSpec, input: SessionRecordInput): Usage {
-  const read = (side: AfterTurnInput): Record<string, number> | undefined => {
-    const output = side.outputs.export;
-    return output && output.code === 0 ? exportTokens(output.stdout) : undefined;
-  };
-  const after = read(input.after);
-  if (!after) return null;
-  const before = read(input.before) ?? {};
-  const amounts: Record<string, number> = {};
-  for (const [key, value] of Object.entries(after)) {
-    amounts[key] = Math.max(0, value - (before[key] ?? 0));
-  }
-  return { unit: 'tokens', source: 'reported', amounts };
-}
-
-/** A headless turn's last answer, for `antctl ask` (P11 point 0.6). */
-export function finalText(output: TurnOutput): ReportText {
-  return parseReport(output);
 }
 
 export function userFiles(): string[] {
@@ -1002,11 +831,6 @@ export function parseSession(text: string): ParsedSession {
   return session;
 }
 
-/** OpenCode never asks whether to trust a folder (FR-17.34, ADR-0021): nothing to mark. */
-export function trustFolder(_input: TrustInput): TrustEdit[] {
-  return [];
-}
-
 // The module checked against the contract.
 export default {
   ownSetup,
@@ -1030,10 +854,6 @@ export default {
   parseQuota,
   cleanup,
   userFiles,
-  sessionRecord,
-  sessionUsage,
-  finalText,
   historySource,
   parseSession,
-  trustFolder,
 } satisfies AdapterModule;

@@ -28,6 +28,7 @@ import { waitingCount } from '../checkup/kept.js';
 import { backlogLine } from '../goals/backlog.js';
 import { partsFor } from '../flows/script/parts.js';
 import { projectOfFolder } from '../sync/proposals.js';
+import { askedOf, type Asked } from './asked.js';
 import { howLines, modelLines, partsLines, shortSince, workLines } from './here-short.js';
 import { shortId } from './ids.js';
 import { guardedLoader, withLedger } from './open.js';
@@ -38,23 +39,37 @@ function sessionWords(session: Pick<SessionRow, 'tool' | 'pid' | 'name' | 'start
   return `'${sessionName(session)}' (${session.tool}${session.pid === null ? '' : `, process ${session.pid}`})`;
 }
 
+/** A routed question with how it is asked and answered (`asked.ts`). */
+type Heard = Pick<Routed, 'request'> & { asked?: Asked };
+
+/** `routed` with each one's words and commands. */
+async function heard(ledger: Ledger, routed: readonly Routed[]): Promise<(Routed & Heard)[]> {
+  const out: (Routed & Heard)[] = [];
+  for (const one of routed) out.push({ ...one, asked: await askedOf(ledger, one.request) });
+  return out;
+}
+
 /** One question as a line: who asks (an agent, a flow or a step of one), what, and how to answer it. */
-export function questionLine(one: Pick<Routed, 'request'>, data: TreeData): string {
+export function questionLine(one: Heard, data: TreeData): string {
   // A held flow run's question is of the run, not of a task: the tree knows which.
   const asks = data.questions.find((question) => question.id === one.request.id)?.from;
   const from = askerOf(data, asks ?? one.request.task ?? '');
-  const text = one.request.question.trim().split(/\r?\n/)[0] ?? '';
+  const { asked } = one;
+  const text = (asked?.said ?? one.request.question).trim().split(/\r?\n/)[0] ?? '';
   const id = shortId(one.request.id);
-  return `${id} from ${from}: ${text}  (\`${COMMAND} answer ${id} "<answer>"\`)`;
+  const how = (asked?.commands ?? [`${COMMAND} answer ${id} "<answer>"`])
+    .map((command) => `\`${command}\``)
+    .join(', or ');
+  return `${id} from ${from}: ${text}  (${how})`;
 }
 
 /** The project's open sessions with what waits for each, the last active first. */
 async function projectSessions(
   ledger: Ledger,
   folder: string,
-): Promise<{ session: SessionRow; waiting: Routed[] }[]> {
+): Promise<{ session: SessionRow; waiting: (Routed & Heard)[] }[]> {
   const scope = await scopeOf(ledger, folder);
-  const routed = await routedQuestions(ledger, { pin: true });
+  const routed = await heard(ledger, await routedQuestions(ledger, { pin: true }));
   return (await ledger.sessions({ live: true }))
     .filter((one) => sessionOpen(one) && inScope(scope, one.folder))
     .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
@@ -63,14 +78,14 @@ async function projectSessions(
 
 /** `here`'s lines about the project's sessions: each by name with what it has waiting. */
 function sessionLines(
-  list: readonly { session: SessionRow; waiting: Routed[] }[],
+  list: readonly { session: SessionRow; waiting: (Routed & Heard)[] }[],
   me: string | undefined,
   data: TreeData,
 ): string[] {
   if (list.length === 0) return ['no session is open in this project'];
   const lines = [`open session${list.length === 1 ? '' : 's'} in this project:`];
   for (const { session, waiting } of list) {
-    const count = `${waiting.length} question${waiting.length === 1 ? '' : 's'} waiting for you`;
+    const count = `${waiting.length} question${waiting.length === 1 ? ' waits' : 's wait'} for you`;
     lines.push(
       `  ${sessionWords(session)}${session.id === me ? ' (this session)' : ''}: ${waiting.length === 0 ? 'nothing waiting' : count}`,
     );
@@ -275,7 +290,7 @@ async function takeover(ctx: Context, which: string | undefined): Promise<void> 
           which,
         );
       }
-      const taken = await takeOver(ledger, noted.session, only);
+      const taken = await heard(ledger, await takeOver(ledger, noted.session, only));
       return {
         session: noted.session,
         only,
@@ -332,7 +347,6 @@ export const takeoverCommand: CommandSpec = {
   summary:
     "take the open questions of the project's closed or left sessions, or of the session you name",
   needsHome: true,
-  yours: true,
   configure(command) {
     command.argument(
       '[session]',

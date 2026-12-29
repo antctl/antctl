@@ -101,7 +101,6 @@ function answering(
     name,
     summary,
     needsHome: true,
-    yours: true,
     configure(command) {
       command.argument(name === 'undo' ? '<id>' : '<id...>', "a suggestion's id");
     },

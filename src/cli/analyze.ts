@@ -5,7 +5,7 @@
 // from; later runs use your copy. Then it fires it once (a `process.fired` row, by you), unless an
 // analyzer task is open, which it continues instead: with the daemon on it waits until the task
 // waits on you or ends, and with the daemon off it serves the run itself, as `check` does; then it
-// prints the proposals and the `decide` line. `--ongoing` leaves it on a schedule (each evening by
+// prints the proposals and the `answer` line. `--ongoing` leaves it on a schedule (each evening by
 // default) with the built-in `no-new-events` check and runs nothing now; `--once` sets it back and
 // runs it. Yours only: a run can't start the analyzer as you.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -197,7 +197,9 @@ async function waitFor(ctx: Context, ledger: Ledger, id: string): Promise<void> 
     stopped = true;
   });
   try {
-    ctx.io.stderr(`the daemon runs task ${shortId(id)}; waiting for it (Ctrl+C stops waiting)\n`);
+    ctx.io.stderr(
+      `the background helper runs task ${shortId(id)}; waiting for it (Ctrl+C stops waiting)\n`,
+    );
     while (!stopped && !settled((await ledger.task(id))!.state)) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
@@ -225,7 +227,7 @@ function proposals(home: string, task: string): string[] {
     });
 }
 
-/** What the task came to, as lines: the proposals and the `decide` line, or its end. */
+/** What the task came to, as lines: the proposals and the `answer` line, or its end. */
 async function outcomeLines(ledger: Ledger, home: string, id: string): Promise<string[]> {
   const task = (await ledger.task(id))!;
   const lines = [`analyzer task ${shortId(id)} is ${task.state}`];
@@ -235,7 +237,7 @@ async function outcomeLines(ledger: Ledger, home: string, id: string): Promise<s
   if (request) {
     lines.push(
       `it asks: ${request.question}`,
-      `answer with: ${COMMAND} decide ${shortId(request.id)} "<numbers, or none>"`,
+      `answer with: ${COMMAND} answer ${shortId(request.id)} "<numbers, or none>"`,
     );
   } else if (isFinalTask(task.state)) {
     const run = (await ledger.runs(id)).at(-1);
@@ -307,7 +309,6 @@ async function analyze(ctx: Context, options: AnalyzeOptions): Promise<void> {
 
 export const analyzeCommand: CommandSpec = {
   name: 'analyze',
-  yours: true,
   summary:
     'run the analyzer once and list its proposals, or leave it running on a schedule (copied from the examples on first use)',
   needsHome: true,

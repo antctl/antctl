@@ -10,6 +10,7 @@ import type { Visible } from '../ledger/visible.js';
 import { outputsDir } from '../runs/folder.js';
 import { git, type GitEnv } from '../worktrees/git.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
+import { foldCase, pathIn } from '../files/folders.js';
 
 /** The types whose value is a path. */
 const PATH_TYPES = new Set(['file', 'doc']);
@@ -51,24 +52,16 @@ async function ownWrites(
 
 /** True when one of `writes` is `file`, or a folder above it (paths may differ by a leading folder). */
 function wroteFile(writes: readonly string[], file: string): boolean {
-  const norm = (text: string): string => (process.platform === 'win32' ? text.toLowerCase() : text);
-  const f = norm(file);
+  const f = foldCase(file);
   return writes.some((raw) => {
-    const w = norm(raw).replace(/\/+$/, '');
+    const w = foldCase(raw).replace(/\/+$/, '');
     return w === f || f.startsWith(`${w}/`) || w.endsWith(`/${f}`) || f.endsWith(`/${w}`);
   });
 }
 
-/** A path as your colony names it (forward slashes), or undefined outside it. */
-function inHome(home: string, file: string): string | undefined {
-  const relative = path.relative(home, file);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return undefined;
-  return relative.split(path.sep).join('/');
-}
-
 /** Why a run's working folder isn't there any more, when the ledger knows. */
 async function goneWhy(ledger: Ledger, home: string, cwd: string): Promise<string | undefined> {
-  const relative = inHome(home, cwd);
+  const relative = pathIn(home, cwd);
   const worktree = relative === undefined ? undefined : await ledger.worktree(relative);
   if (worktree?.removedAt) return 'worktree removed';
   if (!existsSync(cwd)) return 'its working folder was removed';
