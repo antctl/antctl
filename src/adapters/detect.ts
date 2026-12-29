@@ -254,6 +254,7 @@ export async function detectTool(
       stopped();
       const spec = sampleSpec(result.models[0]?.model ?? 'model');
       const takeOver = await takeOverCommandOf(options.host, part, spec, 'session');
+      stopped();
       if ('none' in takeOver) report.noTakeOver = takeOver.none;
       report.supports = await callChecked(options.host, part, 'supports', [], SupportsSchema);
       if (!webToolsOff(part.manifest)) report.webAlwaysOn = true;

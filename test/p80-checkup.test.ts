@@ -347,6 +347,13 @@ who = "a/one"
     const added = setKey(text, ['step', 0, 'lane'], 'a/three', 'f.toml');
     expect(setKey(added, ['step', 0, 'lane'], undefined, 'f.toml')).toBe(text);
   });
+
+  it('takes the last name out again and leaves a comment before it', () => {
+    const list = ['fallback_lanes'];
+    const without = setKey(text, list, ['a/one'], 'f.toml');
+    expect(without).toContain('  "a/one", # first\n]');
+    expect(setKey(without, list, ['a/one', 'a/two'], 'f.toml')).toContain('# first');
+  });
 });
 
 const LANES = `
@@ -639,6 +646,17 @@ describe('what Antigravity found in the second round', () => {
     expect(await ok(home, ['checkup'])).toContain('ana: use acme/sonnet-5-5');
     // Narrowing needs no confirmation.
     await ok(home, ['limit', 'set', 'shop', 'allowed_vendors', 'other']);
+    expect(await ok(home, ['checkup'])).toBe('check-up: nothing to suggest\n');
+  });
+
+  it('suggests no model without a level under the agent’s max_effort', async () => {
+    const home = await colony();
+    const lanes = path.join(home, 'lanes.toml');
+    const newer = 'model = "sonnet-5-5"\n';
+    writeFileSync(lanes, read(lanes).replace(newer, `${newer}efforts = ["low", "high"]\n`));
+    await ok(home, ['limit', 'set', 'ana', 'max_effort', 'medium']);
+    expect(await ok(home, ['checkup'])).toContain('ana: use acme/sonnet-5-5');
+    writeFileSync(lanes, read(lanes).replace('["low", "high"]', '["high"]'));
     expect(await ok(home, ['checkup'])).toBe('check-up: nothing to suggest\n');
   });
 

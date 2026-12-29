@@ -17,7 +17,7 @@ import { saidOf, type Said } from '../lanes/fallback.js';
 import { readLanes, type LanesFile } from '../lanes/lanes-file.js';
 import { PROCESS_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { FINAL_TASK_STATES, TASK_STATES } from '../ledger/states.js';
-import { checkLane, type HeldLimit } from '../limits/check.js';
+import { checkEffort, checkLane, type HeldLimit } from '../limits/check.js';
 import { heldLimits } from '../limits/check-data.js';
 import { PartsLoader, type Resolution } from '../mods/loader.js';
 import { SETTINGS_FILE } from '../name.js';
@@ -339,11 +339,15 @@ export async function gatherFacts(deps: CheckupDeps, memory: CheckupState): Prom
         (ability) => abilityProblem(abilities, ability, lanes, name, supports) !== undefined,
       );
       if (unable) return false;
+      const own = (agent === undefined ? undefined : limits.get(agent)?.own) ?? [];
+      // The lowest level is asked, so only a model with no level under `max_effort` is left out.
+      const effort = { lane: name, asked: 'low' as const, offered: lane.efforts, limits: own };
+      if (!checkEffort(effort).allowed) return false;
       return checkLane({
         lane: name,
         vendor: lane.vendor,
         runBy: lane.run_by,
-        assignee: (agent === undefined ? undefined : limits.get(agent)?.own) ?? [],
+        assignee: own,
         project: (agent === undefined ? undefined : limits.get(agent)?.projects) ?? [],
       }).allowed;
     },

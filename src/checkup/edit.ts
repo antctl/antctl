@@ -76,7 +76,12 @@ function inPlace(text: string, path: KeyPath, before: unknown, after: unknown): 
   }
   if (last && before.length === after.length + 1 && sameValue(before.slice(0, -1), after)) {
     const previous = found.at(-2);
-    if (previous) return text.slice(0, previous.to) + text.slice(last.to);
+    if (!previous) return undefined;
+    // A comment between the two stays, and the comma before it, which a list may end with.
+    if (text.slice(previous.to, last.from).includes('#')) {
+      return text.slice(0, last.from).trimEnd() + text.slice(last.to).replace(/^\s*,/, '');
+    }
+    return text.slice(0, previous.to) + text.slice(last.to);
   }
   return undefined;
 }

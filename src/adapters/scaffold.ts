@@ -285,7 +285,29 @@ function knownFunctions(adapter: KnownAdapter, flagsGiven: boolean): string {
     // Not what it prints after all: no session.
   }`,
   );
-  if (adapter.code.errorIn === undefined) return code;
+  // Not in the events it printed: they hold the agent's own words too.
+  code = swap(
+    code,
+    '// The session id, when the tool prints',
+    `// What it printed that is no JSON: its events left out.
+function plainText(stdout) {
+  const isJson = (text) => {
+    try {
+      return typeof JSON.parse(text) === 'object';
+    } catch {
+      return false;
+    }
+  };
+  if (isJson(stdout)) return '';
+  return stdout.split('\\n').filter((line) => !isJson(line)).join('\\n');
+}
+
+// The session id, when the tool prints`,
+  );
+  const said = (own: string): string =>
+    `LOGGED_OUT.test([output.stderr, ${own}plainText(output.stdout)].join('\\n'))`;
+  const everything = "LOGGED_OUT.test(output.stderr + '\\n' + output.stdout)";
+  if (adapter.code.errorIn === undefined) return swap(code, everything, said(''));
   code = swap(
     code,
     'if (!output.timedOut && output.error === undefined && output.code === 0) return result;',
@@ -299,12 +321,7 @@ function knownFunctions(adapter: KnownAdapter, flagsGiven: boolean): string {
   );
   code = swap(code, 'const line = lastLine', 'const line = own || (lastLine');
   code = swap(code, 'lastLine(output.stdout);', 'lastLine(output.stdout));');
-  // When it printed events, not in all of them: they hold the agent's own words too.
-  return swap(
-    code,
-    "LOGGED_OUT.test(output.stderr + '\\n' + output.stdout)",
-    "LOGGED_OUT.test(output.stderr + '\\n' + (own || (/^\\s*[{[]/m.test(output.stdout) ? line : output.stdout)))",
-  );
+  return swap(code, everything, said("own ?? '', "));
 }
 
 const CODE = String.raw`
