@@ -314,6 +314,11 @@ describe('reports of processes (FR-01.13, FR-11.19)', () => {
       ['--mode', 'ongoing', '--messages', '--lane', 'fake/report'],
       'Audit the logs. fake:status=failed\n',
     );
+    // Two messages to tidy: two firings, run one after the other. Sent before the daemon starts, so
+    // its first cycle finds them: a poke alone runs the light pass, which fires no process.
+    await ok(f.home, ['message', 'tidy', 'first']);
+    await ok(f.home, ['message', 'tidy', 'second']);
+    await ok(f.home, ['message', 'audit', 'look']);
     const host = new ModHost({ env: { ...process.env } });
     const daemon = await Daemon.start({
       home: f.home,
@@ -329,10 +334,6 @@ describe('reports of processes (FR-01.13, FR-11.19)', () => {
       await daemon.stop('the test ended');
       await host.stop();
     });
-    // Two messages to tidy: two firings, run one after the other.
-    await ok(f.home, ['message', 'tidy', 'first']);
-    await ok(f.home, ['message', 'tidy', 'second']);
-    await ok(f.home, ['message', 'audit', 'look']);
     const end = Date.now() + 60_000;
     let tasks = await f.ledger.tasks();
     while (

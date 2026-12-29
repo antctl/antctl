@@ -174,7 +174,12 @@ async function waitForHelper(ctx: Context, file: string, since: number): Promise
           return;
         }
         // An older one still holds the folder: this one gave up, and the fleet is on.
-        if (daemon?.pipe && Date.now() - since > ALREADY_WAIT_MS) {
+        // One that was killed leaves its lease behind for a moment; the new one frees it.
+        if (
+          daemon?.pipe &&
+          Date.now() - since > ALREADY_WAIT_MS &&
+          (await ledger.holderAlive(daemon.holder))
+        ) {
           ctx.io.stdout(
             ctx.json
               ? `${JSON.stringify({ started: false, running: true, pid: daemon.holder.pid, since: daemon.since, log: daemonLogFile(ctx.home.dir) }, null, 2)}

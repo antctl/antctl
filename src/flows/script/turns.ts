@@ -3,6 +3,7 @@
 // change. Read once for a pass of the dispatcher, then kept up as it starts runs.
 import type { ToolLevel } from '../../adapters/contract.js';
 import type { Ledger, TaskRow } from '../../ledger/ledger.js';
+import { tokensText } from '../../scorecard/tokens.js';
 import type { SnapStep } from '../engine.js';
 import type { ScriptCall } from './calls.js';
 
@@ -17,8 +18,30 @@ interface Load {
 /** Whether a step may change files: a command, or an agent with more than reading. */
 export function mayWrite(step: SnapStep, tools: ToolLevel | undefined): boolean {
   if (step.actor.kind === 'cmd') return true;
+  if (step.actor.kind === 'harness' && step.actor.what === 'wait') return false;
   const level = step.tools ?? tools ?? 'full';
   return level !== 'none' && level !== 'read';
+}
+
+/**
+ * Why an agent doesn't start: the `--budget` of the flow it works for is used up. A step of the flow
+ * never does then. A job an agent of the run handed out, or a wake of its goal (no `flowEntry`),
+ * still starts while an agent of the run works, so that nobody waits for it for ever. Commands go
+ * on. The run is held once no agent of it works any more, and then none of these starts until `go`.
+ */
+export async function budgetWait(
+  ledger: Ledger,
+  work: Pick<TaskRow, 'flowEntry' | 'lane'> & { goal: string | null },
+): Promise<string | undefined> {
+  if (work.lane === 'cmd/local') return undefined;
+  const entry = work.flowEntry === null ? undefined : await ledger.flowEntry(work.flowEntry);
+  const run = entry?.run ?? (work.goal === null ? null : (await ledger.goal(work.goal))?.flow);
+  if (!run) return undefined;
+  const spent = await ledger.scriptBudget(run);
+  if (spent === undefined || spent.used < spent.limit) return undefined;
+  await ledger.holdForBudget(spent.run);
+  if (!entry && (await ledger.flowRun(spent.run))?.state !== 'held') return undefined;
+  return `the budget of its flow is used up (${tokensText(spent.used)} tokens used)`;
 }
 
 export class Turns {

@@ -58,6 +58,39 @@ antctl
 
 Open it in a terminal window of its own, such as a second PowerShell window, next to the agent session you work in. See [The UI](the-ui.md).
 
+## Try it in two minutes
+
+One model writes a small change, the tests run, a model of another company reviews it, and you decide. This makes a tiny project to try it on. The commands are the same in PowerShell and in a Unix shell; you need git.
+
+```sh
+mkdir basket
+cd basket
+git init
+npm init -y
+npm pkg set type=module scripts.test="node --test"
+git add .
+git commit -m start
+antctl setups use second-opinion --set test="npm test"
+antctl flow start second-opinion --input "Add price.js with total(items), the sum of price times count, and a test."
+```
+
+The start names the two models and prints the run's id. Watch it in the UI, or wait until it needs you:
+
+```sh
+antctl flow wait <run> --until you
+antctl flow answer <run> yes
+```
+
+In a real run it took under a minute and about 70,000 tokens, more than half of them re-read from the cache. The reviewer sent the first version back once, because the function had no comment that says what it returns. The new files are in the folder, not committed. When you are done, delete the folder, and the flow's file `~/.antctl/colonies/main/flows/second-opinion.toml`.
+
+**With one agent tool only,** let the model write with a check, then have the tool's own reviewer look at it. Here with Claude Code; for Codex, name one of its models:
+
+```sh
+antctl assign --bare --lane claude-code/haiku --check "npm test" --task "Add price.js with total(items), the sum of price times count, and a test."
+antctl wait <task>
+antctl assign --bare --lane claude-code/haiku --review built-in --task "Review what I haven't committed."
+```
+
 ## Your first job
 
 In an agent session, ask in plain words and say that it should use antctl, for example: "Use antctl to have another model review my last change." antctl adds nothing to your agent tools, so a session doesn't use it unless you say so. If the session doesn't know antctl, tell it to run `antctl guide` first.

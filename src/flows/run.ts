@@ -49,7 +49,9 @@ export interface FlowStartInput {
   /** The flow's text, for one that isn't saved (P74: `flow start -f`). */
   source?: { source: string; origin: string } | undefined;
   /** For a script (P74): what the start says of it; its header and the settings say the rest. */
-  script?: { atOnce?: number; check?: string; mayChange?: boolean; lead?: string } | undefined;
+  script?:
+    | { atOnce?: number; check?: string; budget?: number; mayChange?: boolean; lead?: string }
+    | undefined;
   /** A run that is a part of another: the entry it is, and who started that (P74). */
   parentEntry?: string | undefined;
   startedBy?: string | undefined;
@@ -90,6 +92,11 @@ export async function startFlowRun(
   }
   const from = input.source ?? (await readFlowSource(ctx, input.name, undefined));
   if (formOf(from.source) === 'script') return startScriptRun(ctx, ledger, input, project, from);
+  if (input.script?.budget !== undefined) {
+    throw new UsageError(`flow ${input.name} is a file of steps, which takes no --budget`, {
+      fix: 'write it as a script; its steps run one at a time, at most 100 of them',
+    });
+  }
   if (input.script?.check !== undefined || input.script?.atOnce !== undefined) {
     throw new UsageError(
       `flow ${input.name} is a file of steps, which takes no --check and no --at-once`,
@@ -259,6 +266,7 @@ async function startScriptRun(
       // when you say so.
       mayChange: input.script?.mayChange ?? header.mayChange ?? input.source !== undefined,
       ...(input.script?.check === undefined ? {} : { check: input.script.check }),
+      ...(input.script?.budget === undefined ? {} : { budget: input.script.budget }),
       ...(lead === undefined ? {} : { lead }),
       parts: await partsFor(ctx.home.dir, project),
     },

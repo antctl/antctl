@@ -515,6 +515,8 @@ export interface ScriptOptions {
   atOnce: number;
   /** A command run when the script is done: it belongs to the run, so no script can drop it. */
   check?: string;
+  /** The tokens after which no new agent of the run starts and it is held (`--budget`). */
+  budget?: number;
   /** Whether its agents may have its plan changed while it runs, and who decides on that. */
   mayChange?: boolean;
   lead?: string;
@@ -604,6 +606,21 @@ export interface FlowVersionRow {
   recordedAt: string;
   valid: boolean;
 }
+
+/** A run's `--budget`: what was given, where it stands after any `go`, and the tokens used. */
+export interface ScriptBudget {
+  /** The run at the top, which the budget belongs to. */
+  run: string;
+  budget: number;
+  limit: number;
+  used: number;
+}
+
+/** A flow run (`?`) and the runs that are parts of it, however deep, each with its goal. */
+const FLOW_TREE = `WITH RECURSIVE tree(id, goal) AS (
+  SELECT id, goal FROM flow_runs WHERE id = ?
+  UNION SELECT r.id, r.goal FROM flow_runs r
+    JOIN flow_entries e ON e.id = r.parent_entry JOIN tree ON e.run = tree.id)`;
 
 /** An entry whose `timeout` has run out (the daemon's cycle acts on it). */
 export interface DueEntry {
@@ -1181,6 +1198,26 @@ export const SCORE_EVENTS = {
   laneLearned: 'lane.learned',
 } as const;
 
+/** Your yes, no or undo to a suggestion of the check-up; a no holds while `sig` is the same. */
+export const CHECKUP_EVENTS = { answered: 'checkup.answered' } as const;
+
+/** One entry of a flow of steps with its answer, as the check-up measures it. */
+export interface StepJob {
+  entry: string;
+  run: string;
+  flow: string;
+  step: string;
+  /** The entry it came from; empty for the first. */
+  fromEntry: string;
+  answer: string;
+  /** How the answer came: `report`, `exit`, `timeout`, `error`, `move` or `reserved`. */
+  source: string;
+  at: string;
+  rating: Rating | null;
+  /** The runs of its task, oldest first, each with what says how it went. */
+  runs: { lane: string; failedReport: boolean; checked: 'passed' | 'failed' | null }[];
+}
+
 /** Your rating of a task (FR-13.15). */
 export const RATINGS = ['good', 'bad'] as const;
 export type Rating = (typeof RATINGS)[number];
@@ -1397,6 +1434,7 @@ const POOL_KEEPS = [
  * other field is text, which a scrub blanks; a row of a type not listed is all text.
  */
 const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
+  [CHECKUP_EVENTS.answered]: ['id', 'answer', 'kind', 'sig'],
   [WORK_EVENTS.taskCreated]: [
     'task',
     'kind',
@@ -2001,6 +2039,14 @@ export interface NewPlanVersion {
   dropKeys: string[];
   /** The tasks to create; their waits name keys of this list or task ids. */
   create: NewGoalTask[];
+}
+
+/** A run's start-up context as `latestContext` gives it. */
+export interface LatestContext {
+  run: string;
+  at: string;
+  size: { chars: number; tokens: number };
+  files: { path: string; from: string; layer: number; chars?: number }[];
 }
 
 /** A version of a goal's plan as its row holds it. */
@@ -3904,15 +3950,33 @@ export class Ledger {
     return Number(raw?.actions ?? 0);
   }
 
+  /**
+   * A run's end row's body. The run's own row holds its end's time, so the row is found by type and
+   * time (the index there is), not among every run's end; a run with no row at that time is
+   * searched for.
+   */
+  private runEndRow(run: string): Record<string, unknown> | undefined {
+    const raw =
+      this.db
+        .prepare(
+          `SELECT body FROM history WHERE type = ?
+             AND at = (SELECT ended_at FROM runs WHERE id = ?)
+             AND json_extract(body, '$.run') = ?
+           ORDER BY at DESC LIMIT 1`,
+        )
+        .get(WORK_EVENTS.runEnded, run, run) ??
+      this.db
+        .prepare(
+          `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
+           ORDER BY at DESC LIMIT 1`,
+        )
+        .get(WORK_EVENTS.runEnded, run);
+    return raw ? (JSON.parse(String(raw.body)) as Record<string, unknown>) : undefined;
+  }
+
   /** A run's end row as recorded, e.g. what was checked (P71); undefined before the run ended. */
   async runEndBody(run: string): Promise<Record<string, unknown> | undefined> {
-    const raw = this.db
-      .prepare(
-        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
-         ORDER BY at DESC LIMIT 1`,
-      )
-      .get(WORK_EVENTS.runEnded, run);
-    return raw ? (JSON.parse(String(raw.body)) as Record<string, unknown>) : undefined;
+    return this.runEndRow(run);
   }
 
   /**
@@ -3920,14 +3984,8 @@ export class Ledger {
    * kept (P27 point 2); undefined before the run ended.
    */
   async runEnding(run: string): Promise<{ why: string | null; output: string | null } | undefined> {
-    const raw = this.db
-      .prepare(
-        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
-         ORDER BY at DESC LIMIT 1`,
-      )
-      .get(WORK_EVENTS.runEnded, run);
-    if (!raw) return undefined;
-    const body = JSON.parse(String(raw.body)) as { why?: unknown; output?: unknown };
+    const body = this.runEndRow(run) as { why?: unknown; output?: unknown } | undefined;
+    if (!body) return undefined;
     return {
       why: typeof body.why === 'string' ? body.why : null,
       output: typeof body.output === 'string' ? body.output : null,
@@ -3939,14 +3997,7 @@ export class Ledger {
    * (P16 phase 2): undefined for a run that worked in no such folder.
    */
   async runFiles(run: string): Promise<RunFile[] | undefined> {
-    const raw = this.db
-      .prepare(
-        `SELECT body FROM history WHERE type = ? AND json_extract(body, '$.run') = ?
-         ORDER BY at DESC LIMIT 1`,
-      )
-      .get(WORK_EVENTS.runEnded, run);
-    if (!raw) return undefined;
-    const files = (JSON.parse(String(raw.body)) as { files?: unknown }).files;
+    const files = (this.runEndRow(run) as { files?: unknown } | undefined)?.files;
     if (!Array.isArray(files)) return undefined;
     return files.filter(
       (file): file is RunFile =>
@@ -4637,10 +4688,18 @@ export class Ledger {
 
   /** Every goal, oldest first, each with its state worked out. */
   async goals(): Promise<GoalRow[]> {
-    return this.db
-      .prepare('SELECT * FROM goals ORDER BY created_at, id')
-      .all()
-      .map((raw) => toGoal(raw, this.goalTaskStates(String(raw.id))));
+    const raws = this.db.prepare('SELECT * FROM goals ORDER BY created_at, id').all();
+    // Every goal's task states in one read.
+    const states = new Map<string, TaskState[]>();
+    for (const raw of this.db
+      .prepare('SELECT goal, state FROM tasks WHERE goal IS NOT NULL')
+      .all()) {
+      const goal = String(raw.goal);
+      const of = states.get(goal);
+      if (of) of.push(String(raw.state) as TaskState);
+      else states.set(goal, [String(raw.state) as TaskState]);
+    }
+    return raws.map((raw) => toGoal(raw, states.get(String(raw.id)) ?? []));
   }
 
   /**
@@ -4849,6 +4908,20 @@ export class Ledger {
   /** A goal's plan versions, oldest first (FR-09.02): earlier ones stay readable. */
   async planVersions(goal: string): Promise<PlanVersion[]> {
     return this.planVersionsInside(goal);
+  }
+
+  /** Each planned goal's latest plan version number, all in one read. */
+  async latestPlanVersions(): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const raw of this.db
+      .prepare(
+        `SELECT json_extract(body, '$.goal') AS goal, json_extract(body, '$.version') AS version
+         FROM history WHERE type = ? ${CHAIN_ORDER}`,
+      )
+      .all(PLAN_EVENTS.version)) {
+      out.set(String(raw.goal), Number(raw.version));
+    }
+    return out;
   }
 
   private planVersionsInside(goal: string): PlanVersion[] {
@@ -6616,7 +6689,9 @@ export class Ledger {
   async kept(): Promise<KeptRow[]> {
     const out = new Map<string, KeptRow>();
     for (const raw of this.db
-      .prepare(`SELECT type, body, at FROM history WHERE type LIKE 'kept.%' ORDER BY rowid`)
+      .prepare(
+        `SELECT type, body, at FROM history WHERE type >= 'kept.' AND type < 'kept/' ORDER BY rowid`,
+      )
       .all()) {
       const body = JSON.parse(String(raw.body)) as Record<string, unknown>;
       const id = String(body.kept);
@@ -7024,18 +7099,33 @@ export class Ledger {
    * the run and when it started, newest first.
    */
   async credentialUses(agent: string): Promise<{ name: string; run: string; at: string }[]> {
-    const last = new Map<string, { name: string; run: string; at: string }>();
+    return (await this.credentialUsesOf([agent])).get(agent)!;
+  }
+
+  /** `credentialUses` of each of `agents` (one with none has an empty list), all in one read. */
+  async credentialUsesOf(
+    agents: readonly string[],
+  ): Promise<Map<string, { name: string; run: string; at: string }[]>> {
+    const last = new Map(
+      agents.map((agent) => [agent, new Map<string, { name: string; run: string; at: string }>()]),
+    );
     for (const raw of this.db
       .prepare(
-        'SELECT id, credentials, started_at FROM runs WHERE agent = ? AND credentials IS NOT NULL ORDER BY started_at, id',
+        `SELECT agent, id, credentials, started_at FROM runs
+         WHERE agent IN (SELECT value FROM json_each(?)) AND credentials IS NOT NULL
+         ORDER BY started_at, id`,
       )
-      .all(agent)) {
+      .all(JSON.stringify(agents))) {
+      const mine = last.get(String(raw.agent))!;
       for (const name of namesOf(raw.credentials)) {
-        last.set(name, { name, run: String(raw.id), at: String(raw.started_at) });
+        mine.set(name, { name, run: String(raw.id), at: String(raw.started_at) });
       }
     }
-    return [...last.values()].sort(
-      (a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name),
+    return new Map(
+      [...last].map(([agent, uses]) => [
+        agent,
+        [...uses.values()].sort((a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name)),
+      ]),
     );
   }
 
@@ -7482,23 +7572,27 @@ export class Ledger {
    * The latest start-up context of a run of `agent` (ADR-0008 point 8, P09 point 0.11): its run,
    * when, its size and its files (with their characters, when the row has them).
    */
-  async latestContext(agent: string): Promise<
-    | {
-        run: string;
-        at: string;
-        size: { chars: number; tokens: number };
-        files: { path: string; from: string; layer: number; chars?: number }[];
-      }
-    | undefined
-  > {
-    const raw = this.db
+  async latestContext(agent: string): Promise<LatestContext | undefined> {
+    return (await this.latestContexts([agent])).get(agent);
+  }
+
+  /** The latest start-up context of each of `agents` that has one, all in one read. */
+  async latestContexts(agents: readonly string[]): Promise<Map<string, LatestContext>> {
+    // The names go as one JSON value, so their number meets no limit on a statement's variables.
+    const raws = this.db
       .prepare(
-        `SELECT at, body FROM history WHERE type = ?
-           AND json_extract(body, '$.run') IN (SELECT id FROM runs WHERE agent = ?)
-         ORDER BY at DESC, seq DESC LIMIT 1`,
+        `SELECT agent, at, body FROM (
+           SELECT r.agent AS agent, h.at AS at, h.body AS body,
+             ROW_NUMBER() OVER (PARTITION BY r.agent ORDER BY h.at DESC, h.seq DESC) AS n
+           FROM history h JOIN runs r ON r.id = json_extract(h.body, '$.run')
+           WHERE h.type = ? AND r.agent IN (SELECT value FROM json_each(?))
+         ) WHERE n = 1`,
       )
-      .get(WORK_EVENTS.runContext, agent);
-    if (!raw) return undefined;
+      .all(WORK_EVENTS.runContext, JSON.stringify(agents));
+    return new Map(raws.map((raw) => [String(raw.agent), this.startContext(raw)]));
+  }
+
+  private startContext(raw: Record<string, unknown>): LatestContext {
     const body = JSON.parse(String(raw.body)) as Record<string, unknown>;
     const size = (body.size ?? {}) as { chars?: unknown; tokens?: unknown };
     const files = Array.isArray(body.files) ? body.files : [];
@@ -9409,6 +9503,45 @@ export class Ledger {
     });
   }
 
+  /** The entries of flows of steps (not scripts) answered since `since`, each with its task's runs. */
+  async stepJobs(since: string): Promise<StepJob[]> {
+    const entries = this.db
+      .prepare(
+        `SELECT e.id, e.run, e.step, e.from_entry, e.task, f.flow, a.answer, a.source, a.at, g.rating
+         FROM flow_entries e
+         JOIN flow_runs f ON f.id = e.run
+         JOIN flow_answers a ON a.entry = e.id
+         LEFT JOIN ratings g ON g.task = e.task
+         WHERE f.driver <> 'script' AND a.at >= ?
+         ORDER BY a.at, e.id`,
+      )
+      .all(since);
+    const runs = this.db.prepare(
+      `SELECT r.id, r.lane,
+              EXISTS (SELECT 1 FROM reports p WHERE p.run = r.id AND p.status = 'failed') AS failed
+       FROM runs r WHERE r.task = ? ORDER BY r.started_at, r.id`,
+    );
+    return entries.map((raw) => ({
+      entry: String(raw.id),
+      run: String(raw.run),
+      flow: String(raw.flow),
+      step: String(raw.step),
+      fromEntry: String(raw.from_entry),
+      answer: String(raw.answer),
+      source: String(raw.source),
+      at: String(raw.at),
+      rating: raw.rating === 'good' || raw.rating === 'bad' ? raw.rating : null,
+      runs: runs.all(String(raw.task)).map((run) => {
+        const checked = this.runEndRow(String(run.id))?.['checked'];
+        return {
+          lane: String(run.lane),
+          failedReport: Number(run.failed) === 1,
+          checked: checked === 'passed' || checked === 'failed' ? checked : null,
+        };
+      }),
+    }));
+  }
+
   private goalTaskStates(goal: string): TaskState[] {
     return this.db
       .prepare('SELECT state FROM tasks WHERE goal = ?')
@@ -10810,9 +10943,10 @@ export class Ledger {
     const raws = this.db
       .prepare(
         `SELECT * FROM history WHERE type IN (${types.map(() => '?').join(', ')})
-         AND json_extract(body, '$.${field}') IN (${values.map(() => '?').join(', ')}) ${CHAIN_ORDER}`,
+         AND json_extract(body, '$.${field}') IN (SELECT value FROM json_each(?)) ${CHAIN_ORDER}`,
       )
-      .all(...types, ...values);
+      // One JSON value, so their number meets no limit on a statement's variables.
+      .all(...types, JSON.stringify(values));
     const before = this.db.prepare('SELECT hash FROM history WHERE machine = ? AND seq = ?');
     for (const raw of raws) {
       const seq = Number(raw.seq);
@@ -11539,12 +11673,14 @@ export class Ledger {
 
   /** A flow run's cost so far. */
   async flowCost(run: string): Promise<FlowCostRow> {
+    await this.loadFlowModule();
     const raw = this.db.prepare('SELECT * FROM flow_cost WHERE run = ?').get(run);
     return raw
       ? {
           run,
           money: Number(raw.money),
-          tokens: Number(raw.tokens),
+          // Counted from the usage rows each time, with the flows that are parts of the run.
+          tokens: this.flowTokensInside(run),
           quota: Number(raw.quota),
           warned: Number(raw.warned) === 1,
         }
@@ -12646,6 +12782,12 @@ export class Ledger {
       const flow = this.flowSnapshotInside(run);
       const step = flow.steps.find((one) => one.id === String(entry.step));
       const then = step?.timeout?.then ?? 'escalate';
+      // A wait whose time is up is done, not timed out: its task ends `done`.
+      if (step?.actor.kind === 'harness' && step.actor.what === 'wait') {
+        const raw = `waited ${step.timeout!.after}`;
+        this.flowAnswerInside(entryId, then, 'report', { raw, why: raw });
+        return true;
+      }
       this.flowAnswerInside(entryId, then, 'timeout', {
         raw: `timed out after ${step?.timeout?.after ?? 'its limit'}`,
         why: 'timeout',
@@ -12736,8 +12878,15 @@ export class Ledger {
     const steps = this.scriptStepsInside(run.id);
     const epoch = again === undefined ? run.epoch : Number(again.from.fork || 0);
     if (again === undefined) {
+      // A wait dropped with a change of the script is asked again.
+      const dropped =
+        call.kind === 'wait'
+          ? " AND NOT EXISTS (SELECT 1 FROM flow_answers a WHERE a.entry = flow_entries.id AND a.answer = 'dropped')"
+          : '';
       const there = this.db
-        .prepare('SELECT 1 AS found FROM flow_entries WHERE run = ? AND fork = ? AND branch = ?')
+        .prepare(
+          `SELECT 1 AS found FROM flow_entries WHERE run = ? AND fork = ? AND branch = ?${dropped}`,
+        )
         .get(run.id, epoch === 0 ? '' : String(epoch), call.id);
       if (there) return undefined;
     }
@@ -12990,13 +13139,13 @@ export class Ledger {
       let made = Number(
         this.db.prepare('SELECT count(*) AS n FROM flow_entries WHERE run = ?').get(run.id)!.n,
       );
-      const most = flowVersionModule!.MAX_SCRIPT_ENTRIES;
+      const most = this.scriptStepLimitInside(run.id);
       for (const call of move.calls ?? []) {
         if (made >= most) {
           this.flowHoldInside(
             run,
             undefined,
-            `it made ${most} calls; a script that never ends stops here`,
+            `it made ${made} calls; a script that never ends stops here (\`go\` gives it ${flowVersionModule!.MAX_SCRIPT_ENTRIES} more)`,
           );
           return { entered, ended: false, held: true };
         }
@@ -13075,15 +13224,49 @@ export class Ledger {
     return true;
   }
 
+  /** A changed script drops the waits still open; it asks for them again where it wants them. */
+  private scriptDropWaitsInside(run: FlowRunRow): void {
+    const open = this.db
+      .prepare(
+        `SELECT e.id, e.task FROM flow_entries e JOIN history h ON h.id = e.history_id
+         LEFT JOIN flow_answers a ON a.entry = e.id
+         WHERE e.run = ? AND a.entry IS NULL AND json_extract(h.body, '$.call.kind') = 'wait'`,
+      )
+      .all(run.id);
+    const why = 'the script of the flow was changed';
+    for (const raw of open) {
+      this.flowRowInside(
+        FLOW_EVENTS.answer,
+        { run: run.id, entry: String(raw.id), answer: 'dropped', source: 'move', raw: why },
+        run.project,
+      );
+      this.moveInside('task', String(raw.task), 'dropped', 'flow answer', { byFlow: true, why });
+    }
+  }
+
   /** A held script's run goes on as it is: the hold's question is withdrawn and the script runs again. */
   async scriptGoOn(runId: string, why: string, by: string): Promise<FlowRunRow> {
-    this.db.write(`go on with ${runId}`, () => this.scriptGoOnInside(runId, why, by));
+    await this.loadFlowModule();
+    this.db.write(`go on with ${runId}`, () => this.scriptGoOnInside(runId, why, by, true));
     return this.flowRunInside(runId)!;
   }
 
-  private scriptGoOnInside(runId: string, why: string, by: string): void {
+  /** `again` (your `go`) gives a used-up budget again; another script alone doesn't. */
+  private scriptGoOnInside(runId: string, why: string, by: string, again = false): void {
     const run = this.flowRunInside(runId)!;
     if (run.state !== 'held') return;
+    // One held at its most steps, or with its budget used up, gets as much again from here.
+    const more: { stepsTo?: number; budgetTo?: number } = {};
+    const made = Number(
+      this.db.prepare('SELECT count(*) AS n FROM flow_entries WHERE run = ?').get(run.id)!.n,
+    );
+    if (made >= this.scriptStepLimitInside(run.id)) {
+      more.stepsTo = made + flowVersionModule!.MAX_SCRIPT_ENTRIES;
+    }
+    const spent = again ? this.scriptBudgetInside(run.id) : undefined;
+    if (spent !== undefined && spent.run === run.id && spent.used >= spent.limit) {
+      more.budgetTo = spent.used + spent.budget;
+    }
     for (const raw of this.db
       .prepare(
         `SELECT r.id FROM requests r JOIN history h ON h.id = r.history_id
@@ -13098,7 +13281,100 @@ export class Ledger {
       run.project,
     );
     // What it says of itself goes with the plan's edits, not with a state a person reads.
-    this.flowRowInside(FLOW_EVENTS.edit, { run: run.id, by, patch: { goOn: why } }, run.project);
+    this.flowRowInside(
+      FLOW_EVENTS.edit,
+      { run: run.id, by, patch: { goOn: why, ...more } },
+      run.project,
+    );
+  }
+
+  /** The latest limit a `go` set for a run (`stepsTo`, `budgetTo`); none before one did. */
+  private scriptLimitInside(run: string, name: 'stepsTo' | 'budgetTo'): number | undefined {
+    const set = this.db
+      .prepare(
+        `SELECT json_extract(patch, '$.${name}') AS value FROM flow_edits
+         WHERE run = ? AND json_extract(patch, '$.${name}') IS NOT NULL ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(run);
+    return set === undefined ? undefined : Number(set.value);
+  }
+
+  /** How many steps a script's run may have before it is held. */
+  private scriptStepLimitInside(run: string): number {
+    return this.scriptLimitInside(run, 'stepsTo') ?? flowVersionModule!.MAX_SCRIPT_ENTRIES;
+  }
+
+  /** The tokens of a run and of the flows that are parts of it, cache reads left out. */
+  private flowTokensInside(run: string): number {
+    const rows = this.db
+      .prepare(`${FLOW_TREE} SELECT u.unit, u.amounts FROM usage u JOIN tree ON u.goal = tree.goal`)
+      .all(run)
+      .map((raw) => ({
+        unit: String(raw.unit) as UsageRow['unit'],
+        amounts: JSON.parse(String(raw.amounts)) as Record<string, number>,
+      }));
+    return flowVersionModule!.usageTokens(rows);
+  }
+
+  /** The `--budget` that counts for a run: that of the run at the top; none without one. */
+  private scriptBudgetInside(runId: string): ScriptBudget | undefined {
+    let run = this.flowRunInside(runId);
+    while (run?.parentEntry) {
+      const above = this.db
+        .prepare('SELECT run FROM flow_entries WHERE id = ?')
+        .get(run.parentEntry);
+      const parent = above ? this.flowRunInside(String(above.run)) : undefined;
+      if (!parent) break;
+      run = parent;
+    }
+    if (!run) return undefined;
+    const budget = this.db
+      .prepare(
+        `SELECT json_extract(h.body, '$.options.budget') AS budget
+           FROM flow_runs r JOIN history h ON h.id = r.history_id WHERE r.id = ?`,
+      )
+      .get(run.id)?.budget;
+    if (typeof budget !== 'number') return undefined;
+    return {
+      run: run.id,
+      budget,
+      limit: this.scriptLimitInside(run.id, 'budgetTo') ?? budget,
+      used: this.flowTokensInside(run.id),
+    };
+  }
+
+  /** What a run's `--budget` is and how much of it is used; undefined without one. */
+  async scriptBudget(runId: string): Promise<ScriptBudget | undefined> {
+    await this.loadFlowModule();
+    return this.scriptBudgetInside(runId);
+  }
+
+  /** Holds a run whose budget is used up, once no agent of it is at work any more. */
+  async holdForBudget(runId: string): Promise<boolean> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness holds for a budget');
+    await this.loadFlowModule();
+    return this.db.write(`hold ${runId} for its budget`, () => {
+      const run = this.flowRunInside(runId);
+      const spent = this.scriptBudgetInside(runId);
+      if (!run || run.state !== 'running' || !spent || spent.used < spent.limit) return false;
+      // A wake run has no task: its goal is in its `run.context` row.
+      const live = this.db
+        .prepare(
+          `${FLOW_TREE} SELECT 1 AS found FROM runs r LEFT JOIN tasks t ON t.id = r.task
+           WHERE r.state = 'running' AND r.lane <> 'cmd/local'
+             AND coalesce(t.goal, (SELECT json_extract(h.body, '$.goal') FROM history h
+               WHERE h.type = ? AND json_extract(h.body, '$.run') = r.id
+               ORDER BY h.seq DESC LIMIT 1)) IN (SELECT goal FROM tree) LIMIT 1`,
+        )
+        .get(run.id, WORK_EVENTS.runContext);
+      if (live !== undefined) return false;
+      this.flowHoldInside(
+        run,
+        undefined,
+        `its budget is used up, ${flowVersionModule!.tokensText(spent.used)} tokens used; \`go\` gives ${flowVersionModule!.tokensText(spent.budget)} more`,
+      );
+      return true;
+    });
   }
 
   /**
@@ -13151,6 +13427,7 @@ export class Ledger {
         },
         run.project,
       );
+      this.scriptDropWaitsInside(run);
       this.scriptGoOnInside(run.id, 'its script was changed', who);
     });
     return this.flowRunInside(found.id)!;
@@ -13182,7 +13459,6 @@ export class Ledger {
       .prepare(
         `SELECT coalesce(sum(coalesce(json_extract(amounts, '$.cost_usd'), 0)), 0) AS money,
            coalesce(sum(coalesce(json_extract(amounts, '$.input'), 0) + coalesce(json_extract(amounts, '$.output'), 0)
-             + coalesce(json_extract(amounts, '$.reasoning'), 0) + coalesce(json_extract(amounts, '$.cache_read'), 0)
              + coalesce(json_extract(amounts, '$.cache_write'), 0)), 0) AS tokens,
            coalesce(sum(CASE unit WHEN 'tokens'
              THEN coalesce(json_extract(amounts, '$.input'), 0) + coalesce(json_extract(amounts, '$.output'), 0)

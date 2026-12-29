@@ -31,7 +31,7 @@ import {
 } from '../flows/load.js';
 import { parseFlow, type ParsedFlow } from '../flows/parse.js';
 import { keptOutputFile } from '../flows/live-output.js';
-import type { ScriptCall } from '../flows/script/calls.js';
+import { waitsUntil, type ScriptCall } from '../flows/script/calls.js';
 import { INLINE_MAX_BYTES, schemaJson, schemaLines, type Finding } from '../flows/schema.js';
 import { checkScript, formOf, headerOf } from '../flows/script/header.js';
 import { partLine, partsFor } from '../flows/script/parts.js';
@@ -48,7 +48,7 @@ import {
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { splitOf } from '../scorecard/cost.js';
-import { tokensPhrase } from '../scorecard/tokens.js';
+import { tokensAmount, tokensPhrase, tokensText } from '../scorecard/tokens.js';
 import type { CommandSpec, Context } from './context.js';
 import { shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
@@ -382,6 +382,10 @@ const startCommand: CommandSpec = {
         'for a script: a command run when it is done; a failure holds the run',
       )
       .option(
+        '--budget <tokens>',
+        'for a script: once its agents used this many tokens, e.g. 2M, the run is held',
+      )
+      .option(
         '--may-change',
         'for a saved script: its agents may have its plan changed while it runs',
       )
@@ -404,6 +408,8 @@ const startCommand: CommandSpec = {
         await startRun(ctx, from, options);
         return;
       }
+      countOf(options.atOnce, '--at-once');
+      budgetOf(options);
       if (formOf(from.source) === 'script') {
         write(ctx, [
           ...scriptLines(from),
@@ -452,6 +458,18 @@ function countOf(value: unknown, option: string): number | undefined {
   return number;
 }
 
+/** The tokens `--budget` gives. */
+function budgetOf(options: Record<string, unknown>): number | undefined {
+  if (typeof options.budget !== 'string') return undefined;
+  const budget = tokensAmount(options.budget);
+  if (budget === undefined) {
+    throw new UsageError(`--budget "${options.budget}" isn't a number of tokens`, {
+      fix: 'e.g. 500k or 2M',
+    });
+  }
+  return budget;
+}
+
 /** The start's lines about its agents' models. It never fails a start. */
 async function sayModels(
   ctx: Context,
@@ -481,6 +499,7 @@ async function startRun(
 ): Promise<void> {
   const { name } = from;
   const atOnce = countOf(options.atOnce, '--at-once');
+  const budget = budgetOf(options);
   const mayChange =
     options.mayChange === true ? true : options.keepPlan === true ? false : undefined;
   const { startFlowRun, installFlowLaneResolver } = await import('../flows/run.js');
@@ -514,6 +533,7 @@ async function startRun(
           script: {
             ...(atOnce === undefined ? {} : { atOnce }),
             ...(typeof options.check === 'string' ? { check: options.check } : {}),
+            ...(budget === undefined ? {} : { budget }),
             // A step on its own has no plan to change.
             ...(mayChange === undefined
               ? from.origin === `${name}` || from.origin.endsWith(`/${name}`)
@@ -694,6 +714,8 @@ interface EntryView {
   waiting: string | null;
   /** A look that was to come from another company and came from the writer's. */
   sameCompany?: boolean;
+  /** A script's `wait`: nobody works on it, so it has no tokens to show. */
+  wait?: boolean;
 }
 
 /** What an entry's runs spent (P27 point 1): all its runs added up, a retry's included. */
@@ -797,6 +819,8 @@ interface RunView {
   said: string[];
   changed: string[];
   result: string | null;
+  /** The run's `--budget`, when it has one. */
+  budget?: { limit: number; used: number };
 }
 
 /**
@@ -814,6 +838,8 @@ async function runStatus(ledger: Ledger, run: FlowRunRow): Promise<string> {
     if (task !== undefined && !isFinalTask(task.state)) open.push(task);
   }
   if (open.length === 0) return state;
+  const times = await waitTimes(ledger, run, open);
+  if (times !== undefined) return waitsUntil(times[0]!);
   const asks = (await ledger.requests({ state: 'open' })).filter((one) =>
     open.some((task) => task.id === one.task),
   );
@@ -826,9 +852,29 @@ async function runStatus(ledger: Ledger, run: FlowRunRow): Promise<string> {
     : 'waits for a decision';
 }
 
+/** When the waits of a run end, earliest first, when its open steps are all waits. */
+async function waitTimes(
+  ledger: Ledger,
+  run: FlowRunRow,
+  open: readonly TaskRow[],
+): Promise<string[] | undefined> {
+  if (run.driver !== 'script') return undefined;
+  const flow = await ledger.flowSnapshot(run.id);
+  const entries = await ledger.flowEntries(run.id);
+  const times: string[] = [];
+  for (const task of open) {
+    const entry = entries.find((one) => one.task === task.id);
+    const step = flow.steps.find((one) => one.id === entry?.step);
+    if (step?.call?.kind !== 'wait' || !entry?.dueAt) return undefined;
+    times.push(entry.dueAt);
+  }
+  return times.sort();
+}
+
 /** What a script's step asks, on one line. */
 function asksOf(call: ScriptCall): string {
   if (call.kind === 'lead') return 'looks at the plan of the flow';
+  if (call.kind === 'wait') return `wait ${call.text}`;
   const line = call.text.trim().split(/\r?\n/)[0]!.trim();
   return line.length <= 90 ? line : `${line.slice(0, 89)}…`;
 }
@@ -850,7 +896,11 @@ async function viewOf(
     if (entry.answer === null && task !== undefined && run.state !== 'ended') {
       if (step?.actor.kind === 'harness') {
         waiting =
-          step.actor.what === 'flow' ? `runs flow ${step.call?.text ?? ''}` : 'joins copies';
+          step.actor.what === 'wait'
+            ? waitsUntil(entry.dueAt!)
+            : step.actor.what === 'flow'
+              ? `runs flow ${step.call?.text ?? ''}`
+              : 'joins copies';
       } else if (step?.call !== undefined && step.actor.kind === 'you') {
         const open = (await ledger.requests({ task: task.id, state: 'open' }))[0];
         waiting = `waits for you: \`${COMMAND} answer ${open ? shortId(open.id) : '<id>'} ${step.answers.length === 0 ? '"<your words>"' : `<${step.answers.join('|')}>`}\`${step.timeout === undefined ? '' : `; by itself "${step.timeout.then}" after ${step.timeout.after}`}`;
@@ -880,6 +930,7 @@ async function viewOf(
       entry: entry.id,
       step: entry.step,
       asks: step?.call === undefined ? null : asksOf(step.call),
+      ...(step?.call?.kind === 'wait' ? { wait: true } : {}),
       group: step?.call?.group ?? null,
       pass: entry.pass,
       n: entry.n,
@@ -910,10 +961,14 @@ async function viewOf(
     if (decision !== undefined) return [`its lead said ${decision}${why ? `: ${why}` : ''}`];
     return problem === undefined ? [] : [`its lead's answer couldn't be used: ${problem}`];
   });
+  const spent = await ledger.scriptBudget(run.id);
   return {
     run,
     entries: views,
     cost,
+    ...(spent === undefined || spent.run !== run.id
+      ? {}
+      : { budget: { limit: spent.limit, used: spent.used } }),
     status: await runStatus(ledger, run),
     said: outputs.filter((one) => one.name === 'log').map((one) => one.value),
     changed,
@@ -930,7 +985,7 @@ function showLines(view: RunView): string[] {
   const { run } = view;
   const lines = [
     `flow run ${shortId(run.id)}: ${run.flow} (version ${run.version.slice(0, 8)}), ${view.status}`,
-    `  started ${run.startedAt} by ${run.startedBy}${run.project === null ? '' : `, project ${run.project}`}; ${view.cost}`,
+    `  started ${run.startedAt} by ${run.startedBy}${run.project === null ? '' : `, project ${run.project}`}; ${view.cost}${view.budget === undefined ? '' : ` of a budget of ${tokensText(view.budget.limit)}`}`,
   ];
   const first = run.input.trim().split('\n')[0] ?? '';
   lines.push(`  input: ${first === '' ? '(none)' : first.slice(0, 100)}`);
@@ -949,10 +1004,11 @@ function showLines(view: RunView): string[] {
         ? ''
         : `; gave ${entry.outputs.map((one) => `${one.name} (${one.kind}, ${one.bytes} B)`).join(', ')}`;
     const failed = `${entry.failedLine === undefined ? '' : `, ${entry.failedLine}`}${entry.sameCompany ? ' (same company as the writer)' : ''}`;
+    const spent = spendText(entry);
     lines.push(
       entry.asks === null
-        ? `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}${failed}; ${spendText(entry)}${outputs}`
-        : `  ${group === null ? '' : '  '}${entry.step}${entry.n > 1 ? ` (try ${entry.n})` : ''}: ${entry.asks}: ${state === 'answered done' ? 'done' : state}${failed}; ${spendText(entry)}`,
+        ? `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}${failed}; ${spent}${outputs}`
+        : `  ${group === null ? '' : '  '}${entry.step}${entry.n > 1 ? ` (try ${entry.n})` : ''}: ${entry.asks}: ${state === 'answered done' ? 'done' : state}${failed}${spent === '' ? '' : `; ${spent}`}`,
     );
     if (entry.error !== null) {
       lines.push(
@@ -998,7 +1054,8 @@ function spendText(entry: EntryView): string {
     );
   }
   if (cost.wallMs !== null) parts.push(wall(cost.wallMs));
-  return parts.length > 0 ? parts.join(', ') : 'no tokens recorded';
+  if (parts.length > 0) return parts.join(', ');
+  return entry.wait === true ? '' : 'no tokens recorded';
 }
 
 const showCommand: CommandSpec = {
@@ -1019,7 +1076,7 @@ const showCommand: CommandSpec = {
       });
       if (ctx.json) {
         ctx.io.stdout(
-          `${JSON.stringify({ ...view.run, status: view.status, cost: view.cost, entries: view.entries, ...(view.run.driver === 'script' ? { said: view.said, changed: view.changed, result: view.result } : {}) })}\n`,
+          `${JSON.stringify({ ...view.run, status: view.status, cost: view.cost, budget: view.budget, entries: view.entries, ...(view.run.driver === 'script' ? { said: view.said, changed: view.changed, result: view.result } : {}) })}\n`,
         );
         return;
       }

@@ -33,7 +33,7 @@ antctl has no chat of its own. Your agent session is where you ask, and the antc
 
 - Node 24 or newer.
 - At least one agent tool installed and logged in: Claude Code, Codex, Antigravity CLI or OpenCode, or [your own](https://antctl.com/docs/guides/add-your-own-agent-tool/). For a known tool there may be a ready adapter, filled in from the tool's own docs and not tried by us: look in `antctl create tool --list` first.
-- Windows is the main platform. Linux works (it is checked on Node 24 and 26 in Docker). macOS works too: people run it on their Macs, but it is not checked automatically yet; reports are welcome.
+- Windows is the main platform. Linux works (it is checked on Node 24 and 26 in Docker). macOS works too: people run it on their Macs. Reports are welcome.
 
 ## Install
 
@@ -63,7 +63,7 @@ Now ask your agent session for something, or give a job from a terminal:
 antctl assign "sum up notes.md in SUMMARY.md"
 ```
 
-See [Getting started](https://antctl.com/docs/getting-started/) for more.
+To see two models work together first, there is an [example that takes two minutes](https://antctl.com/docs/getting-started/#try-it-in-two-minutes): one writes, the tests run, the other reviews, and you decide. [Getting started](https://antctl.com/docs/getting-started/) has the rest.
 
 ## Agents with a name
 

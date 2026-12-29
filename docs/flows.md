@@ -96,13 +96,13 @@ The schedule has five fields: minute, hour, day of the month, month and day of t
 
 ## The commands
 
-Flows are files. antctl comes with an example, `summary`. Ready flows, with the models you have, come from `antctl setups`: see [Ready setups](setups.md).
+Flows are files. antctl comes with two examples: `summary`, and `until-done`, a [script that goes round by round until a goal is reached](flow-scripts.md#round-by-round-until-it-is-done). Ready flows, with the models you have, come from `antctl setups`: see [Ready setups](setups.md).
 
 ```sh
 antctl flow list                  # your flows, then the examples and how to copy each
 antctl flow explain <name>        # the flow in words: who does what, in which order
 antctl flow check <name>          # errors and warnings, with the line and how to fix it
-antctl flow start <name>          # start a run (--dry-run shows what a start would do)
+antctl flow start <name>          # start a run (--dry-run shows what a start would do; --budget 2M limits a script's tokens)
 antctl flow runs                  # your flow runs, newest first
 antctl flow show <run>            # each step's state, answer, cost and outputs
 antctl flow wait <run>            # wait until the run is done; --until you also stops when a step waits for you

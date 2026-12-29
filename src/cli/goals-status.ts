@@ -38,8 +38,18 @@ export interface GoalStatus {
  */
 export async function goalStatuses(ledger: Ledger, visible?: Visible): Promise<GoalStatus[]> {
   const out: GoalStatus[] = [];
-  for (const goal of await ledger.goals()) {
-    const tasks = await ledger.tasks({ goal: goal.id });
+  const goals = await ledger.goals();
+  // Every goal's tasks and latest plan version, each in one read.
+  const byGoal = new Map<string, TaskRow[]>();
+  for (const task of goals.length > 0 ? await ledger.tasks() : []) {
+    if (task.goal === null) continue;
+    const of = byGoal.get(task.goal);
+    if (of) of.push(task);
+    else byGoal.set(task.goal, [task]);
+  }
+  const versions = await ledger.latestPlanVersions();
+  for (const goal of goals) {
+    const tasks = byGoal.get(goal.id) ?? [];
     out.push({
       id: goal.id,
       text: (await visible?.hides(goal.project)) ? RESTRICTED_GOAL : goal.text,
@@ -50,7 +60,7 @@ export async function goalStatuses(ledger: Ledger, visible?: Visible): Promise<G
       project: goal.project,
       openTasks: tasks.filter((task) => !isFinalTask(task.state)).length,
       tasks: tasks.length,
-      planVersion: (await ledger.planVersions(goal.id)).at(-1)?.version ?? null,
+      planVersion: versions.get(goal.id) ?? null,
       createdAt: goal.createdAt,
     });
   }

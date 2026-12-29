@@ -34,6 +34,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { localCaller, runCaller, type Caller } from '../cli/caller.js';
 import type { CommandSpec, Io } from '../cli/context.js';
+import { readState } from '../checkup/kept.js';
 import { InjectedLedgerError } from '../cli/read-ledger.js';
 import { spaceOf } from '../desk/space.js';
 import type { Result } from '../cli/wait.js';
@@ -194,12 +195,17 @@ export class CommandRunner {
     const refused: { why?: string } = {};
     const caller = who;
     const ledger = this.viewAs(caller);
-    const wrap = (one: CommandSpec): CommandSpec => ({
+    // What the log calls it: with its subcommand, as far as one ran; never an argument.
+    let ran = name;
+    const wrap = (one: CommandSpec, path: string): CommandSpec => ({
       ...one,
       // The colony is the daemon's own; nothing here sets one up.
       needsHome: false,
-      ...(one.subcommands ? { subcommands: one.subcommands.map(wrap) } : {}),
+      ...(one.subcommands
+        ? { subcommands: one.subcommands.map((sub) => wrap(sub, `${path} ${sub.name}`)) }
+        : {}),
       run: async (ctx, args, options, command) => {
+        ran = path;
         const decline = (why: string): never => {
           refused.why = why;
           throw new Declined(why);
@@ -246,21 +252,22 @@ export class CommandRunner {
     const exitCode = process.exitCode;
     let code: ExitCode;
     try {
-      code = await runMain(argv, io, [wrap(spec)]);
+      code = await runMain(argv, io, [wrap(spec, name)]);
     } finally {
       process.exitCode = exitCode;
     }
     const ms = Math.round(performance.now() - started);
-    if (ms > (this.deps.slowMs ?? SLOW_MS)) this.deps.log(`command ${name} took ${ms} ms`);
+    if (ms > (this.deps.slowMs ?? SLOW_MS)) this.deps.log(`command ${ran} took ${ms} ms`);
     if (refused.why !== undefined) {
       if (refused.why !== 'not a read') {
-        this.deps.log(`command ${name} not served: ${refused.why}`);
+        this.deps.log(`command ${ran} not served: ${refused.why}`);
       }
       return fallback(refused.why);
     }
     this.deps.served?.(name);
     const offer = await this.mayOffer(call.cwd, caller);
     const waits = await this.somethingWaits(caller);
+    const checkup = await this.hasCheckup(caller);
     return {
       v: PIPE_INTERFACE,
       ok: true,
@@ -270,7 +277,18 @@ export class CommandRunner {
       exitCode: code,
       ...(offer ? { offer: true } : {}),
       ...(waits ? { waits: true } : {}),
+      ...(checkup ? { checkup: true } : {}),
     };
+  }
+
+  /** Whether the check-up may have a line for the caller's session; unknown counts as no. */
+  private async hasCheckup(caller: Caller): Promise<boolean> {
+    if (caller.kind !== 'local' || caller.desk !== undefined) return false;
+    try {
+      return (await readState(this.deps.ledger)).list.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether a question is open for the owner, for a caller outside every run; unknown counts as no. */

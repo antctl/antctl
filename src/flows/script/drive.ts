@@ -27,6 +27,7 @@ import { parseFlow } from '../parse.js';
 import {
   ANSWER_OUTPUT,
   DOUBT_OUTPUT,
+  isDroppedWait,
   OWN_KINDS,
   PRINTED_OUTPUT,
   valueOf,
@@ -93,10 +94,12 @@ export class ScriptDriver {
       });
     }
     if (!(await ledger.scriptsLive())) return;
+    // Under `stop --all` no script goes on: no call is entered, joined or started, no run ends.
+    const hold = await ledger.holdActive();
     for (const run of await ledger.flowRuns({ state: 'running' })) {
       if (run.driver !== 'script') continue;
       this.live.add(run.id);
-      if (this.busy.has(run.id)) continue;
+      if (hold !== undefined || this.busy.has(run.id)) continue;
       const mark = await this.mark(run);
       if (this.seen.get(run.id) === mark) continue;
       const work = this.move(run.id)
@@ -182,7 +185,7 @@ export class ScriptDriver {
 
     const finished = state.calls
       .filter((one) => one.answer !== null && one.epoch === state.run.epoch)
-      .filter((one) => !OWN_KINDS.has(one.call.kind))
+      .filter((one) => !OWN_KINDS.has(one.call.kind) && !isDroppedWait(one))
       .sort((a, b) => a.answeredSeq! - b.answeredSeq!);
     const outputs = await ledger.flowOutputs(id);
     const result = (one: ScriptCallRow): unknown =>
@@ -200,7 +203,7 @@ export class ScriptDriver {
       });
     const before = state.calls
       .filter((one) => one.answer !== null && one.epoch < state.run.epoch)
-      .filter((one) => !OWN_KINDS.has(one.call.kind))
+      .filter((one) => !OWN_KINDS.has(one.call.kind) && !isDroppedWait(one))
       .sort((a, b) => a.answeredSeq! - b.answeredSeq!)
       .map((one) => ({ step: one.step, asked: one.call.text, value: result(one) }));
     const out = await replayScript({
@@ -218,7 +221,9 @@ export class ScriptDriver {
       return;
     }
     const known = new Set(
-      state.calls.filter((one) => one.epoch === state.run.epoch).map((one) => one.call.id),
+      state.calls
+        .filter((one) => one.epoch === state.run.epoch && !isDroppedWait(one))
+        .map((one) => one.call.id),
     );
     const asked = out.calls as unknown as ScriptCall[];
     const fresh: ScriptCall[] = [];
@@ -483,7 +488,7 @@ export class ScriptDriver {
     if (!repair) {
       // Whoever is at work is let finish or stopped first; a question to you goes either way.
       for (const one of open) {
-        if (decision.open === 'stop' || one.call.kind === 'ask') {
+        if (decision.open === 'stop' || one.call.kind === 'ask' || one.call.kind === 'wait') {
           await ledger.scriptDrop(one.entry, 'the plan of the flow was changed');
         }
       }

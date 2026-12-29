@@ -5,6 +5,7 @@
 import vm from 'node:vm';
 import { scheduleProblem } from '../../agents/schedule.js';
 import type { Finding } from '../schema.js';
+import { spanOf } from './calls.js';
 
 export interface ScriptHeader {
   for?: string;
@@ -126,7 +127,7 @@ export function scriptProblem(source: string, file: string): Finding | undefined
       fix:
         module === null
           ? 'fix the script; it is plain JavaScript, with await wherever you like'
-          : `take the ${module[1]} line out: a script has everything it can use already (agent, open, cmd, ask, part, merge, all, first)`,
+          : `take the ${module[1]} line out: a script has everything it can use already (agent, open, cmd, ask, wait, part, merge, all, first)`,
     };
   }
 }
@@ -136,11 +137,21 @@ export function checkScript(source: string, file: string): Finding[] {
   const { findings } = headerOf(source);
   const problem = scriptProblem(source, file);
   if (problem !== undefined) findings.push(problem);
-  else if (!/\b(agent|open|cmd|ask|part|merge)\s*\(/.test(source)) {
+  else if (!/\b(agent|open|cmd|ask|wait|part|merge)\s*\(/.test(source)) {
     findings.push({
       level: 'warning',
       what: 'the script starts nothing',
       fix: "e.g. return agent('…', { who: 'claude-code/haiku' })",
+    });
+  }
+  // A warning, not an error: the same words can stand in a prompt.
+  const code = source.replace(/^\s*\/\/.*$/gm, '');
+  for (const [, , time] of code.matchAll(/\bwait\(\s*(['"])([^'"\n]*)\1\s*[,)]/g)) {
+    if (spanOf(time!) !== undefined) continue;
+    findings.push({
+      level: 'warning',
+      what: `wait('${time}') has no time it can wait for`,
+      fix: "write it like '30s', '20m', '2h' or '1d'",
     });
   }
   return findings;

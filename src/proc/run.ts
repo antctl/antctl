@@ -15,6 +15,8 @@ export interface RunOptions {
   timeoutMs: number;
   /** Output kept per stream; the rest is dropped (default 16 MB). */
   maxOutputBytes?: number;
+  /** When aborted, the program and what it started are killed, as at the time limit. */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -61,11 +63,18 @@ export function runProgram(options: RunOptions): Promise<RunResult> {
       timedOut = true;
       if (child.pid !== undefined) void killTree(child.pid, { group });
     }, options.timeoutMs);
+    const cut = (): void => {
+      clearTimeout(timer);
+      if (child.pid !== undefined) void killTree(child.pid, { group });
+    };
+    if (options.signal?.aborted) cut();
+    else options.signal?.addEventListener('abort', cut, { once: true });
     child.on('error', (error) => {
       startError = error.message;
     });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', cut);
       const result: RunResult = {
         code,
         signal,

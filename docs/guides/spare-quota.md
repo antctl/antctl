@@ -21,6 +21,18 @@ antctl lane cap all all     # every model again
 
 In a [flow](../flows.md), give each step the model it needs: a strong one to plan, a cheap one to read a log, and none at all to run the tests.
 
+### What it was worth on three small jobs
+
+The same three jobs, once each on Claude Haiku and on Claude Opus, in a sample project of four files. All six results were right.
+
+| Job | Haiku | Opus |
+| --- | --- | --- |
+| List the TODOs | $0.003, 13 s | $0.078, 15 s |
+| Fix the bug a failing test shows | $0.004, 60 s | $0.110, 67 s |
+| Sum the project up in 10 lines | $0.004, 39 s | $0.118, 44 s |
+
+The prices are what Claude Code itself gives for each run, at the prices of the API. On a plan you don't pay them, but they show how much more a strong model weighs. Both used about the same number of tokens. It is one small sample on one computer: on harder work a cheap model can fail and cost a second try.
+
 ## Leave jobs for quota you have to spare
 
 ```sh

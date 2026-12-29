@@ -299,11 +299,11 @@ function knownFunctions(adapter: KnownAdapter, flagsGiven: boolean): string {
   );
   code = swap(code, 'const line = lastLine', 'const line = own || (lastLine');
   code = swap(code, 'lastLine(output.stdout);', 'lastLine(output.stdout));');
-  // Not in all it printed: its events hold the agent's own words too.
+  // When it printed events, not in all of them: they hold the agent's own words too.
   return swap(
     code,
     "LOGGED_OUT.test(output.stderr + '\\n' + output.stdout)",
-    "LOGGED_OUT.test(output.stderr + '\\n' + line)",
+    "LOGGED_OUT.test(output.stderr + '\\n' + (own || (/^\\s*[{[]/m.test(output.stdout) ? line : output.stdout)))",
   );
 }
 

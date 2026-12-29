@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { FileError } from './file-error.js';
 
@@ -39,11 +40,30 @@ export function decodeText(bytes: Uint8Array, file: string): string {
   return text.replace(/\r\n/g, '\n');
 }
 
+/** The largest file read at once, holding everything else for that moment. */
+const AT_ONCE_BYTES = 256 * 1024;
+
+/**
+ * The file's bytes. A small regular file is read at once: an asynchronous read waits for Node's
+ * worker threads at each of its steps, which on a busy machine takes tens of milliseconds a file,
+ * over a hundred files in one `status`. A larger one is read without holding everything else, and
+ * what can keep a reader waiting for ever isn't opened at all.
+ */
+async function bytesOf(file: string): Promise<Uint8Array> {
+  // Looks at the file without opening it: opening a pipe waits for its writer.
+  const stats = statSync(file);
+  if (stats.isFIFO() || stats.isSocket() || stats.isCharacterDevice() || stats.isBlockDevice()) {
+    throw new FileError(file, "it isn't a regular file, but a pipe, a socket or a device");
+  }
+  // A folder goes the other way too, and fails there as it always has.
+  return stats.isFile() && stats.size <= AT_ONCE_BYTES ? readFileSync(file) : readFile(file);
+}
+
 /** Reads one of antctl's text files (see decodeText). */
 export async function readTextFile(file: string): Promise<string> {
   let bytes: Uint8Array;
   try {
-    bytes = await readFile(file);
+    bytes = await bytesOf(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new FileError(file, 'the file is missing');

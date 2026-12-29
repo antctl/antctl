@@ -185,6 +185,7 @@ describe('--json shapes (FR-15.29, P19 point 12)', () => {
     await assign(home, ['ana', '--task', 'go']);
     const short = JSON.parse(await ok(home, ['status', '--json'])) as Record<string, unknown>;
     expect(keysOf(short)).toEqual([
+      'checkup',
       'counts',
       'daemon',
       'limitChanges',

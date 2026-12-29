@@ -10,6 +10,8 @@ import { MAX_ENTRIES, type FlowSnapshot, type SnapStep } from './engine.js';
 import { MAX_SCRIPT_ENTRIES, stepOfCall, type ScriptCall } from './script/calls.js';
 
 export { labelOf, MAX_SCRIPT_ENTRIES, stepName } from './script/calls.js';
+// How tokens are counted, for the ledger's sums of a flow run.
+export { tokensText, usageTokens } from '../scorecard/tokens.js';
 
 /** The sha256 of the file's text with line endings normalised to LF, as hex. */
 export function flowVersionHash(source: string): string {

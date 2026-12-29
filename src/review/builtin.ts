@@ -24,12 +24,6 @@ export interface Look {
   shas: string[];
 }
 
-/** The shape a flow script gets back from a built-in review. */
-export const REVIEW_SHAPE = {
-  pass: 'yes/no',
-  findings: [{ file: 'text', 'line?': 'number', what: 'text' }],
-};
-
 /** antctl's own review text, for a tool that has no reviewer. */
 const OWN_TEXT =
   'Review the change for what goes wrong: bugs, broken edge cases, wrong results, lost data, security holes, and places where it does not do what it says. Read the files it touches where you need to, to be sure; report only what you checked. Change no file.';

@@ -52,7 +52,7 @@ import {
 import { worktreeKey, worktreeWait } from '../worktrees/worktrees.js';
 import { startCmd } from '../flows/cmd.js';
 import { cmdStepOf, isHarnessStep } from '../flows/run.js';
-import { Turns } from '../flows/script/turns.js';
+import { budgetWait, Turns } from '../flows/script/turns.js';
 import { copyWait, needsNewCopy } from '../browser/copies.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import {
@@ -356,6 +356,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         continue;
       }
       const person = next.wake.person;
+      const out = await budgetWait(ledger, { flowEntry: null, lane: null, goal: next.goal });
+      if (out !== undefined) {
+        result.sleeping.push({ person, goal: next.goal, why: out });
+        continue;
+      }
       const waking = agents.find((one) => one.kind === 'person' && one.name === person);
       facts = await factsFor(waking?.person?.abilities ?? []);
       const pass = { facts, agents, now, start: wakeStart, result, rate, wakeAt };
@@ -377,6 +382,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
     // What antctl does itself for a script, another flow's run or joining copies, is the script
     // driver's (P74); and a script's steps go so many at once, those that write one after another.
     if (await isHarnessStep(ledger, task)) continue;
+    const spent = await budgetWait(ledger, task);
+    if (spent !== undefined) {
+      result.held.push({ task: task.id, why: spent });
+      continue;
+    }
     const turn = await turns.why(task);
     if (turn !== undefined) {
       result.held.push({ task: task.id, why: turn });

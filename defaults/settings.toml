@@ -179,6 +179,15 @@ strong_pass = 0.8
 # ...and one below this removes it. A strength you added or removed by hand stays as you left it.
 weak_pass = 0.5
 
+[checkup]
+# Your agents and flows are looked over when a tool offers a new model and every this many days. What it suggests is
+# listed by `{{command}} checkup`, and nothing changes without your yes. 0 turns it off.
+every_days = 30
+# A measured suggestion needs this many jobs with a result on each of the two models, in the last 60 days.
+jobs = 8
+# An agent or flow not started for this many days is noted.
+unused_days = 60
+
 [messages]
 # Times delivering a message is tried before it counts as failed and the sender is told.
 delivery_attempts = 3

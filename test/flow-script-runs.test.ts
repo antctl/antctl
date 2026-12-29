@@ -3,16 +3,32 @@
 // reply is read and recorded as the runner does. The script itself runs in its real process, from the
 // build. The rules of a script are in flow-script-rules.test.ts, joining in flow-script-copies.test.ts.
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { coreCaller } from '../src/cli/caller.js';
-import { valueOf, type ScriptCall } from '../src/flows/script/calls.js';
+import { dispatch } from '../src/daemon/dispatch.js';
+import { valueOf, waitsUntil, type ScriptCall } from '../src/flows/script/calls.js';
 import { ScriptDriver } from '../src/flows/script/drive.js';
 import { readReply } from '../src/flows/script/reply.js';
-import { Turns } from '../src/flows/script/turns.js';
-import type { FlowRunRow, Ledger, ScriptCallRow, ScriptOptions } from '../src/ledger/ledger.js';
+import { budgetWait, mayWrite, Turns } from '../src/flows/script/turns.js';
+import {
+  QUOTA_EVENTS,
+  WORK_EVENTS,
+  type FlowRunRow,
+  type Ledger,
+  type ScriptCallRow,
+  type ScriptOptions,
+} from '../src/ledger/ledger.js';
+import { PartsLoader } from '../src/mods/loader.js';
+import { endTask } from '../src/runs/end.js';
+import { recordReport } from '../src/runs/runner.js';
+import { agentOfOwner } from '../src/runs/start.js';
+import { ledgerFile } from '../src/home/home.js';
+import type { TreeNode } from '../src/tree/build.js';
+import { runWaiting } from '../src/tree/flow-rows.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
-import { core, fleet, ok } from './goal-helpers.js';
+import { assign, core, fleet, ok } from './goal-helpers.js';
 import { envWith, tempDir } from './helpers.js';
 import { answerReport, endEntry, LANE } from './p26-helpers.js';
 import { git, scratchRepo } from './repo-helpers.js';
@@ -601,5 +617,546 @@ describe('the commands', () => {
     const refused = await cli(home, ['flow', 'start', '-f', bad]);
     expect(refused.code).not.toBe(0);
     expect(refused.stderr).toMatch(/line 1/);
+  });
+});
+
+describe('a wait (FR-18.52)', () => {
+  const entryOf = async (p: Play, run: string, step: string) =>
+    (await p.ledger.flowEntry((await p.call(run, step)).entry))!;
+
+  it('is a step nobody does, its end fixed once, and it ends done with what it waited', async () => {
+    const p = await play();
+    const { id } = await p.start(`return await wait('5m');`);
+    const before = Date.now();
+    await p.pass();
+    const first = await entryOf(p, id, 'wait');
+    expect(Date.parse(first.dueAt!) - before).toBeGreaterThanOrEqual(5 * 60_000 - 1000);
+    expect(Date.parse(first.dueAt!) - before).toBeLessThan(6 * 60_000);
+    // A new helper replays it: the same step, the same end.
+    p.restart();
+    await p.pass();
+    expect(await p.ledger.flowEntries(id)).toHaveLength(1);
+    expect((await entryOf(p, id, 'wait')).dueAt).toBe(first.dueAt);
+    expect(await p.ledger.dueEntries(new Date().toISOString())).toEqual([]);
+    const later = new Date(Date.parse(first.dueAt!) + 1).toISOString();
+    expect((await p.ledger.dueEntries(later)).map((one) => one.step)).toEqual(['wait']);
+    await p.ledger.timeoutEntry(first.id);
+    expect(await entryOf(p, id, 'wait')).toMatchObject({ answer: 'done', source: 'report' });
+    expect((await p.ledger.task(first.task))!.state).toBe('done');
+    await p.pass();
+    expect(JSON.parse((await p.result(id))!)).toEqual({ waited: '5m' });
+  });
+
+  it('limits time with `first`: whichever ends first, the other is dropped', async () => {
+    const p = await play();
+    const source = `const got = await first([cmd('npm test', { label: 'test' }), wait('10m')]); return got.waited ?? got.text;`;
+    const quick = await p.start(source);
+    await p.pass();
+    await p.exit(quick.id, 'test', 0, 'all passed');
+    await p.pass();
+    expect(await p.result(quick.id)).toBe('all passed');
+    const lost = await entryOf(p, quick.id, 'wait');
+    expect(lost.answer).toBe('dropped');
+    expect((await p.ledger.task(lost.task))!.state).toBe('dropped');
+
+    const slow = await p.start(source);
+    await p.pass();
+    await p.ledger.timeoutEntry((await entryOf(p, slow.id, 'wait')).id);
+    await p.pass();
+    expect(await p.result(slow.id)).toBe('10m');
+    expect((await entryOf(p, slow.id, 'test')).answer).toBe('dropped');
+  });
+
+  it('works inside `all` and in a loop, each wait a step of its own', async () => {
+    const p = await play();
+    const { id } = await p.start(
+      `await all([wait('1m'), wait('2m')]); await wait('1m'); return 'over';`,
+    );
+    await p.pass();
+    expect(await p.open(id)).toEqual(['wait', 'wait-2']);
+    for (const step of ['wait-2', 'wait']) {
+      await p.ledger.timeoutEntry((await entryOf(p, id, step)).id);
+    }
+    await p.pass();
+    expect(await p.open(id)).toEqual(['wait-3']);
+    await p.ledger.timeoutEntry((await entryOf(p, id, 'wait-3')).id);
+    await p.pass();
+    expect(await p.result(id)).toBe('over');
+  });
+
+  it('works in a flow that is a part', async () => {
+    const p = await play();
+    mkdirSync(path.join(p.home, 'flows'), { recursive: true });
+    writeFileSync(path.join(p.home, 'flows', 'pause.js'), `return await wait('3m');`);
+    const driver = new ScriptDriver({
+      ledger: p.ledger,
+      home: p.home,
+      log: () => undefined,
+      poke: () => undefined,
+      settings: () => DEFAULT_SETTINGS,
+      git: () => ({ env: {}, noHooks: tempDir() }),
+      clean: async () => undefined,
+      start: async (name, project, part) => {
+        const started = await p.ledger.startFlow({
+          flow: name,
+          source: `return await wait('3m');`,
+          project,
+          parentEntry: part.parentEntry,
+          fromTask: part.fromTask,
+          script: { atOnce: 0 },
+        });
+        return started.run.id;
+      },
+    });
+    const pass = async (): Promise<void> => {
+      await driver.pass();
+      await driver.settled();
+    };
+    const { id } = await p.start(`const got = await part('pause'); return got.answer;`);
+    await pass();
+    await pass();
+    const inner = (await p.ledger.flowRuns()).find((one) => one.id !== id)!;
+    await p.ledger.timeoutEntry((await entryOf(p, inner.id, 'wait')).id);
+    await pass();
+    await pass();
+    expect(await p.result(id)).toBe('done');
+  });
+
+  it('takes no turn in the folder and no place at work', async () => {
+    const p = await play();
+    const { id } = await p.start(`return all([wait('1m'), ${agent('w', ", tools: 'edit'")}]);`, {
+      atOnce: 1,
+    });
+    await p.pass();
+    const flow = await p.ledger.flowSnapshot(id);
+    const step = flow.steps.find((one) => one.id === 'wait')!;
+    expect(mayWrite(step, 'full')).toBe(false);
+    const writer = (await p.ledger.task((await p.call(id, 'w')).task))!;
+    expect(await (await Turns.read(p.ledger)).why(writer)).toBeUndefined();
+  });
+
+  it('ends with `flow stop`, and goes on counting while the run is held', async () => {
+    const p = await play();
+    const stopped = await p.start(`return await wait('1h');`);
+    await p.pass();
+    const entry = await entryOf(p, stopped.id, 'wait');
+    await p.ledger.stopFlow(stopped.id);
+    expect((await p.ledger.task(entry.task))!.state).toBe('cancelled');
+    const later = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    expect(await p.ledger.dueEntries(later)).toEqual([]);
+
+    const held = await p.start(
+      `const b = wait('1h'); const a = await ${agent('a')}; if (a === 'bad') throw new Error('bad'); return b;`,
+    );
+    await p.pass();
+    await p.reply(held.id, 'a', 'bad');
+    await p.pass();
+    expect((await p.state(held.id)).state).toBe('held');
+    expect((await p.ledger.dueEntries(later)).map((one) => one.run)).toEqual([held.id]);
+  });
+
+  it('is dropped by a change of the script, and asked again from now', async () => {
+    const p = await play();
+    const { id } = await p.start(`return await wait('5m');`);
+    await p.pass();
+    const old = await entryOf(p, id, 'wait');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await p.ledger.changeScript(id, {
+      source: `const w = await wait('5m'); return w;`,
+      how: 'repair',
+    });
+    expect((await p.ledger.flowEntry(old.id))!.answer).toBe('dropped');
+    expect((await p.ledger.task(old.task))!.state).toBe('dropped');
+    await p.pass();
+    expect(await p.open(id)).toEqual(['wait-2']);
+    const again = await entryOf(p, id, 'wait-2');
+    expect(Date.parse(again.dueAt!)).toBeGreaterThan(Date.parse(old.dueAt!));
+    // From here on: the dropped ones are not among what was done before.
+    await p.ledger.changeScript(id, { source: `return String(before.length);`, how: 'goOn' });
+    await p.pass();
+    expect(await p.result(id)).toBe('0');
+  });
+
+  it('refuses what is no time', async () => {
+    const p = await play();
+    const { id } = await p.start(`return await wait('a while');`);
+    await p.pass();
+    expect((await p.state(id)).why).toContain("wait takes a time like '30s'");
+  });
+
+  it('is shown as waiting until a time of day', async () => {
+    const p = await play();
+    const { id } = await p.start(`return await wait('5m');`);
+    await p.pass();
+    const until = waitsUntil((await entryOf(p, id, 'wait')).dueAt!);
+    const shown = await cli(p.home, ['flow', 'show', id]);
+    expect(shown.stdout).toContain(`wait 5m: ${until}`);
+    expect(shown.stdout.split('\n')[0]).toContain(until);
+    expect(shown.stdout).not.toContain('joins copies');
+    expect(shown.stdout).not.toContain('no tokens recorded');
+    expect((await cli(p.home, ['flow', 'runs'])).stdout).toContain(until);
+  });
+});
+
+describe('a script held at its most steps', () => {
+  it('gets as many again from `go`, as often as it takes', async () => {
+    const p = await play();
+    const { id } = await p.start(
+      `return all(Array.from({ length: 2005 }, (_, i) => wait((i + 1) + 's')));`,
+    );
+    await p.pass();
+    expect((await p.state(id)).why).toContain('it made 1000 calls');
+    expect(await p.ledger.flowEntries(id)).toHaveLength(1000);
+    await p.ledger.answerFlowStep(id, 'go');
+    await p.pass();
+    expect((await p.state(id)).why).toContain('it made 2000 calls');
+    await p.ledger.answerFlowStep(id, 'go');
+    await p.pass();
+    expect((await p.state(id)).state).toBe('running');
+    expect(await p.ledger.flowEntries(id)).toHaveLength(2005);
+  }, 300_000);
+});
+
+describe('a budget (FR-18.52)', () => {
+  /** An agent's step ends well, its run having used `amounts`. */
+  async function spends(p: Play, run: string, step: string, amounts: Record<string, number>) {
+    const entry = (await p.ledger.flowEntry((await p.call(run, step)).entry))!;
+    const goal = (await p.state(run)).goal;
+    await p.ledger.recordFlowOutputs(entry.id, [{ name: 'answer', kind: 'text', value: 'ok' }]);
+    const ended = await endEntry(p.ledger, entry, {
+      reason: 'report',
+      report: answerReport('done'),
+    });
+    await p.ledger.append({
+      type: QUOTA_EVENTS.usage,
+      body: {
+        run: ended,
+        task: entry.task,
+        lane: LANE,
+        pool: 'claude-plan',
+        goal,
+        unit: 'tokens',
+        source: 'reported',
+        amounts,
+      },
+    });
+  }
+  const gate = async (p: Play, run: string, step: string): Promise<string | undefined> =>
+    budgetWait(p.ledger, (await p.ledger.task((await p.call(run, step)).task))!);
+  const THREE = `await ${agent('a')}; await ${agent('b')}; await ${agent('c')}; return 'over';`;
+
+  it('counts no cached reads, here and in what is shown', async () => {
+    const p = await play();
+    const { id } = await p.start(THREE, { budget: 1000 });
+    await p.pass();
+    await spends(p, id, 'a', {
+      input: 100,
+      output: 20,
+      cache_write: 30,
+      cache_read: 50_000,
+      cost_usd: 1,
+    });
+    expect((await p.ledger.flowCost(id)).tokens).toBe(150);
+    expect(await p.ledger.scriptBudget(id)).toMatchObject({ limit: 1000, used: 150 });
+    const shown = await cli(p.home, ['flow', 'show', id]);
+    expect(shown.stdout.split('\n')[1]).toContain('150 tokens of a budget of 1k');
+    expect((await cli(p.home, ['flow', 'runs'])).stdout).toContain('150 tokens');
+    await p.ledger.rebuild();
+    expect((await p.ledger.flowCost(id)).tokens).toBe(150);
+  });
+
+  it('starts no new agent once used up, holds the run, and `go` gives as much again', async () => {
+    const p = await play();
+    const { id } = await p.start(
+      `await all([${agent('a')}, ${agent('b')}]); await cmd('npm test', { label: 'test' }); await ${agent('c')}; return 'over';`,
+      { budget: 1000 },
+    );
+    await p.pass();
+    const b = (await p.ledger.task((await p.call(id, 'b')).task))!;
+    await p.ledger.as(coreCaller()).startRun({
+      task: b.id,
+      kind: 'task',
+      lane: LANE,
+      why: 'test',
+      effort: 'low',
+      agent: 'bare',
+    });
+    await spends(p, id, 'a', { input: 1200 });
+    // `b` still works: nothing is held yet, though nothing new would start.
+    expect(await gate(p, id, 'a')).toContain('budget');
+    expect((await p.state(id)).state).toBe('running');
+    const entry = (await p.ledger.flowEntry((await p.call(id, 'b')).entry))!;
+    const run = (await p.ledger.runs(b.id))[0]!;
+    await recordReport(
+      p.ledger,
+      { run: run.id, task: b.id, runKind: 'task', turn: 1, agent: 'bare' },
+      answerReport('done'),
+      'command',
+    );
+    const harness = p.ledger.as(coreCaller());
+    const state = await endTask(harness, run, 'report', {
+      report: answerReport('done'),
+      interruptionsInARow: 2,
+    });
+    await harness.endRun(run.id, {
+      reason: 'report',
+      ...(state === undefined ? {} : { task: state }),
+      detail: {},
+    });
+    expect((await p.ledger.flowEntry(entry.id))!.answer).toBe('done');
+    await p.pass();
+    // A command costs nothing and goes on.
+    expect(await gate(p, id, 'test')).toBeUndefined();
+    await p.exit(id, 'test', 0);
+    await p.pass();
+    expect(await gate(p, id, 'c')).toContain('1.2k tokens used');
+    expect(await p.state(id)).toMatchObject({ state: 'held' });
+    expect((await p.state(id)).why).toContain('`go` gives 1k more');
+    // The budget is the run's: a new helper knows it, and `go` adds to what is used.
+    p.restart();
+    await p.pass();
+    await p.ledger.answerFlowStep(id, 'go');
+    expect(await p.ledger.scriptBudget(id)).toMatchObject({ limit: 2200, used: 1200 });
+    expect(await gate(p, id, 'c')).toBeUndefined();
+    await p.pass();
+    await spends(p, id, 'c', { input: 100 });
+    await p.pass();
+    expect(await p.result(id)).toBe('over');
+  });
+
+  it('counts the flows that are parts of the run', async () => {
+    const p = await play();
+    const { id } = await p.start(`return ${agent('a')};`, { budget: 500 });
+    await p.pass();
+    const parent = (await p.call(id, 'a')).entry;
+    const inner = await p.ledger.startFlow({
+      flow: 'inner',
+      source: `return ${agent('i')};`,
+      parentEntry: parent,
+      script: { atOnce: 0 },
+    });
+    await p.pass();
+    await spends(p, inner.run.id, 'i', { input: 600, cache_read: 9000 });
+    expect(await p.ledger.scriptBudget(inner.run.id)).toMatchObject({ run: id, used: 600 });
+    expect((await p.ledger.flowCost(id)).tokens).toBe(600);
+    expect(await gate(p, id, 'a')).toContain('budget');
+    expect((await p.state(id)).state).toBe('held');
+  });
+
+  it('keeps the dispatcher from starting an agent', async () => {
+    const p = await play();
+    await p.ledger.setLaneStates([{ lane: LANE, installed: true }]);
+    const { id } = await p.start(THREE, { budget: 100 });
+    await p.pass();
+    await spends(p, id, 'a', { input: 200 });
+    await p.pass();
+    const started: string[] = [];
+    const result = await dispatch({
+      home: p.home,
+      homedir: homedir(),
+      env: process.env,
+      settings: DEFAULT_SETTINGS,
+      ledger: p.ledger,
+      host: {} as never,
+      receiver: {} as never,
+      loader: new PartsLoader({ home: p.home }),
+      start: async ({ task }) => {
+        started.push(task.id);
+        throw new Error('nothing should start');
+      },
+    });
+    expect(started).toEqual([]);
+    expect(result.held.map((one) => one.why)).toEqual([
+      'the budget of its flow is used up (200 tokens used)',
+    ]);
+    expect((await p.state(id)).state).toBe('held');
+  });
+
+  it('is refused for a flow of steps, and for a number that is none', async () => {
+    const home = await fleet([]);
+    const file = path.join(tempDir(), 'two.toml');
+    writeFileSync(file, `[[step]]\nid = "a"\nwho = "${LANE}"\n`);
+    const steps = await cli(home, ['flow', 'start', '-f', file, '--budget', '2M']);
+    expect(steps.code).not.toBe(0);
+    expect(steps.stderr).toContain('takes no --budget');
+    const bad = await cli(home, ['flow', 'start', '-f', file, '--budget', 'lots']);
+    expect(bad.stderr).toContain("isn't a number of tokens");
+  });
+});
+
+describe('under `stop --all`, and a wait that is stopped', () => {
+  const entryOf = async (p: Play, run: string, step: string) =>
+    (await p.ledger.flowEntry((await p.call(run, step)).entry))!;
+
+  it('goes no further after a wait until `resume`, then by itself; stop and answer work', async () => {
+    const p = await play();
+    const waits = await p.start(`await wait('5m'); return 'over';`);
+    const other = await p.start(`await wait('1h');`);
+    const held = await p.start(
+      `const a = await ${agent('a')}; if (a === 'bad') throw new Error('bad'); return a;`,
+    );
+    await p.pass();
+    await p.reply(held.id, 'a', 'bad');
+    await p.pass();
+    expect((await p.state(held.id)).state).toBe('held');
+    await p.ledger.setHold();
+    await p.ledger.timeoutEntry((await entryOf(p, waits.id, 'wait')).id);
+    p.restart();
+    await p.pass();
+    expect(await p.state(waits.id)).toMatchObject({ state: 'running' });
+    expect(await p.result(waits.id)).toBeUndefined();
+    await p.ledger.stopFlow(other.id);
+    expect((await p.state(other.id)).state).toBe('ended');
+    await p.ledger.answerFlowStep(held.id, 'go');
+    await p.pass();
+    // Gone on, but its script is only run again after `resume`.
+    expect((await p.state(held.id)).state).toBe('running');
+    await p.ledger.liftHold();
+    await p.pass();
+    expect(await p.result(waits.id)).toBe('over');
+    expect((await p.state(held.id)).state).toBe('held');
+  });
+
+  it('gives nothing when stopped before its time, so it wins no `first`', async () => {
+    const p = await play();
+    const { id } = await p.start(
+      `const got = await first([cmd('npm test', { label: 'test' }), wait('10m')]); return got.waited ?? got.text;`,
+    );
+    await p.pass();
+    const { task } = await entryOf(p, id, 'wait');
+    await p.ledger.moveTask(task, 'dropped', 'not wanted');
+    await p.pass();
+    expect(await p.open(id)).toEqual(['test']);
+    await p.exit(id, 'test', 0, 'all passed');
+    await p.pass();
+    expect(await p.result(id)).toBe('all passed');
+  });
+
+  it('shows the earliest of several waits, also one before midnight', () => {
+    const early = new Date(2026, 11, 29, 23, 55).toISOString();
+    const late = new Date(2026, 11, 30, 0, 10).toISOString();
+    const steps = [late, early].map((until) => ({ flow: { answer: null, until } }));
+    const run = { state: 'running' } as FlowRunRow;
+    expect(runWaiting(run, steps as unknown as TreeNode[], undefined)).toBe(waitsUntil(early));
+  });
+});
+
+describe('a budget and the work an agent hands out', () => {
+  it('lets a job start while an agent of the run works; none once it is held, until `go`', async () => {
+    const p = await play(['ana']);
+    await p.ledger.setLaneStates([{ lane: LANE, installed: true }]);
+    const { id } = await p.start(`await all([${agent('a')}, ${agent('b')}]); return 'over';`, {
+      budget: 100,
+    });
+    await p.pass();
+    const goal = (await p.state(id)).goal;
+    const harness = p.ledger.as(coreCaller());
+    const usage = async (run: string, task: string): Promise<void> => {
+      await p.ledger.append({
+        type: QUOTA_EVENTS.usage,
+        body: {
+          run,
+          task,
+          lane: LANE,
+          pool: 'claude-plan',
+          goal,
+          unit: 'tokens',
+          source: 'reported',
+          amounts: { input: 200 },
+        },
+      });
+    };
+    const startOf = async (task: string): Promise<string> =>
+      (
+        await harness.startRun({
+          task,
+          kind: 'task',
+          lane: LANE,
+          why: 'test',
+          effort: 'low',
+          agent: 'bare',
+        })
+      ).id;
+    const bTask = (await p.call(id, 'b')).task;
+    const b = await startOf(bTask);
+    const aTask = (await p.call(id, 'a')).task;
+    const a = await startOf(aTask);
+    await usage(a, aTask);
+    await harness.endRun(a, { reason: 'report', task: 'done', detail: {} });
+    const started: string[] = [];
+    const runs = new Map<string, string>();
+    const pass = () =>
+      dispatch({
+        home: p.home,
+        homedir: homedir(),
+        env: process.env,
+        settings: DEFAULT_SETTINGS,
+        ledger: p.ledger,
+        host: {} as never,
+        receiver: {} as never,
+        loader: new PartsLoader({ home: p.home }),
+        start: async ({ task }) => {
+          started.push(task.id);
+          const run = await harness.startRun({
+            task: task.id,
+            lane: LANE,
+            why: 'test',
+            effort: 'low',
+            ...agentOfOwner(task.owner!),
+          });
+          runs.set(task.id, run.id);
+          return { run, done: Promise.resolve() };
+        },
+      });
+    const job = (text: string): Promise<string> =>
+      assign(p.home, ['ana', '--goal', goal, '--task', text, '--done-when', 'done']);
+    const first = await job('one');
+    await pass();
+    expect(started).toContain(first);
+    expect((await p.state(id)).state).toBe('running');
+
+    // A wake of the goal is at work: the run isn't held under it.
+    await harness.endRun(b, { reason: 'report', task: 'done', detail: {} });
+    await harness.endRun(runs.get(first)!, { reason: 'report', task: 'done', detail: {} });
+    const wake = await harness.startRun({
+      kind: 'wake',
+      lane: LANE,
+      why: 'test',
+      effort: 'low',
+      agent: 'person:ana',
+    });
+    await p.ledger.append({ type: WORK_EVENTS.runContext, body: { run: wake.id, goal } });
+    expect(await p.ledger.holdForBudget(id)).toBe(false);
+    await harness.endRun(wake.id, { reason: 'report', detail: {} });
+
+    started.length = 0;
+    const second = await job('two');
+    const result = await pass();
+    expect(started).not.toContain(second);
+    expect((await p.state(id)).state).toBe('held');
+    expect(result.held.find((one) => one.task === second)?.why).toContain('budget');
+    const asWake = { flowEntry: null, lane: null, goal };
+    expect(await budgetWait(p.ledger, asWake)).toContain('budget');
+
+    await p.ledger.answerFlowStep(id, 'go');
+    expect(await budgetWait(p.ledger, asWake)).toBeUndefined();
+    await pass();
+    expect(started).toContain(second);
+  });
+});
+
+// Last: it loads the modules anew, which the tests before it must not see.
+describe('a ledger that has read no flow yet', () => {
+  it('goes on from a hold with a ledger that has read no flow yet', async () => {
+    const p = await play();
+    const { id } = await p.start(`throw new Error('no');`);
+    await p.pass();
+    expect((await p.state(id)).state).toBe('held');
+    vi.resetModules();
+    const fresh = await import('../src/ledger/ledger.js');
+    const callers = await import('../src/cli/caller.js');
+    const ledger = await fresh.openLedger(ledgerFile(p.home), { caller: callers.coreCaller() });
+    closers.push(() => ledger.close());
+    expect((await ledger.scriptGoOn(id, 'go', 'you')).state).toBe('running');
   });
 });

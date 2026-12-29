@@ -14,7 +14,7 @@ import {
   type TaskChoice,
 } from '../ledger/ledger.js';
 import { projectOfItem, visibleFor } from '../ledger/visible.js';
-import { mergeStateOf } from '../merge/state.js';
+import { mergeLookup, mergeStateOf, type MergeLookup } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.js';
 import type { CommandSpec, Context } from './context.js';
@@ -36,7 +36,7 @@ export async function itemText(
   ledger: Ledger,
   item: InboxItem,
   rules: Pick<Settings, 'runs' | 'scorecard'> = DEFAULT_SETTINGS,
-  options: { commands?: boolean } = {},
+  options: { commands?: boolean; merges?: MergeLookup } = {},
 ): Promise<string> {
   if (item.request !== null && (item.kind === 'request' || item.kind === 'answer')) {
     const request = await ledger.request(item.request);
@@ -96,7 +96,8 @@ export async function itemText(
         const commit = text('commit').slice(0, 12);
         const main = text('main') || 'main';
         // The merge may have been undone since (P30 point 2): the notice says what is true now.
-        if (item.task !== null && (await mergeStateOf(ledger, item.task)) === 'undone') {
+        const stateOf = options.merges ?? ((task: string) => mergeStateOf(ledger, task));
+        if (item.task !== null && (await stateOf(item.task)) === 'undone') {
           return `merge undone: ${commit || 'the commit'} is out of ${main} again`;
         }
         return `merged ${commit || 'commit'} into ${main}`;
@@ -115,8 +116,12 @@ export async function itemText(
  * True when `task`'s work is merged now: a merge row for it that no later undo follows (P19
  * point 4), so a screen doesn't offer to merge what's merged.
  */
-export async function taskMerged(ledger: Ledger, task: string): Promise<boolean> {
-  return (await mergeStateOf(ledger, task)) === 'merged';
+export async function taskMerged(
+  ledger: Ledger,
+  task: string,
+  merges?: MergeLookup,
+): Promise<boolean> {
+  return (await (merges ? merges(task) : mergeStateOf(ledger, task))) === 'merged';
 }
 
 /**
@@ -133,7 +138,12 @@ export async function taskMerged(ledger: Ledger, task: string): Promise<boolean>
  */
 export type Standing = 'needs-you' | 'to-decide' | 'note' | 'finished' | 'cleared';
 
-export async function standingOf(ledger: Ledger, item: InboxItem): Promise<Standing> {
+export async function standingOf(
+  ledger: Ledger,
+  item: InboxItem,
+  /** The merge states, when the caller goes through a list of items. */
+  merges?: MergeLookup,
+): Promise<Standing> {
   if (item.kind === 'request') {
     const request = item.request === null ? undefined : await ledger.request(item.request);
     // A question to the agent that started the asker isn't the main session's to answer (P38).
@@ -151,7 +161,7 @@ export async function standingOf(ledger: Ledger, item: InboxItem): Promise<Stand
   if (item.task === null) return 'finished';
   const task = await ledger.task(item.task);
   if (!task) return 'finished';
-  if (task.state === 'done' && (await taskMerged(ledger, task.id))) return 'cleared';
+  if (task.state === 'done' && (await taskMerged(ledger, task.id, merges))) return 'cleared';
   const choices = CHOICES_IN[task.state];
   if (task.state === 'waiting-decision') {
     const open = (await ledger.requests({ task: task.id, state: 'open' })).at(0);
@@ -171,8 +181,9 @@ export async function inboxCounts(
   items?: readonly InboxItem[],
 ): Promise<{ needsYou: number; notes: number }> {
   const counts = { needsYou: 0, notes: 0 };
+  const merges = mergeLookup(ledger);
   for (const item of items ?? (await ledger.inbox('you'))) {
-    const standing = await standingOf(ledger, item);
+    const standing = await standingOf(ledger, item, merges);
     if (standing === 'needs-you') counts.needsYou += 1;
     else if (standing === 'note') counts.notes += 1;
   }
@@ -359,15 +370,16 @@ async function list(ctx: Context): Promise<void> {
       if (!(await visible.hide(project))) items.push(item);
     }
     const shown = [];
+    const merges = mergeLookup(ledger);
     for (const { item, folded } of await foldItems(ledger, items)) {
       // A merge answered the report and notices of its task: they're cleared (P30 point 2).
-      const standing = recipient === 'you' ? await standingOf(ledger, item) : 'needs-you';
+      const standing = recipient === 'you' ? await standingOf(ledger, item, merges) : 'needs-you';
       if (standing === 'cleared') continue;
       // What it says, in words a screen can show: no command to type (R05 M10). The command line
       // gets its command on the `answer:` line; a screen gets the actions as buttons.
-      let text = await itemText(ledger, item, settings, { commands: false });
+      let text = await itemText(ledger, item, settings, { commands: false, merges });
       for (const one of folded) {
-        const also = await itemText(ledger, one, settings, { commands: false });
+        const also = await itemText(ledger, one, settings, { commands: false, merges });
         if (also && !text.includes(also)) text = `${text} (${also})`;
       }
       const goalToPlan = (await ledger.row(item.about))?.type === GOAL_EVENTS.created;
@@ -379,7 +391,9 @@ async function list(ctx: Context): Promise<void> {
           : howToAnswer(
               item,
               taskState,
-              taskState === 'done' && item.task !== null && (await taskMerged(ledger, item.task)),
+              taskState === 'done' &&
+                item.task !== null &&
+                (await taskMerged(ledger, item.task, merges)),
               item.task === null || taskState !== 'done'
                 ? true
                 : (await (await import('../host-api/handed-in.js')).handedIn(ledger, item.task)) !==

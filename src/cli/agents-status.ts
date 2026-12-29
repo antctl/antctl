@@ -4,7 +4,7 @@
 // `status <agent>` shows one in full, a person with its latest start-up context and lessons (P09).
 import { statSync } from 'node:fs';
 import { loadAgents, type AgentInfo, type LoadEnv } from '../agents/load.js';
-import { giverText, holds, type GrantEntry } from '../grants/grants.js';
+import { giverText, holdingsOf, type GrantEntry } from '../grants/grants.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { nextFiring } from '../daemon/fire.js';
 import type { AgentPause, Ledger } from '../ledger/ledger.js';
@@ -13,7 +13,7 @@ import { tokensPhrase } from '../scorecard/tokens.js';
 import { DEFAULT_SETTINGS, loadSettings } from '../settings/settings.js';
 import { mismatchOf, type CopyDifference } from '../limits/copies.js';
 import { limitText, type LimitValue } from '../limits/keys.js';
-import { limitsOf, treeLimits, type LimitEntry } from '../limits/limits.js';
+import { limitsOf, treeLimitsOf, type LimitEntry } from '../limits/limits.js';
 import { examplesIndex, EXAMPLES_DIR } from '../example/index.js';
 import { agentCopies } from '../mods/update.js';
 import { COMMAND } from '../name.js';
@@ -254,10 +254,19 @@ export async function agentStatuses(ctx: Context, ledger: Ledger): Promise<Agent
   const examples = new Map(
     examplesIndex(ctx.io.examplesDir ?? EXAMPLES_DIR).map((one) => [one.name, one]),
   );
-  const limits = await limitsOf(
+  // What each agent needs of the ledger is read once for all of them.
+  const refs = known.map((one) => `${one.kind}:${one.name}`);
+  const limits = await limitsOf(ledger, refs);
+  const above = await treeLimitsOf(
     ledger,
-    known.map((one) => `${one.kind}:${one.name}`),
+    known.map((one) => one.name),
   );
+  const holdings = await holdingsOf(ledger, refs);
+  const uses = await ledger.credentialUsesOf(refs);
+  const contexts = await ledger.latestContexts(
+    known.filter((one) => one.kind === 'person').map((one) => `person:${one.name}`),
+  );
+  const allLessons = await ledger.lessons();
   const pauses = await ledger.pauses();
   const kept = await ledger.kept();
   const settings = kept.some((one) => one.check)
@@ -304,9 +313,9 @@ export async function agentStatuses(ctx: Context, ledger: Ledger): Promise<Agent
         folder: example?.folder ?? null,
       };
     }
-    status.treeLimits = await treeLimits(ledger, status.name);
-    status.credentialsUsed = await ledger.credentialUses(ref);
-    const holding = await holds(ledger, ref);
+    status.treeLimits = above.get(status.name)!;
+    status.credentialsUsed = uses.get(ref)!;
+    const holding = holdings.get(ref)!;
     status.grants = [
       ...holding.own.map((grant) => grantStatus(grant)),
       ...holding.fromPerson.map((grant) => grantStatus(grant, `person:${holding.as!.name}`)),
@@ -332,11 +341,14 @@ export async function agentStatuses(ctx: Context, ledger: Ledger): Promise<Agent
             status.createdAt ?? undefined,
           )) ?? null);
     }
-    if (status.state !== 'retired') status.mismatch = await mismatchOf(ledger, ctx.home.dir, ref);
+    if (status.state !== 'retired') {
+      const read = { limits: limits.get(ref)!, holding };
+      status.mismatch = await mismatchOf(ledger, ctx.home.dir, ref, read);
+    }
     if (status.kind === 'person') {
-      const latest = await ledger.latestContext(ref);
+      const latest = contexts.get(ref);
       if (latest) status.context = { ...latest.size, run: latest.run, at: latest.at };
-      const lessons = await ledger.lessons({ person: status.name });
+      const lessons = allLessons.filter((lesson) => lesson.person === status.name);
       status.lessons = {
         total: lessons.length,
         unreviewed: lessons.filter((lesson) => lesson.status === 'unreviewed').length,
@@ -362,7 +374,7 @@ export async function projectStatuses(ctx: Context, ledger: Ledger): Promise<Pro
       folder: folderState(project.path),
       creator: project.creator,
       limits: [...limits.get(ref)!.values()].map(limitStatus),
-      mismatch: await mismatchOf(ledger, ctx.home.dir, ref),
+      mismatch: await mismatchOf(ledger, ctx.home.dir, ref, { limits: limits.get(ref)! }),
     });
   }
   return out;

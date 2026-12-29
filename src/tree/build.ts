@@ -55,6 +55,7 @@ import {
   summaryOf,
   type FlowFacts,
 } from './flow-rows.js';
+import { waitsUntil } from '../flows/script/calls.js';
 
 export const NODE_STATES = [
   'working',
@@ -142,6 +143,8 @@ export interface TreeFlowInfo {
   /** A run row: the steps entered so far, of the steps the flow has (P42 point 1). */
   reached?: number | null;
   of?: number | null;
+  /** A step of a flow script that waits for a time: when it ends. */
+  until?: string;
   /** When the session it went to was told about what this waits for; none until it was (P42 point 4). */
   told?: string | null;
   /** A step of a flow script: the first line of what it was asked, and the heading it is under (P74). */
@@ -756,6 +759,12 @@ export async function buildTree(
       }
       node.agent = stepActor(step, model);
       node.title = stepLabel(entry);
+      // A wait is nobody's work: it says until when.
+      if (step?.actor.kind === 'harness' && step.actor.what === 'wait') {
+        node.model = '';
+        node.tool = '';
+        if (entry.answer === null && entry.dueAt !== null) node.why = waitsUntil(entry.dueAt);
+      }
       // A command or `you` step has no run: its entry says when it began and when it was answered.
       node.started ??= entry.createdAt;
       node.ended ??= entry.answeredAt;

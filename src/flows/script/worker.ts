@@ -8,7 +8,7 @@
 // same finished calls always lead to the same place. That stops mistakes. It isn't a security wall.
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { BUILT_IN, REVIEW_SHAPE } from '../../review/builtin.js';
+import { BUILT_IN_REVIEW, REVIEW_SHAPE } from '../../review/shape.js';
 import { shapeProblem } from './shape.js';
 
 /** What the parent writes to stdin. */
@@ -88,6 +88,7 @@ const OPTIONS: Record<string, readonly string[]> = {
   ],
   cmd: ['label', 'shared', 'in'],
   ask: ['answers', 'after', 'then', 'label'],
+  wait: ['label'],
   part: ['label', 'shared', 'in'],
   merge: ['label'],
 };
@@ -159,8 +160,8 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
           `${what}'s own_setup is 'all', 'project', 'skills', 'none' or a list of names, not ${JSON.stringify(value)}`,
         );
       }
-      if (key === 'review' && value !== BUILT_IN) {
-        wrong(`${what}'s review is '${BUILT_IN}', not ${JSON.stringify(value)}`);
+      if (key === 'review' && value !== BUILT_IN_REVIEW) {
+        wrong(`${what}'s review is '${BUILT_IN_REVIEW}', not ${JSON.stringify(value)}`);
       }
       if (['label', 'does', 'after', 'then'].includes(key) && typeof value !== 'string') {
         wrong(`${what}'s ${key} is a text, not ${JSON.stringify(value)}`);
@@ -326,6 +327,18 @@ export async function replay(data: ReplayInput): Promise<ReplayOutput> {
         wrong(`ask's then is one of its answers: ${answers.join(', ')}`);
       }
       return ask({ kind: 'ask', label: 'ask', ...options, text, ...heading() });
+    },
+    wait(time: unknown, given?: unknown): Promise<unknown> {
+      const text = typeof time === 'string' ? time.trim() : '';
+      const match = /^(\d+(?:\.\d+)?)\s*([smhd])$/i.exec(text);
+      const days: Record<string, number> = { s: 1 / 86_400, m: 1 / 1440, h: 1 / 24, d: 1 };
+      if (match === null) {
+        wrong(`wait takes a time like '30s', '20m', '2h' or '1d', not ${JSON.stringify(time)}`);
+      } else if (Number(match[1]) * days[match[2]!.toLowerCase()]! > 366) {
+        wrong(`wait takes a year at most, not "${text}"`);
+      }
+      const options = checkOptions('wait', given);
+      return ask({ kind: 'wait', label: 'wait', ...options, text, ...heading() });
     },
     part(name: unknown, inputs?: unknown, given?: unknown): Promise<unknown> {
       const text = checkText('part', name);

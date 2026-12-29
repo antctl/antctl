@@ -127,11 +127,14 @@ export const toolCommand: CommandSpec = {
     command
       .argument('[name]', 'its name: lowercase letters, digits and "-"')
       .option('--list', 'the known tools, and which have a ready adapter')
-      .option('--program <command>', 'the command that runs it; its name by default')
+      .option(
+        '--program <command>',
+        'the command that runs it; by default its name, or what a known tool is run with',
+      )
       .option('--label <name>', 'its name for people, e.g. "My Tool"')
       .option(
         '--model <id>',
-        'a model it has (repeatable); the first is the cheap one, used in tests',
+        'a model it has (repeatable); the first counts as cheap, unless it is known as something else',
         (value: string, previous: string[] = []) => [...previous, value],
       )
       .option('--dont-ask <flags>', 'the flags that let it work without asking, e.g. "--yolo"')
@@ -142,7 +145,15 @@ export const toolCommand: CommandSpec = {
       );
   },
   async run(ctx, args, options) {
-    if (options.list === true) return list(ctx);
+    if (options.list === true) {
+      const more = ['program', 'label', 'model', 'dontAsk', 'company'];
+      if (args[0] !== undefined || more.some((one) => options[one] !== undefined)) {
+        throw new UsageError('--list only shows the known tools', {
+          fix: `leave out --list to create one: \`${COMMAND} create tool <name>\``,
+        });
+      }
+      return list(ctx);
+    }
     if (args[0] === undefined) {
       throw new UsageError(
         `name the tool: \`${COMMAND} create tool <name>\`, or see the known ones: \`${COMMAND} create tool --list\``,

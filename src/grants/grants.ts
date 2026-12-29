@@ -100,19 +100,33 @@ export interface Holding {
 
 /** What `ref` holds now (P05 point 0.11). */
 export async function holds(ledger: Ledger, ref: string): Promise<Holding> {
-  const agent = (await grantsOf(ledger, [ref])).get(ref)!;
-  const own = [...agent.grants.values()];
-  const as = own.find((grant) => grant.kind === 'as');
-  const holding: Holding = { ref, own, fromPerson: [] };
-  if (agent.held) holding.held = agent.held;
-  if (as) {
-    holding.as = as;
-    const person = `person:${as.name}`;
-    holding.fromPerson = [
-      ...(await grantsOf(ledger, [person])).get(person)!.grants.values(),
-    ].filter((grant) => grant.kind !== 'as');
+  return (await holdingsOf(ledger, [ref])).get(ref)!;
+}
+
+/** `holds` of each of `refs`: their grants in one read, the persons they run as in another. */
+export async function holdingsOf(
+  ledger: Ledger,
+  refs: readonly string[],
+): Promise<Map<string, Holding>> {
+  const out = new Map<string, Holding>();
+  for (const [ref, agent] of await grantsOf(ledger, refs)) {
+    const own = [...agent.grants.values()];
+    const as = own.find((grant) => grant.kind === 'as');
+    const holding: Holding = { ref, own, fromPerson: [] };
+    if (agent.held) holding.held = agent.held;
+    if (as) holding.as = as;
+    out.set(ref, holding);
   }
-  return holding;
+  const running = [...out.values()].filter((holding) => holding.as);
+  const persons = await grantsOf(ledger, [
+    ...new Set(running.map((holding) => `person:${holding.as!.name}`)),
+  ]);
+  for (const holding of running) {
+    holding.fromPerson = [...persons.get(`person:${holding.as!.name}`)!.grants.values()].filter(
+      (grant) => grant.kind !== 'as',
+    );
+  }
+  return out;
 }
 
 /** True when `holding` holds `kind` `name`: its own, or a credential or site through its person. */
