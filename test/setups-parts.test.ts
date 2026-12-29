@@ -102,6 +102,19 @@ describe('pickModels', () => {
       {},
     );
     expect(both.missing[0]!.fix).toContain('`antctl lane cap all all`');
+    // Lifting the cap wouldn't help: the lane is paused, its plan is used up, or it is of the
+    // writer's own vendor.
+    const caps = { c: 'cheap' };
+    for (const [why, found] of [
+      ['paused', facts({ m: { tool: 'c', tier: 'mid', state: 'paused' } }, { caps })],
+      ['out', facts({ m: { tool: 'c', tier: 'mid' } }, { caps, pools: { p: 'out' } })],
+      ['unsure', facts({ m: { tool: 'c', tier: 'unconfirmed' } }, { caps })],
+    ] as const) {
+      expect(pickModels(found, { w: slot('mid') }, {}).missing[0]!.what, why).not.toContain('cap');
+    }
+    const same = pickModels(facts(lanes, { caps }), { w: slot(), r: slot('cheap', 'w') }, {});
+    expect(same.models).toEqual({ w: 'small' });
+    expect(same.missing[0]!.what).not.toContain('cap');
     // No cap in the way: it says what it said.
     const off = pickModels(facts({ small: {} }), { w: slot('mid') }, {});
     expect(off.missing[0]!.what).toBe('no mid model is ready for the w (does it)');

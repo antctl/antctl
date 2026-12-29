@@ -158,6 +158,11 @@ describe('ledger show and list (FR-12.21)', () => {
     expect(fed.stdout).not.toContain('the acme release');
     expect(fed.stderr).toContain('hidden for project acme');
     expect(await ok(home, ['outputs'], desk)).toBe('no outputs yet\n');
+    // Nor does `answer`, given its task's id, say whether it asks anything.
+    const asked = await cli(home, ['answer', task.slice(-8), 'yes'], desk);
+    expect(asked.code).not.toBe(0);
+    expect(asked.stderr).toContain('hidden for project acme');
+    expect(asked.stderr).not.toContain('asks');
     // From outside every run, everything shows.
     expect(await ok(home, ['ledger', 'show', task.slice(-8)])).toContain('Write the notes');
   });

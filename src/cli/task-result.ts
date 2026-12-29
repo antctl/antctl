@@ -155,18 +155,17 @@ export interface ResultDeps {
   defaultTools?: ToolLevel;
 }
 
-/** How `whyNotStarting` begins after a `stop --all`. */
+/** What `whyNotStarting` says after a `stop --all`, and with the background helper off. */
 export const ON_HOLD = 'everything is on hold';
+export const NO_DAEMON = 'no daemon is running';
 
 /** Why queued work won't start now, or undefined when something will start it. */
 export async function whyNotStarting(ledger: Ledger): Promise<string | undefined> {
   const hold = await ledger.holdActive();
-  if (hold) return `${ON_HOLD} (${hold})`;
   const daemon = await ledger.daemon();
-  if (!daemon || !(await ledger.holderAlive(daemon.holder))) {
-    return 'no daemon is running, so queued work waits until one starts';
-  }
-  return undefined;
+  const off = !daemon || !(await ledger.holderAlive(daemon.holder));
+  if (hold) return `${ON_HOLD} (${hold})${off ? `, and ${NO_DAEMON}` : ''}`;
+  return off ? `${NO_DAEMON}, so queued work waits until one starts` : undefined;
 }
 
 /** The lane a task asked for: its own, or a bare owner's. */

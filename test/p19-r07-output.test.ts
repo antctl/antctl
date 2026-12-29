@@ -390,6 +390,11 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     // The helper runs, so the way on is `resume`, not to start it.
     expect(result.stderr).toContain('antctl resume');
     expect(result.stderr).not.toContain('daemon --detach');
+    // With the helper off as well, `resume` alone wouldn't start it.
+    await withCore(home, (ledger) => ledger.releaseLease('daemon'));
+    const both = await cli(home, ['wait', task.slice(-8), '--timeout', '60s']);
+    expect(both.stderr).toContain('everything is on hold');
+    expect(both.stderr).toContain('`antctl resume` and `antctl daemon --detach`');
   });
 
   it('assign, flow start and status say that everything is stopped, until resume', async () => {
@@ -409,7 +414,13 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     for (const text of await all()) expect(text).not.toMatch(stopped);
     expect((await cli(home, ['stop', '--all'])).code).toBe(0);
     for (const text of await all()) expect(text).toMatch(stopped);
+    // `--json` has it too, short and full.
+    const held = async (...more: string[]): Promise<unknown> =>
+      (JSON.parse(await ok(home, ['status', '--json', ...more])) as { hold: unknown }).hold;
+    expect(await held()).toMatchObject({ by: 'you' });
+    expect(await held('--full')).toMatchObject({ by: 'you' });
     expect((await cli(home, ['resume'])).code).toBe(0);
     for (const text of await all()) expect(text).not.toMatch(stopped);
+    expect(await held()).toBeUndefined();
   });
 });

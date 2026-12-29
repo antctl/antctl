@@ -46,12 +46,17 @@ function tierFits(lane: Lane, slot: Slot): boolean {
   return up === 0 || up === 1;
 }
 
-/** The tools whose cap keeps lanes from `slot` that it could be given otherwise. */
-function cappedTools(facts: PickFacts, slot: Slot): string[] {
-  const lanes = Object.values(facts.lanes.lanes).filter(
-    (lane) => tierFits(lane, slot) && !capAllows(capOf(facts.lanes, lane.tool), lane.tier),
-  );
-  return [...new Set(lanes.map((lane) => lane.tool))];
+/** Whether only its tool's cap keeps `name` from being ready: lifting the cap makes it so. */
+function onlyCapped(facts: PickFacts, name: string, lane: Lane): boolean {
+  if (capAllows(capOf(facts.lanes, lane.tool), lane.tier) || lane.tier === 'unconfirmed') {
+    return false;
+  }
+  const row = facts.states.get(name);
+  const ready =
+    row?.state === 'ready' ||
+    (row?.state === 'capped' && row.installed === true && row.quota !== 'out');
+  const pool = facts.pools.get(lane.pool)?.state;
+  return ready && pool !== 'out' && pool !== 'probing';
 }
 
 /** The ready lanes a slot may be given by itself, best first. */
@@ -162,19 +167,23 @@ export function pickModels(facts: PickFacts, slots: Slots, named: Record<string,
       which = ' of a known vendor';
     }
     const what = `no ${wanted.tier} model${which} is ready for the ${slot} (${wanted.for})`;
-    const capped = cappedTools(facts, wanted);
+    const fits = (lane: Lane): boolean =>
+      usable(slot, lane) && (vendor === undefined || lane.vendor !== vendor);
+    const lanes = Object.entries(facts.lanes.lanes).filter(([, lane]) => fits(lane));
+    const capped = [
+      ...new Set(
+        lanes
+          .filter(([name, lane]) => tierFits(lane, wanted) && onlyCapped(facts, name, lane))
+          .map(([, lane]) => lane.tool),
+      ),
+    ];
     if (capped.length === 0) {
       missing.push({ slot, what, fix });
       continue;
     }
     // Your own cap is in the way: say so, and how to go on with it or without it.
     const caps = capped.map((tool) => `${tool} is set to ${capWords(capOf(facts.lanes, tool))}`);
-    const allowed = Object.entries(facts.lanes.lanes).find(
-      ([name, lane]) =>
-        notReady(facts, name) === undefined &&
-        usable(slot, lane) &&
-        (!vendor || lane.vendor !== vendor),
-    )?.[0];
+    const allowed = lanes.find(([name]) => notReady(facts, name) === undefined)?.[0];
     missing.push({
       slot,
       what: `${what}: your cap leaves them out (${caps.join(', ')})`,

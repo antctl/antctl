@@ -42,6 +42,7 @@ import { shortId } from './ids.js';
 import { withLedger } from './open.js';
 import { taskOrGoal } from './outputs.js';
 import {
+  NO_DAEMON,
   ON_HOLD,
   goalResult,
   relInRepo,
@@ -507,8 +508,13 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
     if (odd) await markSeen(ctx, me, odd);
     if (outcome === 'not-starting') {
       const why = result.result.why ?? 'nothing will start it';
+      const held = why.includes(ON_HOLD);
+      const fixes = [
+        ...(held ? [`\`${COMMAND} resume\``] : []),
+        ...(!held || why.includes(NO_DAEMON) ? [`\`${COMMAND} daemon --detach\``] : []),
+      ];
       ctx.io.stderr(
-        `the work won't start: ${why}; start it with \`${COMMAND} ${why.includes(ON_HOLD) ? 'resume' : 'daemon --detach'}\`, then wait again\n`,
+        `the work won't start: ${why}; start it with ${fixes.join(' and ')}, then wait again\n`,
       );
     }
     if (outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);

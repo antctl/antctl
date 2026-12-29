@@ -6,6 +6,7 @@
 import { daemonAlive } from '../daemon/alive.js';
 import { AppError, UsageError } from '../errors.js';
 import type { Ledger } from '../ledger/ledger.js';
+import { mustSee, visibleFor } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
 import type { CommandSpec, Context } from './context.js';
 import { MIN_PREFIX, resolveId, shortId } from './ids.js';
@@ -18,13 +19,14 @@ import { noteOf } from './text-option.js';
  * The question `text` names: by its own id, or by the id of the task that asked it, which is the
  * one the UI shows, when that task has one open question.
  */
-async function questionOf(ledger: Ledger, text: string): Promise<string> {
+async function questionOf(ctx: Context, ledger: Ledger, text: string): Promise<string> {
   const end = text.trim().toLowerCase();
   if (end.length < MIN_PREFIX || (await ledger.idsEndingWith('requests', end)).length > 0) {
     return resolveId(ledger, 'request', text);
   }
   const [task, ...more] = await ledger.idsEndingWith('tasks', end);
   if (task === undefined || more.length > 0) return resolveId(ledger, 'request', text);
+  await mustSee(await visibleFor(ledger, ctx.home.dir), (await ledger.task(task))?.project);
   const open = await ledger.requests({ task, state: 'open' });
   if (open.length === 1) return open[0]!.id;
   if (open.length === 0) {
@@ -79,7 +81,7 @@ async function run(
           };
         }
       }
-      const id = await questionOf(ledger, idText);
+      const id = await questionOf(ctx, ledger, idText);
       if (options.up) {
         const passed = await ledger.passRequestUp(id);
         const where =

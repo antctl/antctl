@@ -972,6 +972,7 @@ export const statusCommand: CommandSpec = {
       // Short by default for agents (P19 point 12): what runs, what needs you, the counts.
       const short = {
         daemon,
+        ...(hold ? { hold } : {}),
         running: live.map((run) => ({
           id: run.id,
           kind: run.kind,
@@ -1007,7 +1008,7 @@ export const statusCommand: CommandSpec = {
     if (ctx.json) {
       // The full object (P19 point 12): `--full`; the lane catalogue's `canTrim` only with `--lanes`.
       ctx.io.stdout(
-        `${JSON.stringify({ daemon, runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, checkup, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
+        `${JSON.stringify({ daemon, ...(hold ? { hold } : {}), runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, checkup, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
       );
       return;
     }
