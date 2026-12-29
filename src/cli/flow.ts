@@ -417,6 +417,8 @@ const startCommand: CommandSpec = {
         ]);
         return;
       }
+      const { refuseScriptOptions } = await import('../flows/run.js');
+      refuseScriptOptions(from.name, options);
       await dryRunOf(ctx, from.name, options);
     });
   },

@@ -7,6 +7,9 @@ import { scheduleProblem } from '../../agents/schedule.js';
 import type { Finding } from '../schema.js';
 import { spanOf } from './calls.js';
 
+/** The longest `wait`, as the script's own process holds it. */
+const YEAR_MS = 366 * 24 * 60 * 60_000;
+
 export interface ScriptHeader {
   for?: string;
   fits?: string;
@@ -147,10 +150,14 @@ export function checkScript(source: string, file: string): Finding[] {
   // A warning, not an error: the same words can stand in a prompt.
   const code = source.replace(/^\s*\/\/.*$/gm, '');
   for (const [, , time] of code.matchAll(/\bwait\(\s*(['"])([^'"\n]*)\1\s*[,)]/g)) {
-    if (spanOf(time!) !== undefined) continue;
+    const ms = spanOf(time!);
+    if (ms !== undefined && ms <= YEAR_MS) continue;
     findings.push({
       level: 'warning',
-      what: `wait('${time}') has no time it can wait for`,
+      what:
+        ms === undefined
+          ? `wait('${time}') has no time it can wait for`
+          : `wait('${time}') is longer than a year, the most it can wait`,
       fix: "write it like '30s', '20m', '2h' or '1d'",
     });
   }

@@ -979,6 +979,9 @@ describe('a budget (FR-18.52)', () => {
     const steps = await cli(home, ['flow', 'start', '-f', file, '--budget', '2M']);
     expect(steps.code).not.toBe(0);
     expect(steps.stderr).toContain('takes no --budget');
+    const dry = await cli(home, ['flow', 'start', '-f', file, '--budget', '2M', '--dry-run']);
+    expect(dry.code).toBe(steps.code);
+    expect(dry.stderr).toContain('takes no --budget');
     const bad = await cli(home, ['flow', 'start', '-f', file, '--budget', 'lots']);
     expect(bad.stderr).toContain("isn't a number of tokens");
   });

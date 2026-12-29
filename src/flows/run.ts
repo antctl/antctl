@@ -76,6 +76,24 @@ export interface FlowStarted {
   version: string;
 }
 
+/** What only a script takes is refused for a file of steps, by a start and by its dry run. */
+export function refuseScriptOptions(
+  name: string,
+  given: { budget?: unknown; check?: unknown; atOnce?: unknown } | undefined,
+): void {
+  if (given?.budget !== undefined) {
+    throw new UsageError(`flow ${name} is a file of steps, which takes no --budget`, {
+      fix: 'write it as a script; its steps run one at a time, at most 100 of them',
+    });
+  }
+  if (given?.check !== undefined || given?.atOnce !== undefined) {
+    throw new UsageError(
+      `flow ${name} is a file of steps, which takes no --check and no --at-once`,
+      { fix: 'put the command in a step of it (`cmd = …`); its steps run one at a time' },
+    );
+  }
+}
+
 /**
  * Starts a flow run: the flow's text is read and checked (errors refuse unless `force`), its
  * version recorded, and the ledger starts the run (the goal, the flow run, the first entry and its
@@ -92,17 +110,7 @@ export async function startFlowRun(
   }
   const from = input.source ?? (await readFlowSource(ctx, input.name, undefined));
   if (formOf(from.source) === 'script') return startScriptRun(ctx, ledger, input, project, from);
-  if (input.script?.budget !== undefined) {
-    throw new UsageError(`flow ${input.name} is a file of steps, which takes no --budget`, {
-      fix: 'write it as a script; its steps run one at a time, at most 100 of them',
-    });
-  }
-  if (input.script?.check !== undefined || input.script?.atOnce !== undefined) {
-    throw new UsageError(
-      `flow ${input.name} is a file of steps, which takes no --check and no --at-once`,
-      { fix: 'put the command in a step of it (`cmd = …`); its steps run one at a time' },
-    );
-  }
+  refuseScriptOptions(input.name, input.script);
   const parsed = parseFlow(from.source, from.origin);
   if (parsed.syntax !== undefined) {
     throw new UsageError(

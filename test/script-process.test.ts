@@ -74,6 +74,10 @@ describe('the check of a script', () => {
   it('warns of a wait with a time it cannot wait for', () => {
     const what = (source: string) => checkScript(source, 'x.js').map((one) => one.what);
     expect(what("await wait('soon');")).toEqual(["wait('soon') has no time it can wait for"]);
+    expect(what("await wait('400d');")).toEqual([
+      "wait('400d') is longer than a year, the most it can wait",
+    ]);
+    expect(what("await wait('366d');")).toEqual([]);
     expect(what('await wait("2 years", { label: "long" });')).toHaveLength(1);
     expect(what("await wait('20m');\nawait wait(next.time);\n// wait('soon')")).toEqual([]);
   });
