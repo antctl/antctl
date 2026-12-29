@@ -1,10 +1,9 @@
 // `antctl diff <task>` (FR-06.22, P18 phase 2, R06 B3/M5): shows the unified diff of a task's
 // handed-in commit (even after its worktree was removed), or the file-history changes for a task
-// in a folder without version control. `diff --run <run>` (or `--chat`, the newest main session of the
-// folder you're in) shows a run's recorded file changes, from file history's store (P23 point 4).
+// in a folder without version control. `diff --run <run>` shows a run's recorded file changes, from
+// file history's store (P23 point 4).
 import { AppError, UsageError } from '../errors.js';
 import { diffLines, toLines, unifiedDiff } from '../history/diff.js';
-import { chatRunOf } from '../history/project.js';
 import { asText } from '../history/recorder.js';
 import { parseProjectPath, readBlob } from '../history/store.js';
 import { fullCommit, handedIn } from '../host-api/handed-in.js';
@@ -183,28 +182,25 @@ async function recordedDiff(
 export const diffCommand: CommandSpec = {
   name: 'diff',
   reads: true,
+  sameForAll: true,
   summary:
     'show the diff of what a task or run changed (its handed-in commit or recorded file changes)',
   needsHome: true,
   configure(command) {
     command
       .argument('[task]', 'a task id (or its end)')
-      .option('--run <run>', "a run's recorded file changes, from file history's store")
-      .option('--chat', "the newest main session in the folder you're in, as --run");
+      .option('--run <run>', "a run's recorded file changes, from file history's store");
   },
   async run(ctx, args, options) {
     const target = args[0] === undefined ? undefined : String(args[0]);
     const runArg = options.run as string | undefined;
-    const chat = options.chat === true;
-    if ([target !== undefined, runArg !== undefined, chat].filter(Boolean).length !== 1) {
-      throw new UsageError('give a task, --run <run> or --chat, one of them');
+    if ((target === undefined) === (runArg === undefined)) {
+      throw new UsageError('give a task or --run <run>, one of them');
     }
     const out = await withReadLedger(ctx, async (ledger) => {
       if (target !== undefined)
         return taskDiff(ctx, ledger, await resolveId(ledger, 'task', target));
-      const run = chat
-        ? await chatRunOf(ledger, ctx.io.cwd)
-        : await resolveId(ledger, 'run', runArg!);
+      const run = await resolveId(ledger, 'run', runArg!);
       const visible = await visibleFor(ledger, ctx.home.dir);
       const row = await ledger.run(run);
       if (row && !visible.all) await mustSee(visible, await projectOfRun(ledger, row));

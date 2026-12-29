@@ -90,6 +90,37 @@ describe("a run's environment (FR-07.06)", () => {
     expect(env.PATH).toBe(`/bin-dir${path.delimiter}/usr/bin`);
   });
 
+  it("keeps PowerShell's cache in the tool's own home on Windows, never in the project", () => {
+    const made = (adapter: Record<string, string>, more: NodeJS.ProcessEnv = {}) =>
+      buildRunEnvironment({
+        base: [...DEFAULT_SETTINGS.runs.baseEnvironment, ...Object.keys(more)],
+        env: {
+          USERPROFILE: 'C:\\Users\\me',
+          LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local',
+          ...more,
+        },
+        ...{ token: TOKEN, home: '/fleet', pipe: 'p', bin: '/b', adapter },
+        platform: 'win32',
+      });
+    const home = 'C:\\fleet\\runs\\t1\\home';
+    const own = made({ USERPROFILE: home, HOME: home });
+    expect(own.LOCALAPPDATA).toBe('C:\\Users\\me\\AppData\\Local');
+    expect(own.PSModuleAnalysisCachePath).toBe(
+      `${home}\\AppData\\Local\\Microsoft\\Windows\\PowerShell\\ModuleAnalysisCache`,
+    );
+    // In your own home PowerShell finds its folder itself, and a place you allowed stays.
+    expect(made({ TOOL_SETTING: 'on' })).not.toHaveProperty('PSModuleAnalysisCachePath');
+    const yours = made({ USERPROFILE: 'C:\\x' }, { PSModuleAnalysisCachePath: 'D:\\cache' });
+    expect(yours.PSModuleAnalysisCachePath).toBe('D:\\cache');
+    // An empty one is none; a home that is no whole path gives no place for it.
+    const empty = made({ USERPROFILE: home }, { psmoduleanalysiscachepath: '' });
+    expect(empty.PSModuleAnalysisCachePath).toBe(own.PSModuleAnalysisCachePath);
+    expect(Object.keys(empty).filter((key) => /^psmodule/i.test(key))).toHaveLength(1);
+    for (const bad of ['', 'home']) {
+      expect(made({ USERPROFILE: bad })).not.toHaveProperty('PSModuleAnalysisCachePath');
+    }
+  });
+
   it("won't let an adapter set PATH or the harness's own variables", () => {
     for (const name of ['PATH', RUN_TOKEN_ENV, COLONY_ENV, PIPE_ENV]) {
       expect(() =>

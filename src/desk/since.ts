@@ -7,7 +7,14 @@
 // paused lanes, pools out of quota, switched-off modifications); what finished (tasks and goals
 // done); then one line counting the other rows. Nothing since the cursor is "nothing new". What a
 // run's lane may not see is counted as hidden (ADR-0018).
-import { howToAnswer, itemText, standingOf, taskMerged } from '../cli/inbox.js';
+import {
+  firstLine,
+  howToAnswer,
+  inboxStandings,
+  itemText,
+  standingOf,
+  taskMerged,
+} from '../cli/inbox.js';
 import { hasUnmergedWork, mergeLookup, mergeStateOf } from '../merge/state.js';
 import { shortId } from '../cli/ids.js';
 import {
@@ -57,10 +64,7 @@ function minute(iso: string): string {
 }
 
 /** At most `max` characters of a text's first line. */
-function clip(text: string, max = 80): string {
-  const line = text.trim().split(/\r?\n/)[0] ?? '';
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-}
+const clip = (text: string, max = 80): string => firstLine(text, max);
 
 /** The tokens a task's runs used (P38 point 9: tokens, never prices); 0 when none were reported. */
 async function taskSpent(ledger: Ledger, task: string): Promise<number> {
@@ -257,12 +261,13 @@ const SUMMARY_LISTED = 10;
  * finished (merged or not, each not-yet-merged one with its merge command), what it cost, what
  * failed, and what waits for you. Read-only: it never writes the last-looked mark. `daemonUp` is the
  * state `status` already knows (adjustment 1), never the holder's start-time walk; leave it out to
- * say nothing about the background helper. Empty when there is nothing to say.
+ * say nothing about the background helper. `inbox` is your items when they are read already. Empty
+ * when there is nothing to say.
  */
 export async function sinceSummaryLines(
   ledger: Ledger,
   visible: Visible,
-  options: { daemonUp?: boolean } = {},
+  options: { daemonUp?: boolean; inbox?: Awaited<ReturnType<typeof inboxStandings>> } = {},
 ): Promise<string[]> {
   const last = await ledger.lastLooked();
   const place = await ledger.historyEnd();
@@ -316,8 +321,8 @@ export async function sinceSummaryLines(
   // What waits for you: only what needs a decision or an answer, with its command.
   const waiting: string[] = [];
   const merges = mergeLookup(ledger);
-  for (const item of await ledger.inbox('you')) {
-    if ((await standingOf(ledger, item, merges)) !== 'needs-you') continue;
+  for (const { item, standing } of options.inbox ?? (await inboxStandings(ledger))) {
+    if (standing !== 'needs-you') continue;
     const taskRow = item.task ? await ledger.task(item.task) : undefined;
     const project = taskRow
       ? taskRow.project

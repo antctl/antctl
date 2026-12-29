@@ -315,6 +315,15 @@ describe('many files read one after another', () => {
     } finally {
       clearInterval(others);
     }
+    // Asked for all at once, they let the others in between too.
+    let between = 0;
+    const more = setInterval(() => (between += 1), 1);
+    try {
+      await Promise.all(Array.from({ length: 3_000 }, () => readTextFile(file)));
+    } finally {
+      clearInterval(more);
+    }
+    expect(between).toBeGreaterThan(1);
     // Every 10 ms or so; far fewer are enough here, for a machine that is busy with other tests.
     expect(turns).toBeGreaterThan(3);
   });

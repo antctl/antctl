@@ -29,6 +29,7 @@ import { runChecks, type CheckResult } from '../src/runs/check.js';
 import { RUNS_DIR } from '../src/runs/folder.js';
 import { tokenForTurn } from '../src/runs/token.js';
 import { DEFAULT_SETTINGS } from '../src/settings/settings.js';
+import { localMinute } from '../src/ui/ago.js';
 import { addFakeTool, FAKE_MODES } from './fake-adapter.js';
 import { identify, processesGone, tempDir, withoutAgentTools } from './helpers.js';
 import { folder, type CliResult } from './work-helpers.js';
@@ -160,15 +161,15 @@ describe('antctl check (FR-04.17, FR-15.16)', () => {
 
   it('skips a tool with no lane ready, and a lane whose pool is out of quota, with the reset time', async () => {
     const { home } = await fleet(['limit']);
+    // On your own clock, whatever the machine's zone.
+    const reset = `pool fake-plan is out of quota until ${localMinute('2030-01-01T00:00:00Z')}`;
     const limited = await run(home, ['check']);
     expect(limited.code, limited.stderr).toBe(EXIT.ok);
-    expect(limited.stdout).toMatch(
-      /^skipped {2}fake\/limit: lane not ready: it hit its limit \(You've hit your limit\); pool fake-plan is out of quota until 2030-01-01 00:00Z$/m,
+    expect(limited.stdout.split('\n')).toContain(
+      `skipped  fake/limit: lane not ready: it hit its limit (You've hit your limit); ${reset}`,
     );
     const again = await run(home, ['check']);
-    expect(again.stdout.trim()).toMatch(
-      /^skipped {2}fake\/limit: lane not ready: pool fake-plan is out of quota until 2030-01-01 00:00Z$/,
-    );
+    expect(again.stdout.trim()).toBe(`skipped  fake/limit: lane not ready: ${reset}`);
     const none = await fleet([]);
     const disabled = await run(none.home, ['check']);
     expect(disabled.stdout.trim()).toMatch(/^skipped {2}fake\/report: lane not ready: disabled/);

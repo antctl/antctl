@@ -237,7 +237,10 @@ export function emptiestOrder(facts: Pick<PickFacts, 'lanes' | 'percents' | 'spa
     .map((one) => one.name);
 }
 
-/** Why a backlog job goes to `lane`: how much of its plan is used, and when the rest expires. */
+/**
+ * Why a backlog job goes to `lane`: how much of its plan is used, and when the rest expires. In UTC:
+ * it is recorded with the run (ADR-0006).
+ */
 function emptiestWhy(facts: PickFacts, lane: string): string {
   const { pool } = facts.lanes.lanes[lane]!;
   const expiring = facts.spare?.get(pool)?.expiring ?? null;

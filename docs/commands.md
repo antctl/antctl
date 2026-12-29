@@ -148,7 +148,7 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `leave`    | Take this session out of antctl without closing it.                      |
 | `join`     | Bring this session back.                                                 |
 
-`antctl history --undo` leaves a file you edited after the job as it is and names it; `--over-my-edits` undoes it too, and your version stays in the history.
+`antctl history --undo` leaves a file you edited after the job as it is and names it; `--over-my-edits` undoes it too, and your version stays in the history. If an agent works in that folder at that moment, the undo is done and says so.
 
 In a folder that was never set up and has past agent sessions, `guide`, `here` and the end of other commands ask your agent session to ask you about `sync`.
 

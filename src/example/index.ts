@@ -63,8 +63,17 @@ function manifest(
   }
 }
 
+/** The app's own examples, once read: they come with this build and don't change while it runs. */
+let own: readonly ExampleEntry[] | undefined;
+
 /** Every example under `dir` with a readable manifest, by name. */
 export function examplesIndex(dir: string = EXAMPLES_DIR): ExampleEntry[] {
+  if (dir !== EXAMPLES_DIR) return readIndex(dir);
+  if (own === undefined || own.length === 0) own = readIndex(dir);
+  return own.map((entry) => ({ ...entry }));
+}
+
+function readIndex(dir: string): ExampleEntry[] {
   const out: ExampleEntry[] = [];
   for (const top of folders(dir)) {
     const folder = path.join(dir, top);

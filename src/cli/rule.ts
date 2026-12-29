@@ -88,6 +88,7 @@ const listCommand: CommandSpec = {
   summary: "a person's, a project's or everyone's rules, numbered",
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command.argument('<who>', WHO);
   },

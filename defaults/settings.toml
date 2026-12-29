@@ -230,8 +230,8 @@ first_days = 90
 max_sessions = 20
 # And at most about this many tokens, all its sources together; the estimate is shown before it starts.
 budget_tokens = 200000
-# The one lane a sync reads every tool's history on. Unset: the cheapest ready lane of the vendor the folder's main
-# session runs on (else of any ready vendor).
+# The one lane a sync reads every tool's history on. Unset: the cheapest ready lane of the vendor the project's last
+# active session runs on (else of the vendor with the most sessions to read).
 # lane = "claude-code/haiku"
 # true: each tool's history is read only on a lane of its own vendor, so no history crosses vendors.
 per_vendor = false

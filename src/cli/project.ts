@@ -31,6 +31,7 @@ import { writeRecorded } from '../history/recorder.js';
 import { keptUse, sizeText } from '../disk/measure.js';
 import { nestDir } from '../home/home.js';
 import { folderWithin } from '../sync/proposals.js';
+import { localMinute } from '../ui/ago.js';
 import { AppError, UsageError } from '../errors.js';
 import type { Ledger, ProjectRow } from '../ledger/ledger.js';
 import { keptRules, rulesText, type MergeRules } from '../merge/rules.js';
@@ -426,7 +427,7 @@ function viewLines(view: ProjectView): string[] {
       ? [`  ${folderNote(view.name, view.pathState)}`]
       : []),
     `  folder: ${view.folder}`,
-    `  added by ${view.creator}, ${view.addedAt.slice(0, 16).replace('T', ' ')}Z`,
+    `  added by ${view.creator}, ${localMinute(view.addedAt)}`,
     `  limits: ${view.limits.map(limitLine).join('; ') || 'none'}`,
   ];
   if (view.merge) {
@@ -473,6 +474,7 @@ const listCommand: CommandSpec = {
   name: 'list',
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: true,
+  sameForAll: true,
   summary: 'list the projects: path, worktrees, merge rules and setup recipe',
   needsHome: true,
   configure(command) {
@@ -528,6 +530,7 @@ const showCommand: CommandSpec = {
   name: 'show',
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: true,
+  sameForAll: true,
   summary: 'show a project: its path, merge rules, setup recipe and worktrees',
   needsHome: true,
   configure(command) {

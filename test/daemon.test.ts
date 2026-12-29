@@ -133,7 +133,7 @@ describe('one daemon per folder (FR-11.09)', () => {
   it('a second daemon exits naming the first, and status says it runs', async () => {
     const f = await fleet();
     expect(await ok(f.home, ['status'])).toMatch(
-      /^background helper: not running; work waits until /,
+      /^background helper: not running; work waits until `antctl daemon --detach` starts it$/m,
     );
     await daemonHere(f);
     const second = await cli(f.home, ['daemon']);

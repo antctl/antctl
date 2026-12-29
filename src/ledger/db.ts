@@ -56,6 +56,11 @@ export class Db {
     return statement;
   }
 
+  /** This connection for one that only reads: each write calls `tried`, which throws, instead. */
+  readingOnly(tried: (label: string) => never): Db {
+    return Object.create(this, { write: { value: tried } }) as Db;
+  }
+
   /** Runs `fn` in one write transaction and returns its result. `fn` must only use this connection. */
   write<T>(label: string, fn: () => T): T {
     for (let attempt = 0; ; attempt++) {

@@ -16,12 +16,14 @@ const LANES: Record<string, { tool: string; vendor: string }> = {
 
 function setup(options: {
   states: Record<string, string>;
-  spaces?: { space: string; lane: string; lastUsed: string }[];
+  sessions?: { folder: string; tool: string; lastActiveAt: string }[];
   lane?: string;
   perVendor?: boolean;
+  projects?: { name: string; path: string }[];
+  more?: typeof LANES;
 }): SyncDeps {
   const home = tempDir();
-  const text = Object.entries(LANES)
+  const text = Object.entries({ ...LANES, ...options.more })
     .map(
       ([name, one]) =>
         `[lanes."${name}"]\ntool = "${one.tool}"\nmodel = "m"\nvendor = "${one.vendor}"\npool = "p-${one.vendor}"\ntier = "cheap"\n`,
@@ -31,8 +33,9 @@ function setup(options: {
   const ledger = {
     laneStates: async () =>
       new Map(Object.entries(options.states).map(([lane, state]) => [lane, { lane, state }])),
-    spaces: async () => (options.spaces ?? []).map((row) => ({ ...row, running: [] })),
-    projects: async () => [],
+    sessions: async () => options.sessions ?? [],
+    projects: async () => options.projects ?? [],
+    limitRows: async () => [],
   };
   return {
     ledger,
@@ -67,22 +70,59 @@ describe('the lane a sync reads on (FR-14.15)', () => {
     const off = setup({
       states: { ...ready, 'codex/gpt': 'paused', 'antigravity/gemini': 'paused' },
       lane: 'codex/gpt',
-      spaces: [{ space: '/work/x', lane: 'claude-code/sonnet', lastUsed: '2026-01-01T00:00:00Z' }],
+      sessions: [{ folder: '/work/x', tool: 'claude', lastActiveAt: '2026-01-01T00:00:00Z' }],
     });
     expect(lanesOf(await syncLanes(off, '/work/x'))).toEqual(['claude-code/sonnet']);
   });
 
-  it("falls back to the folder's main session, then the latest main session anywhere", async () => {
-    const spaces = [
-      { space: '/work/x', lane: 'codex/gpt', lastUsed: '2026-01-01T00:00:00Z' },
-      { space: '/work/y', lane: 'claude-code/sonnet', lastUsed: '2026-02-01T00:00:00Z' },
+  it("takes the vendor of the project's last active session, whatever was read most", async () => {
+    const sessions = [
+      { folder: '/work/x', tool: 'claude', lastActiveAt: '2026-01-01T00:00:00Z' },
+      { folder: '/work/x', tool: 'codex', lastActiveAt: '2026-01-02T00:00:00Z' },
+      { folder: '/work/x', tool: 'shell', lastActiveAt: '2026-01-03T00:00:00Z' },
+      { folder: '/work/y', tool: 'claude', lastActiveAt: '2026-02-01T00:00:00Z' },
     ];
-    expect(lanesOf(await syncLanes(setup({ states: ready, spaces }), '/work/x'))).toEqual([
-      'codex/gpt',
-    ]);
-    expect(lanesOf(await syncLanes(setup({ states: ready, spaces }), '/work/z'))).toEqual([
+    const lanes = async (folder: string, states: Record<string, string>) =>
+      lanesOf(await syncLanes(setup({ states, sessions }), folder, planOf('google', 3)));
+    expect(await lanes('/work/x', ready)).toEqual(['codex/gpt']);
+    expect(await lanes('/work/x', { ...ready, 'codex/gpt': 'paused' })).toEqual([
       'claude-code/sonnet',
     ]);
+    // Another project's session says nothing about this one.
+    expect(await lanes('/work/z', ready)).toEqual(['antigravity/gemini']);
+  });
+
+  it('looks past a session of a tool that runs the models of several companies', async () => {
+    const more = {
+      'opencode/big': { tool: 'opencode', vendor: 'google' },
+      'opencode/small': { tool: 'opencode', vendor: 'openai' },
+    };
+    const sessions = [
+      { folder: '/work/x', tool: 'claude', lastActiveAt: '2026-01-01T00:00:00Z' },
+      { folder: '/work/x', tool: 'opencode', lastActiveAt: '2026-01-02T00:00:00Z' },
+    ];
+    const deps = setup({ states: ready, sessions, more });
+    expect(lanesOf(await syncLanes(deps, '/work/x'))).toEqual(['claude-code/sonnet']);
+    // With one company's models only, its sessions say whose.
+    const one = { 'opencode/small': more['opencode/small'] };
+    const only = setup({ states: ready, sessions, more: one });
+    expect(lanesOf(await syncLanes(only, '/work/x'))).toEqual(['codex/gpt']);
+  });
+
+  it('takes no session of a project beside this one in the same outer project', async () => {
+    const root = tempDir();
+    const at = (name: string): string => path.join(root, name);
+    const projects = [
+      { name: 'mono', path: root },
+      { name: 'app', path: at('app') },
+      { name: 'api', path: at('api') },
+    ];
+    const sessions = [
+      { folder: at('app'), tool: 'claude', lastActiveAt: '2026-01-01T00:00:00Z' },
+      { folder: at('api'), tool: 'codex', lastActiveAt: '2026-01-02T00:00:00Z' },
+    ];
+    const deps = setup({ states: ready, sessions, projects });
+    expect(lanesOf(await syncLanes(deps, at('app')))).toEqual(['claude-code/sonnet']);
   });
 
   it('then the vendor whose sessions are read, never the first listed', async () => {

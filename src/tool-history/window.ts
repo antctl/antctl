@@ -44,22 +44,6 @@ export function windowStart(options: WindowOptions): Date {
   return new Date((options.now ?? Date.now()) - options.firstDays * DAY_MS);
 }
 
-/**
- * `--since`'s value as a time: a duration back from now (`14d`, `12h`, `2w`, `30m`) or a date
- * (`2026-11-01`, any ISO-8601). Undefined when it's neither.
- */
-export function parseSince(text: string, now = Date.now()): Date | undefined {
-  const duration = /^\s*(\d+(?:\.\d+)?)\s*([mhdw])\s*$/i.exec(text);
-  if (duration) {
-    const unit = { m: 60_000, h: 3_600_000, d: DAY_MS, w: 7 * DAY_MS }[
-      duration[2]!.toLowerCase() as 'm' | 'h' | 'd' | 'w'
-    ];
-    return new Date(now - Number(duration[1]) * unit);
-  }
-  const at = Date.parse(text.trim());
-  return Number.isNaN(at) ? undefined : new Date(at);
-}
-
 /** The sessions that ended after `from` (all of them with none), oldest first. */
 export function sessionsSince<T extends Pick<ToolSession, 'start' | 'end'>>(
   sessions: readonly T[],

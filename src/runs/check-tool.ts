@@ -32,7 +32,8 @@ import {
   toolCheckPassed,
   toolCheckPrompt,
 } from './check-task.js';
-import { shortTime, testLane, toolOf, type CheckDeps, type CheckResult } from './check.js';
+import { localMinute } from '../ui/ago.js';
+import { testLane, toolOf, type CheckDeps, type CheckResult } from './check.js';
 import { readRunLog } from './logs.js';
 import type { RunOutcome } from './runner.js';
 
@@ -290,7 +291,7 @@ function blocked(
     (state?.quota === 'out' ? state.until : null) ??
     null;
   if (until !== null && Date.parse(until) > now) {
-    return `${name}: pool ${lane.pool} is out of quota (it comes back at ${shortTime(until)})`;
+    return `${name}: pool ${lane.pool} is out of quota (it comes back at ${localMinute(until)})`;
   }
   return undefined;
 }

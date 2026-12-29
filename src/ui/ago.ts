@@ -15,6 +15,11 @@ export function agoText(iso: string | null, now: string): string {
 
 const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
 
+/** `localTime` to the minute, `2030-01-01 05:00`; a text that is no time stays as it is. */
+export function localMinute(iso: string): string {
+  return Number.isFinite(Date.parse(iso)) ? localTime(iso).slice(0, -3) : iso;
+}
+
 /** Local time for people; the ledger keeps UTC (ADR-0006). */
 export function localTime(iso: string): string {
   const d = new Date(iso);

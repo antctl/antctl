@@ -20,6 +20,7 @@ import { endTask } from '../src/runs/end.js';
 import { recordReport } from '../src/runs/runner.js';
 import { agentOfOwner } from '../src/runs/start.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
+import { localTime } from '../src/ui/ago.js';
 import { addFakeTool, quotaFile } from './fake-adapter.js';
 import {
   addGoal,
@@ -169,11 +170,13 @@ describe('waiting for quota and the urgent question (FR-13.12, FR-13.13)', () =>
     expect(first.started).toEqual([]);
     expect(first.waiting.map((one) => one.task).sort()).toEqual([calm, hot].sort());
     expect(first.asked).toHaveLength(1);
+    // On your own clock, as `status --lanes` gives the same reset (ADR-0006).
+    const reset = `out until ${localTime('2999-01-01T00:00:00.000Z').slice(0, 16)}`;
     const shown = await cli(home, ['task', hot]);
-    expect(shown.stdout).toContain('waits for quota: pool claude-plan out until 2999-01-01 00:00Z');
-    expect((await cli(home, ['status', urgent])).stdout).toContain(
-      'pool claude-plan out until 2999-01-01 00:00Z',
-    );
+    expect(shown.stdout).toContain(`waits for quota: pool claude-plan ${reset}`);
+    expect(shown.stdout).not.toContain(`${reset}Z`);
+    expect((await cli(home, ['status', urgent])).stdout).toContain(`pool claude-plan ${reset}`);
+    expect((await cli(home, ['status', '--lanes'])).stdout).toContain(reset);
     // Asked once while it waits, answered or not.
     expect((await dispatch(stub(home, ledger))).asked).toEqual([]);
     // The quota comes back before you answer: urgent first, a few a minute, the question withdrawn.

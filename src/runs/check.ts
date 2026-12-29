@@ -30,6 +30,7 @@ import { resolveProgram, type ResolvedProgram } from '../proc/resolve.js';
 import { CHECK_CONTEXT, CHECK_PROMPT, checkPassed } from './check-task.js';
 import { cleanUpTask } from './cleanup.js';
 import { switchOff } from '../mods/upkeep.js';
+import { localMinute } from '../ui/ago.js';
 import { runTask, type RunOutcome, type RunnerDeps } from './runner.js';
 
 const MINUTE = 60_000;
@@ -97,11 +98,6 @@ export interface Pick {
   program: ResolvedProgram;
 }
 
-/** The ISO time without seconds, as `antctl status` shows it: `2030-01-01 00:00Z`. */
-export function shortTime(iso: string): string {
-  return iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z');
-}
-
 /** Why a lane can't be tested now, or null when it can (ADR-0017). */
 async function notTestable(
   ledger: Ledger,
@@ -130,7 +126,7 @@ async function notTestable(
       // Past the reset, the test is the pool's check (ADR-0030 point 6).
       const until = (pool?.state === 'out' ? pool.until : null) ?? state.until ?? null;
       if (until === null || Date.parse(until) <= now) return null;
-      return `lane not ready: pool ${lane.pool} is out of quota until ${shortTime(until)}`;
+      return `lane not ready: pool ${lane.pool} is out of quota until ${localMinute(until)}`;
     }
     case 'capped':
       return `lane not ready: capped, above ${lane.tool}'s cap; \`${COMMAND} lane cap ${lane.tool} all\` lifts it`;
@@ -257,7 +253,9 @@ export async function testLane(
     if (!(error instanceof AppError)) throw error;
     // The pool's own check found it still out: the lane isn't ready after all.
     result.result = error instanceof RefusedError ? 'skipped' : 'failed';
-    result.why = error instanceof RefusedError ? `lane not ready: ${error.message}` : error.message;
+    // Its words are the ledger's too, with the time in UTC; here it is on your own clock.
+    const said = error.message.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, localMinute);
+    result.why = error instanceof RefusedError ? `lane not ready: ${said}` : said;
   } finally {
     result.ms = Math.round(performance.now() - started);
     const why = outcome?.why ?? result.why ?? 'the check failed';
@@ -293,7 +291,7 @@ export async function testLane(
     // The tool works; its quota is used up, so the lane isn't ready until the reset.
     result.result = 'skipped';
     const pool = (await ledger.poolStates()).get(pick.lane.pool);
-    const until = pool?.state === 'out' && pool.until ? ` until ${shortTime(pool.until)}` : '';
+    const until = pool?.state === 'out' && pool.until ? ` until ${localMinute(pool.until)}` : '';
     result.why = `lane not ready: it hit its limit (${outcome.why ?? 'out of quota'}); pool ${pick.lane.pool} is out of quota${until}`;
   } else {
     result.why = failedWhy(outcome);

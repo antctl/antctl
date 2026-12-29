@@ -216,7 +216,7 @@ export interface Settings {
     maxSessions: number;
     /** The most tokens one sync reads, all its sources together (ADR-0034 point 2). */
     budgetTokens: number;
-    /** The one lane a sync reads on; unset: the cheapest ready lane of the space's main session's vendor. */
+    /** The one lane a sync reads on; unset: the cheapest ready lane of the project's last session's vendor. */
     lane?: string;
     /** Each tool's history read only on a lane of its own vendor, instead of one lane for all. */
     perVendor: boolean;

@@ -3,7 +3,20 @@
 import path from 'node:path';
 import type { Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
-import { currentLimits } from './limits.js';
+import { currentLimits, limitsOf } from './limits.js';
+
+/**
+ * Whether any project is closed to some companies, so that who asks matters: a removed one too, as
+ * its rows stay hidden. True as well when its limits can't be trusted.
+ */
+export async function anyClosed(ledger: Ledger): Promise<boolean> {
+  try {
+    const limits = await limitsOf(ledger, await ledger.limitedProjects());
+    return [...limits.values()].some((one) => one.has('allowed_vendors'));
+  } catch {
+    return true;
+  }
+}
 
 /** A lane as far as its companies go: its maker, and who runs it when that is known. */
 export interface Companied {

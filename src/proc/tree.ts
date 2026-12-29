@@ -14,6 +14,7 @@
 // chain it knows (a stub it keeps for a Windows program isn't in its table; the program is).
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { envValue } from './env.js';
 import { parseLinuxBootTime, realDeps, seedStartTimes, type ProcDeps } from './start-time.js';
 
 /**
@@ -126,6 +127,43 @@ function msysPs(program: string | undefined): string | undefined {
   const runtime = ['msys-2.0.dll', 'cygwin1.dll'].some((dll) => existsSync(path.join(dir, dll)));
   const ps = path.join(dir, 'ps.exe');
   return runtime && existsSync(ps) ? ps : undefined;
+}
+
+/**
+ * Where the `ps` of the shell in `env` may lie, as programs beside it. Git for Windows starts its
+ * shell through `Git\\bin\\bash.exe`, which `SHELL` then names, or a script's shell with `EXEPATH` only;
+ * the shell itself and its `ps` are in `Git\\usr\\bin`.
+ */
+function shellPrograms(env: NodeJS.ProcessEnv): string[] {
+  const { dirname, isAbsolute, join } = path.win32;
+  const shell = envValue(env, 'SHELL');
+  const dirs = [shell && dirname(shell), envValue(env, 'EXEPATH')].filter(
+    (dir): dir is string => dir !== undefined && isAbsolute(dir),
+  );
+  return dirs.flatMap((dir) =>
+    [[], ['usr', 'bin'], ['..', 'usr', 'bin']].map((at) => join(dir, ...at, 'bash.exe')),
+  );
+}
+
+/**
+ * The Git Bash (or other MSYS2 or Cygwin) shell that process `pid` was started from, by its Windows
+ * pid; undefined outside one. npm's start script for such a shell is a process of its own for each
+ * command, so the parent Windows names is another one every time, and gone right after. The shell's
+ * own `ps` names the real one, without the list of every Windows process.
+ */
+export async function msysShell(
+  env: NodeJS.ProcessEnv,
+  pid: number = process.pid,
+  deps: ProcDeps = realDeps,
+  findPs: (program: string | undefined) => string | undefined = msysPs,
+): Promise<number | undefined> {
+  if (deps.platform !== 'win32') return undefined;
+  let ps: string | undefined;
+  for (const program of shellPrograms(env)) if ((ps = findPs(program)) !== undefined) break;
+  if (ps === undefined) return undefined;
+  const { byWinpid, winpidOf } = parseMsysPs(await deps.run(ps, ['-l']).catch(() => ''));
+  const own = byWinpid.get(pid);
+  return own === undefined || own.ppid <= 1 ? undefined : winpidOf.get(own.ppid);
 }
 
 /**

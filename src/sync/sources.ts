@@ -11,6 +11,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { factsOf, sessionNameOf } from '../adapters/facts.js';
 import type { ModHost } from '../host/client.js';
 import { readLanes, TIERS, type LanesFile } from '../lanes/lanes-file.js';
 import type { HistoryRow, Ledger } from '../ledger/ledger.js';
@@ -35,6 +36,7 @@ import {
 } from '../tool-history/history.js';
 import { estimateTokens, windowStart } from '../tool-history/window.js';
 import type { SessionMessage } from '../adapters/contract.js';
+import { inScope } from '../sessions/outside.js';
 import { allowedCompanies, outsiders } from '../limits/companies.js';
 import { projectOfFolder } from './proposals.js';
 
@@ -157,8 +159,8 @@ export function toolVendors(lanes: LanesFile): Map<string, string> {
 
 /**
  * The lane each vendor's sessions are read on (ADR-0034 point 5): by default one lane for all, the
- * `[sync] lane` when it's ready, else the cheapest ready lane of the vendor the folder's main
- * session ran on, else of the most recently used main session anywhere, else of the vendor whose
+ * `[sync] lane` when it's ready, else the cheapest ready lane of the vendor the project's most
+ * recently active session runs on (an earlier one's when that has none), else of the vendor whose
  * sessions are read; never a vendor picked by list order, and nothing ready means no lane at all.
  * With `per_vendor`, each vendor's own cheapest.
  */
@@ -168,7 +170,8 @@ export async function syncLanes(
   plan?: SyncPlan,
 ): Promise<Map<string, string>> {
   // The folder's project's companies hold for who reads its sessions (`allowed_vendors`).
-  const project = projectOfFolder(await deps.ledger.projects(), folder);
+  const projects = await deps.ledger.projects();
+  const project = projectOfFolder(projects, folder);
   const allowed = project === undefined ? undefined : await allowedCompanies(deps.ledger, project);
   const cheap = await cheapLanes(deps.ledger, deps.home, allowed);
   const { file } = await readLanes(deps.home);
@@ -193,16 +196,28 @@ export async function syncLanes(
   const pick = (vendor: string | undefined): string | undefined =>
     vendor !== undefined ? cheap.get(vendor) : undefined;
   if (one === undefined) {
-    const key = (where: string): string => path.resolve(where).toLowerCase();
-    const spaces = await deps.ledger.spaces();
-    const here = spaces.find((row) => key(row.space) === key(folder));
-    one = pick(here ? file.lanes[here.lane]?.vendor : undefined);
-    if (one === undefined) {
-      const recent = [...spaces].sort((a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed));
-      for (const row of recent) {
-        one = pick(file.lanes[row.lane]?.vendor);
-        if (one !== undefined) break;
-      }
+    // A tool that runs several companies' models doesn't say whose one of its sessions ran on.
+    const several = (tool: string): boolean =>
+      factsOf(tool)?.runsModels === '{provider}' &&
+      new Set(
+        Object.values(file.lanes).flatMap((lane) => (lane.tool === tool ? [lane.vendor] : [])),
+      ).size > 1;
+    const vendorOf = new Map(
+      [...toolVendors(file)]
+        .filter(([tool]) => !several(tool))
+        .map(([tool, vendor]) => [sessionNameOf(tool), vendor]),
+    );
+    // Of the innermost project only: one that holds others isn't theirs.
+    const ofProject = (where: string): boolean =>
+      project === undefined
+        ? inScope([path.resolve(folder)], where)
+        : projectOfFolder(projects, where) === project;
+    const recent = (await deps.ledger.sessions())
+      .filter((row) => ofProject(row.folder))
+      .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+    for (const row of recent) {
+      one = pick(vendorOf.get(row.tool));
+      if (one !== undefined) break;
     }
     if (one === undefined && plan) {
       // The vendor whose tool's sessions are being read, most sessions first.

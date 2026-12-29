@@ -28,6 +28,17 @@ async function findAgent(ctx: Context, tool: string): Promise<number | null> {
   }
 }
 
+/** The shell the call was typed in, or whose script made it: this process's parent, but in Git Bash. */
+async function shellPid(ctx: Context): Promise<number> {
+  const { env } = ctx.io;
+  // An agent tool's session is known by its own id or process.
+  if (process.platform !== 'win32' || foundSession(env, process.ppid).tool !== 'shell') {
+    return process.ppid;
+  }
+  const { msysShell } = await import('../proc/tree.js');
+  return (await msysShell(env)) ?? process.ppid;
+}
+
 /**
  * The calling session, noted in the ledger; undefined for a call from a run, a desk, or a read-only
  * ledger. A session that left antctl stays left and isn't noted as active (P48 point 6, 7); with
@@ -43,6 +54,7 @@ export async function callingSession(
   if (caller.kind !== 'local' || caller.desk !== undefined) return undefined;
   const noted = await noteSession(ledger, ctx.io.cwd, {
     env: ctx.io.env,
+    ppid: await shellPid(ctx),
     findPid: (tool) => findAgent(ctx, tool),
   });
   if (options.join !== true || noted.session.leftAt === null) return noted;
@@ -66,6 +78,6 @@ export async function recordedSession(
   if (ctx.ledger) return undefined;
   const caller = ledger.verifiedCaller;
   if (caller.kind !== 'local' || caller.desk !== undefined) return undefined;
-  const found = foundSession(ctx.io.env, process.ppid);
+  const found = foundSession(ctx.io.env, await shellPid(ctx));
   return sessionAt(ledger, await ledger.sessions({ live: true }), found.key, ctx.io.cwd);
 }

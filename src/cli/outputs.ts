@@ -171,6 +171,7 @@ export const outputsCommand: CommandSpec = {
   name: 'outputs',
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: true,
+  sameForAll: true,
   summary: 'list what tasks produced and where each output is',
   needsHome: true,
   configure(command) {

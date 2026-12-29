@@ -8,24 +8,10 @@ import type { CommandSpec } from './context.js';
 import { VIEW_COMMANDS } from './ledger-views.js';
 import { withLedger } from './open.js';
 import { withReadLedger } from './read-ledger.js';
+import { sinceTime } from './since.js';
 
 /** Rows shown when no `--limit` is given (may change). */
 export const DEFAULT_LIMIT = 100;
-
-const UNITS_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
-
-/** `--since`: an ISO-8601 date or time, or a span back from now such as `30m`, `2h`, `7d`. */
-export function parseSince(value: string, now: number = Date.now()): string {
-  const span = /^(\d+)([mhd])$/.exec(value.trim());
-  if (span) return new Date(now - Number(span[1]) * UNITS_MS[span[2]!]!).toISOString();
-  if (/^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
-    const time = Date.parse(value.trim());
-    if (Number.isFinite(time)) return new Date(time).toISOString();
-  }
-  throw new UsageError(`bad --since value "${value}"`, {
-    fix: 'give a date or time such as 2026-12-09 or 2026-12-09T14:00Z, or a span such as 30m, 2h, 7d',
-  });
-}
 
 function parseLimit(value: string): number {
   if (!/^\d+$/.test(value)) {
@@ -294,7 +280,10 @@ export const ledgerCommand: CommandSpec = {
     command
       .option('--type <type>', 'only rows of this event type, e.g. goal.created')
       .option('--actor <actor>', 'only rows by this actor, e.g. local')
-      .option('--since <time>', 'only rows from this time on: a date or time, or 30m, 2h, 7d')
+      .option(
+        '--since <time>',
+        'only rows from this time on: a date or time, 30m, 2h or 7d ago, or today',
+      )
       .addOption(
         new Option('--limit <n>', 'show at most the latest n rows').default(String(DEFAULT_LIMIT)),
       );
@@ -312,7 +301,7 @@ export const ledgerCommand: CommandSpec = {
     const filter = {
       type: options.type as string | undefined,
       actor: options.actor as string | undefined,
-      since: options.since === undefined ? undefined : parseSince(String(options.since)),
+      since: options.since === undefined ? undefined : sinceTime(String(options.since)),
       limit: parseLimit(String(options.limit)),
     };
     await withReadLedger(ctx, async (ledger) => {

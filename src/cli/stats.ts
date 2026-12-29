@@ -450,6 +450,7 @@ export const statsCommand: CommandSpec = {
   name: 'stats',
   // Only reads.
   reads: true,
+  sameForAll: true,
   summary: 'the scorecard per model, effort, person and kind; --tokens: the tokens used, per model',
   needsHome: true,
   configure(command) {

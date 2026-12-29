@@ -46,7 +46,7 @@ import {
   type SyncDeps,
   type SyncPlan,
 } from '../sync/sources.js';
-import { parseSince } from '../tool-history/window.js';
+import { sinceTime } from './since.js';
 import { copyAnalyzer, currentCopy, openTask } from './analyze.js';
 import { actorOf, coreCaller } from './caller.js';
 import type { CommandSpec, Context } from './context.js';
@@ -214,7 +214,7 @@ async function briefText(
 
 /** Lists, estimates, asks, then fires the analyzer, starting the daemon when it is off. */
 async function sync(ctx: Context, hint: string | undefined, options: SyncOptions): Promise<void> {
-  const since = sinceOption(options.since);
+  const since = options.since === undefined ? undefined : new Date(sinceTime(options.since));
   const folder = syncFolder(ctx, options.folder);
   const startDaemon = await withSync(ctx, async (deps, ledger, host, settings) => {
     const core = deps.ledger;
@@ -329,17 +329,6 @@ async function sync(ctx: Context, hint: string | undefined, options: SyncOptions
     await detach(ctx);
     ctx.io.stdout('started the daemon, which runs it\n');
   }
-}
-
-function sinceOption(text: string | undefined): Date | undefined {
-  if (text === undefined) return undefined;
-  const since = parseSince(text);
-  if (!since) {
-    throw new UsageError(`--since "${text}" is neither a duration nor a date`, {
-      fix: 'e.g. --since 14d, or --since 2026-11-01',
-    });
-  }
-  return since;
 }
 
 /** `--show`: one source's text, secrets removed and each line marked; another vendor's run refused. */

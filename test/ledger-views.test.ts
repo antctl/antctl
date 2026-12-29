@@ -166,16 +166,44 @@ describe('ledger show and list (FR-12.21)', () => {
     expect(asked.stderr).toContain('hidden for project acme');
     expect(asked.stderr).not.toContain('asks');
     // Nor does it answer a flow run there, or say who started it.
-    const flow = await withCore(home, async (ledger) => {
+    const { flow, request } = await withCore(home, async (ledger) => {
       const { run } = await startFlow(ledger, YOU_STEP, { project: 'acme' });
-      return run.id;
+      const asked = (await ledger.requests({ state: 'open' })).find((one) => one.goal === run.goal);
+      return { flow: run.id, request: asked!.id };
     });
     const closed = await cli(home, ['answer', flow, 'yes'], desk);
     expect(closed.code).not.toBe(0);
     expect(closed.stderr).toContain('hidden for project acme');
     expect(closed.stderr).not.toContain('starter');
+    // Nor by the request's own id, which its lists don't show it.
+    for (const command of ['answer', 'decide']) {
+      const tried = await cli(home, [command, request, 'yes'], desk);
+      expect(tried.code, command).not.toBe(0);
+      expect(tried.stderr, command).toContain('hidden for project acme');
+    }
+    expect((await withCore(home, (ledger) => ledger.request(request)))?.state).toBe('open');
     // From outside every run, everything shows.
     expect(await ok(home, ['ledger', 'show', task.slice(-8)])).toContain('Write the notes');
+    expect(await ok(home, ['decide', request, 'yes'])).toContain('is answered');
+  });
+
+  it("hides a restricted project's proposed lesson from such a desk's answer", async () => {
+    const home = await fleet(['ana']);
+    await ok(home, ['project', 'add', 'acme', projectFolder(home, 'acme')]);
+    await ok(home, ['limit', 'set', 'acme', 'allowed_vendors', 'anthropic']);
+    await ok(home, ['limit', 'set', 'ana', 'proposals_to', 'you']);
+    const goal = await addGoal(home, ['the acme release', '--project', 'acme']);
+    const task = await assign(home, ['ana', '--goal', goal.slice(-8), ...BRIEF]);
+    const ana = await liveRun(home, 'person:ana', { task });
+    await ok(home, ['lesson', 'add', 'Acme', '--text', 'a secret', '--propose'], ana.env);
+    const [request] = await withCore(home, (ledger) => ledger.requests({ state: 'open' }));
+    const desk = await deskRun(home, 'codex/luna');
+    for (const command of ['answer', 'decide']) {
+      const tried = await cli(home, [command, request!.id, 'drop'], desk);
+      expect(tried.code, command).not.toBe(0);
+      expect(tried.stderr, command).toContain('hidden for project acme');
+    }
+    expect(await ok(home, ['decide', request!.id, 'drop'])).toContain('is deleted');
   });
 });
 

@@ -25,6 +25,7 @@ const showCommand: CommandSpec = {
     'show a process: who it reports to, when it runs, its lane and effort, its process.md and what reaches it',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command
       .argument('<name>', 'the process')

@@ -3392,6 +3392,14 @@ export class Ledger {
   }
 
   /**
+   * The same ledger as `caller`, for a call whose caller isn't known for sure: a write by it, or by
+   * any identity taken from it, calls `tried`, which throws, and nothing is written.
+   */
+  readingAs(caller: Caller, tried: () => never): Ledger {
+    return new Ledger(this.db.readingOnly(tried), this.shared, checkCaller(caller));
+  }
+
+  /**
    * Hides `values` from here on in every row, blob and file version written through this
    * connection, whoever writes (ADR-0012 §6, FR-07.10): the serving process's known credential
    * values, or those a CLI read itself. They replace the ones hidden before.
@@ -6672,8 +6680,10 @@ export class Ledger {
     const tasks: TaskRow[] = [];
     for (const raw of this.db
       .prepare(
+        // The plain search first: it leaves few rows whose JSON has to be read.
         `SELECT json_extract(body, '$.task') AS id FROM history
-         WHERE type = ? AND json_extract(body, '$.backlog') IS NOT NULL ORDER BY rowid`,
+         WHERE type = ? AND instr(body, '"backlog"') > 0
+           AND json_extract(body, '$.backlog') IS NOT NULL ORDER BY rowid`,
       )
       .all(WORK_EVENTS.taskCreated)) {
       const task = await this.task(String(raw.id));
@@ -7734,50 +7744,6 @@ export class Ledger {
       )
       .all(after, ...types, limit)
       .map((raw) => ({ place: Number(raw.place), row: toRow(raw) }));
-  }
-
-  /**
-   * The desk runs (`antctl desk` and `ask`, P11 points 0.4 and 0.5), newest first; on `lane`
-   * only when it's given, and in `space` only when it's given (P12 point 0.4).
-   */
-  async deskRuns(lane?: string, space?: string): Promise<RunRow[]> {
-    const lanes = lane === undefined ? [] : [lane];
-    const spaces = space === undefined ? [] : [space];
-    return this.db
-      .prepare(
-        `SELECT * FROM runs WHERE kind = 'desk' ${lane === undefined ? '' : 'AND lane = ?'}
-         ${space === undefined ? '' : 'AND space = ?'} ORDER BY started_at DESC, id DESC`,
-      )
-      .all(...lanes, ...spaces)
-      .map(toRun);
-  }
-
-  /**
-   * The folder's spaces (FR-17.11, P12 point 0.4): each path a desk or ask ran in, the last used
-   * first, with the lane of its last session and when that was used last (its end, or its start
-   * while it runs), and its desk runs still running (asks left out), for whoever asks to check
-   * their holders.
-   */
-  async spaces(): Promise<{ space: string; lane: string; lastUsed: string; running: RunRow[] }[]> {
-    const last = this.db
-      .prepare(
-        `SELECT space, lane, MAX(COALESCE(ended_at, started_at)) AS used FROM runs
-         WHERE kind = 'desk' AND space IS NOT NULL GROUP BY space ORDER BY used DESC, space`,
-      )
-      .all();
-    const running = this.db
-      .prepare(
-        `SELECT * FROM runs WHERE kind = 'desk' AND space IS NOT NULL AND state = 'running'
-         AND ask = 0 ORDER BY started_at, id`,
-      )
-      .all()
-      .map(toRun);
-    return last.map((raw) => ({
-      space: String(raw.space),
-      lane: String(raw.lane),
-      lastUsed: String(raw.used),
-      running: running.filter((run) => run.space === raw.space),
-    }));
   }
 
   /** Every row written after the place `after` (from `historyEnd`), in order, at most `limit`. */
@@ -10999,6 +10965,17 @@ export class Ledger {
       'target',
       targets,
     );
+  }
+
+  /** Every project a limit was ever set on, as `project:<name>`, removed projects included. */
+  async limitedProjects(): Promise<string[]> {
+    return this.db
+      .prepare(
+        `SELECT DISTINCT json_extract(body, '$.target') AS target FROM history
+         WHERE type = ? AND json_extract(body, '$.target') LIKE 'project:%'`,
+      )
+      .all(LIMIT_EVENTS.set)
+      .map((raw) => String(raw.target));
   }
 
   /**

@@ -372,6 +372,35 @@ describe('file history of a run in a folder without version control (FR-12.29, F
     expect(read(f, 'a.txt')).toMatch(/^written by /);
   });
 
+  it('says once, and refuses nothing, when an agent works in the folder now', async () => {
+    const f = await fleet();
+    const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:touch=c.txt');
+    const result = await run(f, id);
+    const runId = result.run.id.slice(-8);
+    const start = async (cwd: string): Promise<{ task: string; run: string }> => {
+      const task = await give(f, 'more');
+      const agent = 'person:ana' as const;
+      const lane = 'claude-code/haiku';
+      const started = await f.ledger.startRun({
+        ...{ task, lane, kind: 'task', agent, why: 'test', effort: 'low', cwd },
+      });
+      return { task: task.slice(-8), run: started.id };
+    };
+    // One works in the folder, the other in a copy of its own.
+    const here = await start(f.notes);
+    const away = await start(path.join(f.home, 'work', 'copy'));
+    const undone = await cli(f.home, ['history', '--run', runId, '--undo']);
+    expect(undone.code, undone.stderr).toBe(0);
+    expect(read(f, 'a.txt')).toBe('first a\n');
+    expect(undone.stderr).toBe(`note: task ${here.task} works in project notes's folder now\n`);
+    expect(undone.stderr).not.toContain(away.task);
+    await f.ledger.endRun(here.run, { reason: 'report', detail: {} });
+    const last = (await f.ledger.fileChanges(projectFilePath('notes', 'a.txt'))).at(-1)!;
+    const quiet = await cli(f.home, ['history', 'project:notes/a.txt', '--undo', String(last.seq)]);
+    expect(quiet.code, quiet.stderr).toBe(0);
+    expect(quiet.stderr).toBe('');
+  });
+
   it('leaves a file you edited since the run, and undoes it with --over-my-edits', async () => {
     const f = await fleet();
     const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:rm=b.txt');

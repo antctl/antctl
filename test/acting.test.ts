@@ -21,10 +21,12 @@ import { COMMAND, RUN_TOKEN_ENV } from '../src/name.js';
 import { sendToPipe } from '../src/pipe/client.js';
 import { PIPE_INTERFACE } from '../src/pipe/protocol.js';
 import { PipeServer } from '../src/pipe/server.js';
+import { runProgram } from '../src/proc/run.js';
 import { startTimes, type ProcDeps } from '../src/proc/start-time.js';
 import {
   parseLinuxProc,
   parseMacTree,
+  msysShell,
   parseMsysPs,
   parseWindowsTree,
   processChain,
@@ -34,7 +36,7 @@ import {
 } from '../src/proc/tree.js';
 import { launcherFiles } from '../src/runs/launcher.js';
 import { tokenForTurn } from '../src/runs/token.js';
-import { BIN, envWith, tempDir } from './helpers.js';
+import { BIN, envWith, tempDir, withoutAgentTools } from './helpers.js';
 import { noStore } from './fake-store.js';
 import { cli, folder } from './work-helpers.js';
 
@@ -250,6 +252,84 @@ describe('the parent chain (P05 point 0.2)', () => {
       program?.startsWith('C:/Git/') ? 'C:/Git/usr/bin/ps.exe' : undefined;
     expect((await processChain(34, deps, findPs)).map((p) => p.pid)).toEqual([34, 33, 31, 30]);
   });
+
+  it('finds the Git Bash shell behind npm’s start script, the same for each of its commands', async () => {
+    // Each command: sh runs the start script (gone from the table) and execs node.
+    const ps = [
+      '      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND',
+      '      100       1     100         31  ?         197609 03:13:26 /usr/bin/bash',
+      '      101     100     100         34  ?         197609 03:13:27 /c/node/node',
+      '      105     100     100         44  ?         197609 03:13:29 /c/node/node',
+      '      107       1     107         54  ?         197609 03:13:29 /c/node/node',
+    ].join('\n');
+    const ran: string[] = [];
+    const deps = (platform: NodeJS.Platform): ProcDeps => ({
+      platform,
+      run: async (file) => {
+        ran.push(file);
+        return ps;
+      },
+      readFile: async () => '',
+      probe: () => undefined,
+    });
+    const findPs = (program: string | undefined) =>
+      program === 'C:\\Git\\usr\\bin\\bash.exe' ? 'C:\\Git\\usr\\bin\\ps.exe' : undefined;
+    const env = { SHELL: 'C:\\Git\\usr\\bin\\bash.exe' };
+    expect(await msysShell(env, 34, deps('win32'), findPs)).toBe(31);
+    expect(await msysShell(env, 44, deps('win32'), findPs)).toBe(31);
+    // Its shell is gone, or it was started by something else.
+    expect(await msysShell(env, 54, deps('win32'), findPs)).toBeUndefined();
+    expect(await msysShell(env, 99, deps('win32'), findPs)).toBeUndefined();
+    // Git for Windows starts its shell through a program in another folder, or names only that folder.
+    for (const other of [
+      { SHELL: 'C:\\Git\\bin\\bash.exe' },
+      { EXEPATH: 'C:\\Git\\bin' },
+      { EXEPATH: 'C:\\Git' },
+    ]) {
+      expect(await msysShell(other, 34, deps('win32'), findPs), JSON.stringify(other)).toBe(31);
+    }
+    expect(
+      await msysShell({ SHELL: 'bash.exe' }, 34, deps('win32'), () => 'ps.exe'),
+    ).toBeUndefined();
+    // PowerShell, cmd and other systems: no program is started.
+    ran.length = 0;
+    expect(await msysShell({}, 34, deps('win32'), findPs)).toBeUndefined();
+    expect(await msysShell(env, 34, deps('linux'), findPs)).toBeUndefined();
+    expect(ran).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'win32' || !existsSync(GIT_BASH))(
+    'is one session for the commands of one Git Bash script, through a start script as npm writes it',
+    async () => {
+      const home = await folder();
+      const dir = tempDir();
+      writeFileSync(
+        path.join(dir, COMMAND),
+        `#!/bin/sh\nexec node "${BIN.replaceAll('\\', '/')}" "$@"\n`,
+      );
+      const call = `./${COMMAND} here --json --colony "${home.replaceAll('\\', '/')}"`;
+      // A plain shell of yours, also when the tests run inside an agent tool.
+      const env = Object.fromEntries(
+        Object.entries(withoutAgentTools(envWith({}))).filter(
+          ([name]) => !/^(CLAUDE|CODEX_|GEMINI_CLI$|OPENCODE$|CURSOR_AGENT$|AI_AGENT$)/.test(name),
+        ),
+      ) as Record<string, string>;
+      const { stdout, stderr } = await runProgram({
+        program: GIT_BASH,
+        args: ['--login', '-c', `cd "$(cygpath -u '${dir}')" && ${call}; ${call}; true`],
+        env,
+        cwd: dir,
+        timeoutMs: 60_000,
+      });
+      const sessions = stdout
+        .trim()
+        .split('\n')
+        .map((line) => (JSON.parse(line) as { session: { id: string } }).session.id);
+      expect(sessions, stderr).toHaveLength(2);
+      expect(sessions[1]).toBe(sessions[0]);
+    },
+    90_000,
+  );
 
   it('names a Linux program by its command line when the system gives its main thread', async () => {
     const files: Record<string, string> = {

@@ -17,7 +17,7 @@ import {
 } from '../src/sync/proposals.js';
 import { conversationOf } from '../src/sync/sources.js';
 import { adapterParts, findToolHistory } from '../src/tool-history/history.js';
-import { parseSince, windowStart } from '../src/tool-history/window.js';
+import { windowStart } from '../src/tool-history/window.js';
 import { fleet, ok, withCore } from './goal-helpers.js';
 import { tempDir } from './helpers.js';
 import { cli } from './work-helpers.js';
@@ -134,10 +134,8 @@ describe('what a sync reads (FR-14.14, FR-08.26)', () => {
     expect(windowStart({ cursor, firstDays: 90, now }).toISOString()).toBe(
       '2029-12-20T00:00:00.000Z',
     );
-    expect(parseSince('14d', now)?.getTime()).toBe(now - 14 * DAY);
-    expect(
-      windowStart({ cursor, since: parseSince('14d', now)!, firstDays: 90, now }).getTime(),
-    ).toBe(now - 14 * DAY);
+    const since = new Date(now - 14 * DAY);
+    expect(windowStart({ cursor, since, firstDays: 90, now })).toEqual(since);
   });
 
   it('reads only your messages and the final reply to each, never tool calls or their output', () => {

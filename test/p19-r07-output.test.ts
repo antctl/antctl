@@ -218,7 +218,6 @@ describe('--json shapes (FR-15.29, P19 point 12)', () => {
       'live',
       'tasks',
       'needsYou',
-      'spaces',
     ]) {
       expect(Object.keys(full), key).toContain(key);
     }
@@ -414,6 +413,14 @@ describe('wait fails at once when nothing can run the task (FR-12.31, P19 point 
     for (const text of await all()) expect(text).not.toMatch(stopped);
     expect((await cli(home, ['stop', '--all'])).code).toBe(0);
     for (const text of await all()) expect(text).toMatch(stopped);
+    // As plain words for a program: their place on the screen is the text output's own.
+    const lost = path.join(home, 'flows', 'lost.toml');
+    writeFileSync(lost, '[[step]]\nid = "a"\nwho = "nobody"\n');
+    const { notes } = JSON.parse(await ok(home, ['flow', 'start', '-f', lost, '--json'])) as {
+      notes: string[];
+    };
+    expect(notes[0]).toMatch(/^flow lost stops where nobody can go on/);
+    expect(notes[1]).toMatch(/^everything is stopped/);
     // `--json` has it too, short and full.
     const held = async (...more: string[]): Promise<unknown> =>
       (JSON.parse(await ok(home, ['status', '--json', ...more])) as { hold: unknown }).hold;

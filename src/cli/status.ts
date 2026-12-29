@@ -13,10 +13,11 @@ import { COMMAND } from '../name.js';
 import { agoText, localTime, stoppedText } from '../ui/ago.js';
 import { DAEMON_EVENTS, type Ledger } from '../ledger/ledger.js';
 import type { LanesFile } from '../lanes/lanes-file.js';
+import { envValue } from '../proc/env.js';
 import type { CommandSpec, Context } from './context.js';
 import type { TaskFilters } from './goals-status.js';
 import { resolveId, shortId } from './ids.js';
-import { inboxCounts } from './inbox.js';
+import { countStandings, inboxStandings } from './inbox.js';
 import { keptCopies } from '../worktrees/worktrees.js';
 import { withReadLedger } from './read-ledger.js';
 
@@ -82,15 +83,68 @@ function laneWhy(lane: LaneStatus): string {
   return out.join(', ');
 }
 
-/** Rows of text, each column as wide as its widest cell. */
-export function table(rows: string[][]): string[] {
+/** Where a cell may go on in the next line: at its spaces; when that isn't enough, after `/` and `-` too. */
+const AT_SPACES = /(\s*)(\S+)/g;
+const AT_JOINS = /(\s*)([^\s/-]*[/-]+|[^\s/-]+)/g;
+
+/** A cell's text in lines of at most `width`, broken where `parts` allows; a longer part stays whole. */
+function cellLines(cell: string, width: number, parts: RegExp): string[] {
+  if (cell.length <= width) return [cell];
+  const out: string[] = [];
+  let line = '';
+  for (const found of cell.matchAll(parts)) {
+    if (line !== '' && line.length + found[0].length > width) {
+      out.push(line);
+      line = found[2]!;
+    } else line += found[0];
+  }
+  return [...out, line];
+}
+
+/**
+ * Rows of text, each column as wide as its widest cell. In a terminal of `width` columns the widest
+ * columns give way until the rows fit, and what a column has no room for goes on under it.
+ */
+export function table(rows: string[][], width = Infinity): string[] {
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
-  return rows.map((row) =>
-    row
-      .map((cell, i) => (i === row.length - 1 ? cell : cell.padEnd(widths[i]!)))
-      .join('  ')
-      .trimEnd(),
-  );
+  const over = (): boolean => widths.reduce((sum, one) => sum + one + 2, -2) > width;
+  let parts = AT_SPACES;
+  for (const next of [AT_SPACES, AT_JOINS]) {
+    if (!over()) break;
+    parts = next;
+    const longest = (cell: string): number => {
+      let most = 0;
+      for (const found of cell.matchAll(next)) most = Math.max(most, found[0].length);
+      return most;
+    };
+    const least = widths.map((_, i) => Math.max(...rows.map((row) => longest(row[i]!))));
+    while (over()) {
+      const room = widths.map((one, i) => (one > least[i]! ? one : 0));
+      const most = Math.max(...room);
+      if (most === 0) break;
+      widths[room.indexOf(most)]!--;
+    }
+  }
+  return rows.flatMap((row) => {
+    const cells = row.map((cell, i) => cellLines(cell, widths[i]!, parts));
+    return Array.from({ length: Math.max(...cells.map((one) => one.length)) }, (_, at) =>
+      cells
+        .map((one, i) => (one[at] ?? '').padEnd(widths[i]!))
+        .join('  ')
+        .trimEnd(),
+    );
+  });
+}
+
+/**
+ * `table` for the caller's terminal: as wide as it is. The helper is told the width as COLUMNS; its
+ * own terminal, when it has one, is another.
+ */
+export function fittedTable(ctx: Context): (rows: string[][]) => string[] {
+  const told = Number(envValue(ctx.io.env, 'COLUMNS'));
+  const own = ctx.ledger === undefined ? process.stdout.columns : undefined;
+  const width = Number.isInteger(told) && told > 0 ? told : own || undefined;
+  return (rows) => table(rows, ctx.io.isTerminal ? width : undefined);
 }
 
 /** A task as `antctl status` shows it, with its runs. */
@@ -166,7 +220,11 @@ function taskCell(run: LiveRunStatus): string {
  * none), task and how long it has run; a session of yours says so. The everyday view says model and
  * leaves out where each runs; `--lanes` adds its runtime and terminal (P30 point 3).
  */
-function liveLines(runs: readonly LiveRunStatus[], detailed = false): string[] {
+function liveLines(
+  runs: readonly LiveRunStatus[],
+  table: (rows: string[][]) => string[],
+  detailed = false,
+): string[] {
   if (runs.length === 0) return [];
   const tree = treeRows(
     runs,
@@ -214,25 +272,46 @@ function liveLines(runs: readonly LiveRunStatus[], detailed = false): string[] {
 }
 
 /**
- * One of the folder's spaces (FR-17.11, P12 point 0.4): a path a desk or ask ran in, the lane of
- * its last session, when it was last used, and whether a session is live there now (a desk
- * run still running whose holder, the daemon or the `desk` command, is alive).
+ * An agent session of the project you're in (FR-12.17): one not known to have ended, and whether it
+ * is open now, left antctl, or closed without a word.
  */
-export interface SpaceStatus {
-  space: string;
-  lane: string;
-  lastUsed: string;
-  live: boolean;
+export interface SessionStatus {
+  id: string;
+  name: string;
+  tool: string;
+  folder: string;
+  lastActive: string;
+  state: 'open' | 'left' | 'closed';
 }
 
-/** The spaces, the last used first; `detailed` (`--lanes`) keeps the internal column names. */
-function spaceLines(spaces: readonly SpaceStatus[], detailed = false): string[] {
-  if (spaces.length === 0) return [];
+/** The sessions of the project `folder` is in, the last active first. */
+async function sessionStatuses(ledger: Ledger, folder: string): Promise<SessionStatus[]> {
+  const live = await ledger.sessions({ live: true });
+  if (live.length === 0) return [];
+  const { inScope, scopeOf, sessionAlive } = await import('../sessions/outside.js');
+  const { sessionName } = await import('../sessions/names.js');
+  const scope = await scopeOf(ledger, folder);
+  return live
+    .filter((one) => inScope(scope, one.folder))
+    .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+    .map((one) => ({
+      id: one.id,
+      name: sessionName(one),
+      tool: one.tool,
+      folder: one.folder,
+      lastActive: one.lastActiveAt,
+      state: !sessionAlive(one) ? 'closed' : one.leftAt === null ? 'open' : 'left',
+    }));
+}
+
+function sessionLines(
+  sessions: readonly SessionStatus[],
+  table: (rows: string[][]) => string[],
+): string[] {
+  if (sessions.length === 0) return [];
   const rows = [
-    detailed
-      ? ['space', 'lane', 'last used', 'session']
-      : ['folder', 'model', 'last used', 'session'],
-    ...spaces.map((one) => [one.space, one.lane, minute(one.lastUsed), one.live ? 'live' : '-']),
+    ['session', 'agent tool', 'last active', 'state'],
+    ...sessions.map((one) => [one.name, one.tool, minute(one.lastActive), one.state]),
   ];
   return ['', ...table(rows)];
 }
@@ -324,7 +403,7 @@ function quotaText(pool: PoolStatus): string {
 }
 
 /** The pools with something to show (out of quota, or with windows); `--json` gives them all. */
-function poolLines(pools: readonly PoolStatus[]): string[] {
+function poolLines(pools: readonly PoolStatus[], table: (rows: string[][]) => string[]): string[] {
   const shown = pools.filter((pool) => pool.state !== 'ready' || pool.windows.length > 0);
   if (shown.length === 0) return [];
   const rows = [
@@ -430,11 +509,11 @@ function daemonText(daemon: DaemonStatus, detailed = false): string {
   if (detailed) {
     return daemon.running
       ? `daemon: running (pid ${daemon.pid}, since ${minute(daemon.since!)})`
-      : `daemon: not running; work waits in the ledger until \`${COMMAND} daemon\` starts it`;
+      : `daemon: not running; work waits in the ledger until \`${COMMAND} daemon --detach\` starts it`;
   }
   return daemon.running
     ? `background helper: running since ${minute(daemon.since!)}`
-    : `background helper: not running; work waits until \`${COMMAND} daemon\` starts it`;
+    : `background helper: not running; work waits until \`${COMMAND} daemon --detach\` starts it`;
 }
 
 /**
@@ -509,7 +588,7 @@ function runText(run: TaskStatus['runs'][number]): string {
   return `${state} (${run.effort}, used ${run.effortUsed ?? 'none'})`;
 }
 
-function taskLines(tasks: readonly TaskStatus[]): string[] {
+function taskLines(tasks: readonly TaskStatus[], table: (rows: string[][]) => string[]): string[] {
   if (tasks.length === 0) return [];
   const rows = [
     ['test task', 'lane', 'state', 'runs'],
@@ -527,7 +606,10 @@ function taskLines(tasks: readonly TaskStatus[]): string[] {
 }
 
 /** Every lane as a table, with why one isn't ready, the counts and the strengths (`--lanes`). */
-function laneTableLines(lanes: readonly LaneStatus[]): string[] {
+function laneTableLines(
+  lanes: readonly LaneStatus[],
+  table: (rows: string[][]) => string[],
+): string[] {
   if (lanes.length === 0) return ['no lanes in lanes.toml'];
   // Why a lane isn't ready, from its facts (FR-08.08), when one isn't.
   const whys = lanes.map(laneWhy);
@@ -653,7 +735,9 @@ async function goalStatus(
           : [`goal ${shortId(goal.id)}: ${RESTRICTED_GOAL}`, ...visible.lines()];
       }
       const view = await oneGoal(ledger, goal, version);
-      return ctx.json ? [JSON.stringify(view, null, 2)] : oneGoalLines(view, table, minute);
+      return ctx.json
+        ? [JSON.stringify(view, null, 2)]
+        : oneGoalLines(view, fittedTable(ctx), minute);
     }
     const filters: TaskFilters = {};
     if (options.goal !== undefined) filters.goal = await resolveId(ledger, 'goal', options.goal);
@@ -664,7 +748,7 @@ async function goalStatus(
     const tasks = await filteredTasks(ledger, filters, visible);
     return ctx.json
       ? [JSON.stringify({ tasks, hidden: visible.lines() }, null, 2)]
-      : [...filteredTaskLines(tasks, table), ...visible.lines()];
+      : [...filteredTaskLines(tasks, fittedTable(ctx)), ...visible.lines()];
   });
   ctx.io.stdout(out.map((line) => `${line}\n`).join(''));
 }
@@ -681,6 +765,7 @@ export const statusCommand: CommandSpec = {
   name: 'status',
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: true,
+  sameForAll: true,
   summary:
     "what's running, what needs you, the goals and team, and the models per tool; or one agent or goal",
   needsHome: true,
@@ -698,7 +783,7 @@ export const statusCommand: CommandSpec = {
       )
       .option(
         '--full',
-        'with --json: the whole object (lanes, pools, team, goals, spaces, tasks), not the short summary',
+        'with --json: the whole object (lanes, pools, team, goals, sessions, tasks), not the short summary',
       )
       .option('--lanes', 'every model (lane) in full, with its pool, quota and test tasks');
   },
@@ -759,6 +844,8 @@ export const statusCommand: CommandSpec = {
       await import('./agents-status.js');
     const { goalLines, goalStatuses } = await import('./goals-status.js');
     const { file } = await readLanes(ctx.home.dir);
+    // The everyday text; `--json` and `--lanes` show other parts, and only what shows is worked out.
+    const everyday = !ctx.json && options.lanes !== true;
     const {
       lanes,
       pools,
@@ -769,7 +856,7 @@ export const statusCommand: CommandSpec = {
       daemon,
       hold,
       live,
-      spaces,
+      sessions,
       disk,
       hidden,
       counts,
@@ -828,17 +915,6 @@ export const statusCommand: CommandSpec = {
           parent: task === undefined ? null : parentTask(task, working, firedFrom),
           taskState: task?.state ?? null,
         });
-      }
-      const spaces: SpaceStatus[] = [];
-      for (const one of await ledger.spaces()) {
-        let alive = false;
-        for (const run of one.running) {
-          // A run the pinged daemon holds is alive with it; others (a `desk` command) are checked.
-          if (!run.holder) continue;
-          if (daemon.running && run.holder.pid === daemon.pid) alive = true;
-          else if (await ledger.holderAlive(run.holder)) alive = true;
-        }
-        spaces.push({ space: one.space, lane: one.lane, lastUsed: one.lastUsed, live: alive });
       }
       const tasks: TaskStatus[] = [];
       for (const task of await ledger.tasks({ kind: 'check' })) {
@@ -925,7 +1001,9 @@ export const statusCommand: CommandSpec = {
               .map((one) => one.at)
               .sort()
               .at(-1) ?? null,
-          yours: await yoursAgainstLearned({ ledger, home: ctx.home.dir, settings }, name),
+          yours: everyday
+            ? []
+            : await yoursAgainstLearned({ ledger, home: ctx.home.dir, settings }, name),
           windows: (view?.windows ?? []).map((window) => ({
             name: window.name,
             source: window.source,
@@ -941,6 +1019,7 @@ export const statusCommand: CommandSpec = {
         if (state?.state === 'out' && state.until !== null) status.until = state.until;
         pools.push(status);
       }
+      const inbox = ledger.callerRef() === 'you' ? await inboxStandings(ledger) : undefined;
       return {
         lanes,
         pools,
@@ -951,18 +1030,23 @@ export const statusCommand: CommandSpec = {
         daemon,
         hold,
         live,
-        spaces,
+        sessions: await sessionStatuses(ledger, ctx.io.cwd),
         disk: await diskStatus(ledger, settings.disk.budgetBytes),
         keptCopies: await keptCopies(ledger, ctx.home.dir),
         hidden: visible.lines(),
         // Your inbox's open items, for the line that says something needs you (R05 m6).
-        counts: ledger.callerRef() === 'you' ? await inboxCounts(ledger) : null,
+        counts: inbox === undefined ? null : countStandings(inbox),
         // "Since you last looked" (P30 point 1): read-only, with the daemon state read above.
-        since: await sinceSummaryLines(ledger, visible, { daemonUp: daemon.running }),
+        since: everyday
+          ? await sinceSummaryLines(ledger, visible, {
+              daemonUp: daemon.running,
+              ...(inbox === undefined ? {} : { inbox }),
+            })
+          : [],
         // Limits given through a session that acts for you (P44 point 1).
         limitChanges: await limitsThroughSessions(ledger),
-        backlog: await backlogLine(ledger),
-        budgetGaps: await budgetGapLines(ledger, file),
+        backlog: everyday ? await backlogLine(ledger) : undefined,
+        budgetGaps: everyday ? await budgetGapLines(ledger, file) : [],
         // The check-up's kept list, counted; a run isn't told.
         checkup: ledger.verifiedCaller.kind === 'run' ? 0 : await waitingCount(ledger, settings),
       };
@@ -1008,10 +1092,11 @@ export const statusCommand: CommandSpec = {
     if (ctx.json) {
       // The full object (P19 point 12): `--full`; the lane catalogue's `canTrim` only with `--lanes`.
       ctx.io.stdout(
-        `${JSON.stringify({ daemon, ...(hold ? { hold } : {}), runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, spaces, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, checkup, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
+        `${JSON.stringify({ daemon, ...(hold ? { hold } : {}), runtime: (await ctx.settings()).runtime, disk, lanes, pools, agents, projects, goals, live, sessions, nest: nestDir(ctx.io.env, ctx.io.homedir, ctx.io.cwd), colonies: await colonyStatuses(ctx), backups: backupNames(ctx.home.dir), tasks, hidden, needsYou, limitChanges, checkup, ...(kept.length > 0 ? { keptCopies: kept } : {}) }, null, 2)}\n`,
       );
       return;
     }
+    const fitted = fittedTable(ctx);
     if (options.lanes === true) {
       // Every lane, pool and test task in full (the view before R05 m6).
       // The internal words (lane, pool, daemon, worktree) belong here, not in the everyday view
@@ -1021,14 +1106,14 @@ export const statusCommand: CommandSpec = {
       const diskLine = diskText(disk, sizeText, true);
       if (diskLine) out.push(diskLine);
       for (const one of kept) out.push(`copy kept: ${one.dir} (${one.why})`);
-      out.push(...laneTableLines(lanes));
-      out.push(...poolLines(pools));
-      out.push(...agentLines(agents, table, minute, true));
+      out.push(...laneTableLines(lanes, fitted));
+      out.push(...poolLines(pools, fitted));
+      out.push(...agentLines(agents, fitted, minute, true));
       out.push(...projectLines(projects));
-      out.push(...goalLines(goals, table, true, minute));
-      out.push(...liveLines(live, true));
-      out.push(...spaceLines(spaces, true));
-      out.push(...taskLines(tasks));
+      out.push(...goalLines(goals, fitted, true, minute));
+      out.push(...liveLines(live, fitted, true));
+      out.push(...sessionLines(sessions, fitted));
+      out.push(...taskLines(tasks, fitted));
       out.push(...hidden);
       if (checkup > 0) out.push(checkupLine(checkup));
       ctx.io.stdout(out.map((line) => `${line}\n`).join(''));
@@ -1063,14 +1148,14 @@ export const statusCommand: CommandSpec = {
     if (kept.length > 0) {
       out.push(`  \`${COMMAND} worktree remove <folder>\` removes one, unsaved work and all`);
     }
-    out.push(...liveLines(live));
-    out.push(...goalLines(goals, table, false, minute));
-    out.push(...agentLines(agents, table, minute));
+    out.push(...liveLines(live, fitted));
+    out.push(...goalLines(goals, fitted, false, minute));
+    out.push(...agentLines(agents, fitted, minute));
     out.push(...projectLines(projects));
     out.push(...toolSummaryLines(lanes, pools));
     out.push(...planLines(pools));
     out.push(...budgetGaps);
-    out.push(...spaceLines(spaces));
+    out.push(...sessionLines(sessions, fitted));
     out.push(...hidden);
     if (lanes.length > 0) {
       out.push(

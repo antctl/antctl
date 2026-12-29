@@ -27,6 +27,9 @@ export const WINDOWS_ADDED: readonly string[] = [
   'WINDIR',
 ];
 
+/** Where PowerShell keeps what it found out about its modules. */
+const POWERSHELL_CACHE = 'PSModuleAnalysisCachePath';
+
 export interface RunEnvironmentInput {
   /** The allow-list (`[runs] base_environment`). */
   base: readonly string[];
@@ -147,6 +150,21 @@ export function buildRunEnvironment(input: RunEnvironmentInput): Record<string, 
   if (windows) {
     for (const name of WINDOWS_ADDED) {
       if (keyOf(out, name, windows) === undefined) out[name] = '';
+    }
+    // Windows finds a user's local folder through USERPROFILE, not LOCALAPPDATA. In a home of the
+    // tool's own it isn't there, and PowerShell then writes its cache into the project.
+    const own = [input.adapter, input.harness].some(
+      (one) => keyOf(one ?? {}, 'USERPROFILE', windows) !== undefined,
+    );
+    const home = own ? out[keyOf(out, 'USERPROFILE', windows)!]! : '';
+    const cache = keyOf(out, POWERSHELL_CACHE, windows);
+    // An empty one counts as none for PowerShell, and a path without its drive leads to the project.
+    if (/^([a-z]:[\\/]|\\\\)/i.test(home) && (cache === undefined || out[cache] === '')) {
+      if (cache !== undefined) delete out[cache];
+      out[POWERSHELL_CACHE] = path.win32.join(
+        home,
+        ...['AppData', 'Local', 'Microsoft', 'Windows', 'PowerShell', 'ModuleAnalysisCache'],
+      );
     }
   }
   return out;

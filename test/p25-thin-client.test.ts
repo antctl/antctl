@@ -9,12 +9,13 @@
 // daemon (a plain socket server that records what it is sent) and against a real in-process
 // `Daemon`; the daemon's side (`src/daemon/commands.ts`) is also called directly.
 import { spawn } from 'node:child_process';
-import { existsSync, renameSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
+import { readState, writeState } from '../src/checkup/kept.js';
 import { coreCaller, localCaller, resolveCaller, type RunIdentity } from '../src/cli/caller.js';
 import { main } from '../src/cli/main.js';
 import { CommandRunner } from '../src/daemon/commands.js';
@@ -513,6 +514,141 @@ describe("the daemon's command runner (P25 point 3)", () => {
     expect((served as { why: string }).why).toMatch(/a run is live/);
   });
 
+  it('while a run is live, a read that is the same for everybody is served, and one about its caller falls back', async () => {
+    const home = await folder();
+    const ledger = await harness(home);
+    const log: string[] = [];
+    const commands = await runner(home, ledger, log);
+    const local = inProcess(home, tempDir());
+    expect((await local(['project', 'add', 'shop', tempDir()])).code).toBe(0);
+    // The check-up has something to say: told with no run live, kept for later while one is.
+    const suggestion = { id: 's1' } as never;
+    await writeState(ledger, { ...(await readState(ledger)), list: [suggestion] });
+    expect(await commands.runCommand(call(['outputs'], home))).toMatchObject({ checkup: true });
+    await liveCheckRun(ledger);
+    const end = await ledger.historyEnd();
+    for (const argv of [
+      ['outputs'],
+      ['flow', 'list'],
+      ['flow', 'runs'],
+      ['project', 'list'],
+      ['project', 'show', 'shop'],
+      ['ledger', 'list', 'tasks'],
+      ['history', 'antctl.toml'],
+    ]) {
+      const own = await local(argv);
+      expect(own.code, own.stderr).toBe(0);
+      const served = await commands.runCommand(call(argv, home));
+      expect(served, argv.join(' ')).toMatchObject({
+        type: 'command',
+        stdout: own.stdout,
+        stderr: own.stderr,
+        exitCode: own.code,
+      });
+    }
+    for (const argv of [['status'], ['status', '--json'], ['tree'], ['stats']]) {
+      const served = await commands.runCommand(call(argv, home));
+      expect(served, argv.join(' ')).toMatchObject({ type: 'command', exitCode: 0 });
+      // Hints that would have the caller find out who it is wait for another command.
+      expect(served, argv.join(' ')).not.toMatchObject({ offer: true });
+      expect(served, argv.join(' ')).not.toMatchObject({ checkup: true });
+    }
+    for (const argv of [
+      ['inbox'],
+      ['here'],
+      ['task', 'zzzzzz'],
+      ['knowledge', 'find', 'x'],
+      ['review'],
+    ]) {
+      const served = await commands.runCommand(call(argv, home));
+      expect(served, argv.join(' ')).toMatchObject({ type: 'fallback' });
+    }
+    // Still never a command that changes something or goes on, nor one with a bad token.
+    for (const one of [
+      call(['project', 'remove', 'shop'], home),
+      call(['history', '--undo', 'x'], home),
+      call(['ledger', 'feed', '--follow'], home),
+      call(['status'], home, { token: 'not-a-token' }),
+    ]) {
+      expect(await commands.runCommand(one), one.argv.join(' ')).toMatchObject({
+        type: 'fallback',
+      });
+    }
+    expect(await ledger.historyEnd()).toBe(end);
+    expect(log.filter((line) => line.includes('not served'))).toEqual([]);
+  });
+
+  it('while a run is live and a project is closed to some companies, every read finds out who asks, also once that project is removed', async () => {
+    const home = await folder();
+    const ledger = await harness(home);
+    const commands = await runner(home, ledger);
+    const local = inProcess(home, tempDir());
+    const ok = async (argv: string[]) => {
+      const done = await local(argv);
+      expect(done.code, done.stderr).toBe(0);
+    };
+    await ok(['project', 'add', 'shop', tempDir()]);
+    // Another limit closes nothing.
+    await ok(['limit', 'set', 'shop', 'budget', '50']);
+    await liveCheckRun(ledger);
+    const status = () => commands.runCommand(call(['status'], home));
+    expect(await status()).toMatchObject({ type: 'command' });
+    await ok(['limit', 'set', 'shop', 'allowed_vendors', 'anthropic']);
+    expect(await status()).toMatchObject({ type: 'fallback' });
+    await ok(['project', 'remove', 'shop']);
+    expect(await status()).toMatchObject({ type: 'fallback' });
+  });
+
+  it('while a run is live, a read that would write is handed back before it writes: a part of yours, and a person that says no places', async () => {
+    for (const make of [
+      // A part of yours: its files are recorded first, as whose they are, before it loads.
+      { argv: ['status', '--lanes'], before: (home: string) => void addFakeTool(home) },
+      {
+        argv: ['status'],
+        before: async (home: string) => {
+          const local = inProcess(home, tempDir());
+          const lane =
+            '\n[lanes."a/x"]\ntool = "claude"\nmodel = "x"\nvendor = "a"\npool = "a"\ntier = "mid"\n';
+          appendFileSync(path.join(home, 'lanes.toml'), `${lane}\n[pools.a]\n`);
+          const made = await local(['create', 'person', 'ana', '--lane', 'a/x']);
+          expect(made.code, made.stderr).toBe(0);
+          const file = path.join(home, 'persons', 'ana', 'person.toml');
+          const text = readFileSync(file, 'utf8');
+          writeFileSync(file, text.replace(/^everywhere.*\n/m, ''));
+        },
+      },
+    ]) {
+      const home = await folder();
+      const ledger = await harness(home);
+      const commands = await runner(home, ledger);
+      await make.before(home);
+      await liveCheckRun(ledger);
+      const [end, scanned] = [await ledger.historyEnd(), await ledger.fileScanAt()];
+      const served = await commands.runCommand(call(make.argv, home));
+      expect(served, make.argv.join(' ')).toMatchObject({ type: 'fallback' });
+      expect((served as { why: string }).why).toMatch(/a run is live/);
+      expect(await ledger.historyEnd()).toBe(end);
+      expect(await ledger.fileScanAt()).toBe(scanned);
+    }
+  });
+
+  it('while a run is live, a project closed during the read, or limits that cannot be read, hand it back', async () => {
+    const home = await folder();
+    const ledger = await harness(home);
+    const commands = await runner(home, ledger);
+    await liveCheckRun(ledger);
+    const limited = ledger.limitedProjects.bind(ledger);
+    let asked = 0;
+    ledger.limitedProjects = async () => {
+      asked += 1;
+      if (asked === 2) throw new Error('changed meanwhile');
+      return limited();
+    };
+    expect(await commands.runCommand(call(['status'], home))).toMatchObject({ type: 'fallback' });
+    expect(asked).toBe(2);
+    expect(await commands.runCommand(call(['status'], home))).toMatchObject({ type: 'command' });
+  });
+
   it("a call with a run's token is served as that run, writes nothing, and a bad token falls back", async () => {
     const home = await folder();
     const ledger = await harness(home);
@@ -646,7 +782,7 @@ async function withoutDaemonFile<T>(home: string, fn: () => Promise<T>): Promise
 }
 
 /** The daemon's own answer to `argv`, called on its pipe. */
-async function viaPipe(home: string, argv: string[]) {
+async function viaPipe(home: string, argv: string[], columns?: { told: string; real: number }) {
   const file = readDaemonFile(home)!;
   const result = await rawCall(
     file.pipe,
@@ -655,10 +791,17 @@ async function viaPipe(home: string, argv: string[]) {
       type: 'command',
       argv: [...argv, '--colony', home],
       cwd: process.cwd(),
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(([name]) => name.toUpperCase().startsWith(ENV_PREFIX)),
-      ),
-      tty: { stdout: false, stderr: false },
+      env: Object.fromEntries([
+        ...Object.entries(process.env).filter(([name]) =>
+          name.toUpperCase().startsWith(ENV_PREFIX),
+        ),
+        ...(columns ? [['COLUMNS', columns.told]] : []),
+      ]),
+      tty: {
+        stdout: columns !== undefined,
+        stderr: false,
+        ...(columns ? { columns: columns.real } : {}),
+      },
       build: currentBuild(),
     },
     { connectMs: 1_000, answerMs: 20_000 },
@@ -683,6 +826,17 @@ describe('a real daemon: reads give the same output with and without it (P25 "Ch
     expect(existsSync(daemonFilePath(home))).toBe(false);
     // Nothing to ping and no holder in the ledger: not alive, and no process walk.
     expect((await daemonAlive(home)).alive).toBe(false);
+  });
+
+  it("fits the caller's terminal, also when COLUMNS says nothing of it", async () => {
+    const { home } = await withDaemon();
+    const wide = (text: string | undefined): number =>
+      Math.max(...(text ?? '').split('\n').map((line) => line.length));
+    const at = async (told: string): Promise<string | undefined> =>
+      (await viaPipe(home, ['status', '--lanes'], { told, real: 40 })).stdout;
+    const fitted = await at('40');
+    expect(wide(await at('400'))).toBeGreaterThan(wide(fitted));
+    for (const none of ['', '0', 'x']) expect(await at(none), none).toBe(fitted);
   });
 
   it('answers each representative read as the command itself does, as a client process and on its pipe', async () => {

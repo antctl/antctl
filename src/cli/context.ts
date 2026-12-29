@@ -156,6 +156,12 @@ export interface CommandSpec {
    * `reads` function without one counts as never a read there.
    */
   readsSpec?: ReadsSpec;
+  /**
+   * A read that answers everybody the same, but for what a project closed to some companies hides
+   * (`ledger/visible.ts`): while no project is, the background helper answers it without finding out
+   * who asks. Never on one that is about its caller, as `inbox` is.
+   */
+  sameForAll?: true;
   /** What it needs of your terminal; nothing beyond printing when absent. */
   terminal?: TerminalNeed | CommandTest<TerminalNeed | undefined>;
   /** `command` is the parsed command, for options its parent took (`ledger feed --since`). */

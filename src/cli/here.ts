@@ -20,6 +20,7 @@ import { sessionOpen } from '../sessions/outside.js';
 import { clockOf } from '../sessions/leave.js';
 import { inScope, routedQuestions, scopeOf, takeOver, type Routed } from '../sessions/route.js';
 import { buildTree, TO_YOU, type TreeData } from '../tree/build.js';
+import { askerOf } from '../ui/model.js';
 import { RefusedError } from '../errors.js';
 import type { CommandSpec, Context } from './context.js';
 import { checkupLine } from '../checkup/line.js';
@@ -37,9 +38,11 @@ function sessionWords(session: Pick<SessionRow, 'tool' | 'pid' | 'name' | 'start
   return `'${sessionName(session)}' (${session.tool}${session.pid === null ? '' : `, process ${session.pid}`})`;
 }
 
-/** One question as a line, with how to answer it. */
-function questionLine(one: Routed, data: TreeData): string {
-  const from = data.nodes.find((node) => node.id === (one.request.task ?? ''))?.agent ?? 'an agent';
+/** One question as a line: who asks (an agent, a flow or a step of one), what, and how to answer it. */
+export function questionLine(one: Pick<Routed, 'request'>, data: TreeData): string {
+  // A held flow run's question is of the run, not of a task: the tree knows which.
+  const asks = data.questions.find((question) => question.id === one.request.id)?.from;
+  const from = askerOf(data, asks ?? one.request.task ?? '');
   const text = one.request.question.trim().split(/\r?\n/)[0] ?? '';
   const id = shortId(one.request.id);
   return `${id} from ${from}: ${text}  (\`${COMMAND} answer ${id} "<answer>"\`)`;

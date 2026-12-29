@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli/main.js';
-type StatusData = { colonies: unknown[]; spaces?: unknown[] };
+type StatusData = { colonies: unknown[] };
 import { EXIT } from '../src/errors.js';
 import { colonyDir, colonyName, isColonyName, nestDir, resolveHome } from '../src/home/home.js';
 import { colonyKey, coloniesFile, noteColonyOpened, readKnownColonies } from '../src/home/known.js';
@@ -196,12 +196,11 @@ describe('init and status (FR-15.21, FR-17.12)', () => {
     ]);
   });
 
-  it('status lists no spaces for a colony no desk has run in, and with no list file, no colonies', async () => {
+  it('status lists no colonies with no list file', async () => {
     const home = await folder();
     const result = await cli(home, ['status', '--full', '--json'], { [NEST_ENV]: tempDir() });
     expect(result.code, result.stderr).toBe(EXIT.ok);
     const data = JSON.parse(result.stdout) as StatusData;
-    expect(data.spaces).toEqual([]);
     expect(data.colonies).toEqual([]);
   });
 });

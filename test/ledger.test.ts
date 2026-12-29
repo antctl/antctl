@@ -6,7 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { coreCaller, outsideCaller, resolveCaller, type Caller } from '../src/cli/caller.js';
-import { formatRow, parseSince } from '../src/cli/ledger.js';
+import { formatRow } from '../src/cli/ledger.js';
+import { sinceTime } from '../src/cli/since.js';
 import { main } from '../src/cli/main.js';
 import { AppError, EXIT, RefusedError } from '../src/errors.js';
 import { LEDGER_DIR, ledgerFile } from '../src/home/home.js';
@@ -535,7 +536,19 @@ describe('`antctl ledger` (FR-12.06, ADR-0028)', () => {
       expect(result.code).toBe(EXIT.usage);
       expect(result.stderr).toMatch(/^error: bad --(since|limit) value/);
     }
-    expect(parseSince('2h', Date.parse('2026-12-09T12:00:00Z'))).toBe('2026-12-09T10:00:00.000Z');
+  });
+
+  it('reads --since the same way for every command', () => {
+    const now = Date.parse('2026-12-15T12:00:00Z');
+    expect(sinceTime('2h', now)).toBe('2026-12-15T10:00:00.000Z');
+    expect(sinceTime('1.5h', now)).toBe('2026-12-15T10:30:00.000Z');
+    expect(sinceTime('2w', now)).toBe('2026-12-01T12:00:00.000Z');
+    expect(sinceTime('2026-12-09T14:00Z', now)).toBe('2026-12-09T14:00:00.000Z');
+    expect(new Date(sinceTime('today', now)).getHours()).toBe(0);
+    expect(sinceTime('2026', now)).toBe('2026-01-01T00:00:00.000Z');
+    for (const bad of ['5', '90', '1234', '5000', '20261215', '999999999999d', 'soon']) {
+      expect(() => sinceTime(bad, now), bad).toThrow(/bad --since value/);
+    }
   });
 
   it('says to run init when the folder has no ledger', async () => {

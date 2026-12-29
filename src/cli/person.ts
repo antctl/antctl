@@ -153,6 +153,7 @@ const showCommand: CommandSpec = {
     'show a person: its lane, effort, abilities, projects, limits, grants, person.md and rules, and what reaches it in a project',
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command
       .argument('<name>', 'the person')

@@ -40,7 +40,8 @@ import { spaceOf } from '../desk/space.js';
 import type { Result } from '../cli/wait.js';
 import { AppError, type ExitCode } from '../errors.js';
 import type { Ledger, Tap } from '../ledger/ledger.js';
-import { allowedEnvironment } from '../proc/env.js';
+import { anyClosed } from '../limits/companies.js';
+import { allowedEnvironment, envValue } from '../proc/env.js';
 import {
   PIPE_INTERFACE,
   type CommandCall,
@@ -84,6 +85,9 @@ const fallback = (why: string): DaemonReply => ({
   type: 'fallback',
   why,
 });
+
+/** Why a call without a token has to say who it is itself: an agent works, and it may be that agent's. */
+const RUN_LIVE = 'a run is live: the call walks the process tree itself';
 
 /** The global options a command name can follow; the same ones `dispatch.ts` skips. */
 function commandName(argv: readonly string[]): string | undefined {
@@ -146,14 +150,13 @@ export class CommandRunner {
     const live = (await ledger.runningRuns()).filter(
       (run) => run.kind !== 'desk' && (run.process !== null || run.launcher !== null),
     );
-    return live.length > 0
-      ? 'a run is live: the call walks the process tree itself'
-      : localCaller();
+    return live.length > 0 ? RUN_LIVE : localCaller();
   }
 
-  /** The daemon's ledger as `caller`, whose `close` does nothing. */
-  private viewAs(caller: Caller): Ledger {
-    const view = this.deps.ledger.as(caller);
+  /** The daemon's ledger as `caller`, whose `close` does nothing; with `writes`, called for each write, one that only reads. */
+  private viewAs(caller: Caller, writes?: () => never): Ledger {
+    const { ledger } = this.deps;
+    const view = writes ? ledger.readingAs(caller, writes) : ledger.as(caller);
     Object.defineProperty(view, 'close', { value: async () => undefined });
     return view;
   }
@@ -185,7 +188,10 @@ export class CommandRunner {
       return fallback('help, version, --safe or stdin: the caller runs it');
     }
     const who = await this.identify(call.token);
-    if (typeof who === 'string') return fallback(who);
+    // Who asks isn't looked for where the answer is the same for everybody (ADR-0023): finding out
+    // takes seconds on Windows, and an agent works for hours.
+    const unsure = who === RUN_LIVE && !(await anyClosed(this.deps.ledger));
+    if (typeof who === 'string' && !unsure) return fallback(who);
     // Only the asked command's module, so the daemon never loads the console's or every command.
     const { loadCommand } = await import('../cli/dispatch.js');
     const { runMain } = await import('../cli/run.js');
@@ -193,8 +199,14 @@ export class CommandRunner {
     if (!spec) return fallback(`no command ${name}`);
 
     const refused: { why?: string } = {};
-    const caller = who;
-    const ledger = this.viewAs(caller);
+    const caller = typeof who === 'string' ? localCaller() : who;
+    // Some reads also note what changed, e.g. before a part of yours loads, and who asks counts
+    // there: such a call is handed back at its first write, before anything of it holds.
+    const wrote = (): never => {
+      refused.why = RUN_LIVE;
+      throw new Declined(RUN_LIVE);
+    };
+    const ledger = this.viewAs(caller, unsure ? wrote : undefined);
     // What the log calls it: with its subcommand, as far as one ran; never an argument.
     let ran = name;
     const wrap = (one: CommandSpec, path: string): CommandSpec => ({
@@ -212,6 +224,7 @@ export class CommandRunner {
         };
         const reads = typeof one.reads === 'function' ? one.reads(args, options) : one.reads;
         if (reads !== true) decline('not a read');
+        if (unsure && one.sameForAll !== true) decline(RUN_LIVE);
         const need =
           typeof one.terminal === 'function' ? one.terminal(args, options) : one.terminal;
         if (need) decline('it needs the terminal');
@@ -230,7 +243,10 @@ export class CommandRunner {
       ...allowedEnvironment(settings.runs.baseEnvironment, this.deps.env),
       ...call.env,
     };
-    if (call.tty.columns !== undefined && env.COLUMNS === undefined) {
+    // One that is empty or no width counts as none, as it does without the helper.
+    const told = Number(envValue(env, 'COLUMNS'));
+    if (call.tty.columns !== undefined && !(Number.isInteger(told) && told > 0)) {
+      for (const name of Object.keys(env)) if (/^columns$/i.test(name)) delete env[name];
       env.COLUMNS = String(call.tty.columns);
     }
     let stdout = '';
@@ -258,16 +274,20 @@ export class CommandRunner {
     }
     const ms = Math.round(performance.now() - started);
     if (ms > (this.deps.slowMs ?? SLOW_MS)) this.deps.log(`command ${ran} took ${ms} ms`);
+    // A project closed while it was read: the answer may hold what the caller may not see.
+    if (unsure && (await anyClosed(this.deps.ledger))) refused.why ??= RUN_LIVE;
     if (refused.why !== undefined) {
-      if (refused.why !== 'not a read') {
+      if (refused.why !== 'not a read' && refused.why !== RUN_LIVE) {
         this.deps.log(`command ${ran} not served: ${refused.why}`);
       }
       return fallback(refused.why);
     }
     this.deps.served?.(name);
-    const offer = await this.mayOffer(call.cwd, caller);
+    // What the caller may be told besides it finds out who asks: not for a hint that can wait for the
+    // next command, but for a question that waits for you.
+    const offer = !unsure && (await this.mayOffer(call.cwd, caller));
     const waits = await this.somethingWaits(caller);
-    const checkup = await this.hasCheckup(caller);
+    const checkup = !unsure && (await this.hasCheckup(caller));
     return {
       v: PIPE_INTERFACE,
       ok: true,

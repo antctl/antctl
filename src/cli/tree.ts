@@ -30,6 +30,7 @@ export const treeCommand: CommandSpec = {
   summary: "show a folder's work as a tree: who started whom, their states and questions",
   needsHome: true,
   reads: true,
+  sameForAll: true,
   configure(command) {
     command.option('--folder <path>', 'the folder to show (default: the current one)');
   },

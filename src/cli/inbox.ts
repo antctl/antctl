@@ -22,10 +22,15 @@ import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
 import { withReadLedger } from './read-ledger.js';
 
-/** The first line of `text`, at most `max` characters. */
-function firstLine(text: string, max = 160): string {
+/** The first line of `text`, at most `max` characters; a command in it that doesn't fit whole is left out. */
+export function firstLine(text: string, max = 160): string {
   const line = text.trim().split(/\r?\n/)[0] ?? '';
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max - 1);
+  // After an odd number of backticks the cut is inside a command, when the last one is closed later.
+  const open = cut.split('`').length % 2 === 0 && line.includes('`', cut.length);
+  const before = open ? cut.slice(0, cut.lastIndexOf('`')).replace(/[\s,;:(]+$/, '') : cut;
+  return `${before === '' ? cut : before}…`;
 }
 
 /**
@@ -176,15 +181,34 @@ export async function needsYouCount(ledger: Ledger, items?: readonly InboxItem[]
   return (await inboxCounts(ledger, items)).needsYou;
 }
 
+/** Your items, in the inbox's order, each with where it stands. */
+export async function inboxStandings(
+  ledger: Ledger,
+  items?: readonly InboxItem[],
+): Promise<{ item: InboxItem; standing: Standing }[]> {
+  const merges = mergeLookup(ledger);
+  const out: { item: InboxItem; standing: Standing }[] = [];
+  for (const item of items ?? (await ledger.inbox('you'))) {
+    out.push({ item, standing: await standingOf(ledger, item, merges) });
+  }
+  return out;
+}
+
 /** How many of your items need you, and how many are notes. */
 export async function inboxCounts(
   ledger: Ledger,
   items?: readonly InboxItem[],
 ): Promise<{ needsYou: number; notes: number }> {
+  return countStandings(await inboxStandings(ledger, items));
+}
+
+/** `inboxCounts` of items already read. */
+export function countStandings(items: readonly { standing: Standing }[]): {
+  needsYou: number;
+  notes: number;
+} {
   const counts = { needsYou: 0, notes: 0 };
-  const merges = mergeLookup(ledger);
-  for (const item of items ?? (await ledger.inbox('you'))) {
-    const standing = await standingOf(ledger, item, merges);
+  for (const { standing } of items) {
     if (standing === 'needs-you') counts.needsYou += 1;
     else if (standing === 'note') counts.notes += 1;
   }

@@ -21,6 +21,7 @@ import { loadOutputTypes } from '../src/reports/types.js';
 import { endTask } from '../src/runs/end.js';
 import { handInWork, startTask, type StartDeps } from '../src/runs/start.js';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings/settings.js';
+import { localMinute } from '../src/ui/ago.js';
 import { noHooksDir, type GitEnv } from '../src/worktrees/git.js';
 import { PIPE_ENV } from '../src/name.js';
 import { addFakeTool } from './fake-adapter.js';
@@ -304,8 +305,14 @@ describe('a project always has a folder (P23 point 3, FR-15.19, FR-15.28)', () =
     expect(set.stdout).toContain(moved);
     const shown = JSON.parse(await ok(home, ['project', 'show', 'one', '--json'])) as {
       path: string;
+      addedAt: string;
     };
     expect(shown.path.toLowerCase()).toBe(moved.toLowerCase());
+    // When it was added is on your own clock, and in UTC for programs.
+    expect(shown.addedAt).toMatch(/Z$/);
+    expect((await ok(home, ['project', 'show', 'one'])).split('\n')).toContain(
+      `  added by you, ${localMinute(shown.addedAt)}`,
+    );
     expect(
       readFileSync(path.join(home, 'team', 'projects', 'one', 'project.toml'), 'utf8'),
     ).toContain('path = ');

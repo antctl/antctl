@@ -12,16 +12,13 @@
 import { readFile, lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { outsideCaller } from '../cli/caller.js';
-import { AppError } from '../errors.js';
 import { sizeText } from '../disk/measure.js';
 import type { FileChange, Ledger, RunFile, RunRow } from '../ledger/ledger.js';
 import type { Settings } from '../settings/settings.js';
 import { readRecipe } from '../worktrees/recipe.js';
 import { redactText } from '../redact/redact.js';
 import { asText } from './recorder.js';
-import { COMMAND } from '../name.js';
 import { repoRoot } from '../runs/guard.js';
-import { folderWithin } from '../sync/proposals.js';
 import {
   hasBlob,
   hashFile,
@@ -63,22 +60,6 @@ export async function projectFolder(
   } catch {
     return undefined;
   }
-}
-
-/**
- * The newest main session (`desk` run) whose space is `folder` or holds it: the main session of the folder
- * you're in. Refused when there's none.
- */
-export async function chatRunOf(ledger: Ledger, folder: string): Promise<string> {
-  const found = (await ledger.deskRuns()).find(
-    (run) => run.space !== null && folderWithin(folder, run.space),
-  );
-  if (!found) {
-    throw new AppError(`no main session has run in ${folder}`, {
-      fix: `to see one run's changes: \`${COMMAND} history --run <run>\``,
-    });
-  }
-  return found.id;
 }
 
 /** True when `folder` is in a git repository (version control as antctl knows it). */

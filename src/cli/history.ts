@@ -10,7 +10,7 @@ import path from 'node:path';
 import { AppError, RefusedError, UsageError } from '../errors.js';
 import { writeTextFile } from '../files/write.js';
 import { diffLines, unifiedDiff } from '../history/diff.js';
-import { chatRunOf, folderHolder, isGitOwn } from '../history/project.js';
+import { isGitOwn } from '../history/project.js';
 import {
   asText,
   isLeftOut,
@@ -31,6 +31,7 @@ import { projectRepo } from '../host-api/requests.js';
 import { LEASES, type HistoryRow, type Ledger } from '../ledger/ledger.js';
 import { mustSee, projectOfRun, visibleFor } from '../ledger/visible.js';
 import { COMMAND } from '../name.js';
+import { sameFolder } from '../tool-history/places.js';
 import { gitOut } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
 import { parseNumstat, seenChanges } from './diff.js';
@@ -343,10 +344,10 @@ async function undoColonyFile(
 
 /**
  * Writes back a project folder's file from before `target`, from file history's store, and records
- * that as a new change, "undo of #n" (P16 phase 2). Refused while a run works in the folder. The
- * content it replaces is copied first (under the size cap), so the undo can be undone too. A file
- * edited since the job left it stays as it is, unless `overEdits`; then your version is copied
- * whatever its size.
+ * that as a new change, "undo of #n" (P16 phase 2). The content it replaces is copied first (under
+ * the size cap), so the undo can be undone too. A file edited since the job left it stays as it is,
+ * unless `overEdits`; then your version is copied whatever its size. Agents share the folder, so one
+ * that works there now is no reason to refuse, but it is said.
  */
 async function undoProjectFile(
   ledger: Ledger,
@@ -361,13 +362,6 @@ async function undoProjectFile(
   if (isGitOwn(rel)) throw new AppError(`${file} is git's own, so it isn't undone`);
   const folder = (await ledger.project(project))?.path;
   if (!folder) throw new AppError(`project ${project} has no folder to undo ${rel} in`);
-  const holder = await folderHolder(ledger, project);
-  if (holder) {
-    throw new RefusedError(
-      `${holder.task ? `task ${shortId(holder.task)}'s run` : 'a run'} works in project ${project}'s folder now`,
-      { fix: 'undo it once the run has ended' },
-    );
-  }
   const body = bodyOf(target);
   if (body.store?.before === false) {
     throw new AppError(
@@ -425,7 +419,23 @@ async function undoProjectFile(
     wanted === null
       ? `removed ${file}, which #${target.seq} created`
       : `${file} is back to its content from before #${target.seq}`;
-  return { line: `undid #${target.seq}: ${what}; recorded as #${recorded!.row.seq}`, notices: [] };
+  return {
+    line: `undid #${target.seq}: ${what}; recorded as #${recorded!.row.seq}`,
+    notices: await workingIn(ledger, project, folder),
+  };
+}
+
+/** A note for each task whose agent works in `folder` itself now: it may not expect the undo. */
+async function workingIn(ledger: Ledger, project: string, folder: string): Promise<string[]> {
+  const tasks = new Set<string>();
+  for (const run of await ledger.runningRuns()) {
+    if (run.task === null) continue;
+    const cwd = await ledger.runCwd(run.id);
+    if (cwd !== undefined && sameFolder(cwd, folder)) tasks.add(run.task);
+  }
+  return [...tasks].map(
+    (task) => `note: task ${shortId(task)} works in project ${project}'s folder now`,
+  );
 }
 
 /**
@@ -500,6 +510,7 @@ async function undoAll(
     try {
       const done = await undoProjectFile(ledger, home, capBytes, file, target, overEdits);
       lines.push(done.line);
+      notices.push(...done.notices.filter((one) => !notices.includes(one)));
     } catch (error) {
       if (!(error instanceof AppError) || targets.length === 1) throw error;
       failed.push(`${file}: ${error.message}`);
@@ -591,6 +602,7 @@ export const historyCommand: CommandSpec = {
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: (_args, options) => options.undo === undefined,
   readsSpec: { unless: ['--undo'] },
+  sameForAll: true,
   summary: "list a file's or a run's changes, compare two of them, or undo them",
   needsHome: true,
   configure(command) {
@@ -600,10 +612,6 @@ export const historyCommand: CommandSpec = {
         "a file in your colony, e.g. persons/ana/person.toml, or a project folder's file",
       )
       .option('--run <run>', 'the changes one run made, instead of one file')
-      .option(
-        '--chat',
-        "the changes of the newest main session in the folder you're in (its space is it or holds it), as --run",
-      )
       .option(
         '--compare <changes...>',
         'compare the file after two changes, or before and after one, e.g. --compare 7 12',
@@ -622,29 +630,23 @@ export const historyCommand: CommandSpec = {
     const overEdits = options.overMyEdits === true;
     if (overEdits && undoRef === undefined)
       throw new UsageError('--over-my-edits goes with --undo');
-    const chat = options.chat === true;
-    if (chat && (runArg !== undefined || fileArg !== undefined)) {
-      throw new UsageError('give a file, --run or --chat, not more than one');
-    }
     if (refs && undoRef !== undefined) throw new UsageError('give --compare or --undo, not both');
     if (runArg !== undefined && fileArg !== undefined) {
       throw new UsageError('give a file or --run, not both', {
         fix: `to undo one file of a run: \`${COMMAND} history --run <run> --undo <file>\``,
       });
     }
-    if (runArg === undefined && fileArg === undefined && !chat) {
-      throw new UsageError('give a file, --run <run> or --chat');
+    if (runArg === undefined && fileArg === undefined) {
+      throw new UsageError('give a file or --run <run>');
     }
-    if ((runArg !== undefined || chat) && refs) {
-      throw new UsageError('--compare takes a file, not --run or --chat');
+    if (runArg !== undefined && refs) {
+      throw new UsageError('--compare takes a file, not --run');
     }
     const settings = await ctx.settings();
     const home = ctx.home.dir;
     await ledgerFor(ctx, undoRef === undefined, async (ledger) => {
-      if (runArg !== undefined || chat) {
-        const run = chat
-          ? await chatRunOf(ledger, ctx.io.cwd)
-          : await resolveId(ledger, 'run', runArg!);
+      if (runArg !== undefined) {
+        const run = await resolveId(ledger, 'run', runArg);
         const visible = await visibleFor(ledger, home);
         const row = await ledger.run(run);
         if (row && !visible.all) await mustSee(visible, await projectOfRun(ledger, row));

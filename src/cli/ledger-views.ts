@@ -379,6 +379,7 @@ const showCommand: CommandSpec = {
   name: 'show',
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: true,
+  sameForAll: true,
   summary: 'show one goal, plan version, task, run, request or message, with its history rows',
   needsHome: true,
   configure(command) {
@@ -570,6 +571,7 @@ const listCommand: CommandSpec = {
   name: 'list',
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: true,
+  sameForAll: true,
   summary: "list goals, tasks, runs or requests, with status's filters",
   needsHome: true,
   configure(command) {
@@ -820,6 +822,7 @@ const feedCommand: CommandSpec = {
   // Only reads: a console view may read from it (ADR-0033 point 2).
   reads: (_args, options) => options.follow !== true,
   readsSpec: { unless: ['--follow'] },
+  sameForAll: true,
   terminal: (_args, options) =>
     options.follow === true
       ? {

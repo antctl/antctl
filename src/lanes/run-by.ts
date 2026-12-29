@@ -4,9 +4,10 @@
 // with `[adapter.providers]` naming the company of a provider called otherwise). It is read with
 // lanes.toml and never written there; a `run_by` you set on a lane wins. An adapter that says
 // nothing leaves only the maker known.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { APP_DIR } from '../app.js';
+import { readTextFileNow } from '../files/text.js';
 import { parseToml } from '../files/toml.js';
 
 interface Says {
@@ -19,7 +20,7 @@ function saysIn(folder: string): Says | undefined {
   const file = path.join(folder, 'adapter.toml');
   if (!existsSync(file)) return undefined;
   try {
-    const parsed = parseToml(readFileSync(file, 'utf8'), file) as {
+    const parsed = parseToml(readTextFileNow(file), file) as {
       adapter?: { runs_models?: unknown; providers?: Record<string, unknown> };
     };
     const runs = parsed.adapter?.runs_models;
