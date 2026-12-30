@@ -52,7 +52,7 @@ antctl merge <fix>
 
 A fix in a copy holds the first job's change too, so this one merge brings in both. Until then `antctl diff <fix>` and the next review show both. A job that worked in your folder has nothing to merge: its fix is there too.
 
-The first job's card says `fixed by <fix>: antctl merge <fix>`, then `merged with <fix>`, and `antctl merge <fix> --undo` takes both back. `antctl merge <first>` is refused and names the newest fix; `antctl merge <first> --commit <commit>`, with the commit the first job handed in, merges it alone. `antctl merge <first> --undo` names the fix when the fix is what was merged. A fix that failed or was dropped changes nothing for the first job. Neither does one that ended with no file changed, because the author sees no fault: the first job's card says `<fix> changed nothing: antctl task <fix>`, where you read why, and you can use `--send` again.
+The first job's card says `fixed by <fix>: antctl merge <fix>`, then `merged with <fix>`, and `antctl undo <fix>` takes both back. `antctl merge <first>` is refused and names the newest fix; `antctl merge <first> --commit <commit>`, with the commit the first job handed in, merges it alone. `antctl merge <first> --undo` names the fix when the fix is what was merged. A fix that failed or was dropped changes nothing for the first job. Neither does one that ended with no file changed, because the author sees no fault: the first job's card says `<fix> changed nothing: antctl task <fix>`, where you read why, and you can use `--send` again.
 
 ### A review as a job of its own
 

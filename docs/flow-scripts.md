@@ -145,7 +145,7 @@ antctl flow change <run> -f fixed.js
 
 ## Letting the plan change while it runs
 
-An agent may see that the plan is wrong for the job. In a script started with `-f`, it can say so. A lead then decides: go on, stop, or give a new script that starts from what is done. This works while you are away, and you are told afterwards. It happens at most three times in a run (`max_changes` under `[flows]` in `antctl.toml`, where `lead` also names who decides for every run).
+An agent may see that the plan is wrong for the job. In a script started with `-f`, it can say so. A lead then decides: go on, stop, or give a new script that starts from what is done. This works while you are away, and you are told afterwards: `flow show`, `wait` and the UI name the steps that were added, dropped or reworded, and `antctl flow output <run> --script --diff` shows the whole difference. It happens at most three times in a run (`max_changes` under `[flows]` in `antctl.toml`, where `lead` also names who decides for every run).
 
 A flow you saved runs as you wrote it. `--may-change` allows it for one run, and the line `// may change` at the top for every run. `--keep-plan` turns it off for a script started with `-f`. `--lead claude-code/opus` names who decides.
 

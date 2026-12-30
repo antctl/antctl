@@ -57,7 +57,7 @@ This merges the commit into the main branch on your machine and pushes nothing. 
 
 In our run all three were merged one after the other. Two of them had changed the same two files in different places, which git put together, and all six tests passed afterwards. Run your tests after the last merge: each agent only tested its own copy.
 
-If two jobs changed the same lines, nothing is merged, you are told and `merge` exits 1. `antctl merge <task> --undo` takes back a merge made on your machine.
+If two jobs changed the same lines, nothing is merged, you are told and `merge` exits 1. `antctl undo <task>` takes back a merge made on your machine. In [the UI](../the-ui.md), `v` shows a job's diff and `m` merges it.
 
 ## Good to know
 

@@ -139,7 +139,7 @@ Your stored passwords are hidden in what it reads (they show as `[hidden: <name>
 
 ## Watching it
 
-- Open the UI with `antctl`. Pick an agent in the tree to follow what it says and does.
+- Open the UI with `antctl`. Pick an agent in the tree to follow what it says and does. When its job is done, `m` puts the change in your folder, `v` shows it and `o` opens its files.
 - `antctl status` lists what is running, what is done and what waits for you.
 - `antctl wait <id>` waits until the task is done or needs someone, then prints its result. It exits 0 when the task ended done; for a review, when the reviewer approves.
 - `antctl diff <id>` shows what a task changed.

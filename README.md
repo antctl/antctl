@@ -17,7 +17,7 @@
 
 You ask for work in plain words, in the agent session you already use. antctl gives each part to an agent, runs it on the agent tools you have logged in to, and shows you all of it in one tree. Every run, answer and change is recorded in a local ledger on your machine.
 
-antctl has no chat of its own. Your agent session is where you ask, and the antctl UI is where you watch.
+antctl has no chat of its own. Your agent session is where you ask. The antctl UI is where you watch, and where you put a finished change in your folder, look at it, or drop it.
 
 ## What you can do with it
 
@@ -26,7 +26,7 @@ antctl has no chat of its own. Your agent session is where you ask, and the antc
 - **Let another company's model check the work.** Your own words, the reviewer that comes with Claude Code or Codex, or a skill of yours: [who reviews](https://antctl.com/docs/guides/review-with-another-model/). For a job that is already done, `antctl second-opinion` does it in one command.
 - **Keep going when a plan is empty.** An equal model on another plan takes the job, and antctl says so. A model you name as the only one is waited for: [when a plan is used up](https://antctl.com/docs/commands/#when-a-plan-is-used-up).
 - **Use the skills you already have.** A skill made for one tool works with all four; tool servers and instructions come along too: [your own setup](https://antctl.com/docs/your-own-setup/).
-- **See everything, and how it is set up.** [The UI](https://antctl.com/docs/the-ui/) shows who does what, live. Press `tab` for Setup:
+- **See everything, and how it is set up.** [The UI](https://antctl.com/docs/the-ui/) shows who does what, live. When a job is done, one key merges its change, shows the diff or opens its files. Press `tab` for Setup:
 
 <p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/setup.gif" width="900" alt="The Setup screen of antctl: an agent and who takes over when its plan is empty, a flow and one of its steps, and how much of each plan is used"></p>
 
@@ -56,7 +56,7 @@ Then open the UI:
 antctl
 ```
 
-Open the UI in a terminal window of its own, for example a second PowerShell window, next to the agent session you work in. The UI is for watching. Closing it stops nothing.
+Open the UI in a terminal window of its own, for example a second PowerShell window, next to the agent session you work in. Closing it stops nothing.
 
 Now ask your agent session for something, or give a job from a terminal:
 
@@ -84,6 +84,7 @@ antctl assign tester --task "Add tests for an empty basket to price.test.js."
 | `antctl status`             | What waits for you, what is running and what is done.         |
 | `antctl wait <id>`          | Wait for a task to finish, then print its result.         |
 | `antctl second-opinion`     | Have another company's model review the last finished job. |
+| `antctl undo <id>`          | Take back what a job changed in your folder.              |
 | `antctl doctor`             | Check this machine and your agent tools.                  |
 | `antctl here`               | What runs in this folder and what waits for this session. |
 | `antctl flow list`          | List your flows and the examples.                         |
