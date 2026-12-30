@@ -414,7 +414,8 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
     g(repo, 'worktree', 'add', '--quiet', other, 'main');
     writeFileSync(path.join(repo, 'feature.txt'), 'my unsaved edit\n');
     const handed = await run(f.home, ['merge', task.slice(-8)], fakeHost().gh);
-    expect(handed.code, handed.stderr).toBe(0);
+    // Nothing was merged, so the command fails (P92).
+    expect(handed.code, handed.stderr).toBe(1);
     expect(handed.stdout).toContain(`main is checked out in ${other}`);
     expect(g(repo, 'rev-parse', 'main')).toBe(old);
   });
