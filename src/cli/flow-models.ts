@@ -6,7 +6,7 @@ import type { About } from '../lanes/fallback-words.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { parseFlow } from '../flows/parse.js';
 import { formOf } from '../flows/script/header.js';
-import { namesShown } from '../flows/script/static.js';
+import { fallbackShown, namesShown } from '../flows/script/static.js';
 
 export type FlowAgent = About & { name: string; step: string };
 
@@ -38,7 +38,9 @@ export async function flowAgents(
 ): Promise<FlowAgent[]> {
   const steps: { id: string; who: string; lane?: unknown; fallback?: unknown }[] = [];
   if (formOf(from.source) === 'script') {
-    for (const who of namesShown(from.source)) steps.push({ id: who, who });
+    for (const who of namesShown(from.source)) {
+      steps.push({ id: who, who, fallback: fallbackShown(from.source, who) });
+    }
   } else {
     for (const step of parseFlow(from.source, from.origin).steps) {
       const { who, lane, fallback } = step.raw;

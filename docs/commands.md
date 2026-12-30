@@ -73,10 +73,10 @@ undo      antctl merge 1a2b3c4d --undo
 ```
 
 - When another model took over, the first line says which and why: `done by <model>, because claude-code/sonnet is capped by you`.
-- `changed` lists the job's files. One antctl isn't sure about says `(maybe not by this job)` next to its name. A long list is cut short, with the command that shows all.
+- `changed` lists the job's files. A file that changed while the job worked, but that neither its actions nor its report name, says `(maybe not by this job)`: it may be yours or another job's. A long list is cut short, with the command that shows all.
 - `checked` says `no` when the job had no check.
 - `outside the project: <path>` names a file written outside the project. It comes from the agent's recorded actions, so a file that some shell commands wrote can be missed. Temporary folders and antctl's own folder don't count.
-- `undo` is the command that works for this job: `merge <id> --undo` after a merge, or `history --run <run> --undo` when it worked in your folder itself, one for each run that changed files, newest first. Before a merge there is none, as nothing of yours changed. A `--worktree copy` job joined into your folder has no undo, and the card says so.
+- `undo` is the command that works for this job: `merge <id> --undo` after a merge, or `history --run <run> --undo` when it worked in your folder itself, one for each run that changed files, newest first. It takes back only what the job surely wrote. Before a merge there is none, as nothing of yours changed. A `--worktree copy` job joined into your folder has no undo, and the card says so.
 
 A job that reviews another (`--reviews`, `--review built-in`) also gives a verdict, `approve` or `changes-requested`, and each finding with its file, line and text, in place of the changed files. The review job itself stays `done`: it did its work. A review that asks for changes ends with `send them back: antctl second-opinion <task> --send`, while that can be done.
 
@@ -209,7 +209,7 @@ The numbers are settings, under `[watch]` in `~/.antctl/colonies/main/antctl.tom
 | `leave`    | Take this session out of antctl without closing it.                      |
 | `join`     | Bring this session back.                                                 |
 
-`antctl history --undo` leaves a file you edited after the job as it is and names it; `--over-my-edits` undoes it too, and your version stays in the history. If an agent works in that folder at that moment, the undo is done and says so.
+`antctl history --undo` leaves a file you edited after the job as it is and names it; `--over-my-edits` undoes it too, and your version stays in the history. With `--run`, it also leaves a file that may be someone else's, and prints the command that undoes that one. If an agent works in that folder at that moment, the undo is done and says so.
 
 In a folder that was never set up and has past agent sessions, `guide`, `here` and the end of other commands ask your agent session to ask you about `sync`.
 

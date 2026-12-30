@@ -18,7 +18,7 @@ const OPTIONS_AT: Record<string, number> = {
 /** What a script's calls say, as written. */
 export interface Written {
   /** The names given as `who`, or to `open`, each time one is written. */
-  names: { name: string; line: number }[];
+  names: { name: string; line: number; fallback?: string }[];
   /** The options written, each with the call it is given to. */
   options: { call: string; key: string; line: number }[];
   /** `require(…)` and `import(…)`, which a script doesn't have. */
@@ -133,10 +133,15 @@ export function writtenIn(source: string): Written | undefined {
   const texts = textsOf(constantsOf(read));
   const out: Written = { names: [], options: [], modules: [] };
   const lineOf = (at: number): number => source.slice(0, at).split('\n').length;
-  const who = (span: Span): void => {
+  const who = (span: Span, fallback?: string): void => {
     const name = textAt(read, span, texts);
     if (name === undefined) out.workedOut ??= lineOf(span.start);
-    else if (name !== '') out.names.push({ name, line: lineOf(span.start) });
+    else if (name !== '')
+      out.names.push({
+        name,
+        line: lineOf(span.start),
+        ...(fallback === undefined ? {} : { fallback }),
+      });
   };
 
   const own = new Set(Object.keys(OPTIONS_AT).filter((name) => declares(read, name)));
@@ -153,6 +158,10 @@ export function writtenIn(source: string): Written | undefined {
     const list = listAt(visible, object.start);
     // Only an object written there in full, not the start of a longer expression.
     if (list === undefined || list.close !== object.end - 1) continue;
+    const value = list.items
+      .map((item) => keyAt(read, item))
+      .find((one) => one?.key === 'fallback')?.value;
+    const fallback = value && textAt(read, value, texts);
     for (const item of list.items) {
       const found = keyAt(read, item);
       // `__proto__` sets no option.
@@ -161,7 +170,7 @@ export function writtenIn(source: string): Written | undefined {
       if (call !== 'agent' || found.key !== 'who') continue;
       // A shorthand `who` holds whatever its variable does by then.
       if (found.value === undefined) out.workedOut ??= lineOf(item.start);
-      else who(found.value);
+      else who(found.value, fallback);
     }
   }
 
@@ -194,6 +203,16 @@ export function namesShown(source: string): string[] {
   return [...new Set([...namedIn(source), ...names.filter((one) => one !== undefined)])].filter(
     (one) => one !== '',
   );
+}
+
+/** The one `fallback` every agent call with `name` is given, when it is the same text in all of them. */
+export function fallbackShown(source: string, name: string): string | undefined {
+  const said = new Set(
+    writtenIn(source)
+      ?.names.filter((one) => one.name === name)
+      .map((one) => one.fallback),
+  );
+  return said.size === 1 ? [...said][0] : undefined;
 }
 
 /**

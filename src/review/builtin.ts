@@ -75,7 +75,7 @@ export function reviewAsk(input: {
   }
   const file = input.file.replaceAll('\\', '/');
   const own = input.reviewer;
-  const change = `The change to review is the unified diff in the file ${file}. It is the whole change: review that and no other diff.`;
+  const change = `The change to review is the unified diff in the file ${file}. It is the whole change: review that and no other diff. ${PRODUCT_NAME} wrote that file for you; it may lie outside the project's folder, and reading it is part of this job.`;
   if (own?.reads) return `${change} Change no file.`;
   const how =
     own?.ask === undefined

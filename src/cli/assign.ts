@@ -544,9 +544,15 @@ export async function assignWith(
     );
   }
   if (options.bare && person !== undefined) {
-    throw new UsageError('a task goes to a person or straight to a model, not both', {
-      fix: `\`${COMMAND} assign <person> …\` or \`${COMMAND} assign --bare --lane <lane> …\``,
-    });
+    // `assign --bare --lane <model> "<job>"`: words are the job, a single one may be a person's name.
+    if (options.task === undefined && options.goal === undefined && /\s/.test(person.trim())) {
+      options = { ...options, task: person };
+      person = undefined;
+    } else {
+      throw new UsageError('a task goes to a person or straight to a model, not both', {
+        fix: `\`${COMMAND} assign <person> …\`, or \`${COMMAND} assign --bare --lane <model> "<the job>"\``,
+      });
+    }
   }
   // `assign "<job>"` (P19 point 3): with no `--task`, `--goal` or `--part-of`, a first argument that
   // names no person is the job's text. Decided below, once the people are known.

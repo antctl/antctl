@@ -240,6 +240,8 @@ export interface TreeNode {
   yours?: true;
   /** Where a done job's handed-in work is: `not in your folder yet`, `merged`, `fixed by …`. */
   standing?: string;
+  /** That work can be merged, and nobody did. */
+  toMerge?: true;
   /** The commands to go on with it, each ready to copy. */
   commands?: string[];
   /** The root was not recorded: it is the session that was open when this work started (P40). */
@@ -841,6 +843,7 @@ export async function buildTree(
       if (handed) {
         const where = whereChange(task.id, await standingOf(task.id));
         node.standing = where.words;
+        if (where.merge !== undefined && where.words !== 'undone') node.toMerge = true;
         if (where.merge !== undefined) {
           node.commands = [`${COMMAND} merge ${shortId(where.merge)}`];
         }

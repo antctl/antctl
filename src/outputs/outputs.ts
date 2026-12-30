@@ -5,7 +5,7 @@
 // worktree was removed). A link (`url`, `pr`) is where it is; other types have no place.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { Ledger, OutputRow } from '../ledger/ledger.js';
+import type { HistoryRow, Ledger, OutputRow, RunRow } from '../ledger/ledger.js';
 import type { Visible } from '../ledger/visible.js';
 import { outputsDir } from '../runs/folder.js';
 import { git, type GitEnv } from '../worktrees/git.js';
@@ -47,7 +47,7 @@ export interface RunWrites {
   outside: string[];
 }
 
-/** The files the runs' own tool actions wrote, as their turns recorded them. */
+/** The files the runs' own tool actions wrote, as their turns recorded them, and those their reports name. */
 export async function writesOfRuns(
   ledger: Ledger,
   runs: readonly { id: string; startedAt: string }[],
@@ -67,7 +67,49 @@ export async function writesOfRuns(
     add(out.project, body.project_writes);
     add(out.outside, body.outside_writes);
   }
+  // A file made by a script of its own shows in no action, but the run says so itself.
+  for (const { id } of runs) {
+    const named =
+      (await ledger.report(id))?.outputs.filter((one) => PATH_TYPES.has(one.type)) ?? [];
+    const cwd = named.length > 0 ? await ledger.runCwd(id) : undefined;
+    if (cwd === undefined) continue;
+    for (const one of named) {
+      const file = plainPath(one.value);
+      const inside = file === undefined ? undefined : pathIn(cwd, path.resolve(cwd, file));
+      if (inside !== undefined && inside !== '') out.project.push(inside);
+    }
+  }
   return out;
+}
+
+/** True for a run whose writes nothing records: a command step, or a session of yours. */
+export function writesUnknown(run: Pick<RunRow, 'kind'>): boolean {
+  return run.kind === 'command' || run.kind === 'desk';
+}
+
+/**
+ * Whose a change is that a look of `run` found at `file` (relative to the project's folder), when the
+ * file's `latest` recorded change is one of another run that worked there at the same time and was
+ * looked at first: `theirs` when only that run shows the write; `mine` (the row to claim) when only
+ * this one does; else both have it, as nobody can tell. Undefined when there is no such change.
+ */
+export async function whoseChange(
+  ledger: Ledger,
+  run: RunRow,
+  mine: RunWrites,
+  file: string,
+  latest: HistoryRow | undefined,
+): Promise<'theirs' | 'both' | { mine: number } | undefined> {
+  const body = (latest?.body ?? {}) as { runs?: unknown; undo_of?: unknown };
+  const runs = Array.isArray(body.runs) ? body.runs.map(String) : [];
+  if (!latest || runs.length === 0 || runs.includes(run.id)) return undefined;
+  if (body.undo_of !== undefined || latest.at < run.startedAt) return undefined;
+  const others = (await Promise.all(runs.map((id) => ledger.run(id)))).filter(
+    (one) => one !== undefined,
+  );
+  const theirs = ownWrote(await writesOfRuns(ledger, others), file);
+  if (ownWrote(mine, file)) return theirs ? 'both' : { mine: latest.seq };
+  return theirs ? 'theirs' : 'both';
 }
 
 /** True when the recorded writes cover `file`, a path relative to the project's folder. */

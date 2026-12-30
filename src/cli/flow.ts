@@ -803,6 +803,8 @@ interface EntryView {
   late: number;
   /** A command of several lines that failed: the line, in words. */
   failedLine?: string;
+  /** What an agent that answered `blocked` says is missing. */
+  blocked?: string;
   /** True when a one-answer step's reply named no answer and its only answer was taken (P27 point 4). */
   implied: boolean;
   /** What its runs cost, split (P27 point 1). */
@@ -1052,12 +1054,16 @@ async function viewOf(
     }
     const { spend, runs } = await spendOf(ledger, entry.task, entry);
     const failedLine = step?.actor.kind === 'cmd' ? await failedLineOf(ledger, runs) : undefined;
+    const last = runs.at(-1);
+    const blocked =
+      entry.answer === 'blocked' && last ? (await ledger.report(last.id))?.summary : undefined;
     const other =
       task === undefined || runs.length === 0
         ? undefined
         : await takenOver(ledger, task, runs.at(-1));
     views.push({
       ...(failedLine === undefined ? {} : { failedLine }),
+      ...(blocked ? { blocked } : {}),
       ...other,
       ...((await wentToWriters(ledger, entry.task)) ? { sameCompany: true } : {}),
       entry: entry.id,
@@ -1152,6 +1158,11 @@ function showLines(view: RunView): string[] {
         ? `  ${entry.step} pass ${entry.pass}${entry.n > 1 ? ` #${entry.n}` : ''}: ${state}${failed}; ${spent}${outputs}`
         : `  ${group === null ? '' : '  '}${entry.step}${entry.n > 1 ? ` (try ${entry.n})` : ''}: ${entry.asks}: ${state === 'answered done' ? 'done' : state}${failed}${spent === '' ? '' : `; ${spent}`}`,
     );
+    if (entry.blocked !== undefined) {
+      lines.push(
+        `    it says: ${entry.blocked.split('\n')[0]} (${COMMAND} task ${shortId(entry.task)})`,
+      );
+    }
     if (entry.error !== null) {
       lines.push(
         `    error: ${entry.error.why}${entry.error.run === null ? '' : ` (run ${shortId(entry.error.run)})`}`,

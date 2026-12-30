@@ -222,7 +222,7 @@ export class Chat {
 
   private claude(event: Json): void {
     if (event.type === 'system' && event.subtype === 'init') {
-      return this.note(`● started${event.model ? ` · ${event.model}` : ''}`, 'dim');
+      return this.note('● started', 'dim');
     }
     if (event.type === 'result') {
       const failed = event.is_error === true || event.subtype !== 'success';
@@ -292,8 +292,7 @@ export class Chat {
 
   private antigravityRun(event: Json): void {
     if (event.event === 'init') {
-      const model = event.init?.model;
-      return this.note(`● started${model ? ` · ${model}` : ''}`, 'dim');
+      return this.note('● started', 'dim');
     }
     if (event.event !== 'result') return;
     const result: Json = event.result ?? {};

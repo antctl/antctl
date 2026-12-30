@@ -34,7 +34,7 @@ import { COMMAND } from '../name.js';
 import { gitOut } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
 import { parseNumstat, seenChanges } from './diff.js';
-import { standingChange } from '../outputs/undo.js';
+import { standingChange, sureChanges } from '../outputs/undo.js';
 import { resolveId, shortId } from './ids.js';
 import { localTime } from './ledger.js';
 import { cliHostDeps } from './merge.js';
@@ -178,8 +178,7 @@ export function formatChange(row: HistoryRow, counts?: ChangeCounts, withPath = 
   if (withPath) parts.push(body.path);
   if (counts) parts.push(countsText(counts));
   if (body.undo_of !== undefined) parts.push(`undo of #${body.undo_of}`);
-  if (body.claims !== undefined)
-    parts.push(`claims #${body.claims}: its action list shows the write`);
+  if (body.claims !== undefined) parts.push(`claims #${body.claims}: this run shows the write`);
   if (body.shared)
     parts.push(`shared by ${(body.runs ?? []).map((run) => `run:${run}`).join(', ')}`);
   if (body.runs_live?.length) {
@@ -547,6 +546,11 @@ function firstPerFile(changes: HistoryRow[]): { file: string; target: HistoryRow
     .map(([file, target]) => ({ file, target }));
 }
 
+/** What the last of `changes` to `file` left there, by its hash. */
+function lastOf(changes: readonly HistoryRow[], file: string): string | null | undefined {
+  return changes.map(bodyOf).findLast((one) => one.path === file)?.hash;
+}
+
 /** The file of a run's changes `text` names: as listed, or by its path in a project's folder. */
 function runFileNamed(changes: HistoryRow[], text: string, run: string): string {
   const wanted = text.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -720,7 +724,22 @@ export const historyCommand: CommandSpec = {
         const oursSeq = new Set(changes.map((row) => row.seq));
         const undoable: typeof chosen = [];
         const since: string[] = [];
+        // A file nothing shows the run wrote may be yours or another job's: only by name, or with the flag.
+        const made = undoRef === true && !overEdits && row;
+        const unsure = new Set(
+          made
+            ? (await sureChanges(ledger, row, changes)).unsure.map((one) => bodyOf(one).path)
+            : [],
+        );
+        const left: string[] = [];
         for (const one of chosen) {
+          if (unsure.has(one.file)) {
+            const rel = parseProjectPath(one.file)?.rel ?? one.file;
+            left.push(
+              `left ${rel} as it is: it changed while this run worked, but nothing shows the run wrote it; to undo it too: ${COMMAND} history --run ${shortId(run)} --undo "${rel}"`,
+            );
+            continue;
+          }
           const rows = await ledger.fileChanges(one.file);
           const latest = rows.at(-1);
           // A later run's change that was undone doesn't count either: the file is as this run left it.
@@ -731,6 +750,7 @@ export const historyCommand: CommandSpec = {
             !overEdits &&
             !ours.has(latest.id) &&
             !(standing !== undefined && ours.has(standing.id)) &&
+            bodyOf(latest).hash !== lastOf(changes, one.file) &&
             !(undoOf !== undefined && oursSeq.has(undoOf))
           ) {
             since.push(
@@ -744,7 +764,11 @@ export const historyCommand: CommandSpec = {
           undoable.length === 0
             ? { lines: [], notices: [], failed: [] }
             : await undoAll(ledger, home, settings.history.maxFileBytes, undoable, overEdits);
-        undoneOut(ctx, { ...result, failed: [...since, ...result.failed] });
+        undoneOut(ctx, {
+          ...result,
+          lines: [...result.lines, ...left],
+          failed: [...since, ...result.failed],
+        });
         return;
       }
       const file = await historyPath(ledger, home, ctx.io.cwd, fileArg!);

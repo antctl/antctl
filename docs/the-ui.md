@@ -14,7 +14,7 @@ The UI is for watching. It starts nothing. Closing it stops nothing, and opening
 
 The UI shows the work of one folder's project: the tree of agents, tasks and flow runs on the left, and the one you select on the right.
 
-**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, the tokens used, and the clock. It warns when the background helper is not running while something waits for it and, where there is room, names the command that starts it. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
+**The header** shows the folder, how many agent sessions are open, how many agents are working (and how many are queued), how many things wait for you, how many finished changes are not in your folder yet (`1 to merge`), the tokens used, and the clock. It warns when the background helper is not running while something waits for it and, where there is room, names the command that starts it. The `[ Setup ]` button at its right end opens [Setup](#setup). In a narrow window the header shortens or leaves out the less needed words; the button, what waits for you and the warning stay.
 
 In a folder where nothing has run yet, the UI says how to begin and which of your agent tools are ready.
 

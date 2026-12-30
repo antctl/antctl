@@ -717,18 +717,33 @@ interface ReviewFinding {
   code_location?: { absolute_file_path?: string; line_range?: { start?: number } };
 }
 
-/** The findings in the review's own last message, which is JSON; undefined when it isn't. */
+interface Verdict {
+  findings?: unknown;
+  overall_correctness?: unknown;
+  overall_explanation?: unknown;
+}
+
+/** The last JSON object in a review's words: a reviewer may write a sentence before it. */
+function verdictIn(text: string): Verdict | undefined {
+  for (let at = text.indexOf('{'); at >= 0; at = text.indexOf('{', at + 1)) {
+    try {
+      const said = JSON.parse(text.slice(at, text.lastIndexOf('}') + 1)) as Verdict;
+      if (Array.isArray(said.findings)) return said;
+    } catch {
+      // Not where it starts.
+    }
+  }
+  return undefined;
+}
+
+/** The findings in the review's own last message, which holds them as JSON; undefined when it doesn't. */
 function findingsIn(content: string): ReviewFinding[] | undefined {
   const line = content.split('\n').findLast((one) => one.includes('"task_complete"'));
   if (line === undefined) return undefined;
   try {
     const event = JSON.parse(line) as { payload?: { last_agent_message?: unknown } };
-    const said = JSON.parse(String(event.payload?.last_agent_message)) as {
-      findings?: unknown;
-      overall_correctness?: unknown;
-      overall_explanation?: unknown;
-    };
-    if (!Array.isArray(said.findings)) return undefined;
+    const said = verdictIn(String(event.payload?.last_agent_message));
+    if (!said || !Array.isArray(said.findings)) return undefined;
     // It may reject the change in its overall words alone: that is no pass.
     if (said.findings.length === 0 && said.overall_correctness === 'patch is incorrect') {
       const body =

@@ -1408,8 +1408,9 @@ export interface FileChange {
   /** The project the change belongs to (ADR-0018 point 1): a lesson's tag, for one. */
   project?: string;
   /**
-   * The `outside` change this one claims for `runs` (by its row number): recorded mid-turn,
-   * before the turn's action list showed the write (ADR-0029 point 3). Same content.
+   * The change this one claims for `runs` (by its row number): an `outside` one recorded mid-turn,
+   * before the turn's action list showed the write (ADR-0029 point 3), with the same content; or one
+   * recorded as another run's that worked in the same folder and didn't write it.
    */
   claims?: number;
   /** What the change is, when the caller knows better than the cache (a project folder's file). */
@@ -2866,9 +2867,28 @@ export class Ledger {
 
   /**
    * The file changes a run made (`antctl history --run`, DESIGN A6): the rows that count as its,
-   * alone or shared, oldest first.
+   * alone or shared, oldest first, without those another run claimed.
    */
   async runFileChanges(run: string): Promise<HistoryRow[]> {
+    const rows = this.fileRowsOf(run);
+    const claimed = this.claimedFrom(rows, run);
+    return rows.filter((row) => !claimed.has(row.seq));
+  }
+
+  /** The row numbers of a run's file changes `rows` that another run claimed. */
+  private claimedFrom(rows: readonly HistoryRow[], run: string): Set<number> {
+    if (rows.length === 0) return new Set();
+    const claims = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.claims') AS seq FROM history WHERE type = ? AND at >= ?
+           AND json_extract(body, '$.claims') IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM json_each(body, '$.runs') WHERE value = ?)`,
+      )
+      .all(FILE_CHANGED, rows[0]!.at, run);
+    return new Set(claims.map((row) => Number(row.seq)));
+  }
+
+  private fileRowsOf(run: string): HistoryRow[] {
     return this.db
       .prepare(
         `SELECT * FROM history WHERE type = ?
@@ -2953,18 +2973,31 @@ export class Ledger {
 
   /**
    * The files a run changed in its project's folder, as the harness added them to its end
-   * (P16 phase 2): undefined for a run that worked in no such folder.
+   * (P16 phase 2), without those another run claimed: undefined for a run that worked in no such folder.
    */
   async runFiles(run: string): Promise<RunFile[] | undefined> {
     const files = (this.runEndRow(run) as { files?: unknown } | undefined)?.files;
     if (!Array.isArray(files)) return undefined;
-    return files.filter(
+    const listed = files.filter(
       (file): file is RunFile =>
         typeof file === 'object' &&
         file !== null &&
         typeof (file as RunFile).path === 'string' &&
         typeof (file as RunFile).change === 'string',
     );
+    if (listed.length === 0) return listed;
+    const rows = this.fileRowsOf(run);
+    const claimed = this.claimedFrom(rows, run);
+    if (claimed.size === 0) return listed;
+    const names = (of: readonly HistoryRow[]): Set<string> =>
+      new Set(
+        of.map((row) =>
+          String((row.body as { path?: unknown }).path).replace(/^project:[^/]+\//, ''),
+        ),
+      );
+    const all = names(rows);
+    const kept = names(rows.filter((row) => !claimed.has(row.seq)));
+    return listed.filter((file) => kept.has(file.path) || !all.has(file.path));
   }
 
   /**

@@ -41,6 +41,7 @@ import { projectOfFolder } from '../sync/proposals.js';
 import { git, gitEnvOf, gitWhy } from '../worktrees/git.js';
 import { folderWithin } from '../files/folders.js';
 import { sizeText } from '../units.js';
+import { whoseChange, writesOfRuns } from '../outputs/outputs.js';
 
 export interface ChatHistoryDeps {
   /** The ledger as the harness. */
@@ -344,11 +345,19 @@ export class ChatHistory {
     }));
     // A file whose latest recorded version is this one already (e.g. an undo, recorded as yours)
     // isn't the main session's change.
+    // Another job in this folder may have been looked at first, and got this one's change.
     const fresh: FileChange[] = [];
-    for (const row of rows) {
-      const latest = (await ledger.fileChanges(row.path)).at(-1)?.body as
-        { hash?: unknown } | undefined;
-      if (latest === undefined || (latest.hash ?? null) !== row.hash) fresh.push(row);
+    const self = await ledger.run(run);
+    const mine = self && (await writesOfRuns(ledger, [self]));
+    for (const [at, row] of rows.entries()) {
+      const latest = (await ledger.fileChanges(row.path)).at(-1);
+      const same = latest && ((latest.body as { hash?: unknown }).hash ?? null) === row.hash;
+      const whose =
+        self && mine
+          ? await whoseChange(ledger, self, mine, inProject(changes[at]!.rel), latest)
+          : undefined;
+      if (typeof whose === 'object') fresh.push({ ...row, claims: whose.mine });
+      else if (!same || whose === 'both') fresh.push(row);
     }
     const writer = ledger.as(outsideCaller());
     for (let i = 0; i < fresh.length; i += BATCH) {

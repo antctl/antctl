@@ -953,6 +953,8 @@ export interface HeaderFacts {
   queued: number;
   /** What waits on you: questions to you, `you` steps, held runs, and ended jobs of yours. */
   waiting: number;
+  /** Done jobs whose change is not in your folder yet, but for those that wait on you already. */
+  toMerge: number;
   tokens: number;
 }
 
@@ -977,6 +979,7 @@ export function headerFacts(data: TreeData): HeaderFacts {
     working: parts.filter((n) => n.running).length,
     queued: parts.filter((n) => n.state === 'queued').length,
     waiting: data.nodes.filter(waitsNow).length,
+    toMerge: data.nodes.filter((n) => n.toMerge === true && !waitsNow(n)).length,
     tokens: parts.reduce((sum, n) => sum + ownTokens(n), 0),
   };
 }
@@ -1080,6 +1083,9 @@ export function headerLine(
               tone: f.waiting > 0 ? ('wait' as const) : ('muted' as const),
             },
           ]),
+      ...(f.toMerge > 0 && gone < 5
+        ? [{ t: `  ${f.toMerge} to merge`, tone: 'wait' as const }]
+        : []),
       ...(gone >= 4 ? warning : []),
       ...(gone >= 2 || fresh
         ? []

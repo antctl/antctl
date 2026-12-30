@@ -66,7 +66,7 @@ antctl assign --bare --lane codex/<model> --review built-in --task "Review what 
 
 `--reviews` needs no `--task`, and the reviewer sees only that job's change. When there is none, it says there is nothing to review. With `--bare` and no `--lane`, antctl picks the model as `second-opinion` does, except that it takes a full plan when no other is left. Your limits, grants and the companies a project allows hold.
 
-In a script: `agent('look at the sums', { who: 'claude-code/haiku', review: 'built-in' })` gives `{ pass, findings: [{ file, line, what }] }`.
+In a script: `agent('look at the sums', { who: 'claude-code/haiku', review: 'built-in' })` gives `{ pass, findings: [{ file, line, what }] }`, or `null` when the reviewer's answer can't be read, also after one more try.
 
 On one computer, a built-in review of a change of a dozen lines took 10 to 20 seconds: about 20,000 tokens on Codex, and 35,000 to 50,000 on Claude Code, most of them re-read from the cache.
 

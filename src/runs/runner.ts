@@ -1369,7 +1369,6 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       outcome.turns = turn;
       lastOutput = output;
       outcome.output = output;
-      if (request.afterTurn) await request.afterTurn(run, turn).catch(() => undefined);
       let parsed: ParsedTurn = { actions: [], refusals: [] };
       try {
         parsed = await call('parseTurn', [output], ParsedTurnSchema);
@@ -1422,6 +1421,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           ended: turnEnded,
         },
       });
+      // Once the turn's writes are on record: they tell whose a change in a shared folder is.
+      if (request.afterTurn) await request.afterTurn(run, turn).catch(() => undefined);
       under.show([...shown, turnLine(turn, `ended: ${turnEnded}`)], 'idle');
       await deps.watch?.turnEnded(run, turn, parsed.refusals);
       if (parsed.session !== undefined && outcome.session === undefined) {
@@ -1494,9 +1495,10 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     const textOf = async (output: TurnOutput): Promise<string | null> => {
       const look = request.look;
       if (look === undefined) return replyOf(output);
-      const text = look.reads
-        ? reviewReply(await keptReview(output), look, workDir)
-        : await replyOf(output);
+      const kept = look.reads ? await keptReview(output) : null;
+      // No answer at all, so the script's one more try starts afresh: this reviewer can't be asked again.
+      if (look.reads && look.form === 'script' && kept === null && !look.empty) return null;
+      const text = look.reads ? reviewReply(kept, look, workDir) : await replyOf(output);
       return text === null || text.trim() === '' ? text : saying(text, look);
     };
 
@@ -1911,7 +1913,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
       // 7. Still none: asked once more (`report_redos`), then stuck with the raw output kept.
       if (spent) return outOfPlan();
-      if (redos > 0) {
+      const unread = flow && request.look?.form === 'script' && request.look.reads;
+      if (redos > 0 && !unread) {
         redos--;
         message = flow
           ? followUpPrompt(
@@ -1924,9 +1927,11 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         kind = 'redo';
         continue;
       }
-      outcome.why = flow
-        ? `no answer I can read after the follow-up (${flowProblem?.why ?? 'missing'}); it's an error of step ${flow.step.id}`
-        : 'no valid report after asking again';
+      outcome.why = unread
+        ? "the reviewer's answer can't be read"
+        : flow
+          ? `no answer I can read after the follow-up (${flowProblem?.why ?? 'missing'}); it's an error of step ${flow.step.id}`
+          : 'no valid report after asking again';
       const raw = await ledger.putBlob(
         `${lastOutput?.stdout ?? ''}\n--- stderr ---\n${lastOutput?.stderr ?? ''}`,
       );

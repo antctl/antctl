@@ -1,10 +1,18 @@
 // How to take a task's change back, as commands that work for this task (P92 1.1).
 import { shortId } from '../cli/ids.js';
 import { handedIn } from '../host-api/handed-in.js';
-import { MERGE_EVENTS, type HistoryRow, type Ledger, type TaskRow } from '../ledger/ledger.js';
+import {
+  MERGE_EVENTS,
+  type HistoryRow,
+  type Ledger,
+  type RunRow,
+  type TaskRow,
+} from '../ledger/ledger.js';
 import { fixedJobs, mergeStandings } from '../merge/state.js';
+import { parseProjectPath } from '../history/store.js';
 import { COMMAND } from '../name.js';
 import { heldCopies } from './change.js';
+import { ownWrote, writesOfRuns, writesUnknown } from './outputs.js';
 
 export interface TaskUndo {
   /** The commands, in the order to run them; empty when nothing of yours changed or nothing can undo it. */
@@ -26,6 +34,26 @@ export function standingChange(rows: readonly HistoryRow[]): HistoryRow | undefi
     at = undone - 1;
   }
   return undefined;
+}
+
+/**
+ * A run's file changes, apart: `own` it surely made, and `unsure`, files in the project's folder that changed
+ * while it ran and that neither its actions nor its report name. Those may be yours or another job's.
+ */
+export async function sureChanges(
+  ledger: Ledger,
+  run: RunRow,
+  changes: readonly HistoryRow[],
+): Promise<{ own: HistoryRow[]; unsure: HistoryRow[] }> {
+  if (changes.length === 0 || writesUnknown(run)) return { own: [...changes], unsure: [] };
+  const writes = await writesOfRuns(ledger, [run]);
+  const own: HistoryRow[] = [];
+  const unsure: HistoryRow[] = [];
+  for (const row of changes) {
+    const named = parseProjectPath(String((row.body as { path?: unknown }).path));
+    (named && !ownWrote(writes, named.rel) ? unsure : own).push(row);
+  }
+  return { own, unsure };
 }
 
 /** Whether every file of a run's `changes` is back to what it was before the run. */
@@ -80,6 +108,7 @@ export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
   }
   const commands: string[] = [];
   let undone = false;
+  let look: string | undefined;
   // A fix that worked in your folder too goes back first: it may have changed the same lines.
   const later = fixedBy?.done ? [fixedBy.task, ...(await fixedJobs(ledger, fixedBy.task))] : [];
   const runs = [];
@@ -89,11 +118,17 @@ export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
   for (const run of runs) {
     const changes = await ledger.runFileChanges(run.id);
     if (changes.length === 0) continue;
-    if (await takenBack(ledger, changes)) {
+    const { own, unsure } = await sureChanges(ledger, run, changes);
+    if (await takenBack(ledger, own.length > 0 ? own : unsure)) {
       undone = true;
       continue;
     }
-    commands.push(`${COMMAND} history --run ${shortId(run.id)} --undo`);
+    // Nothing is surely its own: no command that could take back an edit of yours.
+    if (own.length > 0) commands.push(`${COMMAND} history --run ${shortId(run.id)} --undo`);
+    else look = `${COMMAND} history --run ${shortId(run.id)}`;
+  }
+  if (commands.length === 0 && look !== undefined) {
+    return { commands, none: `nothing shows this job wrote it; to look: ${look}` };
   }
   return { commands, ...(undone && commands.length === 0 ? { undone: true as const } : {}) };
 }

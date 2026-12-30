@@ -157,9 +157,7 @@ function yoursLines(result: TaskResult, width: number): string[] {
   const out: string[] = [];
   const undoLines = (): string[] => [
     ...result.undo.flatMap((command) => row('undo', [command], width)),
-    ...(result.noUndo === null
-      ? []
-      : row('undo', wordsOf(`not possible: ${result.noUndo}`), width)),
+    ...(result.noUndo === null ? [] : row('undo', wordsOf(`none: ${result.noUndo}`), width)),
   ];
   const fix = result.fixedBy;
   const by = fix ? shortId(fix.task) : '';

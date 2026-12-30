@@ -317,6 +317,8 @@ export function topFor(
   height: number,
 ): number {
   let t = Math.max(0, Math.min(top, Math.max(0, heights.length - 1)));
+  // The row is gone, e.g. just hidden: the window stays where it is.
+  if (at < 0) return t;
   if (at < t) return at;
   const used = (): number => heights.slice(t, at + 1).reduce((a, b) => a + b, 0);
   while (t < at && used() > height) t++;

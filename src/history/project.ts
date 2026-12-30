@@ -22,6 +22,7 @@ import {
   hasBlob,
   hashFile,
   keepSeen,
+  parseProjectPath,
   projectFilePath,
   putBlob,
   readSeen,
@@ -32,6 +33,7 @@ import {
 } from './store.js';
 import { foldCase, folderKey } from '../files/folders.js';
 import { sizeText } from '../units.js';
+import { whoseChange, writesOfRuns } from '../outputs/outputs.js';
 
 /** Records at most this many changes per transaction (may change). */
 export const BATCH = 200;
@@ -311,7 +313,8 @@ function stored(home: string, seen: Seen | undefined): string | null | false {
 
 /**
  * Records what the run changed in the folder since `start` (P16 phase 2): each file changed, added
- * or removed, as the run's (it held the folder), with its versions in the store; the list.
+ * or removed, as the run's, with its versions in the store; the list. What only another run in the
+ * folder shows it wrote is left to that one.
  */
 export async function endFolder(
   ledger: Ledger,
@@ -373,11 +376,25 @@ export async function endFolder(
     });
     files.push({ path: rel, change: 'deleted', undoable: before !== false });
   }
-  const writer = ledger.as(outsideCaller());
-  for (let i = 0; i < changes.length; i += BATCH) {
-    await writer.recordFiles(changes.slice(i, i + BATCH));
+  const self = await ledger.run(by.run);
+  const mine = self && changes.length > 0 ? await writesOfRuns(ledger, [self]) : undefined;
+  const others = new Set<string>();
+  const own: FileChange[] = [];
+  for (const change of changes) {
+    const { rel } = parseProjectPath(change.path)!;
+    const latest = (await ledger.fileChanges(change.path)).at(-1);
+    const same = latest && ((latest.body as { hash?: unknown }).hash ?? null) === change.hash;
+    const whose = self && mine ? await whoseChange(ledger, self, mine, rel, latest) : undefined;
+    if (whose === 'theirs' && same) others.add(rel);
+    else own.push(typeof whose === 'object' ? { ...change, claims: whose.mine } : change);
   }
-  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const writer = ledger.as(outsideCaller());
+  for (let i = 0; i < own.length; i += BATCH) {
+    await writer.recordFiles(own.slice(i, i + BATCH));
+  }
+  return files
+    .filter((file) => !others.has(file.path))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /** The files a run changed, as one line for a report or a prompt (at most `max` named). */
