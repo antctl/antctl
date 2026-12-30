@@ -184,6 +184,55 @@ export function writtenIn(source: string): Written | undefined {
   return out;
 }
 
+/** One step as a script writes it: a call that does work, wherever it stands. */
+export interface WrittenStep {
+  call: 'agent' | 'open' | 'cmd' | 'part' | 'merge';
+  /** What it is given first, as written: two that differ are worded differently. */
+  code: string;
+  /** The same as text, when it is a plain literal or constant. */
+  text?: string;
+  /** Its `label`, as text when that is plain, else as written. */
+  label?: string;
+  /** Has its tool's reviewer look at the change. */
+  review: boolean;
+}
+
+/** The script's steps in the order written; undefined when its code can't be read. */
+export function stepsIn(source: string): WrittenStep[] | undefined {
+  const read = source.length > LARGEST ? undefined : scan(source);
+  if (read === undefined) return undefined;
+  const { visible } = read;
+  const texts = textsOf(constantsOf(read));
+  const calling = ['agent', 'open', 'cmd', 'part', 'merge'] as const;
+  const own = new Set(calling.filter((name) => declares(read, name)));
+  const asked = new RegExp(`(?<![\\w$.])(${calling.join('|')})\\s*\\(`, 'g');
+  const out: WrittenStep[] = [];
+  for (const match of visible.matchAll(asked)) {
+    const call = match[1] as WrittenStep['call'];
+    const open = match.index + match[0].length - 1;
+    if (own.has(call) || !calls(visible, open, call)) continue;
+    const given = listAt(visible, open)?.items;
+    const first = given?.[0];
+    if (given === undefined || first === undefined) continue;
+    const object = given[OPTIONS_AT[call]!];
+    const keys =
+      object === undefined || visible[object.start] !== '{'
+        ? []
+        : (listAt(visible, object.start)?.items.map((item) => keyAt(read, item)) ?? []);
+    const value = keys.find((one) => one?.key === 'label')?.value;
+    const text = textAt(read, first, texts);
+    const label = value && (textAt(read, value, texts) ?? read.bare.slice(value.start, value.end));
+    out.push({
+      call,
+      code: read.bare.slice(first.start, first.end),
+      ...(text === undefined ? {} : { text }),
+      ...(label === undefined ? {} : { label }),
+      review: keys.some((one) => one?.key === 'review'),
+    });
+  }
+  return out;
+}
+
 /**
  * Each name in plain sight, for showing: also a `who` in a list or an object that a call is given
  * later, but never words in a text. A script that can't be told apart is searched as it is written.

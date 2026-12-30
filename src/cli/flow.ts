@@ -36,6 +36,7 @@ import { givenAt, type StepGiven } from '../flows/step-gets.js';
 import { keptOutputFile } from '../flows/live-output.js';
 import { waitsUntil, type ScriptCall } from '../flows/script/calls.js';
 import { INLINE_MAX_BYTES, schemaJson, schemaLines, type Finding } from '../flows/schema.js';
+import type { PlanChange } from '../flows/script/changes.js';
 import { plainCode } from '../flows/script/constants.js';
 import { checkScript, formOf, headerOf } from '../flows/script/header.js';
 import { partLine, partsFor } from '../flows/script/parts.js';
@@ -47,10 +48,12 @@ import {
   type FlowState,
   type Ledger,
   type RunRow,
+  type ScriptState,
   type SessionRow,
   type TaskRow,
 } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
+import { unifiedDiff } from '../history/diff.js';
 import { COMMAND } from '../name.js';
 import { splitOf } from '../scorecard/cost.js';
 import { tokensAmount, tokensPhrase, tokensText } from '../scorecard/tokens.js';
@@ -924,6 +927,8 @@ interface RunView {
   /** A script's lines for whoever watches, how its plan was changed, and what it returned (P74). */
   said: string[];
   changed: string[];
+  /** What its changed plan did to the steps, when the plan was changed. */
+  planChange?: PlanChange & { command: string };
   result: string | null;
   /** The run's `--budget`, when it has one. */
   budget?: { limit: number; used: number };
@@ -1005,6 +1010,35 @@ async function leadName(
         ? `${model}, in place of ${asked}`
         : `${asked} on ${model}`;
   return { asked, named };
+}
+
+const diffCommand = (run: string): string =>
+  `${COMMAND} flow output ${shortId(run)} --script --diff`;
+
+/** The script a run was started with: the one its first change replaced; undefined when not kept. */
+async function firstScript(ledger: Ledger, script: ScriptState): Promise<string | undefined> {
+  const from = script.edits.find((one) => one.patch.how !== undefined)?.patch.from;
+  return typeof from === 'string' ? ledger.flowSource(script.run.flow, from) : script.source;
+}
+
+/** What a changed plan did to the steps, in words and as fields; undefined when nobody changed it. */
+async function planOf(
+  ledger: Ledger,
+  script: ScriptState,
+): Promise<{ text: string; fields: PlanChange & { command: string } } | undefined> {
+  if (!script.edits.some((one) => one.patch.how !== undefined)) return undefined;
+  const { changeText, planChange } = await import('../flows/script/changes.js');
+  const first = await firstScript(ledger, script);
+  // A step that ran to an end, whatever it answered: leaving it out of a new script drops nothing.
+  const done = script.calls
+    .filter((one) => one.answer !== null && !['dropped', 'error', 'blocked'].includes(one.answer))
+    .map((one) => one.call);
+  // A script no longer kept is read as one that can't be read.
+  const change = planChange(first ?? '`', script.source, done);
+  return {
+    text: first === script.source ? 'the script is as it was started' : changeText(change),
+    fields: { ...change, command: diffCommand(script.run.id) },
+  };
 }
 
 /** A flow run's picture: its entries with their state, answer, cost and outputs. */
@@ -1091,12 +1125,15 @@ async function viewOf(
   const cost = tokensPhrase(money.tokens);
   const script = await ledger.scriptState(run.id);
   const changed: string[] = [];
+  // What the script it goes by now does to the steps of the one it was started with.
+  const plan = script === undefined ? undefined : await planOf(ledger, script);
+  const last = script?.edits.filter((one) => one.patch.how !== undefined).at(-1);
   for (const one of script?.edits ?? []) {
     const { how, why, decision, problem, lead } = one.patch as Record<string, string | undefined>;
     const who = lead === undefined ? undefined : await leadName(ledger, flow, lead);
     if (how !== undefined) {
       changed.push(
-        `plan changed by ${who?.named ?? one.by}${how === 'repair' ? ' (repaired, what was done is kept)' : ' (goes on from there)'}${why ? `: ${why}` : ''}; the script now: ${COMMAND} flow output ${shortId(run.id)} --script`,
+        `plan changed by ${who?.named ?? one.by}${how === 'repair' ? ' (repaired, what was done is kept)' : ' (goes on from there)'}${why ? `: ${one === last ? why.replace(/\.\s*$/, '') : why}` : ''}${one === last && plan !== undefined ? `; ${plan.text}` : ''}; what changed: ${diffCommand(run.id)}`,
       );
     } else if (decision !== undefined) {
       const other = who === undefined || who.named === who.asked ? '' : ` (${who.named})`;
@@ -1116,6 +1153,7 @@ async function viewOf(
     status: await runStatus(ledger, run),
     said: outputs.filter((one) => one.name === 'log').map((one) => one.value),
     changed,
+    ...(plan === undefined ? {} : { planChange: plan.fields }),
     result:
       script === undefined
         ? null
@@ -1221,7 +1259,7 @@ const showCommand: CommandSpec = {
       });
       if (ctx.json) {
         ctx.io.stdout(
-          `${JSON.stringify({ ...view.run, status: view.status, cost: view.cost, budget: view.budget, entries: view.entries, ...(view.run.driver === 'script' ? { said: view.said, changed: view.changed, result: view.result } : {}) })}\n`,
+          `${JSON.stringify({ ...view.run, status: view.status, cost: view.cost, budget: view.budget, entries: view.entries, ...(view.run.driver === 'script' ? { said: view.said, changed: view.changed, ...(view.planChange ? { planChange: view.planChange } : {}), result: view.result } : {}) })}\n`,
         );
         return;
       }
@@ -1861,17 +1899,35 @@ const outputCommand: CommandSpec = {
         '--raw <step>',
         'instead, the raw reply a stuck run of this step kept, or what its command printed',
       )
-      .option('--script', 'instead, the script the run goes by now');
+      .option('--script', 'instead, the script the run goes by now')
+      .option('--diff', 'with --script: what changed since the script the run was started with');
   },
   async run(ctx, args, options) {
     await guarded(ctx, async () => {
+      if (options.diff === true && options.script !== true) {
+        throw new UsageError('--diff goes with --script', {
+          fix: `\`${COMMAND} flow output <run> --script --diff\``,
+        });
+      }
       if (options.script === true) {
         const source = await withReadLedger(ctx, async (ledger) => {
           const run = await runOf(ctx, ledger, String(args[0]));
           const state = await ledger.scriptState(run.id);
           if (!state)
             throw new UsageError(`flow run ${shortId(run.id)} goes by a file of steps, no script`);
-          return state.source;
+          if (options.diff !== true) return state.source;
+          const first = await firstScript(ledger, state);
+          if (first === undefined) {
+            throw new UsageError(
+              `the script flow run ${shortId(run.id)} was started with is no longer kept`,
+            );
+          }
+          if (first === state.source) {
+            return `nothing changed: flow run ${shortId(run.id)} goes by the script it was started with`;
+          }
+          return ['--- started with', '+++ goes by now', ...unifiedDiff(first, state.source)].join(
+            '\n',
+          );
         });
         ctx.io.stdout(source.endsWith('\n') ? source : `${source}\n`);
         return;

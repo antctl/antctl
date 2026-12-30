@@ -12177,6 +12177,14 @@ export class Ledger {
     };
   }
 
+  /** The source recorded for one version of a flow; undefined when it is no longer kept. */
+  async flowSource(flow: string, hash: string): Promise<string | undefined> {
+    const blob = this.db
+      .prepare('SELECT blob FROM flow_versions WHERE flow = ? AND hash = ?')
+      .get(flow, hash)?.blob;
+    return typeof blob === 'string' && blob !== '' ? blob : undefined;
+  }
+
   /**
    * What came of a replay, in one write: the new calls entered, the script's lines kept, and the
    * run ended or held. Nothing when the run moved on meanwhile (another script, stopped).
