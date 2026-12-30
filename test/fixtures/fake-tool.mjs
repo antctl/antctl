@@ -54,12 +54,14 @@ const keepEnv = () => {
 };
 // The status it reports: `fake:status=<status>` in its first prompt, kept with its session.
 let status = 'done';
+// The outputs it names: `fake:outputs=<list>` to the end of its line.
+let outputs = 'none';
 let late;
 const reportText = () =>
   [
     `STATUS: ${status}`,
     'SUMMARY: check passed',
-    'OUTPUTS: none',
+    `OUTPUTS: ${outputs}`,
     'UNSURE: none',
     'NEXT: none',
   ].join('\n');
@@ -70,7 +72,7 @@ const DONE = (summary) => [
   '--summary',
   summary,
   '--outputs',
-  'none',
+  outputs,
   '--unsure',
   'none',
   '--next',
@@ -243,8 +245,9 @@ process.stdin.on('end', () => {
     const file = path.join(sessions, `${session}.json`);
     const kept = resumed && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
     status = /fake:status=([a-z-]+)/.exec(input)?.[1] ?? kept.status ?? 'done';
+    outputs = /fake:outputs=(.+)$/m.exec(input)?.[1]?.trim() ?? kept.outputs ?? 'none';
     late = /fake:late=([A-Za-z0-9._-]+)/.exec(input)?.[1] ?? kept.late;
-    writeFileSync(file, JSON.stringify({ session, mode, status, late }));
+    writeFileSync(file, JSON.stringify({ session, mode, status, late, outputs }));
     // Every prompt it was given, for the tests to read, beside its sessions (cleanup leaves it).
     const inputs = path.join(path.dirname(sessions), 'fake-inputs');
     mkdirSync(inputs, { recursive: true });
@@ -401,8 +404,6 @@ ${contextText}`;
       emit({ type: 'final', text: `Here is my report.\n\n${reportText()}` });
       break;
     case 'report': {
-      // `fake:outputs=<list>` to the end of its line: the outputs it hands in (P11 phase 4).
-      const outputs = /fake:outputs=(.+)$/m.exec(input)?.[1]?.trim() ?? 'none';
       const result = report([
         '--status',
         'done',

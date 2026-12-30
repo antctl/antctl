@@ -274,10 +274,10 @@ describe('the cycle, pokes and stopping (ADR-0026, FR-11.26, FR-11.27)', () => {
     expect(stop.actor).toBe('local');
     expect(stop.body).toMatchObject({ run: run.id, reason: 'stopped', stop: 'task', by: 'you' });
     expect((await f.ledger.inbox('you')).some((item) => item.task === id)).toBe(true);
-    // A task that hasn't started goes to its assigner at once.
+    // A task that hasn't started has nothing to decide: it is dropped (P92).
     await ok(f.home, ['stop', '--all']);
     const waiting = await task(f);
-    expect(await ok(f.home, ['stop', waiting])).toMatch(/hadn't started; it is awaiting-assigner/);
+    expect(await ok(f.home, ['stop', waiting])).toMatch(/hadn't started; it is dropped/);
     await ok(f.home, ['resume']);
   });
 

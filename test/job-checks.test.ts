@@ -62,7 +62,7 @@ describe("a job's own check (FR-10.33)", () => {
     expect(await shown(f, id)).toContain('state: done, check passed: `node ok.mjs`');
     const wait = await cli(f.home, ['wait', id.slice(-8)]);
     expect(wait.code).toBe(0);
-    expect(wait.stdout).toContain('is done, check passed: `node ok.mjs`');
+    expect(wait.stdout).toMatch(/^checked {3}node ok\.mjs passed$/m);
     expect(wait.stdout).not.toContain('verified');
     expect(await ok(f.home, ['stats'])).toContain('checked: 1 passed');
   });

@@ -34,7 +34,7 @@ import { amount } from '../scorecard/cost.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { checkedOf, checkedWords, type Checked } from '../reports/checked.js';
 import { startFailed } from '../runs/start-failed.js';
-import { beforeOf, type CheckBefore } from '../runs/check-before.js';
+import { beforeOf, type CheckBefore } from '../runs/check-said.js';
 import { shortId } from './ids.js';
 import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';

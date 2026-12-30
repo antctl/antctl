@@ -12,8 +12,15 @@ import { readTextFile } from '../files/text.js';
 import { FLOW_EVENTS, type Ledger } from '../ledger/ledger.js';
 import { COMMAND } from '../name.js';
 import { parseFlow } from './parse.js';
-import { headerOf } from './script/header.js';
 import { flowSchedule, type FlowSchedule } from './when.js';
+
+/** The schedule in a flow's file. A script says it at its top: `// starts: 0 7 * * 1-5 in shop` (P74). */
+async function scheduleIn(file: string, text: string): Promise<FlowSchedule | undefined> {
+  if (!file.endsWith('.js')) return flowSchedule(parseFlow(text, file).flow['when']);
+  // Reading a script brings the whole check of flows with it, so only when there is one.
+  const { headerOf } = await import('./script/header.js');
+  return flowSchedule(headerOf(text).header.starts);
+}
 
 /** What a flow's schedule counts from, and what it did last. */
 interface Kept {
@@ -92,10 +99,7 @@ export async function startScheduledFlows(
       }
       continue;
     }
-    // A script says it at its top: `// starts: 0 7 * * 1-5 in shop` (P74).
-    const one = flowSchedule(
-      file.endsWith('.js') ? headerOf(text).header.starts : parseFlow(text, file).flow['when'],
-    );
+    const one = await scheduleIn(file, text);
     if (!one) continue;
     const keep = async (state: Omit<Kept, 'key'>): Promise<void> =>
       ledger.setCursor(cursorOf(name), JSON.stringify({ key: keyOf(one), ...state }));
@@ -152,9 +156,7 @@ export async function nextScheduledFlow(
     const name = file.replace(/\.(toml|js)$/, '');
     try {
       const text = await readTextFile(path.join(folder, file));
-      const one = flowSchedule(
-        file.endsWith('.js') ? headerOf(text).header.starts : parseFlow(text, file).flow['when'],
-      );
+      const one = await scheduleIn(file, text);
       const next = one ? await nextFlowStart(ledger, name, one, now) : undefined;
       if (next && (!first || next.at < first.at)) first = { name, ...next };
     } catch {

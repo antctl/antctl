@@ -37,7 +37,7 @@ import { readLanes } from '../lanes/lanes-file.js';
 import { planShort, readPlanStates } from '../quota/plan-words.js';
 import { cappedWait, type CappedWait } from '../quota/wait.js';
 import { startFailed } from '../runs/start-failed.js';
-import { beforeOf } from '../runs/check-before.js';
+import { beforeOf } from '../runs/check-said.js';
 import { familyName, ownTool, toolName } from '../setup/words.js';
 import { mergeStandings, type Standing } from '../merge/state.js';
 import { worktreeDir } from '../worktrees/worktrees.js';

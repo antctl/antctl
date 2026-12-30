@@ -32,10 +32,7 @@ import {
 import { assignmentProblems, type AssignmentDeps, type AssignmentProblem } from './assignment.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { heldLimits } from '../limits/check-data.js';
-import { mergeStateOf, fixedJobs } from '../merge/state.js';
-import { heldCopies } from '../outputs/change.js';
 import { MERGE_EVENTS } from '../ledger/ledger.js';
-import { verdictOf } from '../review/verdict.js';
 import {
   authorOf,
   hasSpare,
@@ -49,7 +46,8 @@ import {
   saidFull,
 } from '../lanes/pick.js';
 import { isCapped } from '../lanes/caps.js';
-import { capVerdict, outText, planWait } from '../quota/wait.js';
+import { capVerdict } from '../quota/capped.js';
+import { outText, planWait } from '../quota/wait.js';
 import type { OwnSetup } from '../own/setting.js';
 import { askedOf, fallbackSaid, saidOf, type FallbackValue } from '../lanes/fallback.js';
 import { reviewLaneLines, reviewLanes, type ReviewLanes } from '../lanes/review.js';
@@ -194,7 +192,9 @@ export async function checkWorktreeChoice(
  * merge went there.
  */
 export async function fixWorktree(ledger: Ledger, task: string): Promise<string | undefined> {
+  const { heldCopies } = await import('../outputs/change.js');
   if ((await heldCopies(ledger, task)).length === 0) return undefined;
+  const { mergeStateOf } = await import('../merge/state.js');
   if ((await mergeStateOf(ledger, task)) !== 'merged') return `on:${task}`;
   const merged = (await ledger.history({ type: MERGE_EVENTS.merged }))
     .filter((row) => (row.body as { task?: unknown }).task === task)
@@ -376,8 +376,10 @@ async function reviewPart(ledger: Ledger, choice: ReviewChoice, builtIn: boolean
  * latest round first; and, while it isn't merged, that its copy holds the first job's change too.
  */
 async function foundBefore(ledger: Ledger, task: string): Promise<string[]> {
+  const { fixedJobs, mergeStateOf } = await import('../merge/state.js');
   const fixed = await fixedJobs(ledger, task);
   if (fixed.length === 0) return [];
+  const { verdictOf } = await import('../review/verdict.js');
   const lines: string[] = [];
   const holds =
     (await mergeStateOf(ledger, task)) !== 'merged' &&

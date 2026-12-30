@@ -10,7 +10,7 @@ import { Ledger } from '../src/ledger/ledger.js';
 import { finishedGit, finishedIn, git, ledgerEnd, withGit } from './p30-helpers.js';
 
 describe('the next line of a finished task (FR-12.35, P30 point 1)', () => {
-  it('wait and task end with `next: antctl diff <short> · antctl merge <short>`, and say "gone" nowhere', async () => {
+  it('wait and task say how to merge it on the card, `task` ends with the next line, and "gone" is nowhere', async () => {
     const f = await finishedGit();
     for (const argv of [
       ['wait', f.short],
@@ -18,8 +18,13 @@ describe('the next line of a finished task (FR-12.35, P30 point 1)', () => {
     ]) {
       const result = await withGit(f.home, argv);
       expect(result.code, result.stderr).toBe(0);
-      const last = result.stdout.trimEnd().split('\n').at(-1);
-      expect(last).toBe(`  next: antctl diff ${f.short} · antctl merge ${f.short}`);
+      expect(result.stdout).toContain(
+        `yours?    not in your folder yet: antctl merge ${f.short}\n`,
+      );
+      if (argv[0] === 'task') {
+        const last = result.stdout.trimEnd().split('\n').at(-1);
+        expect(last).toBe(`  next: antctl diff ${f.short} · antctl merge ${f.short}`);
+      }
       expect(result.stdout.toLowerCase()).not.toContain('gone');
     }
     for (const argv of [['outputs', f.short], ['status'], ['inbox'], ['wait', f.short, '--json']]) {
@@ -39,7 +44,8 @@ describe('the next line of a finished task (FR-12.35, P30 point 1)', () => {
     ]) {
       const text = (await withGit(f.home, argv)).stdout;
       expect(text).not.toMatch(/^\s*next:/m);
-      expect(text).toMatch(/^\s*merge: merged$/m);
+      expect(text).toMatch(/^yours\? {4}merged into your folder$/m);
+      expect(text).toContain(`undo      antctl undo ${f.short}\n`);
     }
     const json = JSON.parse((await withGit(f.home, ['wait', f.short, '--json'])).stdout) as {
       next: string;
@@ -97,7 +103,7 @@ describe('a result file whose copy of the folder is removed (FR-12.35, FR-12.34,
     const f = await finishedGit();
     const text = (await withGit(f.home, ['outputs', f.short])).stdout;
     expect(text).toContain(
-      `not in your folder yet; \`antctl outputs ${f.short} SUMMARY.md\` prints it`,
+      `its copy was removed; \`antctl outputs ${f.short} SUMMARY.md\` prints it`,
     );
   });
 

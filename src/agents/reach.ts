@@ -20,7 +20,7 @@ const RULE_LINE = `for a rule every agent follows: \`${COMMAND} rule add everyon
 
 /** The whole of it in one line, for `doctor --verbose`'s details. */
 export function reachDetails(): string {
-  return `${REACH_LINE}; ${SETTINGS_LINE}; to give a job less: \`--tools read\`, \`edit\` or \`shell\`; ${RULE_LINE}`;
+  return `${REACH_LINE}; ${SETTINGS_LINE}; to give a job less: \`--tools read\`, \`edit\` or \`shell\`; to cap what a project spends: \`${COMMAND} limit set <project> budget <percent>\`; ${RULE_LINE}`;
 }
 
 /** How a project is told to use a file with rules above its folder, which no agent gets. */

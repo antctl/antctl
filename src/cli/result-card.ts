@@ -5,7 +5,7 @@ import path from 'node:path';
 import { clashWords, fixCommands } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import type { Checked } from '../reports/checked.js';
-import type { CheckBefore } from '../runs/check-before.js';
+import type { CheckBefore } from '../runs/check-said.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { shortId } from './ids.js';
 import type { TaskResult } from './task-result.js';

@@ -65,7 +65,7 @@ describe('everyday output uses plain words (FR-15.33, P30 point 3)', () => {
 
   it('commands in hints stay as typed: `antctl merge <short>` runs as printed (FR-15.33)', async () => {
     const f = await finishedGit({ file: 'price.js', content: 'new\n' });
-    const next = (await said(f.home, ['wait', f.short])).match(/^ {2}next: (.+)$/m)![1]!;
+    const next = (await said(f.home, ['task', f.short])).match(/^ {2}next: (.+)$/m)![1]!;
     const merge = next.split(' · ').find((one) => one.startsWith('antctl merge'))!;
     expect(merge).toBe(`antctl merge ${f.short}`);
     expect((await withGit(f.home, merge.split(' ').slice(1))).code).toBe(0);

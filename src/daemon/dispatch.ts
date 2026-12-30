@@ -39,7 +39,8 @@ import { PRIORITIES, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, parallelInput } from '../limits/check-data.js';
 import { checkReset } from '../quota/pools.js';
-import { capVerdict, planWait } from '../quota/wait.js';
+import { capVerdict } from '../quota/capped.js';
+import { planWait } from '../quota/wait.js';
 import { HANDOVER_PROMPT, keptOfTask, keptWait, noteRenewal, renewalDue } from '../runs/kept.js';
 import { wakeRested } from '../runs/rest.js';
 import {

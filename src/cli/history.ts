@@ -640,6 +640,7 @@ export const historyCommand: CommandSpec = {
     const settings = await ctx.settings();
     const home = ctx.home.dir;
     await ledgerFor(ctx, undoRef === undefined, async (ledger) => {
+      if (undoRef !== undefined) ledger.onlyYou('history --undo');
       if (runArg !== undefined) {
         const run = await resolveId(ledger, 'run', runArg);
         const visible = await visibleFor(ledger, home);

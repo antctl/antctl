@@ -74,7 +74,8 @@ export async function writesOfRuns(
     const cwd = named.length > 0 ? await ledger.runCwd(id) : undefined;
     if (cwd === undefined) continue;
     for (const one of named) {
-      const file = plainPath(one.value);
+      // One it says it removed or moved is its doing too.
+      const file = plainPath(one.value, true);
       const inside = file === undefined ? undefined : pathIn(cwd, path.resolve(cwd, file));
       if (inside !== undefined && inside !== '') out.project.push(inside);
     }
@@ -143,10 +144,10 @@ const GONE_ON_PURPOSE = /\b(?:remov|delet|gone|renam|moved)/i;
  * `notes.md (the summary)`. None when it isn't one plain path (a pattern, a list, a file gone on
  * purpose), since then nobody can tell whether it should be there.
  */
-function plainPath(value: string): string | undefined {
+function plainPath(value: string, goneToo = false): string | undefined {
   const text = value.trim();
   const note = /^(.*?)\s+[(–—-]\s*(.*)$/s.exec(text);
-  if (note && GONE_ON_PURPOSE.test(note[2]!)) return undefined;
+  if (!goneToo && note && GONE_ON_PURPOSE.test(note[2]!)) return undefined;
   const named = (note?.[1] ?? text).replace(/^[`'"]|[`'"]$/g, '').trim();
   return named === '' || /[*?<>|\n]|, |\.\.\./.test(named) ? undefined : named;
 }

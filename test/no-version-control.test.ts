@@ -334,7 +334,11 @@ describe('file history of a run in a folder without version control (FR-12.29, F
 
   it('undoes one file of a run, then the whole run, yours only, each undo a change', async () => {
     const f = await fleet();
-    const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:rm=b.txt fake:touch=c.txt');
+    // The fake tool shows no action for what it writes: its report names the files.
+    const id = await give(
+      f,
+      'go fake:status=done fake:touch=a.txt fake:rm=b.txt fake:touch=c.txt\nfake:outputs=file a.txt; file b.txt (removed); file c.txt',
+    );
     const result = await run(f, id);
     expect(result.outcome?.reason, result.refused).toBe('report');
     const runId = result.run.id.slice(-8);
@@ -374,7 +378,10 @@ describe('file history of a run in a folder without version control (FR-12.29, F
 
   it('says once, and refuses nothing, when an agent works in the folder now', async () => {
     const f = await fleet();
-    const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:touch=c.txt');
+    const id = await give(
+      f,
+      'go fake:status=done fake:touch=a.txt fake:touch=c.txt\nfake:outputs=file a.txt; file c.txt',
+    );
     const result = await run(f, id);
     const runId = result.run.id.slice(-8);
     const start = async (cwd: string): Promise<{ task: string; run: string }> => {
@@ -403,7 +410,10 @@ describe('file history of a run in a folder without version control (FR-12.29, F
 
   it('leaves a file you edited since the run, and undoes it with --over-my-edits', async () => {
     const f = await fleet();
-    const id = await give(f, 'go fake:status=done fake:touch=a.txt fake:rm=b.txt');
+    const id = await give(
+      f,
+      'go fake:status=done fake:touch=a.txt fake:rm=b.txt\nfake:outputs=file a.txt; file b.txt (removed)',
+    );
     const result = await run(f, id);
     expect(result.outcome?.reason, result.refused).toBe('report');
     const runId = result.run.id.slice(-8);
@@ -426,7 +436,10 @@ describe('file history of a run in a folder without version control (FR-12.29, F
 
   it("lists a file over the size cap but can't undo it", async () => {
     const f = await fleet();
-    const id = await give(f, 'go fake:status=done fake:rm=big.bin');
+    const id = await give(
+      f,
+      'go fake:status=done fake:rm=big.bin\nfake:outputs=file big.bin (removed)',
+    );
     const result = await run(f, id);
     expect(result.outcome?.reason, result.refused).toBe('report');
     expect((await f.ledger.report(result.run.id))?.files).toEqual([

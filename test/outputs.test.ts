@@ -193,7 +193,7 @@ describe('task outputs (FR-12.18)', () => {
     // P30 point 1: never "gone"; a file in a removed worktree is read from its commit.
     expect(listed).not.toContain('gone:');
     expect(listed).toContain(
-      `not in your folder yet; \`antctl outputs ${removed.slice(-8)} src/old.ts\` prints it`,
+      `its copy was removed; \`antctl outputs ${removed.slice(-8)} src/old.ts\` prints it`,
     );
     expect(listed).toContain('tests 3 passed');
     // With no argument, the latest outputs; by type.

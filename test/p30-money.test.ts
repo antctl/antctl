@@ -21,14 +21,6 @@ async function emptyShop(): Promise<{ home: string; repo: string }> {
   return { home, repo };
 }
 
-/** Gives the plan ana's model runs on a window of a known size, which a budget can hold. */
-function sizedPlan(home: string): void {
-  appendFileSync(
-    path.join(home, 'lanes.toml'),
-    '\n[pools.claude-plan]\nspare_threshold = 70\n\n[[pools.claude-plan.windows]]\nperiod = "5h"\nsource = "default"\nquota_estimate = 1000000\n',
-  );
-}
-
 /** Gives ana a job in `project`; its text (stdout, then stderr). */
 async function give(home: string, project: string, extra: string[] = []): Promise<string> {
   const result = await withGit(home, [
@@ -44,54 +36,23 @@ async function give(home: string, project: string, extra: string[] = []): Promis
   return `${result.stdout}\n${result.stderr}`;
 }
 
-describe('the reach line is said once per folder, naming the job’s tool (FR-07.14, P30 point 5)', () => {
-  it('the first job says it for Claude Code, the second in that folder does not, and status never does', async () => {
+describe('the reach line is said once per folder (FR-07.14, P30 point 5, P93)', () => {
+  it('the first job says it in one line, the second in that folder does not, and status never does', async () => {
     const { home } = await emptyShop();
     const first = await give(home, 'shop');
-    expect(first).toContain(REACH_LINE);
-    expect(first).toContain('(this job runs on Claude Code)');
-    expect(first).toContain(SETTINGS_LINE);
+    expect(first).toContain(`${REACH_LINE}; how to give one less: \`antctl doctor --verbose\``);
+    expect(first).not.toContain(SETTINGS_LINE);
     const second = await give(home, 'shop');
     expect(second).not.toContain(REACH_LINE);
-    expect(second).not.toContain(SETTINGS_LINE);
     const status = await withGit(home, ['status']);
-    expect(status.stdout + status.stderr).not.toContain('agents act as you');
+    expect(status.stdout + status.stderr).not.toContain(REACH_LINE);
   });
 
-  it('a folder of its own gets its own line, naming a different tool (Codex) for a Codex job', async () => {
+  it('a folder of its own gets its own line', async () => {
     const { home } = await emptyShop();
     await give(home, 'shop');
-    const other = makeRepo().repo;
-    await ok(home, ['project', 'add', 'docs', other]);
-    const codex = await give(home, 'docs', ['--lane', 'codex/luna']);
-    expect(codex).toContain(REACH_LINE);
-    expect(codex).toContain('(this job runs on Codex)');
-    expect(codex).not.toContain('Claude Code');
-  });
-
-  it('the first job also offers the tools setting and a budget; the second does not', async () => {
-    const { home } = await emptyShop();
-    sizedPlan(home);
-    const first = await give(home, 'shop');
-    expect(first).toContain('--tools read, edit or shell');
-    expect(first).toContain('antctl limit set shop budget <percent>');
-    const second = await give(home, 'shop');
-    expect(second).not.toContain('limit set');
-    expect(second).not.toContain('--tools read');
-  });
-
-  it('offers no budget on a plan whose size nobody knows (FR-13.19)', async () => {
-    const { home } = await emptyShop();
-    const first = await give(home, 'shop');
-    expect(first).toContain('--tools read, edit or shell');
-    expect(first).not.toContain('limit set');
-  });
-
-  it('a job in no project offers the budget for a project in general', async () => {
-    const home = await fleet(['ana']);
-    sizedPlan(home);
-    const result = await withGit(home, ['assign', 'sum up the notes']);
-    expect(result.stderr).toContain('antctl limit set <project> budget <percent>');
+    await ok(home, ['project', 'add', 'docs', makeRepo().repo]);
+    expect(await give(home, 'docs', ['--lane', 'codex/luna'])).toContain(REACH_LINE);
   });
 });
 
@@ -205,13 +166,9 @@ describe('what a person reads is tokens, the plan’s share apart (FR-13.22, P38
   it('the plan’s share is its own labelled line, and never in the --json short cost', async () => {
     const f = await finishedGit({ cost: 0.42 });
     await reportWeek(f, 0.56);
-    for (const argv of [
-      ['task', f.short],
-      ['wait', f.short],
-    ]) {
-      const text = (await withGit(f.home, argv)).stdout;
-      expect(text, argv.join(' ')).toMatch(/^ {2}your Claude plan this week: 56% used$/m);
-    }
+    // `wait` keeps to the card and the agent's words (P92).
+    const text = (await withGit(f.home, ['task', f.short])).stdout;
+    expect(text).toMatch(/^ {2}your Claude plan this week: 56% used$/m);
     const json = JSON.parse((await withGit(f.home, ['wait', f.short, '--json'])).stdout) as {
       cost: string;
     };

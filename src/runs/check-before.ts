@@ -10,9 +10,8 @@ import { credentialPatterns, SECRET_PATTERNS } from '../redact/patterns.js';
 import { redactText } from '../redact/redact.js';
 import { commitOfNow } from '../worktrees/copies.js';
 import { git, gitOut, isGitRepo, type GitEnv } from '../worktrees/git.js';
+import { CHECK_BEFORE_EVENT, type CheckBefore } from './check-said.js';
 import { runCheckCommand, type CheckRan } from './command.js';
-
-export const CHECK_BEFORE_EVENT = 'check.before';
 
 /** How long it may take: it is only a look, and the job goes on beside it. */
 const LIMIT_MS = 120_000;
@@ -22,13 +21,6 @@ const MOST_FILES = 20_000;
 const DEPS = new Set(['node_modules', '.venv', 'venv', 'vendor']);
 const MOST_LINKS = 50;
 const WHY_CHARS = 160;
-
-export interface CheckBefore {
-  /** `cant-run`: its command isn't there; `skipped`: it wasn't tried. */
-  state: 'passed' | 'failed' | 'cant-run' | 'skipped';
-  /** What it said, or why it wasn't tried; one line. */
-  why: string | null;
-}
 
 /** What a shell says of a command it doesn't find, and npm of a script. */
 const NOT_THERE =
@@ -165,14 +157,4 @@ async function lookBefore(input: CheckBeforeInput): Promise<CheckBefore | undefi
       }
     }
   }
-}
-
-/** What the look found for `task`, when there was one. */
-export async function beforeOf(ledger: Ledger, task: string): Promise<CheckBefore | undefined> {
-  const row = (await ledger.history({ type: CHECK_BEFORE_EVENT })).findLast(
-    (one) => (one.body as { task?: unknown }).task === task,
-  );
-  if (row === undefined) return undefined;
-  const { state, said } = row.body as { state: CheckBefore['state']; said?: unknown };
-  return { state, why: typeof said === 'string' ? said : null };
 }

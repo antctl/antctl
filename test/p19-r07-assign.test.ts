@@ -327,17 +327,15 @@ describe('assign starts the daemon through the io hook (FR-09.33, P19 point 13)'
 });
 
 describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)', () => {
-  it('the first job in a project folder says it once, naming its tool, and the ledger meta records it (P30 point 5)', async () => {
+  it('the first job in a project folder says it once, in one line, and the ledger meta records it (P30 point 5)', async () => {
     const home = await fleet(['ana']);
     await ok(home, ['project', 'add', 'shop', projectFolder(home, 'shop')]);
     const first = await cli(home, ['assign', 'ana', '--task', 'one', '--project', 'shop']);
-    expect(first.stderr).toContain(`note: ${REACH_LINE} (this job runs on Claude Code)`);
-    // The tools' own settings are nothing to rely on (P70), and a rule for every agent is offered.
-    expect(first.stderr).toContain(SETTINGS_LINE);
-    expect(first.stderr).toContain('rule add everyone');
-    expect(first.stderr).toMatch(/--tools read, edit or shell/);
-    // The plan's size isn't known, so no budget is offered (FR-13.19).
-    expect(first.stderr).not.toMatch(/limit set/);
+    expect(first.stderr).toContain(`note: ${REACH_LINE}; how to give one less: `);
+    // The rest is in `doctor --verbose` (P93).
+    expect(first.stderr).toContain('`antctl doctor --verbose`');
+    expect(first.stderr).not.toContain(SETTINGS_LINE);
+    expect(first.stderr).not.toContain('rule add everyone');
     const second = await cli(home, ['assign', 'ana', '--task', 'two', '--project', 'shop']);
     expect(second.stderr).not.toContain(REACH_LINE);
     await withCore(home, async (ledger) => {
@@ -392,8 +390,11 @@ describe('what agents can reach is said, never limited (FR-07.14, P19 point 8)',
     expect(reach?.message).toContain(SETTINGS_LINE);
     const home = await fleet(['ana']);
     // Notes show only with --verbose (P30 point 4).
-    expect(await ok(home, ['doctor'])).not.toContain('agents act as you');
-    expect(await ok(home, ['doctor', '--verbose'])).toContain('agents act as you');
+    expect(await ok(home, ['doctor'])).not.toContain(REACH_LINE);
+    const verbose = await ok(home, ['doctor', '--verbose']);
+    for (const words of [REACH_LINE, 'rule add everyone', '--tools read', 'limit set <project>']) {
+      expect(verbose).toContain(words);
+    }
   });
 });
 

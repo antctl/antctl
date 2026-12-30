@@ -17,6 +17,7 @@ const EVERYDAY = [
   'answer',
   'inbox',
   'here',
+  'undo',
 ];
 
 /** The command names `--help` lists in its sections (not the options, "Start here" or `help`). */

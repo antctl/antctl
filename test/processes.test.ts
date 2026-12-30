@@ -88,10 +88,10 @@ async function firings(f: Fleet, name: string) {
   return { fired, skipped };
 }
 
-/** Moves a firing's task out of the way: stopped, then dropped. */
+/** Moves a firing's task out of the way: stopped before it ran, it is dropped (P92). */
 async function drop(f: Fleet, task: string): Promise<void> {
   await ok(f.home, ['stop', task]);
-  await ok(f.home, ['task', task, 'drop']);
+  expect((await f.ledger.task(task))?.state).toBe('dropped');
 }
 
 describe('schedules (FR-01.08, FR-11.19)', () => {

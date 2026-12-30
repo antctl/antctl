@@ -197,9 +197,8 @@ describe('a built-in review', () => {
       '{"pass":false,"findings":[{"file":"a.ts","line":3,"what":"breaks on empty"}]}',
     );
     const job = reviewReply(found, look('job'), cwd);
-    expect(job).toContain('SUMMARY: fail: 1 finding');
-    expect(job).toContain('review abc changes-requested');
-    expect(reviewReply({ findings: [] }, look('job'), cwd)).toContain('review abc approve');
+    // A job's review answers as a flow's does (P92).
+    expect(job).toBe(fail);
   });
 
   it('never passes an answer it can’t read, or with nothing to look at', () => {
@@ -210,7 +209,7 @@ describe('a built-in review', () => {
       expect(reply).toContain('ANSWER: blocked');
       expect(reply).not.toContain('pass\n');
     }
-    expect(reviewReply(null, look('job'), cwd)).toContain('STATUS: blocked');
+    expect(reviewReply(null, look('job'), cwd)).toContain('ANSWER: blocked');
   });
 
   it('says who looked, and gives antctl’s own text to a tool with no reviewer', () => {
@@ -227,7 +226,7 @@ describe('a built-in review', () => {
     });
     expect(ask).toContain('unified diff in the file c.diff');
     expect(ask).toContain('No findings.');
-    expect(saying('SUMMARY: fine', look('job'))).toBe('SUMMARY: Reviewed by: x. fine');
+    expect(saying('SUMMARY: fine', look('job'))).toBe('Reviewed by: x.\n\nSUMMARY: fine');
     expect(saying('fine', look('flow'))).toBe('Reviewed by: x.\n\nfine');
   });
 });

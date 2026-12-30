@@ -279,7 +279,8 @@ describe('merging on the host by the commit handed in (FR-06.13, FR-06.14)', () 
     const ledger = await opened(f.home);
     const task = await handIn(f.home, f.goal, ledger, PR7, host);
     const handed = await run(f.home, ['merge', task.slice(-8)], host.gh);
-    expect(handed.code, handed.stderr).toBe(0);
+    // Nothing was merged, so the command fails (P92).
+    expect(handed.code, handed.stderr).toBe(1);
     expect(handed.stdout).toMatch(/handed to you as request/);
     const requests = (await ledger.inbox('you')).filter(
       (item) => item.kind === 'request' && item.task === task,
@@ -340,7 +341,7 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
     // An unsaved edit in the file the merge changes: handed to you, nothing moved.
     writeFileSync(path.join(repo, 'feature.txt'), 'my unsaved edit\n');
     const handed = await run(f.home, ['merge', task.slice(-8)], fakeHost().gh);
-    expect(handed.code, handed.stderr).toBe(0);
+    expect(handed.code, handed.stderr).toBe(1);
     expect(handed.stdout).toMatch(/handed to you as request .*unsaved edits in feature\.txt/);
     expect(readFileSync(path.join(repo, 'feature.txt'), 'utf8')).toBe('my unsaved edit\n');
     expect(g(repo, 'rev-parse', 'main')).toBe(old);
@@ -444,7 +445,7 @@ describe('merging locally (FR-06.04, ADR-0014 §2)', () => {
     const ledger = await opened(f.home);
     const task = await handIn(f.home, f.goal, ledger, `commit feat ${commit}`);
     const result = await run(f.home, ['merge', task.slice(-8)], fakeHost().gh);
-    expect(result.code, result.stderr).toBe(0);
+    expect(result.code, result.stderr).toBe(1);
     expect(result.stdout).toContain('conflicts with main');
     expect(g(repo, 'rev-parse', 'main')).toBe(mainHead);
     expect(g(repo, 'worktree', 'list').split('\n')).toHaveLength(1);

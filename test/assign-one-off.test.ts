@@ -201,7 +201,7 @@ describe("a lane above its tool's cap (FR-08.27)", () => {
     ]);
     expect(given.code, given.stderr).toBe(0);
     expect(given.stderr).toMatch(
-      /note: lane claude-code\/opus is capped \(claude-code is set to up to mid\), so no run starts on it/,
+      /note: claude-code\/opus is capped by you, and nothing else can take over: it waits\. Lift it: `antctl lane cap claude-code all`/,
     );
   });
 });

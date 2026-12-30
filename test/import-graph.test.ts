@@ -91,18 +91,21 @@ const BUDGETS: { name: string; args: string[]; today: number; budget: number }[]
   // Folder comparison, units of time and event names are small files of their own, shared by all; what an
   // open request asks, and the command that answers it, is one too.
   { name: 'inbox', args: ['inbox'], today: 71, budget: 74 },
-  { name: 'task <id>', args: ['task', 'abcd1234'], today: 130, budget: 133 },
+  // P92 and P93: the card of a finished job, how it ended, its early check and a start that failed are four
+  // small files, also in `wait` and `doctor`.
+  { name: 'task <id>', args: ['task', 'abcd1234'], today: 134, budget: 137 },
   // P57: it says when a helper looks odd, from what the helper's run is doing.
-  { name: 'wait', args: ['wait'], today: 127, budget: 130 },
+  { name: 'wait', args: ['wait'], today: 132, budget: 135 },
   {
     name: 'assign',
     args: ['assign', 'ana', '--task', 'x', '--done-when', 'y'],
-    today: 156,
-    budget: 159,
+    // P92: a model you capped, a plan's paid use and what similar jobs took are a file each.
+    today: 161,
+    budget: 164,
   },
   // P58: it checks the settings files for keys nothing reads, and hand-written limits. P74: it checks
   // flows written as scripts too. The groups of equal models read a model's version from its name.
-  { name: 'doctor', args: ['doctor'], today: 207, budget: 210 },
+  { name: 'doctor', args: ['doctor'], today: 211, budget: 214 },
   // The bundle counts as one module, so the UI's whole path is small.
   { name: 'ui (entry)', args: ['ui'], today: 56, budget: 59 },
 ];

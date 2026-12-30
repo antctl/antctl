@@ -251,7 +251,6 @@ describe('fire <process> (FR-11.33)', () => {
     // Its first firing saves the check's state; then the check holds: it would skip.
     const first = await fireProcesses(f.deps, created + 2 * 60_000);
     await ok(f.home, ['stop', first.fired[0]!.task!]);
-    await ok(f.home, ['task', first.fired[0]!.task!, 'drop']);
     expect((await fireProcesses(f.deps, created + 4 * 60_000)).fired[0]?.skipped).toBeDefined();
     const skips = (await f.ledger.history({ type: PROCESS_EVENTS.skipped })).length;
 
@@ -280,7 +279,6 @@ describe('fire <process> (FR-11.33)', () => {
 
     // Paused: refused too.
     await ok(f.home, ['stop', taskId]);
-    await ok(f.home, ['task', taskId, 'drop']);
     await ok(f.home, ['pause', 'tidy']);
     const paused = await cli(f.home, ['fire', 'tidy']);
     expect(paused.code).toBe(3);

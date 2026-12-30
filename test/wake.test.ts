@@ -269,7 +269,7 @@ function planFile(text: string): string {
 }
 
 describe('what wakes no one (P06 points 0.9, 0.10)', () => {
-  it("a planner's own wake run that plans, stops and drops its goal's task isn't woken by it", async () => {
+  it("a planner's own wake run that plans and stops its goal's task isn't woken by it", async () => {
     const home = await fleet(['ana', 'bo']);
     const goal = await addGoal(home, ['plan it', '--planner', 'ana']);
     const ledger = await harness(home);
@@ -282,10 +282,9 @@ describe('what wakes no one (P06 points 0.9, 0.10)', () => {
     await ok(home, ['plan', goal, '--file', plan], ana.env);
     const [task] = await ledger.tasks({ goal });
     await ok(home, ['stop', task!.id], ana.env);
-    await ok(home, ['task', task!.id, 'drop'], ana.env);
-    // The notices for the task's assigner and the goal's planner are ana's, from ana's own run.
+    // The notice for the goal's planner is ana's, from ana's own run.
     const items = await ledger.inbox('person:ana');
-    expect(items.map((item) => item.kind)).toEqual(['notice', 'notice']);
+    expect(items.map((item) => item.kind)).toEqual(['notice']);
     expect(items.every((item) => item.byRun === ana.run)).toBe(true);
     await ledger.endRun(ana.run, { reason: 'finished' });
     const woken: string[][] = [];
@@ -319,7 +318,7 @@ describe('what wakes no one (P06 points 0.9, 0.10)', () => {
     const result = await dispatch(deps(home, ledger, woken));
     expect(result.woken).toEqual([]);
     const inbox = await cli(home, ['inbox']);
-    expect(inbox.stdout).toMatch(new RegExp(`task ${task.slice(-8)} is awaiting-assigner`));
+    expect(inbox.stdout).toMatch(new RegExp(`task ${task.slice(-8)} is dropped`));
   });
 });
 

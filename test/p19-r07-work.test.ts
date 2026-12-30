@@ -24,7 +24,7 @@ const waited = async (home: string, id: string): Promise<Waited> =>
   JSON.parse((await cli(home, ['wait', id.slice(-8), '--json', '--full'])).stdout) as Waited;
 
 describe('where a task works (FR-06.23, P19 point 6)', () => {
-  it('a project task that picks a worktree works in it: task and wait print it, and --json has workDir', async () => {
+  it('a project task that picks a worktree works in it: task prints it, and --json has workDir', async () => {
     const f = await runFleet({ lane: 'env', git: true });
     const id = await give(f, 'go fake:status=partial fake:touch=w.txt', 'shop', [
       '--worktree',
@@ -37,9 +37,6 @@ describe('where a task works (FR-06.23, P19 point 6)', () => {
     const task = await cli(f.home, ['task', id.slice(-8)]);
     expect(task.stdout).toMatch(/^ {2}works in: (.+)$/m);
     expect(same(/works in: (.+)/.exec(task.stdout)![1]!.trim(), worktree)).toBe(true);
-    const wait = await cli(f.home, ['wait', id.slice(-8)]);
-    expect(wait.stdout).toMatch(/works in: /);
-    expect(same(/works in: (.+)/.exec(wait.stdout)![1]!.trim(), worktree)).toBe(true);
     expect(same((await waited(f.home, id)).workDir!, worktree)).toBe(true);
   });
 
@@ -70,14 +67,13 @@ describe('where a task works (FR-06.23, P19 point 6)', () => {
     });
   });
 
-  it('a project folder with no version control is where the task works: assign, task and wait say so', async () => {
+  it('a project folder with no version control is where the task works: assign and task say so', async () => {
     const f = await runFleet({ plain: true });
     const made = await cli(f.home, ['assign', 'ana', '--task', 'tidy', '--project', 'notes']);
     expect(made.code, made.stderr).toBe(0);
     expect(made.stdout).toContain(`works in: ${f.notes} (the folder itself)`);
     const id = await longTaskId(f.home, made.stdout);
     expect((await cli(f.home, ['task', id.slice(-8)])).stdout).toContain(`works in: ${f.notes}`);
-    expect((await cli(f.home, ['wait', id.slice(-8)])).stdout).toContain(`works in: ${f.notes}`);
     expect((await waited(f.home, id)).workDir).toBe(f.notes);
   });
 

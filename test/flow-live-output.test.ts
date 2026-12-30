@@ -341,12 +341,12 @@ describe('what the tree says of an agent by its last report', () => {
     expect(shown.blocked).toBe(true);
   });
 
-  it('blocked and then dropped it is stopped: marked blocked, with no failure', async () => {
+  it('blocked and then dropped it is stopped, with no failure and nothing left to unblock', async () => {
     const { ledger, node, id } = await reported('blocked');
     await ledger.as(coreCaller()).moveTask(id, 'dropped', 'test');
     const shown = await node(id);
     expect(shown.state).toBe('stopped');
-    expect(shown.blocked).toBe(true);
+    expect(shown.blocked).toBeUndefined();
     expect(shown.failure).toBeNull();
   });
 

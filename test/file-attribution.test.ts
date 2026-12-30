@@ -448,9 +448,7 @@ describe('changes found mid-turn (P12 phase 11; FR-12.10, FR-12.11, FR-04.21; AD
       await recordFolder(ledger, home);
       expect(await ledger.fileChanges('views/fleet/view.toml')).toHaveLength(found.length + 1);
       const shown = await cli(home, ['history', 'views/fleet/view.toml']);
-      expect(shown.stdout).toContain(
-        `claims #${found.at(-1)!.seq}: its action list shows the write`,
-      );
+      expect(shown.stdout).toContain(`claims #${found.at(-1)!.seq}: this run shows the write`);
     } finally {
       await ledger.close();
     }

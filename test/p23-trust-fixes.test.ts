@@ -251,7 +251,8 @@ describe('which commit a task handed in (P23 point 1)', () => {
     const good = await handIn(f.home, f.goal, ledger, `commit feat ${commit.slice(0, 9)}`);
     const shown = await runIn(f.home, f.home, ['diff', good.slice(-8)]);
     expect(shown.code, shown.stderr).toBe(0);
-    expect(shown.stdout).toContain(commit);
+    const json = await runIn(f.home, f.home, ['diff', good.slice(-8), '--json']);
+    expect((JSON.parse(json.stdout) as { commit: string }).commit).toBe(commit);
     expect(shown.stdout).toMatch(/feature\.txt/);
     const bad = await handIn(f.home, f.goal, ledger, 'commit feat deadbee');
     const missing = await runIn(f.home, f.home, ['diff', bad.slice(-8)]);

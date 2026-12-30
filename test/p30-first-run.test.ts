@@ -158,8 +158,8 @@ describe('doctor’s notes (FR-15.32, P30 point 4)', () => {
   });
 
   it('the details of what agents can reach are with --verbose only', async () => {
-    expect(verbose).toMatch(/^note {5}agents act as you: /m);
-    expect(plain).not.toContain('agents act as you');
+    expect(verbose).toMatch(/^note {5}agents can read and change what you can; /m);
+    expect(plain).not.toContain('agents can read and change what you can');
   });
 
   it('no line shows ? where a version belongs, with or without --verbose', async () => {

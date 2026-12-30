@@ -30,7 +30,7 @@ const git = (cwd: string, args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
 /** A finished task of a git project whose handed-in commit is on a branch, not yet merged. */
-async function handedIn(): Promise<{ home: string; repo: string; task: string }> {
+async function handedIn(): Promise<{ home: string; repo: string; task: string; sha: string }> {
   const home = await fleet(['ana']);
   const repo = path.join(tempDir(), 'shop');
   mkdirSync(repo, { recursive: true });
@@ -83,7 +83,7 @@ async function handedIn(): Promise<{ home: string; repo: string; task: string }>
     );
     await ledger.endRun(run.id, { reason: 'report', task: 'done' });
   });
-  return { home, repo, task };
+  return { home, repo, task, sha };
 }
 
 /** `antctl <argv>` with your PATH, so the merge finds git. */
@@ -116,7 +116,7 @@ describe('no merge offered for merged work (FR-12.20, FR-06.22, P19 point 4)', (
   });
 
   it('taskMerged is a merge row with no later undo; the same words feed "Since you last looked"', async () => {
-    const { home, task } = await handedIn();
+    const { home, task, sha } = await handedIn();
     const ledger = await core(home);
     cleanups.push(() => ledger.close());
     expect(await taskMerged(ledger, task)).toBe(false);
@@ -126,7 +126,7 @@ describe('no merge offered for merged work (FR-12.20, FR-06.22, P19 point 4)', (
         task,
         by: 'you',
         route: 'local',
-        commit: 'a'.repeat(40),
+        commit: sha,
         merged_as: 'b'.repeat(40),
         main: 'main',
       },
@@ -145,7 +145,7 @@ describe('no merge offered for merged work (FR-12.20, FR-06.22, P19 point 4)', (
         task,
         by: 'you',
         route: 'local',
-        commit: 'a'.repeat(40),
+        commit: sha,
         merged_as: 'd'.repeat(40),
         main: 'main',
       },

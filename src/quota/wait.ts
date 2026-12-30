@@ -1,17 +1,8 @@
 // What a task in `waiting-quota` waits for (FR-13.12, FR-13.19; P10 point 0.9), as `status` and
 // `task` show it: the pool and window it waits for and the pool's reset, or the `budget` that
 // keeps it: "budget: <agent> at its share of <window>".
-import { isCapped } from '../lanes/caps.js';
-import {
-  byItself,
-  TIER_RANK,
-  unusable,
-  type Picked,
-  type PickFacts,
-  type PickRequest,
-} from '../lanes/pick.js';
-import { laneStateOf, type Ledger, type TaskRow } from '../ledger/ledger.js';
-import { COMMAND } from '../name.js';
+import type { PickFacts } from '../lanes/pick.js';
+import type { Ledger, TaskRow } from '../ledger/ledger.js';
 import { localMinute } from '../ui/ago.js';
 
 /** A task no model can take because of a cap you set (P92 1.3). */
@@ -20,59 +11,6 @@ export interface CappedWait {
   why: string;
   /** The command that lifts the cap. */
   lift: string;
-}
-
-/** A task whose own model is capped and which has no model to take it now. */
-export interface CapVerdict {
-  /** Set when nothing comes back by itself, so only lifting the cap helps. */
-  capped?: CappedWait;
-  /** The other models that were tried and come back by themselves. */
-  back: string[];
-}
-
-/**
- * Whether your cap is what keeps the task from a run: undefined when its own model isn't capped,
- * or some model can take it now.
- */
-export function capVerdict(
-  facts: PickFacts,
-  request: PickRequest,
-  picked: Picked,
-): CapVerdict | undefined {
-  const own = facts.lanes.lanes[request.lane];
-  if (picked.lane !== null || !own || !isCapped(facts.lanes, request.lane)) return undefined;
-  const back = picked.skipped
-    .map((one) => one.lane)
-    .filter((name) => name !== request.lane && comesBack(facts, request, name));
-  if (back.length > 0) return { back };
-  const lift = `${COMMAND} lane cap ${own.tool} all`;
-  return { back, capped: { why: 'capped by you', lift } };
-}
-
-/** True when only quota is in the way of `name`: with that gone, it could take the run. */
-function comesBack(facts: PickFacts, request: PickRequest, name: string): boolean {
-  const states = new Map(facts.states);
-  const row = states.get(name);
-  if (row) {
-    const freed = { ...row, quota: 'fine' as const, until: null };
-    states.set(name, { ...freed, state: laneStateOf(freed) });
-  }
-  const open = { ...facts, states, pools: new Map() };
-  const ranOn = facts.lanes.lanes[request.ranOn ?? request.lane];
-  const tierCap = request.emptiest
-    ? TIER_RANK.mid
-    : request.low && ranOn
-      ? TIER_RANK[ranOn.tier]
-      : undefined;
-  const cap = !request.emptiest && byItself(request) ? undefined : tierCap;
-  const { review } = request;
-  const reviews =
-    review && !review.sameVendor && request.namedLane !== true
-      ? [review, { ...review, sameVendor: true }]
-      : [review];
-  return reviews.some(
-    (one) => !unusable(open, { ...request, low: false, needsRoom: false, review: one }, name, cap),
-  );
 }
 
 /** What the wait's row keeps about the plan of `lane`: its pool, window and reset. */

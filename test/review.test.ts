@@ -90,7 +90,7 @@ describe('the lane list of a review (ADR-0015 points 3–4, FR-06.15)', () => {
     });
   });
 
-  it('refuses a --lane outside the list (exit 3, recorded), and a reviewer without the ability (exit 2)', async () => {
+  it('refuses a --lane outside the list (exit 3, recorded), and takes any agent as the reviewer', async () => {
     const f = await reviewFleet();
     const outside = await cli(f.home, [
       'assign',
@@ -120,8 +120,8 @@ describe('the lane list of a review (ADR-0015 points 3–4, FR-06.15)', () => {
       '--reviews',
       f.authored,
     ]);
-    expect(without.code).toBe(2);
-    expect(without.stderr).toContain("ana doesn't have the other-vendor-review ability");
+    // No ability is needed for it (P92): the models it may use are what keeps it apart from the author.
+    expect(without.code, without.stderr).toBe(0);
   });
 
   it('with one company allowed and no equal model of it, offers its nearest other model', async () => {
@@ -134,7 +134,7 @@ describe('the lane list of a review (ADR-0015 points 3–4, FR-06.15)', () => {
     // Something named is never broken: a list of its own isn't widened.
     const named = await cli(f.home, [...review, '--fallback', 'codex/luna']);
     expect(named.code).toBe(3);
-    expect(named.stderr).toContain('no lane can review task');
+    expect(named.stderr).toContain('no model can review task');
   });
 
   it('takes the model named for the review, whatever its level', async () => {
