@@ -55,9 +55,9 @@ export async function goalStatuses(ledger: Ledger, visible?: Visible): Promise<G
       id: goal.id,
       text: (await visible?.hides(goal.project)) ? RESTRICTED_GOAL : goal.text,
       // Asked only where it can differ: each ask reads the ledger again.
-      state: tasks.every((task) => task.state === 'dropped' || task.state === 'cancelled')
-        ? await goalStateWord(ledger, goal)
-        : goal.state,
+      state: tasks.some((task) => task.state === 'done')
+        ? goal.state
+        : await goalStateWord(ledger, goal),
       priority: goal.priority,
       planner: goal.planner,
       creator: goal.creator,
@@ -95,7 +95,7 @@ export function goalLines(
 ): string[] {
   if (goals.length === 0) return [];
   const order = (goal: GoalStatus): number =>
-    ['done', 'cancelled', 'dropped'].includes(goal.state) ? 1 : 0;
+    ['done', 'cancelled', 'dropped', 'failed'].includes(goal.state) ? 1 : 0;
   const newest = [...goals].sort(
     (a, b) => order(a) - order(b) || b.createdAt.localeCompare(a.createdAt),
   );

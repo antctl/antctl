@@ -42,7 +42,7 @@ A finished job says who did it, what it changed and whether that is in your fold
 ```
 done by claude-code/sonnet · 11k tokens
 changed   price.js
-checked   nothing was checked
+checked   no
 yours?    not in your folder yet: antctl merge 501afb1a
 ```
 

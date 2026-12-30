@@ -1,8 +1,8 @@
-// How a goal's state reads to people: a one-off goal whose job was dropped before anything of it was
-// done says so, whatever is stored.
+// How a goal's state reads to people: a one-off goal is closed once its job is final, so one whose
+// job was dropped or failed before anything of it was done says that, whatever is stored.
 import type { GoalRow, Ledger } from '../ledger/ledger.js';
 
-/** `dropped` for such a goal, else the goal's state. */
+/** `dropped` or `failed` for such a goal, else the goal's state. */
 export async function goalStateWord(ledger: Ledger, goal: GoalRow): Promise<string> {
   if (goal.state !== 'done' && goal.state !== 'cancelled') return goal.state;
   if (!(await ledger.oneOffGoal(goal.id))) return goal.state;
@@ -10,5 +10,8 @@ export async function goalStateWord(ledger: Ledger, goal: GoalRow): Promise<stri
   const dropped =
     tasks.length > 0 &&
     tasks.every((task) => task.state === 'dropped' || task.state === 'cancelled');
-  return dropped ? 'dropped' : goal.state;
+  if (dropped) return 'dropped';
+  const failed =
+    tasks.some((task) => task.state === 'failed') && !tasks.some((task) => task.state === 'done');
+  return failed ? 'failed' : goal.state;
 }

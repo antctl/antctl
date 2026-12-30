@@ -137,7 +137,7 @@ function checkedLines(checked: Checked | null, width: number): string[] {
       ? `${checked.command ?? 'the check'} passed`
       : checked.state === 'failed'
         ? `${checked.command ?? 'the check'} failed${checked.why === null ? '' : ` (${checked.why})`}`
-        : 'nothing was checked',
+        : 'no',
   ];
   if (checked.missing.length > 0) {
     const one = checked.missing.length === 1;

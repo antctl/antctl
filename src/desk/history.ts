@@ -3,9 +3,9 @@
 // (the baseline, copying its files into the colony's store), after each turn and once when it ends.
 // A look lists the files again (in a git folder, only the files git sees), reads only those whose
 // size or time changed, and records what differs from the last look, with the turn number. A space
-// inside your colony or the nest is left to the colony's own recorder. While another run holds the
-// project's folder, nothing is looked at: that run's end records what changed, and a new baseline is
-// taken once the folder is free.
+// inside your colony or the nest is left to the colony's own recorder, but for one in its `work`
+// folder, which that recorder leaves out. While another run holds the project's folder, nothing is
+// looked at: that run's end records what changed, and a new baseline is taken once the folder is free.
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { localCaller, outsideCaller } from '../cli/caller.js';
@@ -88,7 +88,12 @@ export class ChatHistory {
   private chain: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: ChatHistoryDeps) {
-    this.skipped = folderWithin(deps.space, deps.home) || folderWithin(deps.space, deps.nest);
+    // A project may lie in the colony's `work` folder (a second copy of a repo). The colony's own recorder leaves
+    // that folder out, so without the looks nothing would know what a job changed there.
+    const { space, home, nest } = deps;
+    this.skipped =
+      (folderWithin(space, home) || folderWithin(space, nest)) &&
+      !folderWithin(space, path.join(home, 'work'));
   }
 
   /** Takes the space as it is now. Runs in the background; looks wait for it. */

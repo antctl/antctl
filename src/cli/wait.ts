@@ -254,6 +254,7 @@ function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
     const task = result.result;
     return [
       ...cardLines(task),
+      '',
       `task ${shortId(task.task)}: ${task.title}`,
       ...ended,
       ...ownWords(task, ''),

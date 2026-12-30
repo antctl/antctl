@@ -893,14 +893,17 @@ export async function assignWith(
       // of these asks it something.
       const { withHost } = await import('./host.js');
       let likeThis: string | undefined;
+      // A built-in review only reads, whatever level was asked (`assignTask` stores it so), and
+      // what is said about the job goes by that.
+      const runsWith: Asked = options.review === undefined ? asked : { ...asked, tools: 'read' };
       const canDo = await withHost(
         ctx,
         async (host) => {
           if (!anyModel) {
-            likeThis = await likeThisLine(host, assign, task, runsAs.lane, asked);
+            likeThis = await likeThisLine(host, assign, task, runsAs.lane, runsWith);
           }
           // The tool can't do what was asked (P22): said now, from the lane known now.
-          const trimmed = await trimWarnings(host, assign, runsAs, asked);
+          const trimmed = await trimWarnings(host, assign, runsAs, runsWith);
           notes.push(...trimmed.notes);
           notes.push(...(await ownWarnings(ctx, host, ledger, assign, runsAs)));
           if (options.review !== undefined) {
