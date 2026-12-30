@@ -22,7 +22,8 @@ antctl has no chat of its own. Your agent session is where you ask, and the antc
 ## What you can do with it
 
 - **Give one request to a whole team.** A [flow](https://antctl.com/docs/flows/) gives each step to an agent or a command, checks the result, and asks you when a decision is needed.
-- **Let another company's model check the work.** Your own words, the reviewer that comes with Claude Code or Codex, or a skill of yours: [who reviews](https://antctl.com/docs/guides/review-with-another-model/).
+- **Do the parts at the same time.** Work that splits into parts is done sooner, for more tokens. In our own test, six small modules took 58 seconds instead of 112 in one Claude Code session, and 24 modules took 110 instead of 307, with tokens worth 1.6 to 2 times as much. One small job alone is not faster.
+- **Let another company's model check the work.** Your own words, the reviewer that comes with Claude Code or Codex, or a skill of yours: [who reviews](https://antctl.com/docs/guides/review-with-another-model/). For a job that is already done, `antctl second-opinion` does it in one command.
 - **Keep going when a plan is empty.** An equal model on another plan takes the job, and antctl says so. A model you name as the only one is waited for: [when a plan is used up](https://antctl.com/docs/commands/#when-a-plan-is-used-up).
 - **Use the skills you already have.** A skill made for one tool works with all four; tool servers and instructions come along too: [your own setup](https://antctl.com/docs/your-own-setup/).
 - **See everything, and how it is set up.** [The UI](https://antctl.com/docs/the-ui/) shows who does what, live. Press `tab` for Setup:
