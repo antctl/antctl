@@ -43,7 +43,7 @@ import { markedLines, readTextFile, visibleText } from '../files/text.js';
 import { removeTomlValue, setTomlValue, type TomlEditValue } from '../files/toml-edit.js';
 import { renameWithRetry, writeTextFile } from '../files/write.js';
 import { nearest } from '../files/nearest.js';
-import { checkFlow, summary, type Known } from '../flows/check.js';
+import { checkFlow, summary, unknownModels, type Finding, type Known } from '../flows/check.js';
 import { parseFlowValue } from '../flows/parse.js';
 import { checkScript } from '../flows/script/header.js';
 import { flowVersionHash } from '../flows/version.js';
@@ -708,6 +708,12 @@ function flowValue(table: Table): Table {
   return rest;
 }
 
+/** A shared fleet may name a model you don't have, so here that is only a warning. */
+function asShared(findings: Finding[]): Finding[] {
+  const models = unknownModels(findings);
+  return findings.map((one) => (models.includes(one) ? { ...one, level: 'warning' } : one));
+}
+
 async function planFlows(
   env: FleetEnv,
   file: FleetFile,
@@ -769,7 +775,7 @@ async function planFlows(
         );
         continue;
       }
-      for (const finding of checkScript(script, `${flow.name}.js`))
+      for (const finding of asShared(checkScript(script, `${flow.name}.js`, known)))
         found.all.push({ ...finding, section: flow.section });
       // What it runs is only known while it runs, so all of it is to be looked at.
       listed.push({ section: flow.section, step: 'script', what: 'cmd', text: script });
@@ -807,7 +813,7 @@ async function planFlows(
       continue;
     }
     const parsed = parseFlowValue(flow.table, `${file.origin} (${flow.section})`, flow.lines);
-    for (const finding of checkFlow(parsed, known))
+    for (const finding of asShared(checkFlow(parsed, known)))
       found.all.push({ ...finding, section: flow.section });
     for (const step of parsed.steps) {
       const line = parsed.lineOf(step.index);

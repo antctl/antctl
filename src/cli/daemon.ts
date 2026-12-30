@@ -67,7 +67,7 @@ async function runHere(ctx: Context, idleStop = false): Promise<void> {
             log,
             startFlow: async (name, project, part) => {
               const { startFlowRun } = await import('../flows/run.js');
-              const input = { name, byItself: true, ...part };
+              const input = { name, byItself: true, byHelper: true, ...part };
               return (await startFlowRun(ctx, core, input, project)).run.id;
             },
             ...(idleStop ? { idleStop: true } : {}),

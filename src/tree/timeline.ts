@@ -3,6 +3,7 @@
 // each about, each output's first line and each `you` step's question and answer; a task gives the
 // questions it asked and got. Each read is one indexed query per run or task.
 import type { FlowSnapshot } from '../flows/engine.js';
+import { givenAt, type StepGiven } from '../flows/step-gets.js';
 import type { FlowEntryRow, Ledger, RequestRow } from '../ledger/ledger.js';
 import type { TreeNode } from './build.js';
 import { previewLine, stepLabel } from './flow-rows.js';
@@ -51,6 +52,8 @@ export interface Timeline {
   input: string | null;
   /** A `cmd` step: what it printed, whole (P43); the tree keeps only a prefix. */
   stepOutput: string | null;
+  /** A `you` step that waits for an answer: what it gets to judge; else null. */
+  given: StepGiven | null;
 }
 
 function viaOf(
@@ -81,6 +84,8 @@ export async function readTimeline(
   node: TreeNode,
   kids: readonly TreeNode[],
   holdText: string | null,
+  /** What an earlier read of this waiting step found, so it isn't read again. */
+  given: StepGiven | null = null,
 ): Promise<Timeline> {
   const out: Timeline = {
     id: node.id,
@@ -89,6 +94,7 @@ export async function readTimeline(
     hold: holdText,
     input: null,
     stepOutput: null,
+    given: null,
   };
   if (node.kind !== 'flow-run') {
     for (const request of (await ledger.requests({ task: node.id })).reverse()) {
@@ -130,6 +136,12 @@ export async function readTimeline(
     snapshot = await ledger.flowSnapshot(run);
   } catch {
     snapshot = undefined;
+  }
+  if (node.kind === 'flow-step' && node.flow?.question != null) {
+    const mine = entries.find((one) => one.task === node.id);
+    const at = snapshot?.steps.find((one) => one.id === mine?.step);
+    const row = at?.actor.kind === 'you' ? await ledger.flowRun(run) : undefined;
+    if (at && row) out.given = given ?? (await givenAt(ledger, row, at));
   }
   const byId = new Map(entries.map((one) => [one.id, one] as const));
   for (const [i, entry] of entries.entries()) {

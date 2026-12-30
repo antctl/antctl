@@ -10,14 +10,14 @@ const GIVEN = new Set(
 );
 
 /** A script larger than this isn't filled in, nor a text longer than this. */
-const LARGEST = 32 * 1024;
+export const LARGEST = 32 * 1024;
 const LONGEST = 1000;
 
 /** After one of these a `/` begins a pattern, as it does after a sign; otherwise it divides. */
 const BEFORE_PATTERN =
   /(?:^|[(,=:[!&|?{};+\-*%~^<>]|\b(?:return|typeof|case|in|of|await|else|void))$/;
 
-interface Scan {
+export interface Scan {
   /** The code with comments and the text of its literals blanked; a template's `${…}` stays. */
   visible: string;
   /** The code with only its comments blanked. */
@@ -29,7 +29,7 @@ interface Scan {
 }
 
 /** Reads the code once, from its start; undefined when it can't be told apart. */
-function scan(code: string): Scan | undefined {
+export function scan(code: string): Scan | undefined {
   const visible = code.split('');
   const bare = code.split('');
   const ends = new Map<number, number>();
@@ -129,7 +129,7 @@ function bracketAround(visible: string, at: number, open: string): number {
 const NEAR = 200;
 
 /** Whether the `(` at `open` calls one of `names`: not a function made here, nor one of an object. */
-function calls(visible: string, open: number, names: string): boolean {
+export function calls(visible: string, open: number, names: string): boolean {
   if (open < 0) return false;
   const before = visible.slice(Math.max(0, open - NEAR), open);
   if (!new RegExp(`(?<![\\w$.])(?:${names})\\s*$`).test(before)) return false;
@@ -171,7 +171,7 @@ interface Constant {
 const ENDS = /[ \t]*(?:;|$|\r?\n(?!\s*(?:[.,?([`+\-*/%&|^=!<>:]|in\b|instanceof\b)))/y;
 
 /** The constants of the script itself that are used only where they can be filled in. */
-function constantsOf({ visible, bare, ends, top }: Scan): Map<string, Constant> {
+export function constantsOf({ visible, bare, ends, top }: Scan): Map<string, Constant> {
   const out = new Map<string, Constant>();
   for (const match of visible.matchAll(/\bconst\s+([A-Za-z_]\w*)\s*=\s*(?=['"`])/g)) {
     const name = match[1]!;
@@ -206,7 +206,7 @@ function constantsOf({ visible, bare, ends, top }: Scan): Map<string, Constant> 
  * The text each constant stands for, when it is plain: nothing in it that means more than itself. In
  * the order they stand, since one can be made only of those before it.
  */
-function textsOf(constants: ReadonlyMap<string, Constant>): Map<string, string> {
+export function textsOf(constants: ReadonlyMap<string, Constant>): Map<string, string> {
   const out = new Map<string, string>();
   for (const [name, { literal }] of constants) {
     if (literal.includes('\\')) continue;

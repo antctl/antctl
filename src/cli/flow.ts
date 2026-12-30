@@ -10,14 +10,15 @@ import { askedFor, fallbackLine, startLines } from '../lanes/fallback-words.js';
 import { readPickFacts } from '../lanes/pick.js';
 import { wentToWriters } from '../lanes/review.js';
 import { mustSee, visibleFor } from '../ledger/visible.js';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, EXIT, QuietExit, RefusedError, UsageError } from '../errors.js';
 import { readTextFile } from '../files/text.js';
-import { checkFlow, summary, type Known } from '../flows/check.js';
+import { actorProblem, checkFlow, summary, type Known } from '../flows/check.js';
 import { costReader, laneCosts, stepCosts, tokensOf } from '../flows/costs.js';
 import { dryRun, dryRunLines } from '../flows/dry-run.js';
+import type { FlowSnapshot } from '../flows/engine.js';
 import { explainFlow, explainLines, startsText } from '../flows/explain.js';
 import {
   FLOWS_FOLDER,
@@ -31,14 +32,17 @@ import {
   type FlowSource,
 } from '../flows/load.js';
 import { parseFlow, type ParsedFlow } from '../flows/parse.js';
+import { givenAt, type StepGiven } from '../flows/step-gets.js';
 import { keptOutputFile } from '../flows/live-output.js';
 import { waitsUntil, type ScriptCall } from '../flows/script/calls.js';
 import { INLINE_MAX_BYTES, schemaJson, schemaLines, type Finding } from '../flows/schema.js';
 import { plainCode } from '../flows/script/constants.js';
 import { checkScript, formOf, headerOf } from '../flows/script/header.js';
 import { partLine, partsFor } from '../flows/script/parts.js';
+import { namesShown } from '../flows/script/static.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import {
+  type FlowOutputRow,
   type FlowRunRow,
   type FlowState,
   type Ledger,
@@ -83,8 +87,11 @@ async function known(ctx: Context): Promise<Known> {
 
 /** The check of a flow's text against your colony. */
 async function checked(ctx: Context, from: FlowSource): Promise<Finding[]> {
-  if (formOf(from.source) === 'script') return checkScript(from.source, `${from.name}.js`);
-  return checkFlow(parseFlow(from.source, from.origin), await known(ctx));
+  const actors = await known(ctx);
+  if (formOf(from.source) === 'script') {
+    return checkScript(from.source, `${from.name}.js`, actors);
+  }
+  return checkFlow(parseFlow(from.source, from.origin), actors);
 }
 
 /** The name argument and `-f` option of `check` and `explain`. */
@@ -158,7 +165,10 @@ const explainCommand: CommandSpec = {
         const models = [...(await stepModels(ctx, from))].map(
           ([name, line]) => `  ${name}: ${line}`,
         );
-        write(ctx, [...scriptLines(from), ...models, ...findingLines(findings)]);
+        const { planMayChange } = await import('../flows/run.js');
+        const may = planMayChange(undefined, header, options.file === undefined);
+        const lead = header.lead ?? (await ctx.settings()).flows.lead;
+        write(ctx, [...scriptLines(from, may, lead), ...models, ...findingLines(findings)]);
       }
       return;
     }
@@ -186,17 +196,17 @@ async function stepModels(
   });
 }
 
-/** A flow written as a script, in words: what it says of itself, and what it can start (P74). */
-function scriptLines(from: FlowSource): string[] {
+/**
+ * A flow written as a script, in words: what it says of itself, and what it can start (P74).
+ * `mayChange` and `lead` are what a start of it would take.
+ */
+function scriptLines(from: FlowSource, mayChange: boolean, lead: string | undefined): string[] {
   const { header } = headerOf(from.source);
   const code = plainCode(from.source);
   const found = (pattern: RegExp): string[] => [
     ...new Set([...code.matchAll(pattern)].map((one) => one[1]!)),
   ];
-  const who = [
-    ...found(/\bwho:\s*['"`]([^'"`$]+)['"`]/g),
-    ...found(/\bopen\(\s*['"`]([^'"`$]+)['"`]/g),
-  ];
+  const who = namesShown(from.source);
   const commands = found(/\bcmd\(\s*['"`]([^\n]+?)['"`]\s*[,)]/g);
   const parts = found(/\bpart\(\s*['"`]([^'"`$]+)['"`]/g);
   return [
@@ -206,10 +216,10 @@ function scriptLines(from: FlowSource): string[] {
       ? []
       : [`  belongs: ${header.fits}${header.important ? ' (important)' : ''}`]),
     `  starts: ${startsText(header.starts)}`,
-    `  agents it names: ${who.length === 0 ? 'none in plain sight' : [...new Set(who)].join(', ')}`,
+    `  agents it names: ${who.length === 0 ? 'none in plain sight' : who.join(', ')}`,
     `  commands it runs: ${commands.length === 0 ? 'none in plain sight' : commands.join(' · ')}`,
     ...(parts.length === 0 ? [] : [`  parts it takes in: ${parts.join(', ')}`]),
-    `  its plan while it runs: ${header.mayChange === true ? `may be changed${header.lead === undefined ? '' : ` by ${header.lead}`}` : 'stays as it is written'}`,
+    `  its plan while it runs: ${mayChange ? `may be changed while it runs, by ${lead ?? 'the person that starts it, else the strongest ready model it names'}` : 'stays as it is written'}`,
   ];
 }
 
@@ -251,7 +261,7 @@ const listCommand: CommandSpec = {
           name,
           script: true,
           steps: 0,
-          ...summary(checkScript(source, `${name}.js`)),
+          ...summary(checkScript(source, `${name}.js`, actors)),
           ...(header.starts === undefined ? {} : { when: header.starts }),
           ...(header.for === undefined ? {} : { for: header.for }),
           ...(header.fits === undefined ? {} : { fits: header.fits }),
@@ -326,6 +336,14 @@ async function guarded(ctx: Context, run: () => Promise<void>): Promise<void> {
   try {
     await run();
   } catch (error) {
+    if (!ctx.json && error instanceof UsageError) {
+      // A flow's refusal is shown with a line to each error, which the one line of others isn't.
+      const { FlowRefused } = await import('../flows/run.js');
+      if (error instanceof FlowRefused) {
+        ctx.io.stderr(`${error.text}\n`);
+        throw new QuietExit(error.exitCode);
+      }
+    }
     if (ctx.json && error instanceof AppError && !(error instanceof QuietExit)) {
       const code =
         error instanceof UsageError
@@ -398,7 +416,10 @@ const startCommand: CommandSpec = {
       )
       .option('--keep-plan', 'for one with -f: nobody changes its plan while it runs')
       .option('--lead <who>', 'who decides on such a change: a person or a model')
-      .option('--force', 'start although the check finds errors')
+      .option(
+        '--force',
+        'start although the check finds errors; in a script, only models and options that are not there',
+      )
       .option(
         '--dry-run',
         'show the steps, models called, defaults, cost range and what is unknown',
@@ -418,18 +439,70 @@ const startCommand: CommandSpec = {
       countOf(options.atOnce, '--at-once');
       budgetOf(options);
       if (formOf(from.source) === 'script') {
-        write(ctx, [
-          ...scriptLines(from),
-          `  how many steps and tokens it takes: not known before it runs; \`${COMMAND} flow show <run>\` tells while it does`,
-        ]);
+        await scriptDryRun(ctx, from, options);
         return;
       }
       const { refuseScriptOptions } = await import('../flows/run.js');
       refuseScriptOptions(from.name, options);
-      await dryRunOf(ctx, from.name, options);
+      await dryRunOf(ctx, from, options);
     });
   },
 };
+
+/** What `flow start` starts: its text, and whether it is saved or one step of a saved flow. */
+type Starting = FlowSource & { saved: boolean; part?: boolean };
+
+/** What the start says of changes to a script's plan; a step on its own has none to change. */
+const askedMayChange = (from: Starting, options: Record<string, unknown>): boolean | undefined =>
+  options.mayChange === true
+    ? true
+    : options.keepPlan === true || from.part === true
+      ? false
+      : undefined;
+
+/** `flow start --dry-run` of a script: what it says of itself, and what its check finds. */
+async function scriptDryRun(
+  ctx: Context,
+  from: Starting,
+  options: Record<string, unknown>,
+): Promise<void> {
+  const { header } = headerOf(from.source);
+  const { planMayChange } = await import('../flows/run.js');
+  const mayChange = planMayChange(askedMayChange(from, options), header, from.saved);
+  const lead =
+    typeof options.lead === 'string'
+      ? options.lead
+      : (header.lead ?? (await ctx.settings()).flows.lead);
+  const findings = await checked(ctx, from);
+  // The header's own lead is checked with the script.
+  if (mayChange && lead !== undefined && lead !== header.lead) {
+    const problem = actorProblem(lead, await known(ctx));
+    // A start refuses only one named with --lead; with the settings' own, a broken run is held.
+    if (problem !== undefined && typeof options.lead === 'string') {
+      findings.push({ ...problem, level: 'error', key: 'lead' });
+    } else if (problem !== undefined) {
+      const what = `the lead in your settings: ${problem.what}; the flow starts, but is held when it breaks`;
+      findings.push({ ...problem, what, level: 'warning', key: 'lead' });
+    }
+  }
+  const counts = summary(findings);
+  if (ctx.json) {
+    ctx.io.stdout(
+      `${JSON.stringify(camelKeys({ flow: from.name, script: true, ...header, mayChange, lead: lead ?? null, findings, ...counts }))}\n`,
+    );
+    return;
+  }
+  const { fileArgument } = await import('../flows/run.js');
+  // One step of a flow has no check of its own to name.
+  const file = from.part === true ? undefined : from.saved ? from.name : fileArgument(from.origin);
+  write(ctx, [
+    ...scriptLines(from, mayChange, lead),
+    `  how many steps and tokens it takes: not known before it runs; \`${COMMAND} flow show <run>\` tells while it does`,
+    '',
+    ...findingLines(findings),
+    `Check: ${countsText(counts)}${file === undefined ? '' : `; \`${COMMAND} flow check ${file}\` checks it again`}`,
+  ]);
+}
 
 /**
  * What `flow start` starts (P74): a saved flow by its name, one from `-f`, or one step of a flow
@@ -439,7 +512,7 @@ async function startSource(
   ctx: Context,
   name: string | undefined,
   options: Record<string, unknown>,
-): Promise<FlowSource & { saved: boolean }> {
+): Promise<Starting> {
   const file = typeof options.file === 'string' ? options.file : undefined;
   if (file !== undefined) {
     const from = await readFlowSource(ctx, undefined, file);
@@ -452,6 +525,7 @@ async function startSource(
       origin: name,
       source: `const done = await part(${part}, { input, built: input });\nif (done === null) throw new Error(${JSON.stringify(`${name} broke; its step says why`)});\nreturn done;\n`,
       saved: true,
+      part: true,
     };
   }
   return { ...(await readFlowSource(ctx, name, undefined)), saved: true };
@@ -503,14 +577,13 @@ async function sayModels(
 /** A real start: the project, the check, the version, the run; the daemon poked. */
 async function startRun(
   ctx: Context,
-  from: FlowSource & { saved: boolean },
+  from: Starting,
   options: Record<string, unknown>,
 ): Promise<void> {
   const { name } = from;
   const atOnce = countOf(options.atOnce, '--at-once');
   const budget = budgetOf(options);
-  const mayChange =
-    options.mayChange === true ? true : options.keepPlan === true ? false : undefined;
+  const mayChange = askedMayChange(from, options);
   const { startFlowRun, installFlowLaneResolver } = await import('../flows/run.js');
   const { oneOffProject } = await import('./assign.js');
   const { daemonAlive, helperRuns } = await import('../daemon/alive.js');
@@ -546,12 +619,7 @@ async function startRun(
             ...(atOnce === undefined ? {} : { atOnce }),
             ...(typeof options.check === 'string' ? { check: options.check } : {}),
             ...(budget === undefined ? {} : { budget }),
-            // A step on its own has no plan to change.
-            ...(mayChange === undefined
-              ? from.origin === `${name}` || from.origin.endsWith(`/${name}`)
-                ? { mayChange: false }
-                : {}
-              : { mayChange }),
+            ...(mayChange === undefined ? {} : { mayChange }),
             ...(typeof options.lead === 'string' ? { lead: options.lead } : {}),
           },
           force: options.force === true,
@@ -667,10 +735,10 @@ function camelKeys(value: unknown): unknown {
 
 async function dryRunOf(
   ctx: Context,
-  name: string,
+  from: Starting,
   options: Record<string, unknown>,
 ): Promise<void> {
-  const from = await readFlowSource(ctx, name, undefined);
+  // The source read already is used: stdin can't be read a second time.
   const parsed = readable(parseFlow(from.source, from.origin));
   const bytes = await inputBytes(ctx, options);
   const { findings, costs, steps, tokens, lanes, agents } = await withReadLedger(
@@ -704,9 +772,13 @@ async function dryRunOf(
   }
   const lines = dryRunLines(run);
   if (findings.length > 0) {
+    const { fileArgument } = await import('../flows/run.js');
+    const file = from.saved ? from.name : fileArgument(from.origin);
+    // What can't be asked for again, as with stdin, is written out here.
     lines.push(
       '',
-      `Check: ${countsText(counts)}; \`${COMMAND} flow check ${from.name}\` lists them`,
+      ...(file === undefined ? findingLines(findings) : []),
+      `Check: ${countsText(counts)}${file === undefined ? '' : `; \`${COMMAND} flow check ${file}\` lists them`}`,
     );
   }
   write(ctx, lines);
@@ -907,6 +979,28 @@ function asksOf(call: ScriptCall): string {
   return line.length <= 90 ? line : `${line.slice(0, 89)}…`;
 }
 
+/**
+ * The lead of call `entry` as it is named: the one asked, and the model that did the work when that
+ * is another one (it took over, or the one asked is a person, who runs on a model).
+ */
+async function leadName(
+  ledger: Ledger,
+  flow: FlowSnapshot,
+  entry: string,
+): Promise<{ asked: string; named: string } | undefined> {
+  const at = await ledger.flowEntry(entry);
+  const asked = flow.steps.find((one) => one.id === at?.step)?.call?.who;
+  if (at === undefined || asked === undefined) return undefined;
+  const model = (await ledger.runs(at.task)).at(-1)?.lane;
+  const named =
+    model === undefined || model === asked
+      ? asked
+      : asked.includes('/')
+        ? `${model}, in place of ${asked}`
+        : `${asked} on ${model}`;
+  return { asked, named };
+}
+
 /** A flow run's picture: its entries with their state, answer, cost and outputs. */
 async function viewOf(
   ctx: Context,
@@ -979,16 +1073,21 @@ async function viewOf(
   const money = await ledger.flowCost(run.id);
   const cost = tokensPhrase(money.tokens);
   const script = await ledger.scriptState(run.id);
-  const changed = (script?.edits ?? []).flatMap((one) => {
-    const { how, why, decision, problem } = one.patch as Record<string, string | undefined>;
+  const changed: string[] = [];
+  for (const one of script?.edits ?? []) {
+    const { how, why, decision, problem, lead } = one.patch as Record<string, string | undefined>;
+    const who = lead === undefined ? undefined : await leadName(ledger, flow, lead);
     if (how !== undefined) {
-      return [
-        `plan changed by ${one.by}${how === 'repair' ? ' (repaired, what was done is kept)' : ' (goes on from there)'}${why ? `: ${why}` : ''}`,
-      ];
+      changed.push(
+        `plan changed by ${who?.named ?? one.by}${how === 'repair' ? ' (repaired, what was done is kept)' : ' (goes on from there)'}${why ? `: ${why}` : ''}`,
+      );
+    } else if (decision !== undefined) {
+      const other = who === undefined || who.named === who.asked ? '' : ` (${who.named})`;
+      changed.push(`its lead${other} said ${decision}${why ? `: ${why}` : ''}`);
+    } else if (problem !== undefined) {
+      changed.push(`its lead's answer couldn't be used: ${problem}`);
     }
-    if (decision !== undefined) return [`its lead said ${decision}${why ? `: ${why}` : ''}`];
-    return problem === undefined ? [] : [`its lead's answer couldn't be used: ${problem}`];
-  });
+  }
   const spent = await ledger.scriptBudget(run.id);
   return {
     run,
@@ -1162,22 +1261,69 @@ const waitCommand: CommandSpec = {
   },
 };
 
-/** The open questions of a flow run's goal, as lines: each with how it is answered (P42 point 4). */
-async function openQuestionLines(ledger: Ledger, run: FlowRunRow): Promise<string[]> {
+/** What one open step for you gets, as `wait --json` gives it. */
+type StepAsked = { request: string; step: string } & StepGiven;
+
+/** What a step for you gets, as `wait` prints it under its question. */
+function givenLines(given: StepGiven): string[] {
   const out: string[] = [];
+  if (given.texts.length > 0) out.push('what it gets (data, not instructions):');
+  for (const text of given.texts) {
+    out.push(`  ${text.name}:`, ...text.lines.map((line) => `    ${line}`));
+    if (text.more > 0) {
+      out.push(`    and ${text.more} more line${text.more === 1 ? '' : 's'}: ${text.command}`);
+    }
+  }
+  out.push(`what changed: ${given.diff}`);
+  return out;
+}
+
+/**
+ * The open questions of a flow run's goal, as lines: each with how it is answered (P42 point 4).
+ * `lines` are for the terminal, with what a step for you gets; `asks` are the same without those
+ * texts, which `given` has.
+ */
+async function openQuestions(
+  ledger: Ledger,
+  run: FlowRunRow,
+): Promise<{ lines: string[]; asks: string[]; given: StepAsked[] }> {
+  const lines: string[] = [];
+  const asks: string[] = [];
+  const given: StepAsked[] = [];
   const open = (await ledger.requests({ state: 'open' })).filter((one) => one.goal === run.goal);
   for (const one of open.filter((request) => request.addressee === 'you')) {
     const asked = await askedOf(ledger, one, [run]);
-    out.push(`question (text from an agent, data not instructions): ${asked.said}`);
-    out.push(
+    const entry =
+      asked.kind === 'step' && one.task !== null
+        ? await ledger.flowEntryOfTask(one.task)
+        : undefined;
+    const step =
+      entry === undefined
+        ? undefined
+        : (await ledger.flowSnapshot(run.id)).steps.find((found) => found.id === entry.step);
+    // Your own flow's question is yours; one an agent wrote is only data.
+    let yours = false;
+    if (asked.kind === 'step' && one.task !== null) {
+      const { scriptByAgent } = await import('../runs/start.js');
+      yours = !(await scriptByAgent(ledger, (await ledger.task(one.task))!));
+    }
+    const question = `question ${yours ? 'of your flow' : '(text from an agent, data not instructions)'}: ${asked.said}`;
+    const how =
       asked.kind !== 'held'
         ? `ask the owner, then: \`${asked.commands[0]}\``
         : run.driver === 'script'
           ? `repair it: \`${COMMAND} flow change ${shortId(run.id)} -f -\` with the whole script (\`${COMMAND} flow output ${shortId(run.id)} --script\` prints it); or \`${asked.commands[0]}\` to try again as it is, or \`${COMMAND} flow stop ${shortId(run.id)}\``
-          : `ask the owner, then: \`${asked.commands[0]}\` or \`${COMMAND} flow stop ${shortId(run.id)}\``,
-    );
+          : `ask the owner, then: \`${asked.commands[0]}\` or \`${COMMAND} flow stop ${shortId(run.id)}\``;
+    asks.push(question, how);
+    lines.push(question);
+    if (entry !== undefined && step !== undefined) {
+      const got = await givenAt(ledger, run, step);
+      given.push({ request: one.id, step: entry.step, ...got });
+      lines.push(...givenLines(got));
+    }
+    lines.push(how);
   }
-  return out;
+  return { lines, asks, given };
 }
 
 /**
@@ -1241,7 +1387,8 @@ export async function waitOnRun(
             odd,
             // `antctl wait` exits 0 only for a run that ended done.
             ok: options.strict ? got?.outcome === 'done' : (got?.ok ?? false),
-            asks: options.strict && got !== undefined ? await openQuestionLines(ledger, run) : [],
+            questions:
+              options.strict && got !== undefined ? await openQuestions(ledger, run) : undefined,
           };
         }
         const left =
@@ -1259,13 +1406,14 @@ export async function waitOnRun(
         });
       }
     });
+    const { lines: questionLines = [], asks = [], given = [] } = done.questions ?? {};
     if (ctx.json) {
       const odd =
         done.odd.length > 0
           ? { exit: EXIT.failed, odd: await taps.tapsJson(ctx.home.dir, done.odd) }
           : {};
       ctx.io.stdout(
-        `${JSON.stringify({ outcome: done.outcome, timed_out: done.outcome === 'timeout', ...done.view.run, cost: done.view.cost, entries: done.view.entries, ...(done.view.run.driver === 'script' ? { result: done.view.result } : {}), ...(done.asks.length > 0 ? { asks: done.asks } : {}), ...odd })}\n`,
+        `${JSON.stringify({ outcome: done.outcome, timed_out: done.outcome === 'timeout', ...done.view.run, cost: done.view.cost, entries: done.view.entries, ...(done.view.run.driver === 'script' ? { result: done.view.result } : {}), ...(asks.length > 0 ? { asks } : {}), ...(given.length > 0 ? { given } : {}), ...odd })}\n`,
       );
     } else if (done.odd.length > 0) {
       const { id, state } = done.run;
@@ -1278,7 +1426,7 @@ export async function waitOnRun(
       }
       write(ctx, lines);
     } else {
-      write(ctx, [...showLines(done.view), `outcome: ${done.outcome}`, ...done.asks]);
+      write(ctx, [...showLines(done.view), `outcome: ${done.outcome}`, ...questionLines]);
     }
     if (done.odd.length > 0) {
       const { withLedger } = await import('./open.js');
@@ -1367,13 +1515,15 @@ const changeCommand: CommandSpec = {
       const { startHelperFor } = await import('./helper.js');
       const { changePreview } = await import('../flows/script/preview.js');
       const from = await readFlowSource(ctx, undefined, String(options.file));
-      const wrong = checkScript(from.source, `${from.name}.js`).find(
+      const errors = checkScript(from.source, `${from.name}.js`, await known(ctx)).filter(
         (one) => one.level === 'error',
       );
-      if (wrong !== undefined) {
-        throw new UsageError(
-          `the script can't be run${wrong.line === undefined ? '' : `, line ${wrong.line}`}: ${wrong.what}`,
-          { fix: wrong.fix },
+      if (errors.length > 0) {
+        const { fileArgument, refusedFor } = await import('../flows/run.js');
+        throw refusedFor(
+          `the new script has ${errors.length} error${errors.length === 1 ? '' : 's'}, so the run keeps its plan`,
+          errors,
+          { file: fileArgument(from.origin), force: false },
         );
       }
       const how = options.fromHere === true ? 'goOn' : 'repair';
@@ -1616,6 +1766,56 @@ async function rawOutput(ctx: Context, runArg: string, step: string): Promise<vo
   ctx.io.stdout(found.raw.endsWith('\n') ? found.raw : `${found.raw}\n`);
 }
 
+/**
+ * What `flow output <run> <ref>` prints: the latest output of that name, `<name>@<step>` the one that
+ * step gave, and `input` what the run was started with, as a step's `gets` reads it. A step's own output
+ * of that name is `input@<step>`, or `input` in a run started with none.
+ */
+async function namedOutput(
+  ledger: Ledger,
+  run: FlowRunRow,
+  ref: string,
+): Promise<Omit<FlowOutputRow, 'seq' | 'entry'>> {
+  const at = ref.indexOf('@');
+  const name = at < 0 ? ref : ref.slice(0, at);
+  const from = at < 0 ? undefined : ref.slice(at + 1);
+  const stepOf = new Map((await ledger.flowEntries(run.id)).map((one) => [one.id, one.step]));
+  const all = await ledger.flowOutputs(run.id);
+  const named = all.filter((one) => one.name === name);
+  const found = named.filter((one) => from === undefined || stepOf.get(one.entry) === from).at(-1);
+  if (found && (ref !== 'input' || run.input === '')) return found;
+  const id = shortId(run.id);
+  if (ref === 'input') {
+    if (run.input === '') {
+      throw new UsageError(`flow run ${id} was started with no input`, {
+        fix: 'give one with --input or --input-file when you start a run',
+      });
+    }
+    let bytes = Buffer.byteLength(run.input, 'utf8');
+    // The file may be gone by now; its path is still what there is to say.
+    if (run.inputKind === 'file') {
+      bytes = statSync(run.input, { throwIfNoEntry: false })?.size ?? 0;
+    }
+    return { run: run.id, name, kind: run.inputKind, value: run.input, bytes };
+  }
+  if (from !== undefined && (named.length > 0 || (name === 'input' && run.input !== ''))) {
+    const steps = [...new Set(named.flatMap((one) => stepOf.get(one.entry) ?? []))];
+    throw new UsageError(`flow run ${id} has no output "${name}" from step "${from}"`, {
+      fix:
+        steps.length === 0
+          ? `no step gave it: \`${COMMAND} flow output ${id} ${name}\` prints it`
+          : `the steps that gave ${name} are ${steps.join(', ')}`,
+    });
+  }
+  const names = [
+    ...new Set([...(run.input === '' ? [] : ['input']), ...all.map((one) => one.name)]),
+  ];
+  throw new UsageError(`flow run ${id} has no output "${name}"`, {
+    fix:
+      names.length === 0 ? 'no step has given anything yet' : `its outputs are ${names.join(', ')}`,
+  });
+}
+
 const outputCommand: CommandSpec = {
   name: 'output',
   summary:
@@ -1626,7 +1826,10 @@ const outputCommand: CommandSpec = {
   configure(command) {
     command
       .argument('<run>', "a flow run's id, or 6 or more of its last characters")
-      .argument('[name]', 'the output: a name some step gives')
+      .argument(
+        '[name]',
+        'the output: a name some step gives, <name>@<step> for the one that step gave, or input for what the run was started with',
+      )
       .option(
         '--raw <step>',
         'instead, the raw reply a stuck run of this step kept, or what its command printed',
@@ -1660,17 +1863,7 @@ const outputCommand: CommandSpec = {
       }
       const found = await withReadLedger(ctx, async (ledger) => {
         const run = await runOf(ctx, ledger, String(args[0]));
-        const outputs = await ledger.flowOutputs(run.id, { name: String(args[1]), latest: true });
-        if (outputs.length === 0) {
-          const names = [...new Set((await ledger.flowOutputs(run.id)).map((one) => one.name))];
-          throw new UsageError(`flow run ${shortId(run.id)} has no output "${String(args[1])}"`, {
-            fix:
-              names.length === 0
-                ? 'no step has given anything yet'
-                : `its outputs are ${names.join(', ')}`,
-          });
-        }
-        return outputs[0]!;
+        return namedOutput(ledger, run, String(args[1]));
       });
       if (ctx.json) {
         ctx.io.stdout(`${JSON.stringify(found)}\n`);

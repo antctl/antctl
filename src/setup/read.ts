@@ -246,7 +246,8 @@ export function setupReader(
         text,
         parsed,
         script,
-        findings: (known) => (script ? checkScript(text, fileName) : checkFlow(parsed, known)),
+        findings: (known) =>
+          script ? checkScript(text, fileName, known) : checkFlow(parsed, known),
       });
     }
     return out;

@@ -27,7 +27,17 @@ import { git as gitRun, type GitEnv } from '../worktrees/git.js';
 import { choiceOf, handedFrom, worktreeDir } from '../worktrees/worktrees.js';
 import { askAddressee, type Report } from '../reports/report.js';
 import type { CreatorRef } from '../agents/names.js';
-import { checkFlow, summary, undoable, unreadTimes, type Known } from './check.js';
+import {
+  actorProblem,
+  checkFlow,
+  forceable,
+  passedByHelper,
+  summary,
+  undoable,
+  unknownModels,
+  unreadTimes,
+  type Known,
+} from './check.js';
 import { inlineValue } from './explain.js';
 import { entryBrief, inlineFlags, type Brief } from './brief.js';
 import type { FlowSnapshot, SnapStep } from './engine.js';
@@ -40,7 +50,7 @@ import { inputHashes } from './resume.js';
 import { changesBaseOf, changesSince } from './changes.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import { ANSWER_OUTPUT } from './script/calls.js';
-import { checkScript, codeOf, formOf, headerOf } from './script/header.js';
+import { checkScript, codeOf, formOf, headerOf, type ScriptHeader } from './script/header.js';
 import { readReply, repliesToScript } from './script/reply.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -72,6 +82,11 @@ export interface FlowStartInput {
    * stopped. A time limit that can't be read counts as 24 hours, and the owner is told once.
    */
   byItself?: boolean | undefined;
+  /**
+   * The background helper starts it, for a schedule or as a part of another flow. What ran by itself
+   * goes on: a model that isn't there, and in a script an option too, is noted rather than refused.
+   */
+  byHelper?: boolean | undefined;
   /** The calling session, when the start comes from outside every run (P40 point 7, P46 point 1). */
   session?: string | undefined;
 }
@@ -108,6 +123,67 @@ export function refuseScriptOptions(
   }
 }
 
+/** How many errors a refusal writes out; `flow check` lists the rest. */
+const ERRORS_SHOWN = 3;
+
+/** A flow that isn't started, or a script a run isn't given, for what its check found. */
+export class FlowRefused extends UsageError {
+  /** The refusal as a terminal shows it: an error to a line, then how to go on. */
+  readonly text: string;
+
+  constructor(headline: string, errors: readonly string[], fix: string) {
+    // On one line, which is what a log, a notice and `--json` take.
+    super(`${headline}: ${errors.join('; ')}`, { fix });
+    this.text = [`error: ${headline}`, ...errors.map((one) => `  ${one}`), `  ${fix}`].join('\n');
+  }
+}
+
+/**
+ * The refusal for `errors`: the first few with their line and fix. `file` is what `flow check` takes
+ * to list them (a flow's name, or `-f <file>`), none for stdin, which can't be read again; `force`
+ * says whether --force would start it.
+ */
+export function refusedFor(
+  headline: string,
+  errors: readonly Finding[],
+  { file, force }: { file: string | undefined; force: boolean },
+): FlowRefused {
+  const lines = errors.slice(0, ERRORS_SHOWN).map((one) => {
+    const step = one.step === undefined ? undefined : `step ${one.step}`;
+    const line = one.line === undefined ? undefined : `line ${one.line}`;
+    const where = line === undefined ? step : `${line}${step === undefined ? '' : ` (${step})`}`;
+    return `${where === undefined ? '' : `${where}: `}${one.what}: ${one.fix}`;
+  });
+  const more = errors.length - lines.length;
+  const them = errors.length === 1 ? 'it' : 'them';
+  const listed = file === undefined ? undefined : `\`${COMMAND} flow check ${file}\` lists ${them}`;
+  const rest =
+    more > 0
+      ? [`and ${more} more`, listed].filter((part) => part !== undefined).join('; ')
+      : listed;
+  const fix = force ? `Fix ${them}, or start anyway with --force` : `Fix ${them}`;
+  const last = rest === undefined ? fix : listed !== undefined && !force ? rest : `${rest}. ${fix}`;
+  return new FlowRefused(headline, lines, last);
+}
+
+/** `-f <file>` as a command takes it again; none for stdin. */
+export const fileArgument = (origin: string): string | undefined =>
+  origin === '-' ? undefined : `-f ${/\s/.test(origin) ? `"${origin}"` : origin}`;
+
+const errorsText = (count: number): string => `${count} error${count === 1 ? '' : 's'}`;
+
+/**
+ * Whether a script's plan may be changed while it runs: as its start says, else as its header does.
+ * One written for this job may be; a saved one is yours, and only when you say so.
+ */
+export function planMayChange(
+  asked: boolean | undefined,
+  header: ScriptHeader,
+  saved: boolean,
+): boolean {
+  return asked ?? header.mayChange ?? !saved;
+}
+
 /**
  * Starts a flow run: the flow's text is read and checked (errors refuse unless `force`), its
  * version recorded, and the ledger starts the run (the goal, the flow run, the first entry and its
@@ -123,7 +199,10 @@ export async function startFlowRun(
     throw new UsageError('give --input or --input-file, not both');
   }
   const from = input.source ?? (await readFlowSource(ctx, input.name, undefined));
-  if (formOf(from.source) === 'script') return startScriptRun(ctx, ledger, input, project, from);
+  const file = input.source === undefined ? input.name : fileArgument(input.source.origin);
+  if (formOf(from.source) === 'script') {
+    return startScriptRun(ctx, ledger, input, project, from, file);
+  }
   refuseScriptOptions(input.name, input.script);
   const parsed = parseFlow(from.source, from.origin);
   if (parsed.syntax !== undefined) {
@@ -135,14 +214,15 @@ export async function startFlowRun(
   const actors = await knownActors(ctx, ledger);
   const found = checkFlow(parsed, actors);
   const times = input.byItself === true ? unreadTimes(found) : [];
-  const findings = found.filter((one) => !times.includes(one));
+  // Its step is noted below, as one nobody can do.
+  const models = input.byHelper === true ? unknownModels(found) : [];
+  const findings = found.filter((one) => !times.includes(one) && !models.includes(one));
   const counts = summary(findings);
   if (counts.errors > 0 && input.force !== true) {
-    throw new UsageError(
-      `flow ${input.name} has ${counts.errors} error${counts.errors === 1 ? '' : 's'}, so it doesn't start`,
-      {
-        fix: `\`${COMMAND} flow check ${input.name}\` lists them; fix them, or start anyway with --force`,
-      },
+    throw refusedFor(
+      `flow ${input.name} has ${errorsText(counts.errors)}, so it doesn't start`,
+      findings.filter((one) => one.level === 'error'),
+      { file, force: true },
     );
   }
   const given = await startInput(ctx, input);
@@ -323,13 +403,26 @@ async function startScriptRun(
   input: FlowStartInput,
   project: string | null,
   from: { source: string; origin: string },
+  file: string | undefined,
 ): Promise<FlowStarted> {
-  const findings = checkScript(from.source, `${input.name}.js`);
-  const wrong = findings.find((one) => one.level === 'error');
-  if (wrong !== undefined) {
-    throw new UsageError(
-      `${from.origin}${wrong.line === undefined ? '' : `, line ${wrong.line}`}: ${wrong.what}`,
-      { fix: wrong.fix },
+  const actors = await knownActors(ctx, ledger);
+  const findings = checkScript(from.source, `${input.name}.js`, actors);
+  const asked = input.script?.lead;
+  const nobody = asked === undefined ? undefined : actorProblem(asked, actors);
+  if (nobody !== undefined) throw new UsageError(`--lead ${nobody.what}`, { fix: nobody.fix });
+  const errors = findings.filter((one) => one.level === 'error');
+  // Only a model or an option that isn't there may be passed over: the rest can't run at all.
+  const passable = forceable(findings);
+  // Before there was a check for them, what the helper starts went on with these as well.
+  const passed =
+    input.byHelper === true ? passedByHelper(errors) : input.force === true ? passable : [];
+  const blocking = errors.filter((one) => !passed.includes(one));
+  if (blocking.length > 0) {
+    const left = input.force === true ? " that --force doesn't pass over" : '';
+    throw refusedFor(
+      `flow ${input.name} has ${errorsText(blocking.length)}${left}, so it doesn't start`,
+      blocking,
+      { file, force: input.force !== true && passable.length === errors.length },
     );
   }
   const { header } = headerOf(from.source);
@@ -355,14 +448,14 @@ async function startScriptRun(
     ...(text === undefined ? {} : { input: text }),
     inputKind: 'text',
     project,
+    // What the helper passes over was no error before there was a check for it.
+    valid: input.byHelper === true || errors.length === 0,
     ...(input.session === undefined ? {} : { session: input.session }),
     ...(changesBase === undefined ? {} : { changesBase }),
     ...partOf(input),
     script: {
       atOnce: input.script?.atOnce ?? header.atOnce ?? settings.atOnce,
-      // One written for this job may be changed while it runs; a saved one is yours, and only
-      // when you say so.
-      mayChange: input.script?.mayChange ?? header.mayChange ?? input.source !== undefined,
+      mayChange: planMayChange(input.script?.mayChange, header, input.source === undefined),
       ...(input.script?.check === undefined ? {} : { check: input.script.check }),
       ...(input.script?.budget === undefined ? {} : { budget: input.script.budget }),
       ...(lead === undefined ? {} : { lead }),
@@ -372,7 +465,30 @@ async function startScriptRun(
       parts: await partsFor(ctx.home.dir, project),
     },
   });
-  return { ...started, findings, version };
+  // Nothing that runs by itself starts to stop for what was let pass before there was this check.
+  const notes: string[] = [];
+  if (input.byHelper === true && passed.length > 0) {
+    const models = unknownModels(passed);
+    const note = (of: readonly Finding[], what: string): void => {
+      if (of.length === 0) return;
+      const said = of.map((one) => `line ${one.line}: ${one.what}`).join('; ');
+      notes.push(`flow ${input.name} ${what} (${said}); ${of[0]!.fix}`);
+    };
+    note(
+      models.filter((one) => one.key !== 'lead'),
+      'stops where nobody can go on',
+    );
+    note(
+      models.filter((one) => one.key === 'lead'),
+      'has a lead that is not there, so it is held when it breaks',
+    );
+    note(
+      passed.filter((one) => !models.includes(one)),
+      'breaks when it comes to what a script does not have',
+    );
+    await tellOnce(ledger, started.run, 'nobody', notes.join('. '));
+  }
+  return { ...started, findings, ...(notes.length === 0 ? {} : { notes }), version };
 }
 
 // ---------------------------------------------------------------------------------------------

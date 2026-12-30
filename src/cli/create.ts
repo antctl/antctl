@@ -8,7 +8,7 @@ import { BUILT_IN_DIR } from '../mods/loader.js';
 import { createPerson, createProcess, type Created } from '../agents/create.js';
 import { UsageError } from '../errors.js';
 import { writeTextFile } from '../files/write.js';
-import { checkFlow, summary } from '../flows/check.js';
+import { checkFlow, passedByHelper, summary } from '../flows/check.js';
 import {
   countsText,
   findingLines,
@@ -18,8 +18,9 @@ import {
   readFileOrStdin,
 } from '../flows/load.js';
 import { parseFlow } from '../flows/parse.js';
-import { checkScript, formOf } from '../flows/script/header.js';
+import { checkScript, formOf, headerOf } from '../flows/script/header.js';
 import { flowVersionHash } from '../flows/version.js';
+import { flowSchedule } from '../flows/when.js';
 import { writeRecorded } from '../history/recorder.js';
 import type { CreationGrants } from '../grants/change.js';
 import { parseToml } from '../files/toml.js';
@@ -331,10 +332,11 @@ const flowCommand: CommandSpec = {
     const instead = existsSync(path.join(ctx.home.dir, other));
     const replaced = instead || existsSync(target);
     const { findings, recorded } = await withLedger(ctx, async (ledger) => {
+      const known = await knownActors(ctx, ledger);
       const found =
         form === 'script'
-          ? checkScript(from.source, `${name}.js`)
-          : checkFlow(parseFlow(from.source, from.origin), await knownActors(ctx, ledger));
+          ? checkScript(from.source, `${name}.js`, known)
+          : checkFlow(parseFlow(from.source, from.origin), known);
       // The source text as given, so its comments stay; file history keeps any flow it replaces.
       const written = await writeRecorded(ledger, ctx.home.dir, async () => {
         await writeTextFile(target, from.source);
@@ -351,6 +353,15 @@ const flowCommand: CommandSpec = {
       return { findings: found, recorded: written };
     });
     const counts = summary(findings);
+    const scheduled =
+      form === 'script'
+        ? headerOf(from.source).header.starts !== undefined
+        : flowSchedule(parseFlow(from.source, from.origin).flow['when']) !== undefined;
+    // The background helper passes over some errors, so its schedule starts such a flow all the same.
+    const goesOn = scheduled && passedByHelper(findings).length === counts.errors;
+    const refused = goesOn
+      ? 'its schedule starts it all the same; a start by hand refuses it until the errors are fixed'
+      : 'a start refuses it until the errors are fixed';
     if (ctx.json) {
       ctx.io.stdout(
         `${JSON.stringify({ flow: name, path: rel, replaced, ...counts, findings })}\n`,
@@ -361,7 +372,7 @@ const flowCommand: CommandSpec = {
           ? `replaced flow ${name} in ${rel}; file history keeps the old one`
           : `created flow ${name} in ${rel}`,
         ...findingLines(findings),
-        `${countsText(counts)}${counts.errors > 0 ? "; it's saved, and a start refuses it until the errors are fixed" : ''}`,
+        `${countsText(counts)}${counts.errors > 0 ? `; it's saved, and ${refused}` : ''}`,
       ];
       ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
     }

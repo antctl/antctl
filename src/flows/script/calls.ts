@@ -6,6 +6,41 @@ import type { Effort } from '../../lanes/effort.js';
 import type { Shape } from './shape.js';
 import { readSpan } from '../../units.js';
 
+/** The options each call takes; another one is a mistake worth saying, before a run and in one. */
+export const OPTIONS: Record<string, readonly string[]> = {
+  agent: [
+    'who',
+    'tools',
+    'gives',
+    'effort',
+    'fallback',
+    'own_setup',
+    'label',
+    'shared',
+    'copy',
+    'in',
+    'changes',
+    'review',
+  ],
+  open: [
+    'tools',
+    'gives',
+    'effort',
+    'fallback',
+    'own_setup',
+    'label',
+    'shared',
+    'copy',
+    'in',
+    'does',
+  ],
+  cmd: ['label', 'shared', 'in'],
+  ask: ['answers', 'after', 'then', 'label'],
+  wait: ['label'],
+  part: ['label', 'shared', 'in'],
+  merge: ['label'],
+};
+
 /** `lead` and `check` are the harness's own calls: a script never makes them. */
 export const CALL_KINDS = [
   'agent',

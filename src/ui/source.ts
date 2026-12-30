@@ -175,7 +175,7 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
     await new Promise((done) => setImmediate(done));
     slice = performance.now();
   };
-  const timelines = new Map<string, { at: number; value: Timeline }>();
+  const timelines = new Map<string, { at: number; question: string | null; value: Timeline }>();
   const outputs = new Map<string, { mtime: number; size: number; text: string }>();
   // The chats looked at last, so going back to one reads only what was added.
   const chats = new Map<string, ChatLog>();
@@ -307,12 +307,15 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       });
     },
     async timeline(node, kids, hold) {
-      const key = node.kind === 'task' ? node.id : (node.flow?.run ?? node.id);
+      // By item: what is read is its own, also between the steps of one run.
       const at = await ledger.historyEnd();
-      const known = timelines.get(key);
-      if (known?.at === at) return known.value;
-      const value = await readTimeline(ledger, node, kids, hold);
-      timelines.set(key, { at, value });
+      const question = node.flow?.question ?? null;
+      const known = timelines.get(node.id);
+      const same = known !== undefined && known.question === question;
+      if (same && known.at === at) return known.value;
+      // What a waiting step gets doesn't change while it waits: it isn't read again.
+      const value = await readTimeline(ledger, node, kids, hold, same ? known.value.given : null);
+      timelines.set(node.id, { at, question, value });
       return value;
     },
     async daemon() {

@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { TO_YOU, type TreeData, type TreeNode } from '../tree/build.js';
 import type { Timeline } from '../tree/timeline.js';
+import type { StepGiven } from '../flows/step-gets.js';
 import { shortId } from '../cli/ids.js';
 import { LOGO_LINES } from '../logo.js';
 import { COMMAND } from '../name.js';
@@ -1563,6 +1564,34 @@ function runRows(
   return lines;
 }
 
+/**
+ * A label and a command on one line, else the command under its label: a command is wrapped, never
+ * cut, so it can be copied whole.
+ */
+function commandLines(label: string, command: string, width: number): Line[] {
+  if (textWidth(label) + 1 + textWidth(command) <= width) {
+    return [[{ t: `${label} `, tone: 'muted' }, { t: command }]];
+  }
+  return [...wrapText(label, width, { tone: 'muted' }), ...wrapText(command, width)];
+}
+
+/** What a waiting `you` step gets to judge: each text, then the command for the change of the run. */
+function givenLines(given: StepGiven, width: number): Line[] {
+  const lines: Line[] = [];
+  for (const one of given.texts) {
+    lines.push([{ t: ' ' }], ...wrapText(one.name, width, { tone: 'muted' }));
+    if (one.kind === 'file') lines.push(...wrapText(one.lines.join(' '), width));
+    else if (one.lines.length === 0) lines.push([{ t: '(empty)', tone: 'muted' }]);
+    else lines.push(...textLines(one.lines.join('\n'), width, 'text'));
+    if (one.more > 0) {
+      const label = `and ${one.more} more line${one.more === 1 ? '' : 's'}:`;
+      lines.push(...commandLines(label, one.command, width));
+    }
+  }
+  lines.push([{ t: ' ' }], ...commandLines('what changed:', given.diff, width));
+  return lines;
+}
+
 /** A `you` step (P43): its question, the answers, how to answer, then who answered what and when. */
 function youRows(
   data: TreeData,
@@ -1573,6 +1602,10 @@ function youRows(
   const flow = node.flow!;
   const lines: Line[] = questionLines(data, node, width).slice(1);
   const entry = detail?.entries.find((e) => e.task === node.id);
+  // Only while it waits: once answered there is nothing left to judge.
+  if (flow.question !== null && detail?.given != null) {
+    lines.push(...givenLines(detail.given, width));
+  }
   if (flow.question === null) {
     const brief = entry?.brief ?? null;
     if (brief !== null) {

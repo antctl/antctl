@@ -5,11 +5,12 @@
 //
 // Beside that it does what no agent does: starts a flow that is a part of another, joins copies, runs
 // the check a run was started with, and wakes the flow's lead when its plan turns out wrong.
-import { allowedCompanies, outsiders } from '../../limits/companies.js';
+import { allowedCompanies } from '../../limits/companies.js';
 import { readFileSync } from 'node:fs';
+import type { Context } from '../../cli/context.js';
 import { AppError } from '../../errors.js';
+import { fullName } from '../../lanes/fallback.js';
 import { readLanes } from '../../lanes/lanes-file.js';
-import { isCapped } from '../../lanes/caps.js';
 import { readPickFacts } from '../../lanes/pick.js';
 import {
   FLOW_EVENTS,
@@ -23,6 +24,8 @@ import type { Settings } from '../../settings/settings.js';
 import type { GitEnv } from '../../worktrees/git.js';
 import { isGitRepo } from '../../worktrees/git.js';
 import { nearest, nearestModel } from '../../files/nearest.js';
+import { agentLanes, knownActors } from '../load.js';
+import { actorProblem } from '../check.js';
 import { parseFlow } from '../parse.js';
 import { tellOnce, unreadPart } from '../run.js';
 import {
@@ -34,12 +37,13 @@ import {
   valueOf,
   type ScriptCall,
 } from './calls.js';
-import { scriptProblem } from './header.js';
+import { checkScript } from './header.js';
 import { leadBrief, readDecision } from './lead.js';
 import { leftoverRuns, mergeCopies, noteCopy } from './merge.js';
 import { flowFiles } from './parts.js';
 import { replayScript } from './replay.js';
 import { Turns } from './turns.js';
+import { leadAmong, type Lead } from './who-leads.js';
 
 export interface DriveDeps {
   ledger: Ledger;
@@ -60,6 +64,9 @@ export interface DriveDeps {
 }
 
 const short = (id: string): string => id.slice(-8);
+
+/** What `load.ts` reads of a command's context: the colony's folder is all of it. */
+const colony = (home: string): Context => ({ home: { dir: home } }) as Context;
 
 /** After so many faults of ours in a row a run is held. */
 const MOST_FAULTS = 5;
@@ -329,7 +336,8 @@ export class ScriptDriver {
   /** The script can't go on: its lead repairs it when agents may change the plan, else it is held. */
   private async broken(state: ScriptState, why: string, check = false): Promise<void> {
     if (await this.wakeLead(state, why, check ? 'check' : 'broken')) return;
-    await this.hold(state, why);
+    const missing = state.options.mayChange === true ? await this.leadMissing(state) : undefined;
+    await this.hold(state, missing === undefined ? why : `${why} (its lead ${missing})`);
   }
 
   /** A doubt an agent raised since the last decision: the lead looks at it. */
@@ -376,8 +384,8 @@ export class ScriptDriver {
     // Asked once more than it may change: a lead that only says "go on" doesn't wake for ever either.
     const asked = state.calls.filter((one) => one.call.kind === 'lead').length;
     if (left <= 0 || asked >= most * 2) return false;
-    const who = await this.leadOf(state);
-    if (who === undefined) return false;
+    const lead = await this.leadOf(state);
+    if (lead === undefined) return false;
     const outputs = await this.deps.ledger.flowOutputs(state.run.id);
     const gave = (one: ScriptCallRow): string => {
       if (one.answer !== 'done' && one.answer !== 'pass' && one.answer !== 'fail') {
@@ -408,9 +416,9 @@ export class ScriptDriver {
           .map((one) => ({ step: one.step, asked: one.call.text })),
         left: left - 1,
       }),
-      { who, tools: 'read', group: cause },
+      { ...lead, tools: 'read', group: cause },
     );
-    this.deps.log(`flow run ${short(state.run.id)}: ${who} looks at its plan (${cause})`);
+    this.deps.log(`flow run ${short(state.run.id)}: ${lead.who} looks at its plan (${cause})`);
     return true;
   }
 
@@ -433,10 +441,19 @@ export class ScriptDriver {
       .at(-1)?.value;
     let decision = text === undefined ? { problem: 'it gave no answer' } : readDecision(text);
     if (!('problem' in decision) && decision.what === 'new script') {
-      const wrong = scriptProblem(decision.script!, `${state.run.flow}.js`);
-      if (wrong !== undefined) {
+      // Checked like a script started with `-f`: what can't work is put right before it runs.
+      const known = await knownActors(colony(this.deps.home), ledger);
+      const errors = checkScript(decision.script!, `${state.run.flow}.js`, known).filter(
+        (one) => one.level === 'error',
+      );
+      if (errors.length > 0) {
+        const named = errors.slice(0, 3).map((one) => {
+          const line = one.line === undefined ? '' : `line ${one.line}: `;
+          return `${line}${one.what} (${one.fix})`;
+        });
+        const more = errors.length - named.length;
         decision = {
-          problem: `its script can't be run: ${wrong.what}${wrong.line === undefined ? '' : ` (line ${wrong.line})`}`,
+          problem: `its script can't be run: ${named.join('; ')}${more > 0 ? `; and ${more} more` : ''}`,
         };
       }
     }
@@ -455,15 +472,18 @@ export class ScriptDriver {
           state,
           'lead',
           `${lead.call.text}\n\n# Your answer before\n${text.slice(0, 20_000)}\n\nI can't use it: ${problem}. Answer again, whole.`,
-          { who: lead.call.who!, tools: 'read', ...(cause === undefined ? {} : { group: cause }) },
+          {
+            who: lead.call.who!,
+            tools: 'read',
+            ...(lead.call.fallback === undefined ? {} : { fallback: lead.call.fallback }),
+            ...(cause === undefined ? {} : { group: cause }),
+          },
         );
         return true;
       }
       if (cause === 'doubt') return false;
-      await this.hold(
-        state,
-        `its lead couldn't repair it (${problem}); it broke: ${lastWhy(lead)}`,
-      );
+      const by = await this.saidBy(lead);
+      await this.hold(state, `${by} couldn't repair it (${problem}); it broke: ${lastWhy(lead)}`);
       return true;
     }
     if (decision.what === 'go on') {
@@ -473,7 +493,7 @@ export class ScriptDriver {
         why: decision.why,
       });
       if (cause === 'doubt') return false;
-      await this.hold(state, `${lastWhy(lead)} (its lead: ${decision.why})`);
+      await this.hold(state, `${lastWhy(lead)} (${await this.saidBy(lead)}: ${decision.why})`);
       return true;
     }
     const open = state.calls.filter((one) => one.answer === null);
@@ -508,9 +528,10 @@ export class ScriptDriver {
       },
       lead.call.who!,
     );
+    const did = repair ? 'repaired its script' : 'changed its plan';
     await this.tell(
       state,
-      `its lead changed the plan: ${decision.why === '' ? lastWhy(lead) : decision.why}`,
+      `${await this.saidBy(lead)} ${did}: ${decision.why === '' ? lastWhy(lead) : decision.why}`,
     );
     return true;
   }
@@ -521,10 +542,11 @@ export class ScriptDriver {
     why: string,
     cause: string | undefined,
   ): Promise<boolean> {
+    const lead = state.calls.filter((one) => one.call.kind === 'lead').at(-1)!;
+    const by = await this.saidBy(lead);
     // The check is what the owner asked for: only they can let the run end without it.
     if (cause === 'check') {
-      const lead = state.calls.filter((one) => one.call.kind === 'lead').at(-1)!;
-      await this.hold(state, `${lastWhy(lead)} (its lead: ${why})`);
+      await this.hold(state, `${lastWhy(lead)} (${by}: ${why})`);
       return true;
     }
     const { ledger } = this.deps;
@@ -536,7 +558,7 @@ export class ScriptDriver {
       { version: state.run.version, epoch: state.run.epoch },
       { end: { value: `Stopped by its lead: ${why}`, why: 'stopped by its lead' } },
     );
-    await this.tell(state, `its lead stopped it: ${why}`);
+    await this.tell(state, `${by} stopped it: ${why}`);
     return true;
   }
 
@@ -551,31 +573,52 @@ export class ScriptDriver {
     );
   }
 
-  /**
-   * Who leads a run: the one named, else the person that started it, else a strong model that is
-   * ready, of the same tool as the session that started it where there is one.
-   */
-  private async leadOf(state: ScriptState): Promise<string | undefined> {
+  /** What is wrong with the lead you named, when nobody of that name is there. */
+  private async leadMissing(state: ScriptState): Promise<string | undefined> {
     const named = state.options.lead ?? this.deps.settings().flows.lead;
-    if (named !== undefined) return named;
-    if (state.run.startedBy.startsWith('person:')) return state.run.startedBy;
+    if (named === undefined) return undefined;
+    const known = await knownActors(colony(this.deps.home), this.deps.ledger);
+    return actorProblem(named, known)?.what;
+  }
+
+  /**
+   * Who leads a run, and who may take over: the one named, else the person that started it, both with
+   * their own fallbacks. Else only a model the script itself names, with its other models as the only
+   * ones that may take over: a repair is paid work, so no model the owner didn't choose does it.
+   * Undefined when nobody is ready.
+   */
+  private async leadOf(state: ScriptState): Promise<Lead | undefined> {
+    const named = state.options.lead ?? this.deps.settings().flows.lead;
+    // One that isn't there can't be asked: the run is held with that as the reason.
+    if (named !== undefined) {
+      return (await this.leadMissing(state)) === undefined ? { who: named } : undefined;
+    }
+    if (state.run.startedBy.startsWith('person:')) return { who: state.run.startedBy };
     const { ledger, home } = this.deps;
-    const facts = await readPickFacts(ledger, home);
     const session = (await ledger.flowHangs()).get(state.run.id)?.session;
-    const tool = session === undefined ? undefined : (await ledger.session(session))?.tool;
-    const allowed =
-      state.run.project === null ? undefined : await allowedCompanies(ledger, state.run.project);
-    const ready = Object.entries(facts.lanes.lanes).filter(
-      ([name, lane]) =>
-        outsiders(allowed, lane).length === 0 &&
-        (lane.tier === 'strong' || lane.tier === 'mid') &&
-        !isCapped(facts.lanes, name) &&
-        facts.states.get(name)?.state === 'ready' &&
-        facts.pools.get(lane.pool)?.state !== 'out',
-    );
-    const rank = ([name, lane]: (typeof ready)[number]): number =>
-      (lane.tier === 'strong' ? 0 : 2) + (tool !== undefined && name.startsWith(tool) ? 0 : 1);
-    return ready.sort((a, b) => rank(a) - rank(b))[0]?.[0];
+    return leadAmong({
+      source: state.source,
+      calls: state.calls.map((one) => one.call),
+      facts: await readPickFacts(ledger, home),
+      runsOn: await agentLanes(colony(home), ledger),
+      allowed:
+        state.run.project === null ? undefined : await allowedCompanies(ledger, state.run.project),
+      tool: session === undefined ? undefined : (await ledger.session(session))?.tool,
+    });
+  }
+
+  /**
+   * Who decided, as you are told it: the model the lead's last run was on, which may have taken over
+   * from the one asked, and with it the person or process when one led.
+   */
+  private async saidBy(lead: ScriptCallRow): Promise<string> {
+    const { ledger } = this.deps;
+    const model = (await ledger.runs(lead.task)).at(-1)?.lane;
+    const owner = (await ledger.task(lead.task))?.owner;
+    if (owner && !owner.startsWith('bare:')) {
+      return model === undefined ? owner : `${owner} (${model})`;
+    }
+    return model ?? lead.call.who!;
   }
 
   /** A call as it can be entered: a part read from its flow's file, whoever it names known. */
@@ -595,10 +638,13 @@ export class ScriptDriver {
     }
     if (call.who !== undefined) {
       const name = call.who.replace(/^(person|process):/, '');
-      const lanes = Object.keys((await readLanes(home)).file.lanes);
+      const { file } = await readLanes(home);
+      const lanes = Object.keys(file.lanes);
+      // The check takes a short form of a model's name too, so the call goes on with the full one.
+      const full = call.who.includes('/') ? fullName(file, name) : name;
       const agents = (await ledger.agents()).filter((one) => one.retiredAt === null);
       if (
-        call.who.includes('/') ? !lanes.includes(name) : !agents.some((one) => one.name === name)
+        call.who.includes('/') ? !lanes.includes(full) : !agents.some((one) => one.name === name)
       ) {
         const near = call.who.includes('/')
           ? nearestModel(name, lanes)
@@ -610,6 +656,7 @@ export class ScriptDriver {
           problem: `there's no ${call.who.includes('/') ? 'model' : 'person or process'} "${call.who}"${near === undefined ? '' : `; did you mean "${near}"?`} (${call.label})`,
         };
       }
+      if (full !== name) call = { ...call, who: full };
     }
     if (call.copy === true || call.in !== undefined || call.kind === 'merge') {
       const folder =

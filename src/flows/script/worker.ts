@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { BUILT_IN_REVIEW, REVIEW_SHAPE } from '../../review/shape.js';
+import { OPTIONS } from './calls.js';
 import { shapeProblem } from './shape.js';
 import { readSpan } from '../../units.js';
 
@@ -58,41 +59,6 @@ function canonical(value: unknown): unknown {
 
 const TOOLS: readonly string[] = ['none', 'read', 'edit', 'shell', 'full'];
 const EFFORT: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-/** The options each call takes; another one is a mistake worth saying. */
-const OPTIONS: Record<string, readonly string[]> = {
-  agent: [
-    'who',
-    'tools',
-    'gives',
-    'effort',
-    'fallback',
-    'own_setup',
-    'label',
-    'shared',
-    'copy',
-    'in',
-    'changes',
-    'review',
-  ],
-  open: [
-    'tools',
-    'gives',
-    'effort',
-    'fallback',
-    'own_setup',
-    'label',
-    'shared',
-    'copy',
-    'in',
-    'does',
-  ],
-  cmd: ['label', 'shared', 'in'],
-  ask: ['answers', 'after', 'then', 'label'],
-  wait: ['label'],
-  part: ['label', 'shared', 'in'],
-  merge: ['label'],
-};
 
 export async function replay(data: ReplayInput): Promise<ReplayOutput> {
   const open = new Map<string, Open>();

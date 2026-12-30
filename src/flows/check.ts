@@ -186,11 +186,48 @@ export interface Edge {
   to: string;
 }
 
-/** How the warning about an actor that doesn't exist ends. */
+/** How the finding about an actor that doesn't exist ends. */
 const UNKNOWN_ACTOR = 'is no known person, process or lane';
 
 /** How the error about a time limit that can't be read ends. */
 const UNREAD_TIME = 'is no time';
+
+/** Whether an actor name is a known person, process or lane, read as the engine reads it. */
+function actorKnown(name: string, { persons, processes, lanes }: Known): boolean {
+  if (name.startsWith('process:')) return processes.includes(name.slice('process:'.length));
+  // The registry says when a person's name is a process's.
+  const bare = name.replace(/^person:/, '');
+  return persons.includes(bare) || processes.includes(bare) || lanes.includes(name);
+}
+
+/**
+ * What to say of a name that is no known person, process or model, in a step and in a script alike;
+ * undefined for one that is there. A model that isn't there is an error. A person or a process may
+ * be made later, and with no models known at all nothing is certain: those are warnings.
+ */
+export function actorProblem(
+  name: string,
+  known: Known,
+): Pick<Finding, 'level' | 'what' | 'fix'> | undefined {
+  if (actorKnown(name, known)) return undefined;
+  const listed = `use a model from \`${COMMAND} status --lanes\``;
+  const kind = name.startsWith('process:') ? 'process' : 'person';
+  const bare = name.replace(/^(person|process):/, '');
+  const create = `create it with \`${COMMAND} create ${kind} ${bare}\``;
+  // A name with a slash is a model's: only one of its own family is near, and no person has it.
+  const model = name.includes('/');
+  const person = model
+    ? undefined
+    : nearest(bare, [...(kind === 'process' ? [] : known.persons), ...known.processes]);
+  const close = person ?? nearestModel(name, known.lanes);
+  const meant = `did you mean \`${close}\`? otherwise ${person === undefined ? listed : create}`;
+  const other = model ? `${listed}${addToolHint(name)}` : `${create}, or ${listed}`;
+  return {
+    level: model && bare === name && known.lanes.length > 0 ? 'error' : 'warning',
+    what: `\`${name}\` ${UNKNOWN_ACTOR}`,
+    fix: close === undefined ? other : meant,
+  };
+}
 
 /** The checker's working state for one flow. */
 class Checker {
@@ -281,15 +318,6 @@ class Checker {
     }
   }
 
-  /** Whether an actor name is a known person, process or lane, read as the engine reads it. */
-  actorKnown(name: string): boolean {
-    const { persons, processes, lanes } = this.known;
-    if (name.startsWith('process:')) return processes.includes(name.slice('process:'.length));
-    // The registry says when a person's name is a process's.
-    const bare = name.replace(/^person:/, '');
-    return persons.includes(bare) || processes.includes(bare) || lanes.includes(name);
-  }
-
   actor(step: ParsedStep | undefined, key: string, name: string): void {
     if (name === 'you') return;
     if (name.startsWith('session:')) {
@@ -303,24 +331,15 @@ class Checker {
       }
       return;
     }
-    if (this.actorKnown(name)) return;
-    const listed = `use a model from \`${COMMAND} status --lanes\``;
-    const kind = name.startsWith('process:') ? 'process' : 'person';
-    const bare = name.replace(/^(person|process):/, '');
-    const create = `create it with \`${COMMAND} create ${kind} ${bare}\``;
-    // A name with a slash is a model's: only one of its own family is near, and no person has it.
-    const model = name.includes('/');
-    const person = model
-      ? undefined
-      : nearest(bare, [...(kind === 'process' ? [] : this.known.persons), ...this.known.processes]);
-    const close = person ?? nearestModel(name, this.known.lanes);
-    const meant = `did you mean \`${close}\`? otherwise ${person === undefined ? listed : create}`;
-    const other = model ? `${listed}${addToolHint(name)}` : `${create}, or ${listed}`;
-    this.warn(step, key, `\`${name}\` ${UNKNOWN_ACTOR}`, close === undefined ? other : meant);
+    const found = actorProblem(name, this.known);
+    if (found === undefined) return;
+    // A watcher that isn't there stops nothing.
+    const level = key === 'watchers' ? 'warning' : found.level;
+    this.add(level, step, key, found.what, found.fix);
   }
 }
 
-/** The findings that keep a flow from working: its errors, and each actor that doesn't exist (a warning, since it may be made later). */
+/** The findings that keep a flow from working: its errors, and each actor that doesn't exist (a person or process is a warning, since it may be made later). */
 export function blocking(findings: readonly Finding[]): Finding[] {
   return findings.filter((one) => one.level === 'error' || one.what.endsWith(UNKNOWN_ACTOR));
 }
@@ -330,7 +349,37 @@ export function unreadTimes(findings: readonly Finding[]): Finding[] {
   return findings.filter((one) => one.key === 'timeout' && one.what.endsWith(UNREAD_TIME));
 }
 
-/** The warnings about steps nobody can do: who they name, or first pick, doesn't exist. */
+/** The errors about a model that isn't there, of a flow of steps and of a script. */
+export function unknownModels(findings: readonly Finding[]): Finding[] {
+  return findings.filter((one) => one.level === 'error' && one.what.endsWith(UNKNOWN_ACTOR));
+}
+
+/** How the error about an option a script's call doesn't take goes. */
+export const NO_OPTION = 'has no option';
+
+/** How the error about a module a script asks for begins. */
+export const NO_MODULE = 'a script has no `';
+
+/** The errors of a script that `--force` may pass over: models and options that aren't there. */
+export function forceable(findings: readonly Finding[]): Finding[] {
+  const models = unknownModels(findings);
+  return findings.filter(
+    (one) => models.includes(one) || (one.key === 'option' && one.what.includes(NO_OPTION)),
+  );
+}
+
+/**
+ * The errors the background helper passes over, with a note to you: there was no check for them
+ * before, and what runs by itself must not stop for it.
+ */
+export function passedByHelper(findings: readonly Finding[]): Finding[] {
+  const passed = [...unreadTimes(findings), ...forceable(findings)];
+  return findings.filter(
+    (one) => passed.includes(one) || (one.key === 'module' && one.what.startsWith(NO_MODULE)),
+  );
+}
+
+/** The findings about steps nobody can do: who they name, or first pick, doesn't exist. */
 export function undoable(flow: ParsedFlow, findings: readonly Finding[]): Finding[] {
   return findings.filter((one) => {
     if (one.key !== 'who' || !one.what.endsWith(UNKNOWN_ACTOR)) return false;

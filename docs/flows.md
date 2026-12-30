@@ -101,20 +101,28 @@ Flows are files. antctl comes with two examples: `summary`, and `until-done`, a 
 ```sh
 antctl flow list                  # your flows, then the examples and how to copy each
 antctl flow explain <name>        # the flow in words: who does what, in which order
-antctl flow check <name>          # errors and warnings, with the line and how to fix it
+antctl flow check <name>          # errors and warnings, with the line and how to fix it (-f <file> for one not saved)
 antctl flow start <name>          # start a run (--dry-run shows what a start would do; --budget 2M limits a script's tokens)
+antctl flow start -f <file>       # the same for a flow you have not saved, with --dry-run too
 antctl flow runs                  # your flow runs, newest first
 antctl flow show <run>            # each step's state, answer, cost and outputs
 antctl wait <run>                 # wait until the run ends, a step waits for you or it is held
 antctl answer <run> <text>        # answer a step that is for you; --note "<text>" tells the next step more
-antctl flow output <run> [name]   # a run's latest output of that name
+antctl flow output <run> [name]   # a run's latest output of that name; <name>@<step> for one step's, input for what it started with
+antctl diff <run>                 # all the run changed, new files included
 antctl flow change <run> -f <file> # give a script's run a repaired script; what is done is kept
 antctl flow parts                 # flows and steps other work can take in
 antctl flow stop <run>            # stop a run, and the flows that are parts of it
 antctl flow schema                # a flow file's keys and what they mean
 ```
 
+A flow with errors does not start: `flow start` shows the first three with their line and how to fix them. A model you do not have is an error, so you find out before a token is used. A person or a job that does not exist yet is only a warning, since you may still make it. `--force` starts the flow anyway. A flow that starts by its schedule goes on with a model that is missing, and you are told once.
+
 ## While it runs, and after
+
+At a step that waits for you, `antctl wait` and the UI show what there is to judge: the texts the step gets, and `antctl diff <run>` for the changes. A long text is cut at 40 lines, with the command that prints all of it.
+
+`antctl diff <run>` leaves out binary files, large files, those past the first 200 and files that were already changed before the run started, and names them. After the run has ended it compares with your folder as it is now, so your later edits show too. In a folder without git it shows what antctl recorded for the run's agents.
 
 Files a run leaves behind (long outputs and what its commands printed) are deleted 30 days after it ended. `flow_files_days` under `[disk]` in `antctl.toml` changes that.
 

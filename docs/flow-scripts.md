@@ -124,11 +124,15 @@ for (const conflict of joined.conflicts) {
 
 The changes land in your folder uncommitted, as if they had been made there. A file or folder of yours that git ignores is never written over: the copy's version is left out, and `joined.kept` names it.
 
+## Checked before it starts
+
+`antctl flow check` and `antctl flow start` read the script before it runs. A model you do not have, an option a call does not take, `require` and `import` are errors, each with its line. A name the script works out while it runs cannot be checked, and the check says so. `antctl flow start -f <file> --dry-run` shows this, whom the script names and whether its plan may change, and starts nothing. `--force` starts a script with an unknown model or option anyway, but never one that is not valid JavaScript or that uses `require` or `import`.
+
 ## When something goes wrong
 
 - **You stop the helper, or the computer restarts.** The run goes on where it was. A turn that was done is not run or paid again.
 - **An agent fails.** It is tried once more. Then the script gets `null` and decides.
-- **The script has a mistake.** The run is held with the line and the reason, and everything done is kept. Repair it and go on:
+- **The script has a mistake.** When its plan may change (see below), its lead repairs it and the run goes on. Otherwise the run is held with the line and the reason. Everything done is kept. Repair it and go on:
 
 ```sh
 antctl flow output <run> --script > fixed.js
@@ -144,6 +148,8 @@ antctl flow change <run> -f fixed.js
 An agent may see that the plan is wrong for the job. In a script started with `-f`, it can say so. A lead then decides: go on, stop, or give a new script that starts from what is done. This works while you are away, and you are told afterwards. It happens at most three times in a run (`max_changes` under `[flows]` in `antctl.toml`, where `lead` also names who decides for every run).
 
 A flow you saved runs as you wrote it. `--may-change` allows it for one run, and the line `// may change` at the top for every run. `--keep-plan` turns it off for a script started with `-f`. `--lead claude-code/opus` names who decides.
+
+If you name nobody, the person that started the flow leads. If no person did, it is the strongest model that the script itself names and that is ready. Only another model from the script can take over from it, so a script of cheap models never gets a costly one. If none is ready, a broken script is held for you, and after a doubt the run goes on. `antctl flow show <run>` says which model changed the plan.
 
 ## Parts: your ready ways of working
 
