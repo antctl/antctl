@@ -29,7 +29,7 @@ Under each session the work is in groups, in this order:
 
 Flow runs show their steps, one row per step.
 
-A done job whose work is in a copy says so on its row: `not in your folder yet`, `merged`, `undone`, or `only a part merged` when it committed again after its merge. One that is [sent back](guides/review-with-another-model.md#send-it-back) says `being fixed by <id>`, `fixed by <id>`, then `merged with <id>`, or that its fix stopped short or waits for an answer.
+A done job whose work is in a copy says so on its row: `not in your folder yet`, `merged`, `undone`, `conflicted with main` when its last merge stopped on a conflict, or `only a part merged` when it committed again after its merge. One that is [sent back](guides/review-with-another-model.md#send-it-back) says `being fixed by <id>`, `fixed by <id>`, then `merged with <id>`, or that its fix stopped short or waits for an answer.
 
 Each row has two lines. The first starts with a state icon:
 

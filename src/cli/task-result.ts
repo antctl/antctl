@@ -18,7 +18,7 @@ import { SYNC_PROPOSALS } from '../sync/proposals.js';
 import { handedIn } from '../host-api/handed-in.js';
 import type { NotSaved } from '../reports/saved.js';
 import { isFinalTask } from '../ledger/states.js';
-import { mergeStandings, type Standing } from '../merge/state.js';
+import { clashWords, mergeStandings, type Clash, type Standing } from '../merge/state.js';
 import type { Visible } from '../ledger/visible.js';
 import { listOutputs, workOutputs, type ListedOutput } from '../outputs/outputs.js';
 import { cappedWait, quotaWaitText } from '../quota/wait.js';
@@ -148,6 +148,8 @@ export interface TaskResult {
   merged: boolean;
   /** True when only an earlier commit of it is merged: it handed in another since. */
   part?: true;
+  /** Its last merge stopped on a conflict: with what, and in which files. */
+  conflict?: Clash;
   /** The job this one fixes. */
   fixes: string | null;
   /** The newest job that fixes this one; `undone` when that one's merge was taken back. */
@@ -599,6 +601,7 @@ async function cardOf(
     outside: files.outside,
     merged: standing.state === 'merged' || fix?.state === 'merged',
     ...(standing.part && fix?.state !== 'merged' ? { part: true as const } : {}),
+    ...(standing.clash ? { conflict: standing.clash } : {}),
     fixes: typeof created.fixes === 'string' ? created.fixes : null,
     fixedBy: fix
       ? {
@@ -938,7 +941,8 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
     const share = planShare(result.cost);
     if (share !== '') lines.push(`${indent}${share}`);
   }
-  if (result.merge === 'merged') lines.push(`${indent}merge: merged`);
+  if (result.conflict) lines.push(`${indent}merge: ${clashWords(result.conflict)}`);
+  else if (result.merge === 'merged') lines.push(`${indent}merge: merged`);
   else if (result.merged) {
     lines.push(`${indent}merge: merged with ${shortId(result.fixedBy!.task)}`);
   } else if (result.part) {

@@ -1,7 +1,7 @@
 // The first lines of a task's result: who did it, what changed, what was checked, whether it is in
 // your folder and how to take it back. A pure function of the result, so `wait`, `task` and the
 // daemon's wait print the same.
-import { fixCommands } from '../merge/state.js';
+import { clashWords, fixCommands } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import type { Checked } from '../reports/checked.js';
 import { tokensText } from '../scorecard/tokens.js';
@@ -211,7 +211,10 @@ function yoursLines(result: TaskResult, width: number): string[] {
         );
   if (result.undone) return [...yours(['taken back']), ...fixLine];
   if (result.merged) out.push(...yours(wordsOf('merged into your folder')));
-  else if (result.merge === 'undone') {
+  else if (result.conflict) {
+    const where = result.part ? 'only a part is in your folder' : 'not in your folder';
+    out.push(...yours(wordsOf(`${where}: it ${clashWords(result.conflict)}`)));
+  } else if (result.merge === 'undone') {
     out.push(...yours(withCommand('taken back:', merge, 'brings it in again')));
   } else if (result.notSaved) {
     const where = result.part ? 'only a part is in your folder' : 'not in your folder';

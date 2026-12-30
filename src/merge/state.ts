@@ -74,8 +74,8 @@ export function mergeLookup(ledger: Ledger): MergeLookup {
 }
 
 /** `mergeLookup` that also tells of a part; each task is worked out once. */
-function ownLookup(ledger: Ledger): (task: string) => Promise<Own> {
-  const known = new Map<string, Promise<Own>>();
+function ownLookup(ledger: Ledger): (task: string) => Promise<Own & { clash?: Clash }> {
+  const known = new Map<string, Promise<Own & { clash?: Clash }>>();
   let read: Promise<Map<string, HistoryRow>[]> | undefined;
   const latestByTask = async (type: string): Promise<Map<string, HistoryRow>> =>
     new Map(
@@ -84,10 +84,14 @@ function ownLookup(ledger: Ledger): (task: string) => Promise<Own> {
         row,
       ]),
     );
-  const look = async (task: string): Promise<Own> => {
-    read ??= Promise.all([latestByTask(MERGE_EVENTS.merged), latestByTask(MERGE_EVENTS.undone)]);
-    const [merged, undone] = await read;
-    return ownFrom(ledger, task, merged!.get(task), undone!.get(task));
+  const look = async (task: string): Promise<Own & { clash?: Clash }> => {
+    read ??= Promise.all(
+      [MERGE_EVENTS.merged, MERGE_EVENTS.undone, MERGE_EVENTS.conflict].map(latestByTask),
+    );
+    const [merged, undone, conflicts] = (await read).map((rows) => rows.get(task));
+    const own = await ownFrom(ledger, task, merged, undone);
+    const clash = await clashFrom(ledger, task, conflicts, [merged, undone]);
+    return clash === undefined ? own : { ...own, clash };
   };
   return (task) => {
     let one = known.get(task);
@@ -129,9 +133,24 @@ function needsOf(state: TaskState, blockedOn: BlockedOn | null): Pick<FixedBy, '
   return blockedOn.kind === 'request' ? { needs: 'answer' } : {};
 }
 
+/** A merge of what a task hands in now that stopped on a conflict: with what, and in which files. */
+export interface Clash {
+  main: string;
+  files: string[];
+}
+
+/** `conflicted with main in price.js`; the files left out where the record has none. */
+export function clashWords(clash: Clash): string {
+  const [first, ...rest] = clash.files;
+  const more = rest.length > 0 ? ` and ${rest.length} more` : '';
+  return `conflicted with ${clash.main}${first === undefined ? '' : ` in ${first}${more}`}`;
+}
+
 export interface Standing {
   /** The task's own merge state. */
   state: MergeState;
+  /** Its last try to merge what it hands in now stopped on a conflict, and nothing was merged since. */
+  clash?: Clash;
   /** An earlier commit of it is merged, and it handed in another since; `state` is null then. */
   part?: true;
   /**
@@ -157,6 +176,25 @@ async function changedNothing(ledger: Ledger, task: string): Promise<boolean> {
   const changes: HistoryRow[] = [];
   for (const run of await ledger.runs(task)) changes.push(...(await ledger.runFileChanges(run.id)));
   return leftAsItWas(changes);
+}
+
+/** How the last merge of what `task` hands in now ended, when that was in a conflict. */
+async function clashFrom(
+  ledger: Ledger,
+  task: string,
+  conflict: HistoryRow | undefined,
+  later: readonly (HistoryRow | undefined)[],
+): Promise<Clash | undefined> {
+  if (!conflict || later.some((row) => row !== undefined && row.seq > conflict.seq)) return;
+  const body = conflict.body as { commit?: unknown; main?: unknown; files?: unknown };
+  // Loaded only here: it pulls in the host calls, which the inbox's path otherwise never needs.
+  const { handedIn } = await import('../host-api/handed-in.js');
+  const handed = (await handedIn(ledger, task))?.sha;
+  if (handed === undefined || !sameCommit(String(body.commit), handed)) return;
+  return {
+    main: typeof body.main === 'string' ? body.main : 'main',
+    files: Array.isArray(body.files) ? body.files.map(String) : [],
+  };
 }
 
 export type StandingLookup = (task: string) => Promise<Standing>;
@@ -206,7 +244,8 @@ export function mergeStandings(ledger: Ledger): StandingLookup {
       next = await fixOf(next.task)
     ) {
       seen.add(next.task);
-      fixedBy = { ...next, ...(await ownOf(next.task)) };
+      const { state, part } = await ownOf(next.task);
+      fixedBy = { ...next, state, ...(part ? { part } : {}) };
       if (fixedBy.state !== null) break;
     }
     if (fixedBy) return { ...own, fixedBy };

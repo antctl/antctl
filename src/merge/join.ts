@@ -93,7 +93,7 @@ export async function joinTask(
     if (!(await toldOfConflict(deps.ledger, task.id, commit, { folder: repo.path }))) {
       await deps.ledger.recordHarness(
         MERGE_EVENTS.conflict,
-        { task: task.id, by, commit, main: 'the folder', folder: repo.path },
+        { task: task.id, by, commit, main: 'your folder', folder: repo.path, files: clash.files },
         { project: task.project, tell: 'assigner' },
       );
     }

@@ -108,6 +108,7 @@ When a job commits again after its merge, the line says `only a part is in your 
 | `checked`, `merged`  | What was checked, and whether its change is in your folder by a merge: its own, or its fix's. |
 | `fixes`               | The job this one fixes.                                                        |
 | `fixedBy`             | The newest job that fixes this one, as `{ "task": …, "done": …, "merged": … }`; `"undone": true` too when its merge was taken back. |
+| `conflict` | Only when its last merge stopped on a conflict: with which branch, `main`, and in which `files`. |
 | `noChangeFix` | The newest job that was to fix this one, when it ended with nothing changed; else `null`. |
 | `sendBack`            | The command that sends a review's findings back to the author, while that can be done. |
 | `undo`               | The commands that take it back.                                                |

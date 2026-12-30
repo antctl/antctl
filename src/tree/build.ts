@@ -1244,6 +1244,7 @@ export function whereChange(task: string, at: Standing): { words: string; merge?
     }
     return { words: `being fixed by ${shortId(fix.task)}` };
   }
+  if (at.clash) return { words: `conflicted with ${at.clash.main}`, merge: task };
   if (at.part) return { words: 'only a part merged', merge: task };
   return { words: at.state === 'undone' ? 'undone' : 'not in your folder yet', merge: task };
 }

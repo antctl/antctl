@@ -2,7 +2,7 @@
 import { shortId } from '../cli/ids.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { MERGE_EVENTS, type HistoryRow, type Ledger, type TaskRow } from '../ledger/ledger.js';
-import { mergeStandings } from '../merge/state.js';
+import { fixedJobs, mergeStandings } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { heldCopies } from './change.js';
 
@@ -41,7 +41,20 @@ async function takenBack(ledger: Ledger, changes: readonly HistoryRow[]): Promis
   return true;
 }
 
-/** How to take back a task that is merged now, by the way it was merged. */
+/**
+ * How to take back a task whose merge stands: first the fixes merged after it, newest first, since
+ * they may hold the same lines, then its own.
+ */
+async function mergeUndos(ledger: Ledger, task: string): Promise<TaskUndo> {
+  const own = await mergeUndo(ledger, task);
+  if (own.none !== undefined) return own;
+  const { fixedBy } = await mergeStandings(ledger)(task);
+  if (fixedBy?.state !== 'merged' && !fixedBy?.part) return own;
+  const after = await mergeUndos(ledger, fixedBy.task);
+  return after.none !== undefined ? after : { commands: [...after.commands, ...own.commands] };
+}
+
+/** How to take back one merge, by the way it was made. */
 async function mergeUndo(ledger: Ledger, task: string): Promise<TaskUndo> {
   const merged = (await ledger.history({ type: MERGE_EVENTS.merged }))
     .filter((row) => (row.body as { task?: string }).task === task)
@@ -54,12 +67,12 @@ async function mergeUndo(ledger: Ledger, task: string): Promise<TaskUndo> {
 
 export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
   const { state, part, fixedBy } = await mergeStandings(ledger)(task.id);
-  if (state === 'merged') return mergeUndo(ledger, task.id);
+  if (state === 'merged') return mergeUndos(ledger, task.id);
   // Merged with its fix: the fix's merge is the one to take back.
-  if (fixedBy?.state === 'merged') return mergeUndo(ledger, fixedBy.task);
+  if (fixedBy?.state === 'merged') return mergeUndos(ledger, fixedBy.task);
   // Only a part is merged: that part can be taken back.
-  if (part) return mergeUndo(ledger, task.id);
-  if (fixedBy?.part) return mergeUndo(ledger, fixedBy.task);
+  if (part) return mergeUndos(ledger, task.id);
+  if (fixedBy?.part) return mergeUndos(ledger, fixedBy.task);
   if (state === 'undone') return { commands: [] };
   // Work that was handed in or sits in a copy hasn't touched your folder.
   if ((await handedIn(ledger, task.id)) || (await heldCopies(ledger, task.id)).length > 0) {
@@ -67,7 +80,13 @@ export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
   }
   const commands: string[] = [];
   let undone = false;
-  for (const run of [...(await ledger.runs(task.id))].reverse()) {
+  // A fix that worked in your folder too goes back first: it may have changed the same lines.
+  const later = fixedBy?.done ? [fixedBy.task, ...(await fixedJobs(ledger, fixedBy.task))] : [];
+  const runs = [];
+  for (const one of [...later.slice(0, Math.max(0, later.indexOf(task.id))), task.id]) {
+    runs.push(...[...(await ledger.runs(one))].reverse());
+  }
+  for (const run of runs) {
     const changes = await ledger.runFileChanges(run.id);
     if (changes.length === 0) continue;
     if (await takenBack(ledger, changes)) {

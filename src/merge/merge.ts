@@ -656,6 +656,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
             commit,
             main,
             tip: old,
+            files,
             why: `not merged: it conflicts with ${main}${where || `: ${gitWhy(merged)}`}`,
           },
           { tell: 'assigner', kind: 'notice' },
@@ -872,8 +873,13 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
       const ran = await git(deps.git, temp, [...identity, '-c', 'commit.gpgsign=false', ...args]);
       if (ran.code === 0) return;
       await git(deps.git, temp, ['revert', '--abort']).catch(() => undefined);
+      // A fix merged on top of it holds the same lines: that one goes back first.
+      const { commands } = await undoOf(ledger, task);
       throw new AppError(`couldn't revert merge ${of.slice(0, 12)}: ${gitWhy(ran)}`, {
-        fix: `revert it by hand in ${repo.path}`,
+        fix:
+          commands.length > 1
+            ? `its fix was merged after it, so take that back first: ${commands.map((one) => `\`${one}\``).join(', then ')}`
+            : `revert it by hand in ${repo.path}`,
       });
     };
     // Several merges go back in one commit, so that merging again brings all of them back.

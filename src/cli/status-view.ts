@@ -20,7 +20,7 @@ import {
 } from '../ledger/ledger.js';
 import { visibleFor, type Visible } from '../ledger/visible.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
-import { fixCommands, mergeStandings } from '../merge/state.js';
+import { clashWords, fixCommands, mergeStandings } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { cappedWait } from '../quota/wait.js';
 import { envValue } from '../proc/env.js';
@@ -353,7 +353,7 @@ async function doneLines(ledger: Ledger, visible: Visible, width: number): Promi
       rows.push({ ...row, tail: `failed: ${COMMAND} task ${short}` });
       continue;
     }
-    const { state: merge, part, fixedBy } = await merges(id);
+    const { state: merge, part, clash, fixedBy } = await merges(id);
     if (merge === 'merged' || fixedBy?.state === 'merged') {
       quiet += 1;
       continue;
@@ -373,6 +373,8 @@ async function doneLines(ledger: Ledger, visible: Visible, width: number): Promi
               ? `its fix ${by} ${fixedBy.needs === 'answer' ? 'waits for an answer' : 'stopped short'}: ${fixCommands(fixedBy).go}`
               : `being fixed by ${by}`;
       rows.push({ ...row, tail });
+    } else if (clash) {
+      rows.push({ ...row, tail: `${clashWords(clash)}: ${COMMAND} task ${short}` });
     } else if (part) {
       rows.push({ ...row, tail: `only a part in your folder: ${COMMAND} merge ${short}` });
     } else if (merge === 'undone') {
