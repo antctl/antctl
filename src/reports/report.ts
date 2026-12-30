@@ -2,7 +2,7 @@
 // agent can fix a mistake in the same turn. One parser for `antctl report` and for a report found
 // in a run's last output (the fallback).
 import { COMMAND } from '../name.js';
-import { BUILT_IN_OUTPUT_TYPES, type OutputTypes } from './types.js';
+import { BUILT_IN_OUTPUT_TYPES, type Finding, type OutputTypes } from './types.js';
 import { readSpan } from '../units.js';
 
 export const STATUSES = ['done', 'partial', 'blocked', 'failed', 'needs-decision'] as const;
@@ -23,6 +23,8 @@ export interface Report {
   status: ReportStatus;
   summary: string;
   outputs: ReportOutput[];
+  /** What a review found, whole, each with its file and line (P92). */
+  findings?: Finding[];
   unsure: string;
   next: string;
   /** A `blocked` report's `--waits-for` (ADR-0025 point 5): a task, a request, a message, a time. */

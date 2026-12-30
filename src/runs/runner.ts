@@ -52,7 +52,8 @@ import { runCaller, type RunIdentity, type RunKind } from '../cli/caller.js';
 import { APP_DIR } from '../app.js';
 import { AppError, RefusedError } from '../errors.js';
 import { recordFolder } from '../history/recorder.js';
-import { folderWrites, withCommandWrites } from '../history/writes.js';
+import { folderWrites, turnPlaces, withCommandWrites } from '../history/writes.js';
+import { projectFolder } from '../history/project.js';
 import { HostCallError, callChecked, type ModHost } from '../host/client.js';
 import { effortUsed, type Effort } from '../lanes/effort.js';
 import { pauseForAdapter } from '../lanes/healing.js';
@@ -119,7 +120,16 @@ import { launcherFiles, markRunnable } from './launcher.js';
 import type { DoingTracker } from './doing.js';
 import { RunLog } from './logs.js';
 import { findNewestFiles, findSessionFiles, readSessionFiles } from './session-files.js';
-import { reviewReply, saying, type Look } from '../review/builtin.js';
+import {
+  reviewReply,
+  BLOCK_AGAIN,
+  jobReview,
+  readReview,
+  type Said,
+  saying,
+  withVerdict,
+  type Look,
+} from '../review/builtin.js';
 import { tokenForTurn } from './token.js';
 import {
   CHECK_TAIL_CHARS,
@@ -200,6 +210,8 @@ export interface OpenOptions {
   sendBack?: (report: Report) => Promise<string | undefined>;
   /** A report that says done isn't stored yet: the job's check runs first (P71), then the runner stores it. */
   hold?: boolean;
+  /** Why this run's reports are refused: its answer is read from somewhere else. */
+  refuse?: string;
 }
 
 /** Receives `antctl report` calls for the runs this process serves (ADR-0012): the local pipe. */
@@ -1073,7 +1085,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     // A resumed session counts from its last totals, so this run counts only its own (R02 C8).
     let previousTotals: Record<string, number> | null = resumed?.totals ?? null;
     // A flow step gets exactly one follow-up when its answer is missing or ambiguous (P26 point 6a).
-    let redos = request.flow ? 1 : settings.runs.reportRedos;
+    let redos = request.flow || request.look?.form === 'job' ? 1 : settings.runs.reportRedos;
     let lastOutput: TurnOutput | undefined;
     const flow = request.flow;
     if (flow) installFlowLaneResolver(deps.home);
@@ -1257,6 +1269,9 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
       const under = launcher;
       receiver.open(token, identity, {
+        ...(request.look?.form === 'job'
+          ? { refuse: 'a built-in review answers in its reply' }
+          : {}),
         ...(request.outputTypes ? { outputTypes: request.outputTypes } : {}),
         ...(request.doneLook
           ? {
@@ -1367,11 +1382,13 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       outcome.shown = shown;
       // After the actions are logged, so none is ever missing from both files.
       log.turnEnded();
-      const writes = folderWrites(
-        parsed.actions.flatMap((action) => action.writes ?? []),
-        workDir,
-        deps.home,
-      );
+      const wrote = parsed.actions.flatMap((action) => action.writes ?? []);
+      const writes = folderWrites(wrote, workDir, deps.home);
+      const places = turnPlaces(wrote, {
+        cwd: workDir,
+        home: deps.home,
+        folder: await projectFolder(ledger, task?.project ?? null),
+      });
       const turnEnded = receiver.received(run.id)
         ? 'report'
         : receiver.requested?.(run.id) !== undefined
@@ -1395,6 +1412,8 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           timed_out: output.timedOut,
           actions: parsed.actions.length,
           writes,
+          ...(places.project.length > 0 ? { project_writes: places.project } : {}),
+          ...(places.outside.length > 0 ? { outside_writes: places.outside } : {}),
           refusals: parsed.refusals,
           ...(output.error ? { error: output.error } : {}),
           // Every prompt and how the turn ended (FR-11.24).
@@ -1458,7 +1477,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
     };
 
     /** The answer of a reviewer antctl reads itself, from what the tool kept of the turn. */
-    const reviewOf = async (output: TurnOutput, look: Look): Promise<string> => {
+    const keptReview = async (output: TurnOutput): Promise<ReviewResult> => {
       let found: ReviewResult = null;
       try {
         const steps = await callChecked(host, part, 'afterTurn', [spec], ToolStepsSchema);
@@ -1468,14 +1487,16 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       } catch (error) {
         if (!(error instanceof HostCallError)) throw error;
       }
-      return reviewReply(found, look, workDir);
+      return found;
     };
 
     /** The reply as the rest of the run reads it: a built-in review's says who looked. */
     const textOf = async (output: TurnOutput): Promise<string | null> => {
       const look = request.look;
       if (look === undefined) return replyOf(output);
-      const text = look.reads ? await reviewOf(output, look) : await replyOf(output);
+      const text = look.reads
+        ? reviewReply(await keptReview(output), look, workDir)
+        : await replyOf(output);
       return text === null || text.trim() === '' ? text : saying(text, look);
     };
 
@@ -1597,6 +1618,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
       }
     };
     if (resumed && (await sessionLost(resumed.session))) startFresh(1);
+    const replies: string[] = [];
     for (;;) {
       const result = await turnOnce(message, kind);
       kind = 'message';
@@ -1740,12 +1762,63 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
         }
         return end('finished');
       }
+      // A job's built-in review: antctl writes its report from what the reviewer said.
+      const job = request.look?.form === 'job' ? request.look : undefined;
+      if (job) {
+        let said: Said | null;
+        if (job.reads) {
+          const kept = await keptReview(output);
+          said = kept && { pass: kept.findings.length === 0, findings: kept.findings };
+        } else said = readReview(await replyOf(output));
+        if (said === null && !job.empty) {
+          if (parsed.failure) {
+            outcome.failure = parsed.failure.kind;
+            outcome.why = parsed.failure.message;
+            return end('interrupted');
+          }
+          // What antctl reads itself can't be asked for again in the reply.
+          if (!job.reads) {
+            if (spent) return outOfPlan();
+            if (redos > 0) {
+              redos--;
+              message = BLOCK_AGAIN;
+              kind = 'redo';
+              continue;
+            }
+          }
+        }
+        const written = jobReview(said, job, workDir, said === null ? await replyOf(output) : null);
+        // Nothing is sent back: the reviewer changes no file.
+        await lookAtDone(written, false);
+        if (signal.aborted) {
+          outcome.why = stopped();
+          return end(stopReason());
+        }
+        await recordReport(
+          ledger,
+          {
+            run: run.id,
+            task: taskId,
+            runKind: request.kind,
+            turn: outcome.turns,
+            agent: request.agent ?? null,
+            ...(external ? { external: true } : {}),
+          },
+          written,
+          'output',
+        );
+        outcome.report = { report: written, via: 'output' };
+        if (request.afterReport) await request.afterReport(deliver);
+        return end('report');
+      }
       // 5. No command: a report in the last output (the fallback, ADR-0025 point 2). A flow step's
       // reply is read for its answer block instead.
       if (flow && !flowTried) {
         const done = await flowEnd(output, handedIn, parsed.failure === undefined);
         if (done) return done;
       }
+      // A review may give its verdict above its report, or in the turn before it.
+      if (!flow) replies.push((await replyOf(output)) ?? '');
       const printed = flow ? undefined : reportFromText(await textOf(output), request.outputTypes);
       if (printed) {
         const back = await lookAtDone(printed, again);
@@ -1769,6 +1842,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
           },
           printed,
           'output',
+          replies,
         );
         outcome.report = { report: printed, via: 'output' };
         if (request.afterReport) await request.afterReport(deliver);
@@ -1828,6 +1902,7 @@ export async function runTask(deps: RunnerDeps, request: RunRequest): Promise<Ru
             },
             written,
             'output',
+            replies,
           );
           outcome.report = { report: written, via: 'output' };
           if (request.afterReport) await request.afterReport(deliver);
@@ -1896,8 +1971,9 @@ export async function recordReport(
   identity: RunIdentity,
   report: Report,
   via: 'command' | 'output',
+  /** The agent's replies so far, for a verdict that isn't in the report itself. */
+  replies: readonly string[] = [],
 ): Promise<void> {
-  const { waitsFor, to, ...fields } = report;
   // A review's report says which task it reviews and, when it is, that it was same-vendor
   // (ADR-0015 point 4).
   const created =
@@ -1913,6 +1989,13 @@ export async function recordReport(
             : {}),
         }
       : {};
+  // A review's verdict and reasons count wherever its agent wrote them: the summary, else the
+  // latest reply that has them.
+  let full = report;
+  if (typeof created?.reviews === 'string') {
+    for (const text of [report.summary, ...[...replies].reverse()]) full = withVerdict(full, text);
+  }
+  const { waitsFor, to, ...fields } = full;
   await ledger.as(runCaller(identity)).append({
     type: WORK_EVENTS.report,
     body: {

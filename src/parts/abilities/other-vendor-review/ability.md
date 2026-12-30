@@ -14,8 +14,9 @@ brief and your report say so.
   untested paths, error handling, security (secrets, injection, permissions), data loss, and changes outside the
   task. Say how sure you are of each finding; a guess is labelled as one.
 - **Give a verdict per commit** as an output of your report: `review <sha> approve` when it can be merged as it is,
-  `review <sha> changes-requested` when it can't, with the reasons in your summary, most important first, each with
-  the file and line. Several commits reviewed, several verdicts.
+  `review <sha> changes-requested` when it can't, with the reasons in your summary, most important first, one line
+  each: `- <file>:<line>: <what goes wrong>`. Several commits reviewed, several verdicts; with no commit handed in,
+  `review <the task's id> approve` or `changes-requested`.
 - **On a pull request,** you may also leave your findings there (`gh pr review <number> --comment --body …`) when your
   brief asks for it; your verdict still goes in your report, which is what whoever merges reads.
 - Your verdict goes to the task's assigner. Merging isn't yours to do unless your brief says so and you have the

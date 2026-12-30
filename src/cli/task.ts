@@ -19,6 +19,7 @@ import { lastText, nowText, readDoing } from '../runs/doing.js';
 import { moveUpHints, moveUpLine, moveUpLines } from '../runs/escalation.js';
 import type { CommandSpec, Context } from './context.js';
 import { resolveId, shortId } from './ids.js';
+import { cardLines } from './result-card.js';
 import { withReadLedger } from './read-ledger.js';
 import { visibleFor } from '../ledger/visible.js';
 import { gitEnvOf } from '../worktrees/git.js';
@@ -95,6 +96,7 @@ async function describe(
   );
   const notes: string[] = [];
   const lines = [
+    ...cardLines(result),
     `task ${shortId(task.id)}: ${task.title}`,
     `  state: ${stateWords(result)}${task.blockedOn ? ` (waits for ${task.blockedOn.kind === 'helpers' ? 'its helpers' : `${task.blockedOn.kind} ${task.blockedOn.value}`})` : ''}`,
   ];

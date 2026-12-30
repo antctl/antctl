@@ -276,13 +276,22 @@ export interface SessionStatus {
   state: 'open' | 'left' | 'closed';
 }
 
-/** The sessions of the project `folder` is in, the last active first. */
-async function sessionStatuses(ledger: Ledger, folder: string): Promise<SessionStatus[]> {
+/** The calls that looked at when the sessions' processes started: once is enough for one. */
+const startsAsked = new WeakSet<Context>();
+
+/** The sessions of the project you're in, the last active first. */
+async function sessionStatuses(ctx: Context, ledger: Ledger): Promise<SessionStatus[]> {
+  const folder = ctx.io.cwd;
   const live = await ledger.sessions({ live: true });
   if (live.length === 0) return [];
   const { inScope, scopeOf, sessionAlive } = await import('../sessions/outside.js');
   const { sessionName } = await import('../sessions/names.js');
   const scope = await scopeOf(ledger, folder);
+  if (!startsAsked.has(ctx)) {
+    startsAsked.add(ctx);
+    const { learnWithoutHelper } = await import('./here-starts.js');
+    await learnWithoutHelper(ctx.home.dir, ledger, folder);
+  }
   return live
     .filter((one) => inScope(scope, one.folder))
     .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
@@ -781,7 +790,7 @@ export const statusCommand: CommandSpec = {
     if (everyday) {
       const { statusLines } = await import('./status-view.js');
       view = await statusLines(ctx, async (ledger) => {
-        const sessions = await sessionStatuses(ledger, ctx.io.cwd);
+        const sessions = await sessionStatuses(ctx, ledger);
         return sessions.filter((one) => one.state === 'open').length;
       });
       if (options.all !== true) {
@@ -981,7 +990,7 @@ export const statusCommand: CommandSpec = {
         daemon,
         hold,
         live,
-        sessions: await sessionStatuses(ledger, ctx.io.cwd),
+        sessions: await sessionStatuses(ctx, ledger),
         disk: await diskStatus(ledger, settings.disk.budgetBytes),
         keptCopies: await keptCopies(ledger, ctx.home.dir),
         hidden: visible.lines(),

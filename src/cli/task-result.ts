@@ -21,7 +21,10 @@ import { isFinalTask } from '../ledger/states.js';
 import { mergeStateOf } from '../merge/state.js';
 import type { Visible } from '../ledger/visible.js';
 import { listOutputs, workOutputs, type ListedOutput } from '../outputs/outputs.js';
-import { quotaWaitText } from '../quota/wait.js';
+import { cappedWait, quotaWaitText } from '../quota/wait.js';
+import { goalStateWord } from '../goals/ended.js';
+import type { CardFile } from '../outputs/change.js';
+import type { Finding } from '../reports/types.js';
 import { outputsDir, runDirs } from '../runs/folder.js';
 import { costOf, planShare, runCosts, NO_COST, type Cost } from '../scorecard/run-cost.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
@@ -131,6 +134,33 @@ export interface TaskResult {
   ownSetup: string[];
   /** What its agent may touch, in plain words: "can read", "can edit files" (FR-09.35). */
   canDo: string;
+  /** The model of the last run; null when none ran. */
+  by: string | null;
+  /** The model the job asked for, when the last run used another. */
+  insteadOf: string | null;
+  /** Why it used another, in short. */
+  because: string | null;
+  /** The files it changed in its project. */
+  changed: CardFile[];
+  /** The files it wrote outside the project, as full paths. */
+  outside: string[];
+  merged: boolean;
+  /** The commands that take its change back. */
+  undo: string[];
+  /** Why there is none though your folder was changed. */
+  noUndo: string | null;
+  /** True when work in your folder itself was taken back already. */
+  undone?: true;
+  /** A review's verdict; null when there is none or it isn't a review. */
+  verdict: 'approve' | 'changes-requested' | null;
+  findings: Finding[];
+  isReview: boolean;
+  /** True when its agent could change files of a project you see. */
+  mayEdit: boolean;
+  /** The command that lifts your cap, while only that keeps it waiting. */
+  lift?: string;
+  /** True while it is blocked on a question. */
+  blockedForAnswer?: true;
 }
 
 export interface GoalResult {
@@ -279,6 +309,11 @@ async function taskOutcome(
       };
     }
     case 'waiting-quota': {
+      // Only your cap keeps it: nothing starts it by itself.
+      const capped = await cappedWait(ledger, task);
+      if (capped) {
+        return { outcome: 'not-starting', why: `${capped.why}; lift it: \`${capped.lift}\`` };
+      }
       const quota = await quotaWaitText(ledger, task);
       return { outcome: 'working', why: `it waits for quota${quota ? `: ${quota}` : ''}` };
     }
@@ -345,7 +380,7 @@ async function workDirOf(deps: ResultDeps, task: TaskRow): Promise<string | null
 }
 
 /** The command that copies a scratch task's outputs to a folder of yours. */
-function copyOutCommand(from: string): string {
+export function copyOutCommand(from: string): string {
   return process.platform === 'win32'
     ? `xcopy "${from}" "<folder>" /E /I`
     : `cp -r "${from}/." "<folder>"`;
@@ -480,6 +515,67 @@ export function stateWords(result: Pick<TaskResult, 'state' | 'checked' | 'notSa
     : result.state;
 }
 
+/** Why a run used another model than the one asked, from what was recorded of it. */
+function becauseOf(
+  asked: string,
+  why: string | undefined,
+  moved: string | undefined,
+): string | null {
+  // The task's own model, as it was then: nothing took over.
+  const told = why === undefined || why.startsWith("the task's lane") ? moved : why;
+  if (told === undefined) return null;
+  let rest = told.replace(/^a fallback: /, '');
+  if (rest.startsWith(`${asked} `)) rest = rest.slice(asked.length + 1);
+  if (rest.includes('it is capped:')) return `${asked} is capped by you`;
+  if (/out[ -]of[ -]quota|used up/.test(rest)) return `${asked}'s plan is used up`;
+  const short = rest.split(/\r?\n|;| \(/)[0]!.trim();
+  return short.length > 60 ? `${short.slice(0, 57)}...` : short;
+}
+
+/** What the result card needs beyond the rest of the result. */
+async function cardOf(
+  deps: ResultDeps,
+  task: TaskRow,
+  runs: RunRow[],
+  asked: string | null,
+  moves: Map<string, string>,
+  merge: TaskResult['merge'],
+) {
+  const { ledger } = deps;
+  const last = runs.at(-1);
+  const insteadOf = last && asked !== null && asked !== last.lane ? asked : null;
+  const flowRunning = task.flowEntry !== null && task.state === 'running';
+  const [files, undo, review, why, level, used, hidden] = await Promise.all([
+    last && !flowRunning && deps.git
+      ? import('../outputs/change.js').then(({ cardFiles }) =>
+          cardFiles({ ledger, home: deps.home, git: deps.git!, visible: deps.visible }, task),
+        )
+      : { changed: [], outside: [] },
+    last ? import('../outputs/undo.js').then(({ undoOf }) => undoOf(ledger, task)) : undefined,
+    import('../review/verdict.js').then(({ verdictOf }) => verdictOf(ledger, task.id)),
+    insteadOf === null ? undefined : ledger.runWhy(last!.id),
+    toolsLevelOf(deps, task),
+    last ? ledger.runTools(last.id) : undefined,
+    deps.visible.hides(task.project),
+  ]);
+  const edits = (used && !used.honoured) || (level !== 'none' && level !== 'read');
+  return {
+    by: last?.lane ?? null,
+    insteadOf,
+    because: insteadOf === null ? null : becauseOf(insteadOf, why, moves.get(last!.id)),
+    changed: files.changed,
+    outside: files.outside,
+    merged: merge === 'merged',
+    undo: undo?.commands ?? [],
+    noUndo: undo?.none ?? null,
+    ...(undo?.undone ? { undone: true as const } : {}),
+    verdict: review?.verdict ?? null,
+    findings: review?.findings ?? [],
+    isReview: review !== undefined,
+    mayEdit: last !== undefined && task.project !== null && !hidden && edits,
+  };
+}
+
 /** A task's result. */
 export async function taskResult(
   deps: ResultDeps,
@@ -539,7 +635,13 @@ export async function taskResult(
     if (Array.isArray(end?.inner_repos)) for (const one of end.inner_repos) inner.add(String(one));
     if (end !== undefined) unsaved = unsavedReposIn(end);
   }
+  const card = await cardOf(deps, task, runs, asked, moves, merge);
+  const capped = await cappedWait(ledger, task);
+  const blockedForAnswer = task.state === 'blocked' && task.blockedOn?.kind === 'request';
   return {
+    ...card,
+    ...(capped ? { lift: capped.lift } : {}),
+    ...(blockedForAnswer ? { blockedForAnswer: true as const } : {}),
     ...(notSaved ? { notSaved: { ...notSaved, words: notSavedWords(notSaved) } } : {}),
     ...(inner.size > 0 ? { innerRepos: [...inner] } : {}),
     ...(unsaved.length > 0 ? { unsavedRepos: unsaved } : {}),
@@ -595,8 +697,12 @@ export async function goalResult(deps: ResultDeps, goal: GoalRow): Promise<GoalR
   // A goal whose only task is done and merged is done (P30 point 2).
   const onlyMerged =
     tasks.length === 1 && tasks[0]!.state === 'done' && tasks[0]!.merge === 'merged';
-  const state = goal.state !== 'cancelled' && onlyMerged ? 'done' : goal.state;
+  const state =
+    goal.state !== 'cancelled' && onlyMerged ? 'done' : await goalStateWord(ledger, goal);
   const settle = (): { outcome: Outcome; why?: string } => {
+    if (tasks.length === 1 && tasks[0]!.state === 'dropped') {
+      return { outcome: 'failed', why: 'its job was dropped' };
+    }
     if (state === 'done') return { outcome: 'done' };
     if (goal.state === 'cancelled') return { outcome: 'failed', why: 'the goal was cancelled' };
     if (tasks.length === 0) return { outcome: 'needs-you', why: 'it has no task yet' };
@@ -629,14 +735,18 @@ export async function goalResult(deps: ResultDeps, goal: GoalRow): Promise<GoalR
 }
 
 /** A multi-line value, indented under its label. */
-function block(label: string, text: string | null, indent: string): string[] {
+export function block(label: string, text: string | null, indent: string): string[] {
   const lines = (text ?? '').trim().split(/\r?\n/);
   if (lines.length === 1) return [`${indent}${label}: ${lines[0] || '-'}`];
   return [`${indent}${label}:`, ...lines.map((line) => `${indent}  ${line}`)];
 }
 
 /** One output as a short phrase. */
-function outputText(output: ListedOutput, commit: TaskResult['commit'], merged = false): string {
+export function outputText(
+  output: ListedOutput,
+  commit: TaskResult['commit'],
+  merged = false,
+): string {
   // A file whose copy of the folder is removed is on the branch it was committed to (P30 point 1),
   // and in your folder once merged.
   const gone = commit
@@ -672,6 +782,26 @@ export function runLine(run: RunResult): string {
 /** How many lines of a failed check's output a result shows. */
 const CHECK_TAIL_LINES = 15;
 
+/** What a result waits for and the command for it, under its label. */
+export function whyLines(result: TaskResult, indent: string): string[] {
+  if (!result.why) return [];
+  // An agent waiting on work it gave out reads that the decision is its own, not "needs-you".
+  const label =
+    result.outcome === 'needs-you' && result.why.includes('you gave it out')
+      ? 'decide'
+      : result.outcome === 'needs-you'
+        ? 'waits for you'
+        : result.outcome;
+  return block(label, result.why, indent);
+}
+
+/** The end of what a failed check printed. */
+export function checkTail(result: TaskResult, indent: string): string[] {
+  if (result.checked?.state !== 'failed' || !result.checked.tail) return [];
+  const tail = result.checked.tail.trim().split(/\r?\n/).slice(-CHECK_TAIL_LINES).join('\n');
+  return block("the end of the check's output", tail, indent);
+}
+
 /** The lines of a result's report, cost and where, indented by `indent`. */
 export function resultLines(result: TaskResult, indent = '  '): string[] {
   const lines: string[] = [];
@@ -684,14 +814,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
       `${indent}${names} had a git repository of its own: the files are saved as normal files, and the copy with that history is kept`,
     );
   }
-  // An agent waiting on work it gave out reads that the decision is its own, not "needs-you".
-  const label =
-    result.outcome === 'needs-you' && result.why?.includes('you gave it out')
-      ? 'decide'
-      : result.outcome === 'needs-you'
-        ? 'waits for you'
-        : result.outcome;
-  if (result.why) lines.push(...block(label, result.why, indent));
+  lines.push(...whyLines(result, indent));
   if (result.report) {
     const report = result.report;
     lines.push(
@@ -707,10 +830,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
       for (const output of outputs)
         lines.push(`${inner}  ${outputText(output, result.commit, result.merge === 'merged')}`);
     }
-    if (result.checked?.state === 'failed' && result.checked.tail) {
-      const tail = result.checked.tail.trim().split(/\r?\n/).slice(-CHECK_TAIL_LINES).join('\n');
-      lines.push(...block("the end of the check's output", tail, inner));
-    }
+    lines.push(...checkTail(result, inner));
     lines.push(...block('UNSURE', report.unsure, inner));
     lines.push(...block('NEXT', report.next, inner));
   } else if (result.runs.length > 0) {

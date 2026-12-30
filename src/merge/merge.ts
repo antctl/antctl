@@ -29,7 +29,7 @@ import {
 } from '../host-api/github.js';
 import { fullCommit, handedIn, type HandedIn } from '../host-api/handed-in.js';
 import { hostCall, projectRepo, type HostDeps, type ProjectRepo } from '../host-api/requests.js';
-import { MERGE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
+import { MERGE_EVENTS, WORKTREE_EVENTS, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { git, gitOut, gitWhy } from '../worktrees/git.js';
 import { WORK_DIR } from '../worktrees/worktrees.js';
@@ -37,7 +37,8 @@ import { copyBase, joinTask } from './join.js';
 import { notSavedOf, notSavedWords } from '../reports/saved.js';
 import { fastForward, keptWords } from '../worktrees/aside.js';
 import { keptRules, readRules, type MergeRules } from './rules.js';
-import { undoToReapply } from './state.js';
+import { toldOfConflict, undoToReapply } from './state.js';
+import { undoOf } from '../outputs/undo.js';
 import { projectFolder } from '../history/project.js';
 import { sameFolder } from '../files/folders.js';
 
@@ -120,18 +121,46 @@ async function refused(
   return { status: 'refused', task: task.id, text: `not merged: ${why}` };
 }
 
-/** Hands the merge to you as a request (ADR-0014 §1–2) and returns it. */
+/** The task's open requests that hand its merge to you. */
+async function openMergeRequests(ledger: Ledger, task: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const request of await ledger.requests({ task, state: 'open' })) {
+    if ((await ledger.requestPurpose(request.id)).purpose === 'merge') out.push(request.id);
+  }
+  return out;
+}
+
+/**
+ * Hands the merge to you as a request (ADR-0014 §1–2) and returns it. An open one for the same
+ * reason and commit is used again; one for another reason is withdrawn.
+ */
 async function handed(
   ledger: Ledger,
   task: TaskRow,
+  commit: string,
   why: string,
   question: string,
 ): Promise<MergeResult> {
+  const rows = await ledger.history({ type: MERGE_EVENTS.handed });
+  for (const open of await openMergeRequests(ledger, task.id)) {
+    const last = rows.filter((row) => (row.body as { request?: string }).request === open).at(-1);
+    const body = last?.body as { why?: string; commit?: string } | undefined;
+    if (body?.why === why && body.commit === commit) {
+      return {
+        status: 'handed',
+        task: task.id,
+        commit,
+        text: `still handed to you as request ${shortId(open)}: ${why}`,
+      };
+    }
+    await ledger.withdrawRequest(open, 'the merge is handed to you for another reason');
+  }
   const request = await ledger.handToYou({ task: task.id, question, purpose: 'merge' });
-  await ledger.recordHarness(MERGE_EVENTS.handed, { task: task.id, why, request });
+  await ledger.recordHarness(MERGE_EVENTS.handed, { task: task.id, why, request, commit });
   return {
     status: 'handed',
     task: task.id,
+    commit,
     text: `handed to you as request ${shortId(request)}: ${why}`,
   };
 }
@@ -154,6 +183,18 @@ export async function mayMerge(
 
 /** Merges what `input.target`'s task handed in (ADR-0014). */
 export async function mergeTask(deps: HostDeps, input: MergeInput): Promise<MergeResult> {
+  const result = await attemptMerge(deps, input);
+  // A merge that went through, or stopped on a conflict, leaves nothing handed to you.
+  if (['merged', 'in-place', 'conflict'].includes(result.status)) {
+    const why = result.status === 'conflict' ? 'the merge now conflicts' : 'the work is merged now';
+    for (const open of await openMergeRequests(deps.ledger, result.task)) {
+      await deps.ledger.withdrawRequest(open, why);
+    }
+  }
+  return result;
+}
+
+async function attemptMerge(deps: HostDeps, input: MergeInput): Promise<MergeResult> {
   const { ledger } = deps;
   const task = await targetTask(ledger, input.target);
   // The project's repository is looked up once: each lookup is two git processes (P19 point 9).
@@ -351,6 +392,7 @@ async function onHost(deps: HostDeps, merge: HostMerge, retried = false): Promis
         return handed(
           ledger,
           task,
+          commit,
           `${work.url} needs ${rules.required_reviews} approving review(s), and it's your own account's, which can't approve it`,
           `Task ${shortId(task.id)}'s pull request ${work.url} needs ${rules.required_reviews} approving review(s) before it merges, and it was opened by your own account, so no one with merge rights can review it but you. Review and merge it on the host, or give agents their own identity on the host.`,
         );
@@ -516,17 +558,31 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
           commit,
         ]);
     if (merged.code !== 0) {
+      // Which files, when git tells: read before the abort.
+      const unmerged = await git(deps.git, temp, ['diff', '--name-only', '--diff-filter=U']);
+      const files = unmerged.code === 0 ? unmerged.stdout.split(/\r?\n/).filter(Boolean) : [];
       await git(deps.git, temp, [reapply ? 'revert' : 'merge', '--abort']);
-      await ledger.recordHarness(
-        MERGE_EVENTS.conflict,
-        { task: task.id, by, commit, main, why: gitWhy(merged) },
-        { tell: 'assigner', kind: 'notice' },
-      );
+      const where = files.length > 0 ? ` in ${files.join(', ')}` : '';
+      const told = await toldOfConflict(ledger, task.id, commit, { tip: old });
+      if (!told) {
+        await ledger.recordHarness(
+          MERGE_EVENTS.conflict,
+          {
+            task: task.id,
+            by,
+            commit,
+            main,
+            tip: old,
+            why: `not merged: it conflicts with ${main}${where || `: ${gitWhy(merged)}`}`,
+          },
+          { tell: 'assigner', kind: 'notice' },
+        );
+      }
       return {
         status: 'conflict',
         task: task.id,
         commit,
-        text: `not merged: ${commit.slice(0, 12)} conflicts with ${main}; the task's assigner is told`,
+        text: `not merged: ${commit.slice(0, 12)} conflicts with ${main}${where}; the task's assigner ${told ? 'was told already' : 'is told'}`,
       };
     }
     made = await gitOut(deps.git, temp, ['rev-parse', 'HEAD']);
@@ -554,6 +610,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
       return handed(
         ledger,
         task,
+        commit,
         `your checkout of ${repo.name} is on ${main} with unsaved edits in ${blocked.join(', ')}, which the merge changes`,
         `Task ${shortId(task.id)}'s commit ${commit.slice(0, 12)} is ready to merge into ${main} of ${repo.name} (as ${made.slice(0, 12)}), but your checkout is on ${main} with unsaved edits in ${blocked.join(', ')}, which the merge changes. Save or put them aside, then run \`${COMMAND} merge ${shortId(task.id)}\` again, or merge it yourself.`,
       );
@@ -564,6 +621,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
       return handed(
         ledger,
         task,
+        commit,
         `the fast-forward in your checkout failed: ${gitWhy(ff)}${stuck}`,
         `Task ${shortId(task.id)}'s merge into ${main} of ${repo.name} (as ${made.slice(0, 12)}) couldn't fast-forward your checkout: ${gitWhy(ff)}${stuck}. Run \`${COMMAND} merge ${shortId(task.id)}\` again once it's clear, or merge it yourself.`,
       );
@@ -576,6 +634,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
     return handed(
       ledger,
       task,
+      commit,
       `${main} is checked out in ${holders.join(', ')}`,
       `Task ${shortId(task.id)}'s commit ${commit.slice(0, 12)} is ready to merge into ${main} of ${repo.name}, but ${main} is checked out in ${holders.join(', ')}. Switch it away, then run \`${COMMAND} merge ${shortId(task.id)}\` again.`,
     );
@@ -624,6 +683,31 @@ export interface UndoMergeResult {
   text: string;
 }
 
+/** Says so when `task`'s work never went through a merge: a joined copy, or the folder itself. */
+async function refuseNothingToUndo(ledger: Ledger, task: TaskRow): Promise<void> {
+  const merged = (await ledger.history({ type: MERGE_EVENTS.merged })).filter(
+    (row) => (row.body as { task?: string }).task === task.id,
+  );
+  const route = (merged.at(-1)?.body as { route?: string } | undefined)?.route;
+  if (route === 'folder') throw new AppError('a joined copy has no undo');
+  if (merged.length > 0) return;
+  const rows = [
+    ...(await ledger.history({ type: WORKTREE_EVENTS.created })),
+    ...(await ledger.history({ type: WORKTREE_EVENTS.handover })),
+  ];
+  const hadCopy = rows.some((row) => {
+    const body = row.body as { task?: string | null; to?: string | null };
+    return body.task === task.id || body.to === task.id;
+  });
+  if (hadCopy) return;
+  const undo = await undoOf(ledger, task);
+  const fix = undo.commands.length > 0 ? undo.commands.join(' and then ') : undo.none;
+  throw new AppError(
+    `task ${shortId(task.id)} worked in your folder itself, so there is no merge to undo`,
+    fix === undefined ? {} : { fix },
+  );
+}
+
 /**
  * Reverts the local merge commit made for `target`'s task (FR-06.22, P18 phase 2, R06 M5):
  * creates a revert commit in a temporary detached worktree, moves the main branch cleanly, and
@@ -633,8 +717,9 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
   const { ledger } = deps;
   const task = await targetTask(ledger, target);
   if (!task.project) throw new AppError(`task ${shortId(task.id)} belongs to no project`);
+  await refuseNothingToUndo(ledger, task);
   const repo = await projectRepo(deps, task.project);
-  if (!repo) throw new RefusedError(`project ${task.project}'s folder isn't a git repository`);
+  if (!repo) throw new RefusedError(`${task.project}'s folder isn't a git repository`);
   const mergedRows = await ledger.history({ type: MERGE_EVENTS.merged });
   const undoneRows = await ledger.history({ type: MERGE_EVENTS.undone });
   const merged = [...mergedRows]

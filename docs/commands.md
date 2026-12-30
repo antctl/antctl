@@ -28,13 +28,13 @@ These options work on every command:
 | `outputs`              | List what tasks produced and where each output is.                  |
 | `watch`                | Follow an agent live.                                               |
 
-`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--check "<command>"`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer. `--review built-in` has the tool's own reviewer look, only reading, at the work of the task `--reviews` names, else at what isn't committed in the project's folder; see [Who reviews](guides/review-with-another-model.md).
+`assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--check "<command>"`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer. `--review built-in` has the tool's own reviewer look, only reading, at the work of the task `--reviews` names, else at what isn't committed in the project's folder; see [Who reviews](guides/review-with-another-model.md). When the job's model is capped, `assign` says which model takes it, or that it waits. Once five or more finished jobs in the project used the same model, effort and tools, it also says what they took: `jobs like this used 12k to 30k tokens here`.
 
 `--effort` is `low`, `medium`, `high`, `xhigh` or `max`. The nearest one named wins: the job's `--effort`, then the flow step's `effort`, then the agent's own (`antctl person set <name> --effort high`, `antctl process set <name> --effort high`), then `[runs] effort` in the settings, which is `medium`. A model that doesn't offer that level runs at the nearest one it has.
 
 ### What "done" means
 
-An agent says it is done; antctl says what was checked. `task` and `wait` show it after "done":
+An agent says it is done; antctl says what was checked. `task` and `wait` show it after "done" (see [When a job ends](#when-a-job-ends)):
 
 | It says                             | What happened                                                                     |
 | ----------------------------------- | --------------------------------------------------------------------------------- |
@@ -52,6 +52,56 @@ antctl assign "make total multiply each price by its count" --check "npm test"
 When the agent says done, antctl runs the command where the work was done. A command of several lines passes only when every line does, and names the first that fails. A failure goes back to the agent once, with the end of the output. If it fails again, the job waits for you: `antctl task <id> accept`, `retry` or `drop`. Jobs that wait for this one wait for the check too. `later` takes `--check` as well.
 
 A passed check isn't proof: the agent can edit what the command runs, its tests included. When a mistake is expensive, have [another model review the work](guides/review-with-another-model.md). `antctl stats` counts how much of your finished work was checked.
+
+### When a job ends
+
+`wait` and `task` start with the same few lines. The agent's own words come below, and the technical lines only with `task`.
+
+```
+done by claude-code/haiku · 14k tokens
+changed   price.js, TODO.md
+checked   npm test passed
+yours?    not in your folder yet: antctl merge 1a2b3c4d
+```
+
+Once it is merged:
+
+```
+yours?    merged into your folder
+undo      antctl merge 1a2b3c4d --undo
+```
+
+- When another model took over, the first line says which and why: `done by <model>, because claude-code/sonnet is capped by you`.
+- `changed` lists the job's files. One antctl isn't sure about says `(maybe not by this job)` next to its name. A long list is cut short, with the command that shows all.
+- `checked` says `nothing was checked` when the job had no check.
+- `outside the project: <path>` names a file written outside the project. It comes from the agent's recorded actions, so a file that some shell commands wrote can be missed. Temporary folders and antctl's own folder don't count.
+- `undo` is the command that works for this job: `merge <id> --undo` after a merge, or `history --run <run> --undo` when it worked in your folder itself, one for each run that changed files, newest first. Before a merge there is none, as nothing of yours changed. A `--worktree copy` job joined into your folder has no undo, and the card says so.
+
+A job that reviews another (`--reviews`, `--review built-in`) also gives a verdict, `approve` or `changes-requested`, and each finding with its file, line and text, in place of the changed files. The review job itself stays `done`: it did its work.
+
+### Exit codes of `wait` and `merge`
+
+| Command | Exit | When                                                                                                                    |
+| ------- | ---- | ----------------------------------------------------------------------------------------------------------------------- |
+| `wait`  | 0    | The task or goal ended `done`. For a review: the verdict is `approve`.                                                   |
+| `wait`  | 1    | It ended another way, waits for you or the time ran out; a helper looks odd; only your cap holds it; a review asks for changes or gave no verdict that can be read. |
+| `merge` | 0    | Merged, or the work was in place already. Also while a pull request waits for its checks.                              |
+| `merge` | 1    | A conflict, or the merge is handed to you (for example unsaved edits of yours are in the way). Nothing was merged.      |
+| `merge` | 3    | A rule refused it.                                                                                                      |
+
+`merge` prints the whole result before it ends with 1, with `--json` too. Waiting for the goal of a single review job gives the same exit code as waiting for the job.
+
+`wait --json` is short; `--full` gives everything. For a task, the short form has these besides the id, state, summary, outputs and tokens:
+
+| Field                | What it holds                                                                  |
+| -------------------- | ------------------------------------------------------------------------------ |
+| `by`, `insteadOf`    | The model that did the job, and the one it took over from.                     |
+| `changed`            | The files, as `[{ "path": …, "maybe": … }]`; `maybe` marks one antctl isn't sure of. |
+| `outside`            | Files written outside the project.                                             |
+| `checked`, `merged`  | What was checked, and whether it is merged.                                    |
+| `undo`               | The commands that take it back.                                                |
+| `verdict`, `findings` | A review's verdict (`null` when none can be read) and its findings, as `[{ "file": …, "line": …, "text": … }]`. |
+| `exit`               | The same number `wait` ends with.                                              |
 
 A process given a job with `assign` does it for whoever asked: the report goes to them. Without `--task` it does its usual job.
 
@@ -206,6 +256,8 @@ Rules load whole at each start. Everything else an agent knows (knowledge, lesso
 
 A job that needs its own copy of the project works in a git worktree: `--worktree fresh` starts from the main branch, `--worktree copy` from your folder as it is now, changes you have not committed included. `antctl merge` puts the work of such a `copy` into your folder, not on a branch. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
 
+`antctl diff <task>` shows all the commits a task made, also after its copy was removed.
+
 Nothing of yours or of an agent's is deleted or written over by itself. A merge leaves your files that git ignores (such as `.env`) as they are and names what it left out. A copy with unsaved work is kept, and so is one whose `.git` is gone, since nobody can tell what it holds: `antctl status` names it, and `antctl worktree remove <folder>` removes it when you say so. If a finished job's work can't be committed, it is tried once more, and then the job says `done, not saved`, why, and which folder holds the work. A git repository an agent made inside its copy has its files saved as normal files.
 
 ## Setup and limits
@@ -238,6 +290,8 @@ The limit covers what antctl hands to a model. It doesn't stop an agent with a s
 With nothing named, the job goes on by itself with an equal model on another plan, also another company's: only tools you set up, never against a project's limit, and it is said each time. Equal means of the same level, never up or down. When no equal model is free, the job waits and says until when.
 
 `antctl lane similar` shows the groups of equal models and whether each can be used now. `antctl lane similar mid add <model>`, `remove` and `reset` change a group; you can also write it in `antctl.toml` under `[similar]`, where `*` stands for a version: `codex/gpt-*-luna` is the newest Luna you have. `add` and `remove` take a `*` too, in quotes. A group you wrote stays as you wrote it, the others get new models by themselves. Groups of your own work too.
+
+A model you capped (`lane cap`) doesn't stop a job either: an equal one goes on. When none can, the task reads `waits: capped by you` with the command that lifts the cap, `antctl lane cap <tool> all`, and `wait` ends at once with exit code 1, since only you can change that. When another model is only out of quota, the job waits and both reasons are named.
 
 To have it otherwise, name what takes over: models in order, a group, or `"none"` (wait for its own plan). What you name is never broken. The nearest saying wins:
 
@@ -279,7 +333,7 @@ When a run fails because its tool isn't logged in, the tool's models get no work
 | ------------- | ---------------------------------------------------------------- |
 | `daemon`      | Run the background helper. `--detach` runs it with no console.   |
 | `daemon stop` | Stop it. Its runs end interrupted.                               |
-| `stop [task]` | Stop a task and everything under it, or everything with `--all`. |
+| `stop [task]` | Stop a task and everything under it, or everything with `--all`. A job that never ran is dropped at once. |
 | `resume`      | Start again after `stop --all`.                                  |
 | `update`      | Update antctl to the newest version and restart the helper.      |
 

@@ -3,7 +3,7 @@
 // what it did lately, all from the ledger.
 import type { Ledger, RunRow, TaskRow } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
-import { quotaWaitText } from '../quota/wait.js';
+import { cappedWait, quotaWaitText } from '../quota/wait.js';
 import { tokensText, usageTokens } from '../scorecard/tokens.js';
 
 /** The backlog's open jobs in the order they start, what runs first. */
@@ -25,6 +25,8 @@ export async function backlogWhy(ledger: Ledger, task: TaskRow): Promise<string>
     case 'queued':
       return 'starts as soon as a plan has room';
     case 'waiting-quota': {
+      const capped = await cappedWait(ledger, task);
+      if (capped) return `waits: ${capped.why} (${capped.lift})`;
       const why = (await ledger.quotaWait(task.id))?.why ?? '';
       return why.includes('no spare quota') && why.includes(';')
         ? 'no plan has quota to spare now'

@@ -15,6 +15,7 @@ import { newerVersion, readUpdateState, updateCheckOffByEnv } from '../update/up
 import { openLedger, type Ledger } from '../ledger/ledger.js';
 import { buildTree, type TreeData, type TreeNode } from '../tree/build.js';
 import { KeptEvents } from '../tree/events.js';
+import { learnStarts } from '../sessions/outside.js';
 import { readTimeline, type Timeline } from '../tree/timeline.js';
 import { attachTerminal, consoleCaller, listTerminals } from '../terminals/client.js';
 import { HerdrClient } from '../runtime/herdr/client.js';
@@ -34,6 +35,9 @@ const OUTPUT_BYTES = 64 * 1024;
 
 /** How long a read of the tree goes on before it lets the screen take keys and clicks. */
 const SLICE_MS = 8;
+
+/** At most this often the UI asks when the sessions' processes started. */
+const STARTS_EVERY_MS = 20_000;
 
 /** How long the background helper may take to answer: a busy one is still there. */
 const PING_WAIT_MS = 500;
@@ -154,6 +158,16 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       : {}),
   });
   const resolved = path.resolve(folder);
+  let startsAt = 0;
+  /** Asks beside the read, so no picture waits for it: the next one uses the answer. */
+  const askStarts = (): void => {
+    if (Date.now() - startsAt < STARTS_EVERY_MS) return;
+    startsAt = Date.now();
+    void ledger
+      .sessions({ live: true })
+      .then((live) => learnStarts(live))
+      .catch(() => undefined);
+  };
   const events = new KeptEvents(ledger);
   let slice = 0;
   const pause = async (): Promise<void> => {
@@ -285,11 +299,13 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       }
       throw new Error(`can't read ${file}`);
     },
-    read: () =>
-      buildTree(ledger, {
+    read: () => {
+      askStarts();
+      return buildTree(ledger, {
         ...{ home, folder: resolved, viewer, pause },
         events: (since) => events.from(since),
-      }),
+      });
+    },
     async timeline(node, kids, hold) {
       const key = node.kind === 'task' ? node.id : (node.flow?.run ?? node.id);
       const at = await ledger.historyEnd();

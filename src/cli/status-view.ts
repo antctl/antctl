@@ -22,6 +22,7 @@ import { visibleFor, type Visible } from '../ledger/visible.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { mergeLookup } from '../merge/state.js';
 import { COMMAND } from '../name.js';
+import { cappedWait } from '../quota/wait.js';
 import { envValue } from '../proc/env.js';
 import { unknownSettings } from '../settings/unknown.js';
 import { tokensPhrase, usageTokens } from '../scorecard/tokens.js';
@@ -274,13 +275,16 @@ async function workingRows(
   const rows: (Row & { from: string })[] = [];
   for (const task of tasks) {
     const run = byTask.get(task.id);
+    const capped = run ? undefined : await cappedWait(ledger, task);
     const words =
       task.state === 'running' || run
         ? undefined
         : task.state === 'queued'
           ? 'queued'
           : task.state === 'waiting-quota'
-            ? 'waits for quota'
+            ? capped
+              ? `waits: ${capped.why} (${capped.lift})`
+              : 'waits for quota'
             : task.state === 'waiting-decision'
               ? 'asked its starter'
               : task.state === 'blocked' && task.blockedOn !== null

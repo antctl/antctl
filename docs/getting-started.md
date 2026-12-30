@@ -85,6 +85,8 @@ antctl wait <task>
 antctl assign --bare --lane claude-code/haiku --review built-in --task "Review what I haven't committed."
 ```
 
+`antctl wait` on the review prints its verdict, `approve` or `changes-requested`, with the findings, and exits 1 unless it approves.
+
 **To use only cheap models** from now on:
 
 ```sh
@@ -139,7 +141,7 @@ Your stored passwords are hidden in what it reads (they show as `[hidden: <name>
 
 - Open the UI with `antctl`. Pick an agent in the tree to follow what it says and does.
 - `antctl status` lists what is running, what is done and what waits for you.
-- `antctl wait <id>` waits until the task is done or needs someone, then prints its result. It exits 0 when the task ended done.
+- `antctl wait <id>` waits until the task is done or needs someone, then prints its result. It exits 0 when the task ended done; for a review, when the reviewer approves.
 - `antctl diff <id>` shows what a task changed.
 
 ## Answering a question

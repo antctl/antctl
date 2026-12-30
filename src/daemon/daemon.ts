@@ -72,7 +72,7 @@ import { runHooks } from './hooks.js';
 import { noticeQuestions } from './notice.js';
 import { deliverToSessions } from '../sessions/deliver.js';
 import { refreshNames } from '../sessions/names.js';
-import { sessionAlive } from '../sessions/outside.js';
+import { learnStarts, sessionAlive } from '../sessions/outside.js';
 import { pollTriggers } from './triggers.js';
 import { OddWatcher } from './odd.js';
 import { StuckWatcher } from './watcher.js';
@@ -855,6 +855,7 @@ export class Daemon {
     );
     this.deliver(settings);
     this.refreshSessionNames(now);
+    this.endGoneSessions(now);
     for (const notice of noticed ?? []) log(`notice: ${notice.text}`);
     const hooked = await step('running steps after events', () => runHooks({ ...parts, home }));
     if (hooked && hooked.fed > 0) {
@@ -1101,6 +1102,36 @@ export class Daemon {
       })
       .finally(() => {
         this.naming = undefined;
+      });
+  }
+
+  /** When the sessions' processes were last looked at, in ms. */
+  private goneAt = 0;
+  private endingGone: Promise<void> | undefined;
+
+  /**
+   * Ends the sessions whose process is gone, or whose process number a newer process has, at most
+   * once a minute, beside the cycle. It never fails a cycle.
+   */
+  private endGoneSessions(now: number): void {
+    if (this.endingGone || this.stopping || now - this.goneAt < 60_000) return;
+    this.goneAt = now;
+    const { ledger, log } = this.deps;
+    this.endingGone = (async () => {
+      const live = await ledger.sessions({ live: true });
+      await learnStarts(live);
+      for (const one of live) {
+        if (this.stopping) return;
+        if (!sessionAlive(one)) await ledger.endSession(one.id, 'closed');
+      }
+    })()
+      .catch((error: unknown) => {
+        log(
+          `ending closed sessions failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        this.endingGone = undefined;
       });
   }
 

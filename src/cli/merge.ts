@@ -4,7 +4,7 @@
 // it, like `report`, and the serving process merges, under the repository's merge lease; yours is
 // merged by this command itself.
 import { coreCaller } from './caller.js';
-import { RefusedError, UsageError } from '../errors.js';
+import { EXIT, QuietExit, RefusedError, UsageError, type ExitCode } from '../errors.js';
 import { ghRunner } from '../host-api/github.js';
 import type { HostDeps } from '../host-api/requests.js';
 import type { Ledger } from '../ledger/ledger.js';
@@ -35,6 +35,11 @@ export async function cliHostDeps(ctx: Context, ledger: Ledger): Promise<HostDep
   };
 }
 
+/** A merge that didn't happen, by a conflict or because it is yours to make, fails the command. */
+function exitOf(status: MergeResult['status']): ExitCode {
+  return status === 'conflict' || status === 'handed' ? EXIT.failed : EXIT.ok;
+}
+
 /** A merge's outcome as fields, for `--json` (P19 points 9 and 12). */
 function resultFields(
   result: Pick<MergeResult, 'status' | 'text' | 'commit' | 'mergedAs'> & {
@@ -45,6 +50,7 @@ function resultFields(
     ...(result.task === undefined ? {} : { task: result.task }),
     status: result.status,
     merged: result.status === 'merged' || result.status === 'in-place',
+    exit: exitOf(result.status),
     ...(result.commit ? { commit: result.commit } : {}),
     ...(result.mergedAs ? { mergedAs: result.mergedAs } : {}),
     text: result.text,
@@ -100,7 +106,8 @@ async function run(
     message = { v: PIPE_INTERFACE, type: 'merge', token: caller.token, ...call };
   } else {
     const local = await withLedger<
-      { pipe: string; run: string } | { text: string; data: object; exit?: 'refused' }
+      | { pipe: string; run: string }
+      | { text: string; data: object; exit?: 'refused'; code?: ExitCode }
     >(
       ctx,
       async (ledger) => {
@@ -148,6 +155,7 @@ async function run(
               )
               .join('') + resultText(result),
           data: resultFields(result),
+          code: exitOf(result.status),
           ...(result.status === 'refused' ? { exit: 'refused' as const } : {}),
         };
       },
@@ -157,6 +165,8 @@ async function run(
       if (local.exit === 'refused')
         throw new RefusedError(local.text.trim().replace(/^not merged: /, 'not merged: '));
       ctx.io.stdout(ctx.json ? `${JSON.stringify(local.data, null, 2)}\n` : local.text);
+      // Thrown once the ledger is closed, so nothing written is lost.
+      if (local.code) throw new QuietExit(local.code);
       return;
     }
     address = local.pipe;
@@ -176,6 +186,8 @@ async function run(
     });
     ctx.io.stdout(`${JSON.stringify(fields, null, 2)}\n`);
   } else ctx.io.stdout(`${reply.text ?? ''}\n`);
+  const code = exitOf(reply.status as MergeResult['status']);
+  if (code !== EXIT.ok) throw new QuietExit(code);
 }
 
 export const mergeCommand: CommandSpec = {

@@ -155,6 +155,9 @@ export async function reviewStatus(
 
 /** A review as one line: what it reviews, on which vendor, and its verdicts. */
 export function reviewText(review: ReviewStatus, short: (id: string) => string): string {
-  const verdicts = review.verdicts.map((one) => `${one.verdict} ${one.sha.slice(0, 12)}`);
+  // With no commit the verdict names the reviewed task's id, which the line already has.
+  const verdicts = review.verdicts.map((one) =>
+    review.of.endsWith(one.sha) ? one.verdict : `${one.verdict} ${one.sha.slice(0, 12)}`,
+  );
   return `reviews task ${short(review.of)}${review.sameVendor ? ' (same company as the writer)' : ''}: ${verdicts.join(', ') || 'no verdict yet'}`;
 }

@@ -1,0 +1,234 @@
+// The first lines of a task's result: who did it, what changed, what was checked, whether it is in
+// your folder and how to take it back. A pure function of the result, so `wait`, `task` and the
+// daemon's wait print the same.
+import { COMMAND } from '../name.js';
+import type { Checked } from '../reports/checked.js';
+import { tokensText } from '../scorecard/tokens.js';
+import { shortId } from './ids.js';
+import type { TaskResult } from './task-result.js';
+
+const WIDTH = 80;
+/** Labels are padded to this; a value that wraps goes on in the same column. */
+const COLUMN = 10;
+const MOST_CHANGED = 12;
+const MOST_OUTSIDE = 5;
+
+/** `words` on lines no longer than `width`; a word longer than that stands alone, never cut. */
+function pack(words: readonly string[], width: number): string[] {
+  const lines: string[] = [];
+  for (const word of words) {
+    const last = lines.at(-1);
+    if (last !== undefined && last.length + 1 + word.length <= width) {
+      lines[lines.length - 1] = `${last} ${word}`;
+    } else lines.push(word);
+  }
+  return lines;
+}
+
+const wordsOf = (text: string): string[] => text.split(/\s+/).filter((one) => one !== '');
+
+/** A label and its value, given as words that stay whole. */
+function row(label: string, words: readonly string[], width: number): string[] {
+  return pack(words, width - COLUMN).map(
+    (line, at) => `${(at === 0 ? label : '').padEnd(COLUMN)}${line}`,
+  );
+}
+
+/** Words of a sentence with a command at its end, which stays on one line. */
+const withCommand = (text: string, command: string, after = ''): string[] => [
+  ...wordsOf(text),
+  command,
+  ...wordsOf(after),
+];
+
+function firstLines(result: TaskResult, width: number): string[] {
+  const model = result.by;
+  const on = (words: string): string => (model ? `${words} on ${model}` : words);
+  const dot = (words: string): string => (model ? `${words} · ${model}` : words);
+  let text: string;
+  switch (result.state) {
+    case 'done':
+      text = model ? `done by ${model}` : 'done';
+      if (result.insteadOf !== null && result.because !== null) {
+        text += `, because ${result.because}`;
+      }
+      break;
+    case 'failed':
+      text = model ? `failed on ${model}` : 'failed, it never started';
+      break;
+    case 'dropped':
+    case 'cancelled':
+      text = model
+        ? `${result.state} after a run on ${model}`
+        : `${result.state}, it never started`;
+      break;
+    case 'awaiting-assigner':
+      text = on('stopped short');
+      break;
+    case 'waiting-decision':
+      text = dot(result.outcome === 'needs-you' ? 'asks you' : 'asked a question');
+      break;
+    case 'blocked':
+      text =
+        result.outcome === 'working'
+          ? dot('waits')
+          : result.blockedForAnswer
+            ? dot('waits for an answer')
+            : on('stopped short');
+      break;
+    case 'in-review':
+      text = dot('waits for a review');
+      break;
+    case 'running':
+      text = on('working');
+      break;
+    case 'queued':
+      text = 'not started yet';
+      break;
+    case 'waiting-quota':
+      text = result.lift ? 'waits: capped by you' : 'waits for quota';
+      break;
+    default:
+      text = dot(result.state);
+  }
+  // The tokens stay on one line with their dot.
+  const tokens = result.cost.count > 0 ? [`· ${tokensText(result.cost.count)} tokens`] : [];
+  const out = pack([...wordsOf(text), ...tokens], width).map((line, at) =>
+    at === 0 ? line : `${' '.repeat(COLUMN)}${line}`,
+  );
+  if (result.lift) out.push(...row('lift it', [result.lift], width));
+  return out;
+}
+
+function changedLines(result: TaskResult, width: number): string[] {
+  if (result.changed.length === 0) {
+    return result.state === 'done' && result.mayEdit ? row('changed', ['nothing'], width) : [];
+  }
+  const shown = result.changed.slice(0, MOST_CHANGED);
+  const names = shown.map(
+    (file, at) =>
+      `${file.path}${file.maybe ? ' (maybe not by this job)' : ''}${at < shown.length - 1 ? ',' : ''}`,
+  );
+  const out = row('changed', names, width);
+  const more = result.changed.length - shown.length;
+  if (more > 0) {
+    out.push(
+      ...row(
+        '',
+        withCommand(`and ${more} more:`, `${COMMAND} diff ${shortId(result.task)}`),
+        width,
+      ),
+    );
+  }
+  return out;
+}
+
+function outsideLines(result: TaskResult): string[] {
+  const out = result.outside.slice(0, MOST_OUTSIDE).map((file) => `outside the project: ${file}`);
+  const more = result.outside.length - MOST_OUTSIDE;
+  if (more > 0) out.push(`and ${more} more outside the project`);
+  return out;
+}
+
+function checkedLines(checked: Checked | null, width: number): string[] {
+  if (!checked) return [];
+  const said = [
+    checked.state === 'passed'
+      ? `${checked.command ?? 'the check'} passed`
+      : checked.state === 'failed'
+        ? `${checked.command ?? 'the check'} failed${checked.why === null ? '' : ` (${checked.why})`}`
+        : 'nothing was checked',
+  ];
+  if (checked.missing.length > 0) {
+    const one = checked.missing.length === 1;
+    said.push(
+      `${checked.missing.join(', ')} ${one ? "isn't" : "aren't"} there, though its report names ${one ? 'it' : 'them'}`,
+    );
+  }
+  if (checked.noReport) said.push('no report from the agent');
+  return said.flatMap((one, at) => row(at === 0 ? 'checked' : '', wordsOf(one), width));
+}
+
+/** Whether the work is in your folder, and how to take it back. */
+function yoursLines(result: TaskResult, width: number): string[] {
+  const merge = `${COMMAND} merge ${shortId(result.task)}`;
+  const yours = (words: string[]): string[] => row('yours?', words, width);
+  const out: string[] = [];
+  if (result.undone) return yours(['taken back']);
+  if (result.merged) out.push(...yours(wordsOf('merged into your folder')));
+  else if (result.merge === 'undone') {
+    out.push(...yours(withCommand('taken back:', merge, 'brings it in again')));
+  } else if (result.notSaved) {
+    out.push(...yours(wordsOf(`not in your folder: ${result.notSaved.words}`)));
+  } else if (result.outputs.some((one) => one.type === 'pr')) {
+    out.push(...yours(withCommand('not merged yet:', merge)));
+  } else if (result.commit) {
+    out.push(
+      ...yours(
+        result.state === 'done'
+          ? withCommand('not in your folder yet:', merge)
+          : wordsOf('not in your folder yet'),
+      ),
+    );
+  } else if (
+    result.changed.length > 0 &&
+    result.project !== null &&
+    !result.where.some((one) => one.kind === 'worktree')
+  ) {
+    out.push(...yours(wordsOf('already in your folder')));
+  }
+  for (const command of result.undo) out.push(...row('undo', [command], width));
+  if (result.noUndo !== null) {
+    out.push(...row('undo', wordsOf(`not possible: ${result.noUndo}`), width));
+  }
+  return out;
+}
+
+/** A review's verdict is shown once it has ended or stopped, not while it is still to come. */
+function hasVerdict(result: TaskResult): boolean {
+  return (
+    result.isReview &&
+    result.runs.length > 0 &&
+    ['done', 'failed', 'awaiting-assigner'].includes(result.state)
+  );
+}
+
+function verdictLines(result: TaskResult, width: number): string[] {
+  const count = result.findings.length;
+  const said =
+    result.verdict === 'approve'
+      ? 'approve'
+      : result.verdict === 'changes-requested'
+        ? `changes requested${count > 0 ? `, ${count} finding${count === 1 ? '' : 's'}` : ''}`
+        : 'none that can be read';
+  const out = row('verdict', wordsOf(said), width);
+  for (const finding of result.findings) {
+    const place = finding.file === '' ? 'overall' : finding.file;
+    const at = `  ${place}${finding.line === undefined ? '' : `:${finding.line}`}  `;
+    const indent = at.length <= 40 ? at.length : 4;
+    const lines = pack(wordsOf(finding.text), width - indent);
+    // A long place stands on its own line, with the text under it.
+    if (at.length > 40) out.push(at.trimEnd());
+    out.push(
+      ...lines.map((line, n) => `${n === 0 && at.length <= 40 ? at : ' '.repeat(indent)}${line}`),
+    );
+  }
+  return out;
+}
+
+/** The card of one task. */
+export function cardLines(result: TaskResult, width: number = WIDTH): string[] {
+  const review = result.isReview;
+  return [
+    ...firstLines(result, width),
+    ...(review
+      ? hasVerdict(result)
+        ? verdictLines(result, width)
+        : []
+      : changedLines(result, width)),
+    ...outsideLines(result),
+    // A review checks others' work; there is seldom something to check of its own.
+    ...(review && result.checked?.state === 'none' ? [] : checkedLines(result.checked, width)),
+    ...(review ? [] : yoursLines(result, width)),
+  ];
+}

@@ -3,10 +3,12 @@
 // time it last called antctl; what it starts hangs under it. A session is found
 // from what its tool puts in the environment (a few variables, no process table read, so a call
 // stays as fast as before), and its process is the one the tool names, else the calling shell's
-// parent. A session is alive while its process is.
+// parent. A session is alive while its process is: a process that started after
+// the session was recorded has only taken over its number.
 import path from 'node:path';
 import { shippedFacts, toolFacts, type ToolFacts } from '../adapters/facts.js';
 import type { Ledger, SessionRow } from '../ledger/ledger.js';
+import { START_TIME_TOLERANCE_MS, startTimes, type ProcDeps } from '../proc/start-time.js';
 import { folderWithin, sameFolder } from '../files/folders.js';
 
 /** What the environment says about the session a call comes from. */
@@ -158,9 +160,46 @@ export function inScope(scope: readonly string[], folder: string): boolean {
   return scope.some((root) => folderWithin(folder, root) || sameFolder(folder, root));
 }
 
+/**
+ * How long a start time read by `learnStarts` is believed, in ms: longer than the wait between two
+ * reads of the UI, short enough that a number used again isn't judged by an old time.
+ */
+const START_KNOWN_MS = 30_000;
+
+/** The start times of processes by their number, as `learnStarts` read them, and when. */
+const knownStarts = new Map<number, { started: number; at: number }>();
+
+type Recorded = Pick<SessionRow, 'endedAt' | 'pid'> & { startedAt?: string };
+
+/**
+ * Reads when the processes of the live `sessions` started, all in one query, for `sessionAlive`
+ * to use. A query that fails changes nothing.
+ */
+export async function learnStarts(sessions: readonly Recorded[], deps?: ProcDeps): Promise<void> {
+  const pids = sessions.flatMap((one) =>
+    one.endedAt === null && one.pid !== null && pidAlive(one.pid) ? [one.pid] : [],
+  );
+  if (pids.length === 0) return;
+  try {
+    const times = await startTimes(pids, deps);
+    const at = Date.now();
+    for (const [pid, started] of times) knownStarts.set(pid, { started, at });
+  } catch {
+    // Unknown: the process number decides.
+  }
+}
+
+/** Whether process `pid` is known to have started after the session was recorded. */
+function numberTaken({ pid, startedAt }: Recorded): boolean {
+  const known = pid === null ? undefined : knownStarts.get(pid);
+  if (known === undefined || startedAt === undefined) return false;
+  if (Date.now() - known.at > START_KNOWN_MS) return false;
+  return known.started > Date.parse(startedAt) + START_TIME_TOLERANCE_MS;
+}
+
 /** A session is alive when it isn't ended and its process runs. */
-export function sessionAlive(session: Pick<SessionRow, 'endedAt' | 'pid'>): boolean {
-  return session.endedAt === null && pidAlive(session.pid);
+export function sessionAlive(session: Recorded): boolean {
+  return session.endedAt === null && pidAlive(session.pid) && !numberTaken(session);
 }
 
 /**
@@ -168,7 +207,7 @@ export function sessionAlive(session: Pick<SessionRow, 'endedAt' | 'pid'>): bool
  * place that asks whether a session is open (routing, delivery, the banner, the acting session,
  * `wait`, `here`, the tree, the terminal manager's status) asks this.
  */
-export function sessionOpen(session: Pick<SessionRow, 'endedAt' | 'pid' | 'leftAt'>): boolean {
+export function sessionOpen(session: Recorded & Pick<SessionRow, 'leftAt'>): boolean {
   return session.leftAt === null && sessionAlive(session);
 }
 

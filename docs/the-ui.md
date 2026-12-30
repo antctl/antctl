@@ -44,7 +44,7 @@ Each row has two lines. The first starts with a state icon:
 
 At the end of an ended row's first line you see how it ended, for instance `→ done` or `→ failed`.
 
-The second line is dim: the time span, why it failed if it did, what started it, and more.
+The second line is dim: the time span, why it failed if it did, what started it, and more. A task that only your cap on a model holds back reads `waits: capped by you`, with the command that lifts it.
 
 **The right side** shows the selected agent, step or run. For something that waits for you it says why, what is asked, and in which session to answer. An agent reads like a chat, while it works and after: what it says in full, and the tools it used between two messages as one line with their count:
 

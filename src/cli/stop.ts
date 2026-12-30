@@ -1,7 +1,8 @@
 // `antctl stop <task>`, `stop --all` and `resume` (FR-11.26, FR-11.27, FR-03.23; ADR-0026; P06
 // point 0.21). Anyone may stop, you or any agent: stopping is always safe, and each call is recorded
 // with who ran it. `stop <task>` writes a `run.stop` row for its live run, which the daemon ends
-// `stopped`, the task going to its assigner; a task waiting to start goes to its assigner at once.
+// `stopped`, the task going to its assigner; a task that never had a run is dropped at once, and
+// another one waiting to start goes to its assigner at once.
 // A flow's step goes to no assigner: its flow run holds and asks you where to go on.
 // Stopping goes down the whole branch (P38 point 8): every task under it, as recorded (who started
 // whom, `assign --part-of` too), stops first, deepest first, then the task, which goes to its
@@ -38,6 +39,20 @@ function branchOf(all: readonly TaskRow[], id: string): TaskRow[] {
     }
   };
   walk(id);
+  return out;
+}
+
+/**
+ * The tasks in their order, but each before those it waits for: dropping one that others wait for
+ * would hand those to their assigner before they are stopped.
+ */
+function waitersFirst(tasks: readonly TaskRow[]): TaskRow[] {
+  const left = [...tasks];
+  const out: TaskRow[] = [];
+  while (left.length > 0) {
+    const free = left.findIndex((one) => !left.some((other) => other.waitsFor.includes(one.id)));
+    out.push(...left.splice(Math.max(free, 0), 1));
+  }
   return out;
 }
 
@@ -115,7 +130,7 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
   );
   const partLines: string[] = [];
   const unstopped: string[] = [];
-  for (const part of branch) {
+  for (const part of waitersFirst(branch)) {
     // The task is read again: a stop of a task above may have moved it.
     const now = await ledger.task(part.id);
     if (!now || !STOPPABLE.includes(now.state)) continue;
@@ -139,7 +154,13 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
     entry && flow?.state === 'running'
       ? `flow run ${flow.id} holds at step ${entry.step}; \`${COMMAND} answer ${flow.id} <step>\` goes on`
       : undefined;
-  const stopped = await ledger.stopTask(id, why);
+  // Dropping a part it waited for may have handed the task to its assigner already.
+  const now = await ledger.task(id);
+  const moved =
+    task !== undefined && STOPPABLE.includes(task.state) && now?.state === 'awaiting-assigner';
+  const stopped: Awaited<ReturnType<Ledger['stopTask']>> = moved
+    ? { runs: [], state: 'awaiting-assigner' }
+    : await ledger.stopTask(id, why);
   if (task && held === undefined) await tellParent(ledger, task, partLines.length);
   const after = held ?? 'the task goes to its assigner';
   if (partLines.length > 0) {
@@ -153,7 +174,7 @@ export async function stopBranch(ledger: Ledger, id: string, why?: string): Prom
   }
   return [
     stopped.state
-      ? `task ${shortId(id)} hadn't started; it is ${stopped.state}${held === undefined ? '' : `; ${held}`}`
+      ? `task ${shortId(id)} ${stopped.state === 'dropped' ? "hadn't started" : "wasn't running"}; it is ${stopped.state}${held === undefined ? '' : `; ${held}`}`
       : `task ${shortId(id)}'s run ${stopped.runs.map(shortId).join(', ')} ends stopped; ${after}`,
     ...unstopped,
   ];

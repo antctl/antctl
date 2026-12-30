@@ -4,6 +4,7 @@
 // `--version <n>`; and the goals' tasks picked by `--goal`, `--person`, `--project`, `--state` and
 // `--since`, combined.
 import { quotaWaitText } from '../quota/wait.js';
+import { goalStateWord } from '../goals/ended.js';
 import { UsageError } from '../errors.js';
 import type { GoalRow, Ledger, PlanVersion, TaskRow } from '../ledger/ledger.js';
 import { TASK_STATES, isFinalTask } from '../ledger/states.js';
@@ -53,7 +54,10 @@ export async function goalStatuses(ledger: Ledger, visible?: Visible): Promise<G
     out.push({
       id: goal.id,
       text: (await visible?.hides(goal.project)) ? RESTRICTED_GOAL : goal.text,
-      state: goal.state,
+      // Asked only where it can differ: each ask reads the ledger again.
+      state: tasks.every((task) => task.state === 'dropped' || task.state === 'cancelled')
+        ? await goalStateWord(ledger, goal)
+        : goal.state,
       priority: goal.priority,
       planner: goal.planner,
       creator: goal.creator,
@@ -91,7 +95,7 @@ export function goalLines(
 ): string[] {
   if (goals.length === 0) return [];
   const order = (goal: GoalStatus): number =>
-    goal.state === 'done' || goal.state === 'cancelled' ? 1 : 0;
+    ['done', 'cancelled', 'dropped'].includes(goal.state) ? 1 : 0;
   const newest = [...goals].sort(
     (a, b) => order(a) - order(b) || b.createdAt.localeCompare(a.createdAt),
   );
@@ -275,6 +279,8 @@ function taskRows(
 /** One goal in full (FR-12.17), as text and as data. */
 export interface OneGoal {
   goal: GoalRow;
+  /** The goal's state as people read it. */
+  stateWord?: string;
   version: PlanVersion | null;
   versions: number;
   /** The version's tasks in its key order, then the goal's tasks outside the plan. */
@@ -317,7 +323,14 @@ export async function oneGoal(ledger: Ledger, goal: GoalRow, version?: number): 
     const task = await ledger.task(fired);
     if (task) others.push({ ...(await taskStatus(ledger, task, keys)), parent: from });
   }
-  return { goal, version: shown ?? null, versions: versions.length, tasks, others };
+  return {
+    goal,
+    stateWord: await goalStateWord(ledger, goal),
+    version: shown ?? null,
+    versions: versions.length,
+    tasks,
+    others,
+  };
 }
 
 /**
@@ -358,7 +371,7 @@ export function oneGoalLines(
   const { goal, version } = view;
   const lines = [
     `goal ${shortId(goal.id)}: ${goal.text}`,
-    `  state: ${goal.state}, priority ${goal.priority}`,
+    `  state: ${view.stateWord ?? goal.state}, priority ${goal.priority}`,
     `  planner: ${goal.planner}; created by ${goal.creator} ${minute(goal.createdAt)}`,
   ];
   if (goal.project) lines.push(`  project: ${goal.project}`);

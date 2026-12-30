@@ -34,6 +34,7 @@ import { COMMAND } from '../name.js';
 import { gitOut } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
 import { parseNumstat, seenChanges } from './diff.js';
+import { standingChange } from '../outputs/undo.js';
 import { resolveId, shortId } from './ids.js';
 import { localTime } from './ledger.js';
 import { cliHostDeps } from './merge.js';
@@ -720,12 +721,16 @@ export const historyCommand: CommandSpec = {
         const undoable: typeof chosen = [];
         const since: string[] = [];
         for (const one of chosen) {
-          const latest = (await ledger.fileChanges(one.file)).at(-1);
+          const rows = await ledger.fileChanges(one.file);
+          const latest = rows.at(-1);
+          // A later run's change that was undone doesn't count either: the file is as this run left it.
+          const standing = standingChange(rows);
           const undoOf = (latest?.body as { undo_of?: number } | undefined)?.undo_of;
           if (
             latest &&
             !overEdits &&
             !ours.has(latest.id) &&
+            !(standing !== undefined && ours.has(standing.id)) &&
             !(undoOf !== undefined && oursSeq.has(undoOf))
           ) {
             since.push(

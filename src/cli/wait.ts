@@ -17,7 +17,7 @@
 // The caller's own process records that it saw them, and a wait started after that lets them be.
 import { envValue } from '../proc/env.js';
 import { currentBuild, readDaemonFile } from '../daemon/daemon-file.js';
-import { EXIT, QuietExit, UsageError } from '../errors.js';
+import { EXIT, QuietExit, UsageError, type ExitCode } from '../errors.js';
 import { plainText } from '../files/text.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import type { Ledger, SessionRow, Tap } from '../ledger/ledger.js';
@@ -37,6 +37,7 @@ import {
 } from '../sessions/taps.js';
 import { gitEnvOf } from '../worktrees/git.js';
 import type { CommandSpec, Context } from './context.js';
+import { cardLines } from './result-card.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { shortId } from './ids.js';
 import { withLedger } from './open.js';
@@ -44,12 +45,15 @@ import { taskOrGoal } from './outputs.js';
 import {
   NO_DAEMON,
   ON_HOLD,
+  block,
+  checkTail,
+  copyOutCommand,
   goalResult,
+  outputText,
   relInRepo,
-  resultLines,
   stateWords,
-  runLine,
   taskResult,
+  whyLines,
   type GoalResult,
   type Outcome,
   type ResultDeps,
@@ -200,34 +204,97 @@ function stateLine(result: Result): string {
   return `${result.kind} ${shortId(id)} is ${state}`;
 }
 
-/** The result as lines for people. */
+/** An answer that says there is nothing to say. */
+const saysNothing = (text: string | null): boolean => /^(none\.?|-)?$/i.test((text ?? '').trim());
+
+/** What follows a task's card: what waits for you, the agent's own words and its outputs. */
+function ownWords(task: TaskResult, indent: string): string[] {
+  const out: string[] = [];
+  // A cap is on the card already, with the command that lifts it.
+  if (!task.lift) out.push(...whyLines(task, indent));
+  const report = task.report;
+  if (report) {
+    out.push(...block('SUMMARY', report.summary, indent));
+    if (!saysNothing(report.unsure)) out.push(...block('UNSURE', report.unsure, indent));
+    if (!saysNothing(report.next)) out.push(...block('NEXT', report.next, indent));
+    const outputs = task.outputs.filter((one) => one.run === report.run && !one.found);
+    if (outputs.length > 0) {
+      out.push(`${indent}OUTPUTS:`);
+      for (const one of outputs) {
+        out.push(`${indent}  ${outputText(one, task.commit, task.merged)}`);
+      }
+    }
+  }
+  out.push(...checkTail(task, indent));
+  for (const line of task.unsavedRepos ?? []) out.push(`${indent}${line}`);
+  if (task.innerRepos) {
+    const names = task.innerRepos.map((one) => `${one}/`).join(', ');
+    out.push(
+      `${indent}${names} had a git repository of its own: the files are saved as normal files, and the copy with that history is kept`,
+    );
+  }
+  // A task with no project has no folder of yours: its outputs are copied out by hand.
+  for (const where of task.where) {
+    if (where.kind === 'outputs' && task.project === null && where.there) {
+      out.push(`${indent}copy them where you want: ${copyOutCommand(where.path)}`);
+    }
+  }
+  return out;
+}
+
+/** The result as lines for people: a task's card first. */
 function lines(result: Result, outcome: WaitOutcome, waited: number): string[] {
-  const after =
+  const ended =
     outcome === 'timeout'
-      ? `the time ran out after ${Math.round(waited / 1000)}s`
+      ? [`the time ran out after ${Math.round(waited / 1000)}s`]
       : outcome === 'interrupted'
-        ? 'stopped waiting'
-        : outcome === 'needs-you'
-          ? 'waits for you'
-          : outcome;
-  const head = `${stateLine(result)}: ${after}`;
+        ? ['stopped waiting']
+        : [];
   if (result.kind === 'task') {
-    return [`${head} (${result.result.title})`, ...resultLines(result.result)];
+    const task = result.result;
+    return [
+      ...cardLines(task),
+      `task ${shortId(task.task)}: ${task.title}`,
+      ...ended,
+      ...ownWords(task, ''),
+    ];
   }
   const goal = result.result;
-  const out = [`${head} (${goal.text.split(/\r?\n/)[0]})`];
+  const out = [
+    `goal ${shortId(goal.goal)}: ${goal.text.split(/\r?\n/)[0]} · ${goal.state}`,
+    ...ended,
+  ];
   // A why of many lines (a sync's proposals) stays under its label.
-  if (goal.why)
+  if (goal.why) {
     out.push(
       `  ${goal.outcome === 'needs-you' ? 'waits for you' : goal.outcome}: ${goal.why.replace(/\r?\n/g, '\n    ')}`,
     );
-  for (const task of goal.tasks) {
-    out.push(`  task ${shortId(task.task)} ${stateWords(task)}: ${task.title}`);
-    for (const run of task.runs) out.push(`    ${runLine(run)}`);
-    out.push(...resultLines(task, '    '));
   }
-  out.push(`  tokens: ${goal.cost.count > 0 ? tokensText(goal.cost.count) : goal.cost.text}`);
+  for (const task of goal.tasks) {
+    out.push(`task ${shortId(task.task)}: ${task.title}`);
+    out.push(...cardLines(task, 78).map((line) => `  ${line}`));
+    out.push(...ownWords(task, '  '));
+  }
+  if (goal.tasks.length > 1) {
+    out.push(`tokens: ${goal.cost.count > 0 ? tokensText(goal.cost.count) : goal.cost.text}`);
+  }
   return out;
+}
+
+/**
+ * The exit code, also as `--json` gives it: 0 for work that ended done, and for a review only when
+ * it approves.
+ */
+export function exitOf(result: Result, outcome: WaitOutcome): ExitCode {
+  if (outcome === 'interrupted') return EXIT.interrupted;
+  if (outcome !== 'done') return EXIT.failed;
+  const one =
+    result.kind === 'task'
+      ? result.result
+      : result.result.tasks.length === 1
+        ? result.result.tasks[0]
+        : undefined;
+  return one?.isReview && one.verdict !== 'approve' ? EXIT.failed : EXIT.ok;
 }
 
 /** One output of a task for the short `--json`: its name, where it is and the command to read it. */
@@ -272,6 +339,19 @@ function shortTask(task: TaskResult): Record<string, unknown> {
     tokens: task.cost.count,
     cost: task.cost.text,
     next: task.next,
+    by: task.by,
+    insteadOf: task.insteadOf,
+    changed: task.changed,
+    outside: task.outside,
+    checked: task.checked && {
+      state: task.checked.state,
+      command: task.checked.command,
+      why: task.checked.why,
+    },
+    merged: task.merged,
+    undo: task.undo,
+    verdict: task.verdict,
+    findings: task.findings,
   };
 }
 
@@ -288,7 +368,7 @@ function jsonOf(
   const base = {
     outcome,
     timedOut: outcome === 'timeout',
-    exit: outcome === 'done' ? EXIT.ok : EXIT.failed,
+    exit: exitOf(result, outcome),
     waitedSeconds: Math.round(waited / 1000),
   };
   if (result.kind === 'goal') {
@@ -382,6 +462,8 @@ async function oddLines(ctx: Context, result: Result, taps: readonly Tap[]): Pro
   if (!taps.some((tap) => tasks.has(tap.task))) {
     out.push(`still waiting for: ${kind} ${shortId(id)} (${result.result.state})`);
   }
+  const title = result.kind === 'task' ? result.result.title : result.result.text.split(/\r?\n/)[0];
+  out.push(`${kind} ${shortId(id)}: ${title}`);
   return out;
 }
 
@@ -509,8 +591,9 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
     };
     ctx.io.stdout(await said());
     if (odd) await markSeen(ctx, me, odd);
-    if (outcome === 'not-starting') {
-      const why = result.result.why ?? 'nothing will start it';
+    const why = result.result.why ?? 'nothing will start it';
+    // A cap says its own fix; this is for a hold or no background helper.
+    if (outcome === 'not-starting' && (why.includes(ON_HOLD) || why.includes(NO_DAEMON))) {
       const held = why.includes(ON_HOLD);
       const fixes = [
         ...(held ? [`\`${COMMAND} resume\``] : []),
@@ -520,8 +603,8 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
         `the work won't start: ${why}; start it with ${fixes.join(' and ')}, then wait again\n`,
       );
     }
-    if (outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);
-    if (outcome !== 'done') throw new QuietExit(EXIT.failed);
+    const exit = exitOf(result, outcome);
+    if (exit !== EXIT.ok) throw new QuietExit(exit);
   } finally {
     unhook?.();
   }

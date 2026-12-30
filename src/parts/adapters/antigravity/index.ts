@@ -611,8 +611,10 @@ function lastLine(text: string): string {
   );
 }
 
-/** The Antigravity CLI's tools that write the file they name (its `init` event's list). */
+/** The Antigravity CLI's tools that write the file they name: today's two first, then older names. */
 const WRITE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
   'write_to_file',
   'replace_file_content',
   'multi_replace_file_content',

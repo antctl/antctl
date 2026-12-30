@@ -32,6 +32,7 @@ import {
 import { AppError } from '../errors.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { planShort, readPlanStates } from '../quota/plan-words.js';
+import { cappedWait, type CappedWait } from '../quota/wait.js';
 import { bareName, ownTool, toolName } from '../setup/words.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
 import { isFinalTask } from '../ledger/states.js';
@@ -442,8 +443,13 @@ export function markStuck(nodes: TreeNode[], blocked: ReadonlySet<string>): void
 }
 
 /** Why a queued task waits: the `stop --all` hold, a quota, or nothing special. */
-export function waitReason(task: TaskRow, held: string | undefined): string | null {
+export function waitReason(
+  task: TaskRow,
+  held: string | undefined,
+  capped?: CappedWait,
+): string | null {
   if (held !== undefined) return `held · ${COMMAND} resume`;
+  if (capped) return `waits: ${capped.why} (${capped.lift})`;
   if (task.state === 'waiting-quota') return 'waits for quota';
   const on = task.state === 'blocked' ? task.blockedOn : null;
   if (on?.kind === 'task') return `blocked · waits for task ${shortId(on.value)}`;
@@ -741,7 +747,7 @@ export async function buildTree(
       run: (live ?? run)?.id ?? null,
       path: where,
       result: report?.summary ? first(report.summary) : null,
-      why: state !== 'queued' ? null : waitReason(task, held),
+      why: state !== 'queued' ? null : waitReason(task, held, await cappedWait(ledger, task)),
       failure: null,
       running: live !== undefined,
       waitsForYou: asked !== undefined && asked.toTask === null,

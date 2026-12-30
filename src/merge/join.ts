@@ -9,6 +9,7 @@ import { keptWords } from '../worktrees/aside.js';
 import { joinCopies } from '../worktrees/copies.js';
 import { git, type GitEnv } from '../worktrees/git.js';
 import type { MergeResult } from './merge.js';
+import { toldOfConflict } from './state.js';
 
 interface WorktreeBody {
   path?: string;
@@ -57,11 +58,13 @@ export async function joinTask(
   const done = await joinCopies(deps.git, repo.path, [{ id, base, head: commit }]);
   const clash = done.conflicts[0];
   if (clash !== undefined) {
-    await deps.ledger.recordHarness(
-      MERGE_EVENTS.conflict,
-      { task: task.id, by, commit, main: 'the folder' },
-      { project: task.project, tell: 'assigner' },
-    );
+    if (!(await toldOfConflict(deps.ledger, task.id, commit, { folder: repo.path }))) {
+      await deps.ledger.recordHarness(
+        MERGE_EVENTS.conflict,
+        { task: task.id, by, commit, main: 'the folder', folder: repo.path },
+        { project: task.project, tell: 'assigner' },
+      );
+    }
     return {
       status: 'conflict',
       task: task.id,

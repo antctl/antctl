@@ -29,6 +29,7 @@ import { backlogLine } from '../goals/backlog.js';
 import { partsFor } from '../flows/script/parts.js';
 import { projectOfFolder } from '../sync/proposals.js';
 import { askedOf, type Asked } from './asked.js';
+import { learnWithoutHelper } from './here-starts.js';
 import { howLines, modelLines, partsLines, shortSince, workLines } from './here-short.js';
 import { shortId } from './ids.js';
 import { guardedLoader, withLedger } from './open.js';
@@ -132,6 +133,7 @@ async function here(ctx: Context, full: boolean): Promise<void> {
     await withLedger(
       ctx,
       async (ledger) => {
+        await learnWithoutHelper(ctx.home.dir, ledger, ctx.io.cwd);
         const noted = await callingSession(ctx, ledger);
         const data = await buildTree(ledger, {
           home: ctx.home.dir,

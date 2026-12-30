@@ -149,7 +149,9 @@ antctl task <task>
 ```
 
 ```
-  state: done, not checked
+done by quill/quill-mini
+changed   nothing
+checked   nothing was checked
   ...
   report (run ...):
     STATUS: done

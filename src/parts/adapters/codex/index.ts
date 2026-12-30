@@ -723,8 +723,21 @@ function findingsIn(content: string): ReviewFinding[] | undefined {
   if (line === undefined) return undefined;
   try {
     const event = JSON.parse(line) as { payload?: { last_agent_message?: unknown } };
-    const said = JSON.parse(String(event.payload?.last_agent_message)) as { findings?: unknown };
-    return Array.isArray(said.findings) ? (said.findings as ReviewFinding[]) : undefined;
+    const said = JSON.parse(String(event.payload?.last_agent_message)) as {
+      findings?: unknown;
+      overall_correctness?: unknown;
+      overall_explanation?: unknown;
+    };
+    if (!Array.isArray(said.findings)) return undefined;
+    // It may reject the change in its overall words alone: that is no pass.
+    if (said.findings.length === 0 && said.overall_correctness === 'patch is incorrect') {
+      const body =
+        typeof said.overall_explanation === 'string' && said.overall_explanation.trim() !== ''
+          ? said.overall_explanation
+          : 'The reviewer says the change is incorrect, but not why.';
+      return [{ body }];
+    }
+    return said.findings as ReviewFinding[];
   } catch {
     return undefined;
   }

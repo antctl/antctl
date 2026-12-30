@@ -37,12 +37,13 @@ antctl status        # what runs, what is done, what isn't merged yet
 antctl wait <task>   # wait for one, then print its report
 ```
 
-A finished job says where its work is:
+A finished job says who did it, what it changed and whether that is in your folder:
 
 ```
-made: commit 12dccfa Throw clear error in total() when item has no price
-result: on branch antctl/bare/501afb1a, not in your folder yet
-next: antctl diff 501afb1a · antctl merge 501afb1a
+done by claude-code/sonnet · 11k tokens
+changed   price.js
+checked   nothing was checked
+yours?    not in your folder yet: antctl merge 501afb1a
 ```
 
 ## Look, then merge
@@ -56,7 +57,7 @@ This merges the commit into the main branch on your machine and pushes nothing. 
 
 In our run all three were merged one after the other. Two of them had changed the same two files in different places, which git put together, and all six tests passed afterwards. Run your tests after the last merge: each agent only tested its own copy.
 
-If two jobs changed the same lines, nothing is merged and you are told. `antctl merge <task> --undo` takes back a merge made on your machine.
+If two jobs changed the same lines, nothing is merged, you are told and `merge` exits 1. `antctl merge <task> --undo` takes back a merge made on your machine.
 
 ## Good to know
 

@@ -38,6 +38,8 @@ import {
 import { readTextFile } from '../files/text.js';
 import { assignTask, moveTask, type AssignDeps, type Assignee } from '../goals/assign.js';
 import { EFFORTS, isEffort, type Effort } from '../lanes/effort.js';
+import { effortOfTask } from '../agents/effort.js';
+import { similarJobsLine } from '../scorecard/similar-jobs.js';
 import type { GoalRow, Ledger, TaskRow } from '../ledger/ledger.js';
 import { COMMAND, NO_AUTO_DAEMON_ENV, PRODUCT_NAME } from '../name.js';
 import { hasVersionControl, projectFolder } from '../history/project.js';
@@ -495,6 +497,8 @@ interface AssignResult {
   review?: string[];
   /** What the task's agent may touch, in plain words (P30 point 5). */
   canDo?: string;
+  /** What finished jobs like it used here, when enough of them are known. */
+  likeThis?: string;
 }
 
 function goalOf(goal: GoalRow | undefined, oneOff: boolean): AssignResult['goal'] {
@@ -795,6 +799,7 @@ export async function assignWith(
           )
         : undefined;
       const reviewLines: string[] = [];
+      let takeover: string | undefined;
       const waitsFor: string[] = [];
       for (const wait of options.waitsFor) waitsFor.push(await resolveId(ledger, 'task', wait));
       // From outside every run, the task belongs to the calling session (P38 point 2, P46 point 1).
@@ -845,6 +850,7 @@ export async function assignWith(
               onReviewLanes: (lines: string[]) => reviewLines.push(...lines),
             }),
         onNote: (line: string) => notes.push(line),
+        onTakeover: (lane: string) => (takeover = lane),
         why: options.why,
       }).catch(async (error: unknown) => {
         // The task wasn't given, so nobody stays on for it.
@@ -857,7 +863,9 @@ export async function assignWith(
       // scratch folder, which would say it every time).
       const projectRow = task.project === null ? undefined : await ledger.project(task.project);
       const { rulesAboveOf } = await import('./project.js');
-      const jobLane = assign.lanes.lanes[task.lane ?? ''];
+      // A capped model's job is described on the model that takes it over.
+      const runsAs: TaskRow = takeover === undefined ? task : { ...task, lane: takeover };
+      const jobLane = assign.lanes.lanes[runsAs.lane ?? ''];
       const reach = await firstJobLines(ledger, {
         folder: projectRow?.path ?? ctx.io.cwd,
         tool: jobLane?.tool,
@@ -884,15 +892,19 @@ export async function assignWith(
       // What the job goes without, with one modification host for all of it, started only when one
       // of these asks it something.
       const { withHost } = await import('./host.js');
+      let likeThis: string | undefined;
       const canDo = await withHost(
         ctx,
         async (host) => {
+          if (!anyModel) {
+            likeThis = await likeThisLine(host, assign, task, runsAs.lane, asked);
+          }
           // The tool can't do what was asked (P22): said now, from the lane known now.
-          const trimmed = await trimWarnings(host, assign, task, asked);
+          const trimmed = await trimWarnings(host, assign, runsAs, asked);
           notes.push(...trimmed.notes);
-          notes.push(...(await ownWarnings(ctx, host, ledger, assign, task)));
+          notes.push(...(await ownWarnings(ctx, host, ledger, assign, runsAs)));
           if (options.review !== undefined) {
-            notes.push(...(await reviewerNotes(host, assign, task)));
+            notes.push(...(await reviewerNotes(host, assign, runsAs)));
           }
           return trimmed.canDo;
         },
@@ -905,6 +917,7 @@ export async function assignWith(
         notes,
         ...(reviewLines.length > 0 ? { review: reviewLines } : {}),
         canDo,
+        ...(likeThis === undefined ? {} : { likeThis }),
       };
     },
     { record: true },
@@ -951,6 +964,7 @@ export async function assignWith(
   for (const line of notes) ctx.io.stderr(`note: ${line}\n`);
   const lines = [
     ...taskLines(result.task, result.hints),
+    ...(result.likeThis === undefined ? [] : [`  ${result.likeThis}`]),
     ...(options.later
       ? [
           `  for later: it starts when a plan has quota to spare${anyModel ? ', on the model of the plan with the most room then' : ''}`,
@@ -969,6 +983,34 @@ export async function assignWith(
       : `next: ${COMMAND} wait ${shortId(result.task.id)}`,
   ];
   ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
+}
+
+/**
+ * What jobs like this one used before, on the model that will do it. Only a hint: an error says
+ * nothing.
+ */
+async function likeThisLine(
+  host: ModHost,
+  assign: AssignDeps,
+  task: TaskRow,
+  lane: string | null,
+  asked: Asked,
+): Promise<string | undefined> {
+  if (task.project === null || lane === null) return undefined;
+  try {
+    const person = assign.agents.find((one) => one.ref === task.owner)?.person?.tools;
+    const wanted = wantedOf(asked, person, assign.settings.runs.tools);
+    let tools = wanted.tools;
+    const tool = assign.lanes.lanes[lane]?.tool;
+    if (tool !== undefined && (wanted.tools !== 'full' || wanted.base !== 'full')) {
+      const resolution = await assign.loader.resolve('adapter', tool);
+      if (resolution) tools = toolsRun(tool, wanted, await trimOf(host, resolution.part)).level;
+    }
+    const effort = await effortOfTask(assign.home, task, assign.settings.runs.effort);
+    return await similarJobsLine(assign.ledger, { project: task.project, lane, effort, tools });
+  } catch {
+    return undefined;
+  }
 }
 
 /** Who reviews a `--review built-in` job, said before it starts. */

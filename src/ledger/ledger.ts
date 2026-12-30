@@ -57,6 +57,7 @@ import {
 } from '../redact/patterns.js';
 import { redactJson, redactText, type Redaction } from '../redact/redact.js';
 import type { ReportOutput } from '../reports/report.js';
+import { readFindings, type Finding } from '../reports/types.js';
 import {
   KEEP_SNAPSHOTS,
   backupsDir,
@@ -1170,6 +1171,8 @@ export interface StoredReport {
   status: string | null;
   summary: string | null;
   outputs: ReportOutput[];
+  /** What a review found (P92); none for any other report. */
+  findings?: Finding[];
   unsure: string | null;
   next: string | null;
   /** `command` for `antctl report`, `output` for a report read from the run's output. */
@@ -5931,7 +5934,7 @@ export class Ledger {
   /**
    * `antctl stop <task>` (FR-11.26, P06 point 0.21), by anyone: a `run.stop` row for its live
    * run, which the daemon ends `stopped`; a task with no live run that's waiting to start goes to
-   * its assigner at once. A flow's step goes to no one: its flow run holds (`flowStoppedInside`).
+   * its assigner at once, but one that never had a run is dropped: nothing is left to decide. A flow's step goes to no one: its flow run holds (`flowStoppedInside`).
    * Returns the runs to stop, or the task's new state.
    */
   async stopTask(id: string, why?: string): Promise<{ runs: string[]; state?: TaskState }> {
@@ -5964,9 +5967,13 @@ export class Ledger {
             `task ${id} has no live run to stop, and isn't waiting to start (it's ${String(current)}): nothing runs; \`${COMMAND} task ${id.slice(-8)} accept|retry|drop\` decides on it`,
           );
         }
-        state = 'awaiting-assigner';
+        const unstarted =
+          (current === 'queued' || current === 'waiting-quota') &&
+          task.flowEntry == null &&
+          this.db.prepare('SELECT 1 FROM runs WHERE task = ? LIMIT 1').get(id) === undefined;
+        state = unstarted ? 'dropped' : 'awaiting-assigner';
         if (asking) this.withdrawInside('task', id, because);
-        return this.moveInside('task', id, 'awaiting-assigner', 'stop', { why: because });
+        return this.moveInside('task', id, state, 'stop', { why: because });
       }
       let row: HistoryRow | undefined;
       for (const run of live) {
@@ -6163,6 +6170,14 @@ export class Ledger {
       });
     });
     return id;
+  }
+
+  /** Withdraws an open request the harness no longer needs answered. */
+  async withdrawRequest(request: string, why: string): Promise<void> {
+    if (this.caller.kind !== 'core') throw new RefusedError('only the harness withdraws this');
+    this.db.write(`withdraw request ${request}`, () => {
+      this.withdrawRequestInside(request, why);
+    });
   }
 
   /** The worktree at `path` (forward slashes, in your colony), removed or not. */
@@ -8617,15 +8632,20 @@ export class Ledger {
     const files = await this.runFiles(run);
     const written = this.db
       .prepare(
-        `SELECT json_extract(h.body, '$.by') AS by FROM reports r JOIN history h ON h.id = r.history_id WHERE r.run = ?`,
+        `SELECT json_extract(h.body, '$.by') AS by, json_extract(h.body, '$.findings') AS findings FROM reports r JOIN history h ON h.id = r.history_id WHERE r.run = ?`,
       )
       .get(run);
+    const findings =
+      typeof written?.findings === 'string'
+        ? readFindings(JSON.parse(written.findings))
+        : undefined;
     return {
       run: String(raw.run),
       task: String(raw.task),
       status: text('status'),
       summary: text('summary'),
       outputs,
+      ...(findings ? { findings } : {}),
       unsure: text('unsure'),
       next: text('next'),
       via: text('via'),
@@ -12966,12 +12986,18 @@ export class Ledger {
         }
         return;
       }
-      // A one-off goal (FR-09.30) is done with its task, with no planner run.
+      // A one-off goal (FR-09.30) ends with its task, with no planner run: cancelled when nothing
+      // of it was ever wanted done, else done.
       if (this.oneOffGoalInside(goal)) {
-        this.moveInside('goal', goal, 'done', 'one-off task final', {
+        const ended = this.goalTaskStates(goal).every(
+          (state) => state === 'dropped' || state === 'cancelled',
+        )
+          ? 'cancelled'
+          : 'done';
+        this.moveInside('goal', goal, ended, 'one-off task final', {
           why: `its one task ${id} is ${to}`,
         });
-        this.withdrawInside('goal', goal, `goal ${goal} is done`);
+        this.withdrawInside('goal', goal, `goal ${goal} is ${ended}`);
         return;
       }
       const planner = this.assignerRecipient(String(open.planner));

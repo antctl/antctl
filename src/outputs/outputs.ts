@@ -11,6 +11,7 @@ import { outputsDir } from '../runs/folder.js';
 import { git, type GitEnv } from '../worktrees/git.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
 import { foldCase, pathIn } from '../files/folders.js';
+import { coversFile } from '../history/writes.js';
 
 /** The types whose value is a path. */
 const PATH_TYPES = new Set(['file', 'doc']);
@@ -36,18 +37,42 @@ export interface ListedOutput extends OutputRow {
   maybe?: true;
 }
 
-/** The files `run`'s own tool actions wrote, as its turns recorded them (colony-relative paths). */
-async function ownWrites(
+/** What the turns of some runs recorded as written. */
+export interface RunWrites {
+  /** Colony-relative paths. */
+  colony: string[];
+  /** Paths relative to the project's folder. */
+  project: string[];
+  /** Full paths outside the project. */
+  outside: string[];
+}
+
+/** The files the runs' own tool actions wrote, as their turns recorded them. */
+export async function writesOfRuns(
   ledger: Ledger,
-  run: { id: string; startedAt: string },
-): Promise<string[]> {
-  const out: string[] = [];
-  for (const row of await ledger.history({ type: 'run.turn', since: run.startedAt })) {
-    const body = (row.body ?? {}) as { run?: unknown; writes?: unknown };
-    if (body.run !== run.id || !Array.isArray(body.writes)) continue;
-    for (const one of body.writes) if (typeof one === 'string') out.push(one);
+  runs: readonly { id: string; startedAt: string }[],
+): Promise<RunWrites> {
+  const out: RunWrites = { colony: [], project: [], outside: [] };
+  if (runs.length === 0) return out;
+  const ids = new Set(runs.map((run) => run.id));
+  const since = runs.map((run) => run.startedAt).sort()[0]!;
+  const add = (to: string[], list: unknown): void => {
+    if (!Array.isArray(list)) return;
+    for (const one of list) if (typeof one === 'string') to.push(one);
+  };
+  for (const row of await ledger.history({ type: 'run.turn', since })) {
+    const body = (row.body ?? {}) as Record<string, unknown>;
+    if (typeof body.run !== 'string' || !ids.has(body.run)) continue;
+    add(out.colony, body.writes);
+    add(out.project, body.project_writes);
+    add(out.outside, body.outside_writes);
   }
   return out;
+}
+
+/** True when the recorded writes cover `file`, a path relative to the project's folder. */
+export function ownWrote(writes: RunWrites, file: string): boolean {
+  return writes.project.some((write) => coversFile(write, file)) || wroteFile(writes.colony, file);
 }
 
 /** True when one of `writes` is `file`, or a folder above it (paths may differ by a leading folder). */
@@ -226,15 +251,16 @@ export async function workOutputs(
   }
   const folder = row.project ? (await ledger.project(row.project))?.path : undefined;
   const seen = new Set<string>();
+  // A shared folder (no worktree): only what the tool actions of its runs wrote is the agent's.
+  let writes: RunWrites | undefined;
   for (const run of runs) {
     const files = (await ledger.report(run.id))?.files ?? [];
-    // A shared folder (no worktree): only what its own tool actions wrote is the agent's.
-    const writes = files.length > 0 && !worktree ? await ownWrites(ledger, run) : undefined;
+    if (files.length > 0 && !worktree) writes ??= await writesOfRuns(ledger, runs);
     for (const file of files) {
       if (seen.has(file.path)) continue;
       seen.add(file.path);
       const where = folder ? path.join(folder, ...file.path.split('/')) : null;
-      const own = writes === undefined || wroteFile(writes, file.path);
+      const own = writes === undefined || ownWrote(writes, file.path);
       add({
         ...base,
         run: run.id,

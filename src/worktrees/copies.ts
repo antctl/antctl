@@ -185,11 +185,15 @@ interface Joined {
   conflict?: JoinConflict;
 }
 
-/** The changes from `base` to `theirs` put on `ours`. */
+/**
+ * The changes from `base` to `theirs` put on `ours`. `marks`: the result goes into the copy's own
+ * folder, so the words of a conflict say what is there; else they only name it.
+ */
 async function joinOne(
   deps: GitEnv,
   root: string,
   sides: { base: string; ours: string; theirs: string },
+  marks = false,
 ): Promise<Joined> {
   const { base, ours, theirs } = sides;
   const mine = await changedFiles(deps, root, base, ours);
@@ -213,9 +217,9 @@ async function joinOne(
     for (const [lower, name] of leaving) {
       if (mine.has(name) && mine.get(name)!.after === undefined) leaving.delete(lower);
     }
-    const clash = (name: string, what: string): void => {
+    const clash = (name: string, what: string, here = ''): void => {
       conflicts.push(name);
-      how.push(`${name}: ${what}`);
+      how.push(`${name}: ${what}${marks ? here : ''}`);
     };
     for (const [name, change] of their) {
       const own = mine.get(name);
@@ -233,7 +237,8 @@ async function joinOne(
         if (other !== undefined) {
           clash(
             name,
-            `this copy has a file or folder where the folder has ${other}; it is here as the folder has it`,
+            `this copy has a file or folder where the folder has ${other}`,
+            '; it is here as the folder has it',
           );
           continue;
         }
@@ -254,19 +259,26 @@ async function joinOne(
       }
       if (same(own.after, change.after)) continue;
       if (own.after === undefined || change.after === undefined) {
-        clash(
-          name,
-          own.after === undefined
-            ? 'deleted in the folder, changed in this copy; it is here as this copy has it: delete it, or leave it to bring it back'
-            : 'deleted in this copy, changed in the folder; it is here as the folder has it: delete it, or leave it',
-        );
+        if (own.after === undefined) {
+          clash(
+            name,
+            'deleted in the folder, changed in this copy',
+            '; it is here as this copy has it: delete it, or leave it to bring it back',
+          );
+        } else {
+          clash(
+            name,
+            'deleted in this copy, changed in the folder',
+            '; it is here as the folder has it: delete it, or leave it',
+          );
+        }
         take.set(name, change.after ?? own.after);
         continue;
       }
       const plain = (one: Blob | undefined): boolean =>
         one === undefined || one.mode === '100644' || one.mode === '100755';
       if (![own.after, change.after, change.before].every(plain)) {
-        clash(name, 'a link both changed; it is here as this copy has it');
+        clash(name, 'a link both changed', '; it is here as this copy has it');
         take.set(name, change.after);
         continue;
       }
@@ -290,11 +302,13 @@ async function joinOne(
       ]);
       // The exit is the number of conflicts; a file that isn't text can't be merged at all.
       if (merged.code === null || merged.code < 0 || merged.code >= 128) {
-        clash(name, 'not a text file and both changed it; it is here as this copy has it');
+        clash(name, 'not a text file and both changed it', '; it is here as this copy has it');
         take.set(name, change.after);
         continue;
       }
-      if (merged.code !== 0) clash(name, 'both changed the same lines; both are marked in it');
+      if (merged.code !== 0) {
+        clash(name, 'both changed the same lines', '; both are marked in it');
+      }
       const sha = await gitOut(loose, dir, ['hash-object', '-w', '--no-filters', '--', a]);
       const mode = change.after.mode === change.before?.mode ? own.after.mode : change.after.mode;
       take.set(name, { mode, sha });
@@ -467,7 +481,8 @@ export async function joinCopies(
       });
     }
     for (const copy of left) {
-      const one = await joinOne(deps, root, { base: copy.base, ours: at, theirs: copy.head });
+      const sides = { base: copy.base, ours: at, theirs: copy.head };
+      const one = await joinOne(deps, root, sides, copy.dir !== undefined);
       // The folder is written by now: a copy that can't be prepared must not hide that.
       const marked =
         copy.dir === undefined ||

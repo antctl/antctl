@@ -19,6 +19,8 @@ antctl lane cap all cheap
 antctl lane cap all all     # every model again
 ```
 
+A job whose own model is above the cap goes to an equal model that isn't. When there is none, it [waits until you lift the cap](../commands.md#when-a-plan-is-used-up).
+
 In a [flow](../flows.md), give each step the model it needs: a strong one to plan, a cheap one to read a log, and none at all to run the tests.
 
 ### What it was worth on three small jobs

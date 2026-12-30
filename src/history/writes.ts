@@ -1,8 +1,18 @@
 // Which files a turn wrote (ADR-0029 point 3, P05 point 0.14): the paths its actions show, as the
 // tool gave them or as their shell commands say, turned into paths in your colony, and whether a
 // write covers a changed file.
+import { realpathSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { foldCase, pathIn } from '../files/folders.js';
+import { foldCase, folderWithin, pathIn } from '../files/folders.js';
+
+/** A written path as an action gave it, ready to resolve. */
+function cleanPath(raw: string): string {
+  const text = raw.trim().replace(/\\{2,}/g, '\\');
+  // A Git Bash path (`/c/Users/…`) on Windows.
+  const drive = process.platform === 'win32' ? /^\/([a-zA-Z])(\/.*)?$/.exec(text) : null;
+  return drive ? `${drive[1]}:${drive[2] ?? '/'}` : text;
+}
 
 /**
  * `writes` (absolute, or relative to the turn's working folder `cwd`) as paths relative to your
@@ -12,15 +22,72 @@ import { foldCase, pathIn } from '../files/folders.js';
 export function folderWrites(writes: readonly string[], cwd: string, home: string): string[] {
   const out = new Set<string>();
   for (const raw of writes) {
-    let text = raw.trim().replace(/\\{2,}/g, '\\');
+    const text = cleanPath(raw);
     if (text === '') continue;
-    // A Git Bash path (`/c/Users/…`) on Windows.
-    const drive = process.platform === 'win32' ? /^\/([a-zA-Z])(\/.*)?$/.exec(text) : null;
-    if (drive) text = `${drive[1]}:${drive[2] ?? '/'}`;
     const relative = pathIn(home, path.resolve(cwd, text));
     if (relative !== undefined) out.add(relative);
   }
   return [...out];
+}
+
+/** A turn's writes as its `run.turn` row keeps them besides `writes` (P92). */
+export interface TurnPlaces {
+  /** Row key `project_writes`: inside the project, relative to it, with forward slashes. */
+  project: string[];
+  /** Row key `outside_writes`: full paths outside it, but for temp folders and antctl's own. */
+  outside: string[];
+}
+
+/**
+ * Sorts `writes` (as `folderWrites` takes them) by where they are. `folder` is the project's own
+ * folder; anything in `cwd` is the project's too, and a job in a copy that writes into `folder`
+ * itself wrote outside its copy.
+ */
+export function turnPlaces(
+  writes: readonly string[],
+  at: { cwd: string; home: string; folder: string | undefined },
+): TurnPlaces {
+  const { cwd, home, folder } = at;
+  const project = new Map<string, string>();
+  const outside = new Map<string, string>();
+  const add = (to: Map<string, string>, one: string): void => {
+    if (!to.has(foldCase(one))) to.set(foldCase(one), one);
+  };
+  // The project's folder, when the turn worked in it.
+  const inFolder = folder !== undefined && folderWithin(cwd, folder) ? folder : undefined;
+  const temp = [os.tmpdir(), realPath(os.tmpdir())];
+  for (const raw of writes) {
+    let text = cleanPath(raw);
+    // Not a path, or a shell variable or pattern that was never expanded.
+    if (text === '' || /[$`*?{<|]/.test(text)) continue;
+    if (/^~(?=$|[\\/])/.test(text)) text = os.homedir() + text.slice(1);
+    const full = path.resolve(cwd, text);
+    const base = inFolder !== undefined && folderWithin(full, inFolder) ? inFolder : cwd;
+    if (folderWithin(full, base)) {
+      const relative = pathIn(base, full);
+      if (relative !== undefined) add(project, relative);
+      continue;
+    }
+    if (folder === undefined || !folderWithin(full, folder)) {
+      // `/tmp` as written: on Windows it is Git Bash's, and resolves to nothing real.
+      if (text === '/tmp' || text.startsWith('/tmp/')) continue;
+      if (folderWithin(full, home)) continue;
+      const real = realPath(full);
+      if (temp.some((one) => folderWithin(full, one) || folderWithin(real, one))) continue;
+    }
+    add(outside, full.replace(/\\/g, '/'));
+  }
+  return { project: [...project.values()], outside: [...outside.values()] };
+}
+
+/** `file` with short and linked folder names resolved, as far as it exists. */
+function realPath(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    const parent = path.dirname(file);
+    return parent === file ? file : path.join(realPath(parent), path.basename(file));
+  }
 }
 
 /** True when a write of `write` (a file, or a folder above it) covers `file`. */

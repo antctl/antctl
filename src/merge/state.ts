@@ -73,3 +73,39 @@ export async function hasUnmergedWork(ledger: Ledger, task: string): Promise<boo
   const { handedIn } = await import('../host-api/handed-in.js');
   return (await handedIn(ledger, task)) !== undefined;
 }
+
+/** A task's latest merge event of any kind: merged, undone, handed to you or a conflict. */
+export async function lastMergeEvent(
+  ledger: Ledger,
+  task: string,
+): Promise<HistoryRow | undefined> {
+  const types = [
+    MERGE_EVENTS.merged,
+    MERGE_EVENTS.undone,
+    MERGE_EVENTS.handed,
+    MERGE_EVENTS.conflict,
+  ];
+  const rows = await Promise.all(types.map((type) => ledger.history({ type })));
+  return rows
+    .flat()
+    .filter((row) => (row.body as { task?: string }).task === task)
+    .sort((one, two) => one.seq - two.seq)
+    .at(-1);
+}
+
+/**
+ * True when that event is a conflict of `commit` with the same main tip (`tip`) or folder: its
+ * assigner was told already.
+ */
+export async function toldOfConflict(
+  ledger: Ledger,
+  task: string,
+  commit: string,
+  against: { tip: string } | { folder: string },
+): Promise<boolean> {
+  const last = await lastMergeEvent(ledger, task);
+  if (last?.type !== MERGE_EVENTS.conflict) return false;
+  const body = last.body as { commit?: unknown; tip?: unknown; folder?: unknown };
+  if (body.commit !== commit) return false;
+  return 'tip' in against ? body.tip === against.tip : body.folder === against.folder;
+}

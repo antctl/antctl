@@ -30,6 +30,8 @@ import {
   readPickFacts,
   taskLanePicker,
   type PickFacts,
+  type Picked,
+  type PickRequest,
 } from '../lanes/pick.js';
 import { DEFAULT_SPARE_THRESHOLD } from '../lanes/lanes-file.js';
 import { type KeptRow, type Ledger, type RunRow, type TaskRow } from '../ledger/ledger.js';
@@ -37,6 +39,7 @@ import { PRIORITIES, type Priority } from '../ledger/states.js';
 import { checkBudget, checkParallel } from '../limits/check.js';
 import { budgetInput, parallelInput } from '../limits/check-data.js';
 import { checkReset } from '../quota/pools.js';
+import { capVerdict, planWait } from '../quota/wait.js';
 import { HANDOVER_PROMPT, keptOfTask, keptWait, noteRenewal, renewalDue } from '../runs/kept.js';
 import { wakeRested } from '../runs/rest.js';
 import {
@@ -534,8 +537,11 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
         result.held.push({ task: task.id, why: picked.why });
         continue;
       }
-      if (task.state === 'queued') {
-        await ledger.waitForQuota(task.id, picked.why, false, poolWait(facts, task));
+      const wait = poolWait(facts, task, request, picked);
+      // One already waiting is written again only when your cap starts or stops being why.
+      if (task.state === 'queued' || (await capChanged(ledger, task.id, wait))) {
+        if (task.state !== 'queued') await ledger.moveTask(task.id, 'queued', 'cap changed');
+        await ledger.waitForQuota(task.id, picked.why, false, wait);
         result.waiting.push({ task: task.id, why: picked.why });
         if (next.priority === 'urgent') {
           const asked = await askForLane(deps, task, facts, effort);
@@ -664,20 +670,30 @@ const FALLBACK_EVENT = 'lane.fallback';
 
 /**
  * What a task with no lane left waits for (FR-13.12, P10 point 0.9): its own lane's pool, with the
- * window its tool reports used up (else the pool's highest) and the reset when it's out.
+ * window its tool reports used up (else the pool's highest) and the reset when it's out. With its
+ * own model capped: `capped` when only the cap is why, else the pool of one that comes back.
  */
-function poolWait(facts: PickFacts, task: TaskRow): Record<string, unknown> {
-  const pool = facts.lanes.lanes[task.lane ?? '']?.pool;
-  if (pool === undefined) return {};
-  const state = facts.pools.get(pool);
-  const windows = facts.windows.get(pool) ?? [];
-  const window =
-    windows.find((one) => one.used >= 1) ?? [...windows].sort((a, b) => b.used - a.used)[0];
-  return {
-    pool,
-    ...(window ? { window: window.name } : {}),
-    ...(state?.state === 'out' && state.until !== null ? { until: state.until } : {}),
-  };
+function poolWait(
+  facts: PickFacts,
+  task: TaskRow,
+  request: PickRequest,
+  picked: Picked,
+): Record<string, unknown> {
+  const own = task.lane ?? '';
+  const cap = capVerdict(facts, request, picked);
+  if (!cap) return planWait(facts, own);
+  if (cap.capped) return { ...planWait(facts, own), capped: cap.capped };
+  return { ...planWait(facts, cap.back[0]!), capped_own: own };
+}
+
+/** Whether your cap has started or stopped being why `task` waits, since its wait was written. */
+async function capChanged(
+  ledger: Ledger,
+  task: string,
+  now: Record<string, unknown>,
+): Promise<boolean> {
+  const before = (await ledger.quotaWait(task))?.wait ?? {};
+  return Boolean(before.capped) !== Boolean(now.capped) || before.capped_own !== now.capped_own;
 }
 
 /**

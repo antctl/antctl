@@ -622,6 +622,8 @@ export class PipeServer implements ReportReceiver {
     if (this.requests.has(identity.run)) {
       return refused('this run raised a request, so it hands in no report: end your turn now');
     }
+    const notTaken = this.takenIn.get(identity.run)?.refuse;
+    if (notTaken !== undefined) return refused(notTaken);
     if (identity.task === null) {
       return refused(`a ${identity.runKind} run has no task, so it hands in no report`);
     }

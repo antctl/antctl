@@ -86,7 +86,13 @@ import { runTask, type RunOutcome, type RunRequest, type RunnerDeps } from './ru
 import { entryPlan, flowReportLines, flowSlimPrompt, raisedToRead } from '../flows/run.js';
 import { changedInputs, resumeBrief, resumedEntry } from '../flows/resume.js';
 import { repliesToScript, sayText } from '../flows/script/reply.js';
-import { BUILT_IN, reviewAsk, reviewLine, type Look } from '../review/builtin.js';
+import {
+  BUILT_IN,
+  JOB_REVIEW_PROMPT,
+  reviewAsk,
+  reviewLine,
+  type Look,
+} from '../review/builtin.js';
 import { jobChange } from '../review/change.js';
 import { reviewerOf } from '../review/reviewer.js';
 import { INLINE_MAX_BYTES } from '../flows/schema.js';
@@ -654,6 +660,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       reads: found?.reads === true,
       empty,
       shas,
+      reviewed: shortId(typeof created.reviews === 'string' ? created.reviews : task.id),
     };
     // It only reads, whatever the step or person may do; said, so nobody is surprised.
     if (wanted.tools !== 'read') {
@@ -692,7 +699,13 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
         deps.notice?.(
           `note: base file ${wanted.baseFile} can't be read (${file.problem}); using the slim prompt`,
         );
-      baseBody = plan ? flowSlimPrompt(used.tools, plan.step) : slimPrompt(used.tools);
+      // A job's built-in review answers in its reply: its prompt asks for no report.
+      if (look?.form === 'job') builtInSlim = false;
+      baseBody = plan
+        ? flowSlimPrompt(used.tools, plan.step)
+        : look?.form === 'job'
+          ? JOB_REVIEW_PROMPT
+          : slimPrompt(used.tools);
     }
   }
 
@@ -1050,7 +1063,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       ...section(
         'How to report',
         // antctl reads this reviewer's answer itself: there is nothing for it to hand in.
-        look?.reads
+        look?.reads || look?.form === 'job'
           ? []
           : plan
             ? flowReportLines(used.tools, plan.step)

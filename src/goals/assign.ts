@@ -32,8 +32,18 @@ import {
 import { assignmentProblems, type AssignmentDeps, type AssignmentProblem } from './assignment.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { heldLimits } from '../limits/check-data.js';
-import { authorOf, readPickFacts, reviewAuthorOf, reviewProblem } from '../lanes/pick.js';
-import { capOf, capWords, isCapped } from '../lanes/caps.js';
+import {
+  authorOf,
+  hasSpare,
+  pickLane,
+  pickRequestFor,
+  readPickFacts,
+  reviewAuthorOf,
+  reviewProblem,
+  saidFull,
+} from '../lanes/pick.js';
+import { isCapped } from '../lanes/caps.js';
+import { capVerdict, outText, planWait } from '../quota/wait.js';
 import type { OwnSetup } from '../own/setting.js';
 import { askedOf, fallbackSaid, saidOf, type FallbackValue } from '../lanes/fallback.js';
 import { reviewLaneLines, reviewLanes, type ReviewLanes } from '../lanes/review.js';
@@ -96,6 +106,8 @@ export interface NewAssignment {
   baseFile?: string | undefined;
   /** Gets a note, e.g. why a worktree choice is ignored (DESIGN A3). */
   onNote?: (line: string) => void;
+  /** Gets the model that takes over at once from a capped one. */
+  onTakeover?: (lane: string) => void;
   why?: string | undefined;
   /**
    * A backlog job (P55, `antctl later`), for a one-off: its goal is `low`. `any`: no model was named,
@@ -270,7 +282,7 @@ async function chooseReviewLane(
 }
 
 /** The brief's `Review` part: what's reviewed, where it was written, how to give a verdict. */
-async function reviewPart(ledger: Ledger, choice: ReviewChoice): Promise<string> {
+async function reviewPart(ledger: Ledger, choice: ReviewChoice, builtIn: boolean): Promise<string> {
   const { task, list } = choice;
   const work = await handedIn(ledger, task.id);
   // Work done in place in a folder without version control: its files, from file history.
@@ -286,11 +298,15 @@ async function reviewPart(ledger: Ledger, choice: ReviewChoice): Promise<string>
   const where = choice.sameVendor
     ? `It was written on ${list.vendors.join(', ')}; no other vendor's lane could take this review, so you review it on another model of the same vendor.`
     : `It was written on ${list.vendors.join(', ') || 'no lane yet'}; you review it on another vendor's model.`;
+  // With no commit handed in, the verdict names the task.
+  const sha = work?.sha ? '<sha>' : task.id.slice(-8);
+  const what = `Review task ${task.id.slice(-8)} (${task.title}), ${handed}. ${where}`;
+  // A built-in review is told how to answer when it starts.
+  if (builtIn) return what;
   return [
-    `Review task ${task.id.slice(-8)} (${task.title}), ${handed}. ${where}`,
-    inPlace
-      ? 'Give your verdict in your report: approve, or changes requested with your findings.'
-      : `Give your verdict for each commit you reviewed as an output: \`review <sha> approve\` or \`review <sha> changes-requested\`.`,
+    what,
+    'Put findings in your summary, one line each: `- <file>:<line>: <what goes wrong>`.',
+    `Give your verdict as an output: \`review ${sha} approve\` or \`review ${sha} changes-requested\`.`,
   ].join('\n');
 }
 
@@ -496,13 +512,6 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
     throw new UsageError(`${owner} has no default lane`, { fix: 'give --lane <lane>' });
   }
   if (problems.length > 0) await refuse(ledger, command, problems);
-  // A lane above its tool's cap takes the task, but no run starts on it (FR-08.27).
-  const lanes = deps.lanes.lanes[lane];
-  if (lanes && isCapped(deps.lanes, lane)) {
-    input.onNote?.(
-      `lane ${lane} is capped (${lanes.tool} is set to ${capWords(capOf(deps.lanes, lanes.tool))}), so no run starts on it: the task waits or falls back; \`${COMMAND} lane cap ${lanes.tool} all\` lifts it`,
-    );
-  }
   const checked =
     input.worktree === undefined
       ? undefined
@@ -516,7 +525,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
   const worktree = checked?.choice;
   const briefInput =
     review && input.brief.review === undefined
-      ? { ...input.brief, review: await reviewPart(ledger, review) }
+      ? { ...input.brief, review: await reviewPart(ledger, review, input.review !== undefined) }
       : input.brief;
   const brief = await writeBrief(ledger, deps.home, {
     owner,
@@ -590,7 +599,57 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
     ],
     bare === undefined ? {} : { assigner: bare },
   );
+  // A lane above its tool's cap takes the task, but no run starts on it (FR-08.27).
+  if (isCapped(deps.lanes, lane)) {
+    const low = goal.priority === 'low';
+    const said = await whoTakesOver(deps, task!, { lane, effort, low });
+    input.onNote?.(said.note);
+    if (said.takes !== undefined) input.onTakeover?.(said.takes);
+  }
   return task!;
+}
+
+/** Who does a job whose own model is capped, as things stand now; it never fails. */
+async function whoTakesOver(
+  deps: AssignDeps,
+  task: TaskRow,
+  job: { lane: string; effort: Effort; low: boolean },
+): Promise<{ note: string; takes?: string }> {
+  const own = `${job.lane} is capped by you`;
+  const lift = `Lift it: \`${COMMAND} lane cap ${deps.lanes.lanes[job.lane]!.tool} all\``;
+  try {
+    const facts = await readPickFacts(deps.ledger, deps.home);
+    const { runs } = deps.settings;
+    const request = await pickRequestFor(
+      {
+        ledger: deps.ledger,
+        home: deps.home,
+        loader: deps.loader,
+        anyVendor: runs.fallbackAnyVendor,
+        fallback: runs.fallback,
+        paidUse: runs.paidUse,
+      },
+      task,
+      { effort: job.effort, low: job.low },
+    );
+    const picked = pickLane(facts, request);
+    const full = picked.lane !== null && saidFull(facts, facts.lanes.lanes[picked.lane]!.pool);
+    if (picked.lane !== null && (!full || request.paidUse === true)) {
+      return { note: `${own}, so it goes to ${picked.lane}`, takes: picked.lane };
+    }
+    const cap = capVerdict(facts, request, picked);
+    // The only one left is on a plan that is said to be used up: it is tried, then it waits.
+    const back = picked.lane ?? cap?.back[0];
+    if (back === undefined) {
+      return { note: `${own}, and nothing else can take over: it waits. ${lift}` };
+    }
+    const wait = planWait(facts, back);
+    const state = facts.pools.get(String(wait.pool));
+    const noSpare = job.low && !hasSpare(facts, String(wait.pool));
+    return { note: `${own}, and ${outText(wait, state, noSpare)}: it waits` };
+  } catch {
+    return { note: `${own}. ${lift}` };
+  }
 }
 
 /**

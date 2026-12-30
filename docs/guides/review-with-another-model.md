@@ -45,6 +45,8 @@ antctl assign --bare --lane codex/<model> --review built-in --task "Review what 
 antctl assign ana --goal <id> --reviews <task> --review built-in --task "Review it."
 ```
 
+A job's review ends with a verdict, `approve` or `changes-requested`, and each finding with its file, line and text. `antctl wait <task>` exits 0 on `approve`, and 1 on `changes-requested` or when no verdict can be read; see [exit codes](../commands.md#exit-codes-of-wait-and-merge). With `--reviews` the reviewer sees only that task's change, the same that `antctl diff <task>` shows. When there is none, it says there is nothing to review.
+
 In a script: `agent('look at the sums', { who: 'claude-code/haiku', review: 'built-in' })` gives `{ pass, findings: [{ file, line, what }] }`.
 
 On one computer, a built-in review of a change of a dozen lines took 10 to 20 seconds: about 20,000 tokens on Codex, and 35,000 to 50,000 on Claude Code, most of them re-read from the cache.

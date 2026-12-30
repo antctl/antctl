@@ -61,6 +61,23 @@ export const BUILT_IN_OUTPUT_TYPES: OutputTypes = new Map(
     ]),
 );
 
+/** One thing a review found that goes wrong (P92). */
+export interface Finding {
+  file: string;
+  line?: number;
+  text: string;
+}
+
+/** The findings stored with a report, whatever a row may hold; undefined when it has none. */
+export function readFindings(value: unknown): Finding[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((one: unknown) => {
+    const { file, line, text } = (one ?? {}) as Record<string, unknown>;
+    if (typeof file !== 'string' || typeof text !== 'string') return [];
+    return [{ file, ...(typeof line === 'number' ? { line } : {}), text }];
+  });
+}
+
 /** A review output's commit and verdict, or undefined when it isn't one. */
 export function reviewVerdict(
   value: string,

@@ -182,6 +182,13 @@ export function hasSpare(facts: PickFacts, pool: string): boolean {
   return (facts.windows.get(pool) ?? []).every((window) => window.used * 100 < threshold);
 }
 
+/** The plan's tool says a window of it is used up and hasn't started again, though no run hit it yet. */
+export function saidFull(facts: PickFacts, pool: string, now = Date.now()): boolean {
+  return (facts.windows.get(pool) ?? []).some(
+    (window) => window.used >= 1 && window.resetsAt !== null && Date.parse(window.resetsAt) > now,
+  );
+}
+
 /**
  * The order the lanes are tried in, after the task's own: the ones named for it; none with
  * `"none"`; a named group's; else the equal models of its group, of its own company only where
@@ -324,6 +331,12 @@ export function unusable(
   return null;
 }
 
+/** Why a fallback runs: what kept the first one tried. */
+function fallbackWhy(skipped: readonly { lane: string; why: string }[]): string {
+  const first = skipped[0];
+  return `a fallback: ${first ? `${first.lane} ${first.why}` : 'the task lane was skipped'}`;
+}
+
 /** The lane the task's run uses now, with why; or why none (FR-13.10–FR-13.12). */
 export function pickLane(facts: PickFacts, request: PickRequest): Picked {
   const skip = new Set(request.skip ?? []);
@@ -336,6 +349,8 @@ export function pickLane(facts: PickFacts, request: PickRequest): Picked {
       : undefined;
   const skipped: { lane: string; why: string }[] = [];
   let busy = false;
+  /** The first that could take over but for a plan said to be used up: only when no other can. */
+  let last: string | undefined;
   const tried = new Set<string>();
   const order = emptiest ? emptiestOrder(facts) : [request.lane, ...fallbackOrder(facts, request)];
   for (const name of order) {
@@ -359,13 +374,17 @@ export function pickLane(facts: PickFacts, request: PickRequest): Picked {
     if (name === request.lane) {
       return { lane: name, why: "the task's lane, as its assigner chose it", probe, skipped };
     }
-    const first = skipped[0];
-    return {
-      lane: name,
-      why: `a fallback: ${first ? `${first.lane} ${first.why}` : 'the task lane was skipped'}`,
-      probe,
-      skipped,
-    };
+    if (request.paidUse !== true && saidFull(facts, facts.lanes.lanes[name]!.pool)) {
+      last ??= name;
+      skipped.push({ lane: name, why: 'its plan is used up' });
+      continue;
+    }
+    return { lane: name, why: fallbackWhy(skipped), probe, skipped };
+  }
+  if (last !== undefined) {
+    const probe = facts.pools.get(facts.lanes.lanes[last]!.pool)?.state === 'probing';
+    const others = skipped.filter((one) => one.lane !== last);
+    return { lane: last, why: fallbackWhy(others), probe, skipped: others };
   }
   // No other company has room for a look: a fresh agent of the writer's takes it.
   const { review } = request;
