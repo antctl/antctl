@@ -3,11 +3,13 @@
 // commands, how to go from words to a flow or a fleet in four steps, the
 // flow's keys, the answer block a step ends with, and the example flows' paths. After starting work
 // it also says what to do when a helper looks odd. The first-run offer goes on top (`sync/offer.ts`),
-// so the command runs in the caller's process, where the calling session is known.
+// so the command runs in the caller's process, where the calling session is known. `guide jobs` is the
+// short one (P93), for an agent that only hands out jobs: at most 1500 characters.
 import { SHAPE_FACTS } from '../abilities/index.js';
 import { exampleFlows } from '../flows/load.js';
 import { API_TEXT } from '../flows/script/guide.js';
 import { FLOW_KEYS, STEP_KEYS, type KeyDef } from '../flows/schema.js';
+import { UsageError } from '../errors.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { GUIDE_COUNT_MS, offerOnTop } from '../sync/offer.js';
 import type { CommandSpec } from './context.js';
@@ -256,11 +258,63 @@ function sections(
   ];
 }
 
+/** `guide jobs`: handing out jobs and nothing else. */
+function jobLines(): string[] {
+  return [
+    "Give a job, in the folder it is about. It prints the job's id.",
+    `  ${COMMAND} assign "<job>"`,
+    `  ${COMMAND} assign --bare --lane claude-code/haiku "<job>"   on the model you name`,
+    '  --tools read|edit|shell|full   what it may use',
+    '  --check "npm test"   run when it says done; a failure goes back once, then the job waits',
+    '  --worktree fresh   in its own copy, not in the folder',
+    '',
+    'Wait for it, best in your background shell:',
+    `  ${COMMAND} wait <id>      several: ${COMMAND} wait <id>,<id>`,
+    '  Exit 0: done (a review: approved). Exit 1: ended another way, waits for someone, looks odd or --timeout ran out. Several: 0 only when all ended done.',
+    '',
+    'Read the result:',
+    `  wait prints it; \`${COMMAND} task <id>\` has all of it; --json for a program.`,
+    '  "done, not checked" means only the agent looked: say so when you pass it on.',
+    `  ${COMMAND} task <id> retry|drop   a job that failed or waits for you`,
+    '',
+    'Its change:',
+    `  ${COMMAND} diff <id>   see it`,
+    `  ${COMMAND} merge <id>   put it in the folder, from a copy`,
+    `  ${COMMAND} undo <id>   take it back`,
+    '',
+    `${COMMAND} second-opinion <id>   another company's model reviews it: exit 0 approve, 1 not; --send gives the findings back to the author`,
+    `${COMMAND} answer <id> "<answer>"   a job asks: pass on the owner's answer, never your own`,
+  ];
+}
+
 export const guideCommand: CommandSpec = {
   name: 'guide',
-  summary: 'one page for agents: how to turn a request into a flow or a whole fleet',
+  summary:
+    'one page for agents: how to turn a request into a flow or a whole fleet; `guide jobs` is the short one, for handing out jobs',
   needsHome: false,
-  async run(ctx) {
+  configure(command) {
+    command.argument('[topic]', 'jobs: only how to hand out jobs, short');
+  },
+  async run(ctx, args) {
+    if (args[0] !== undefined) {
+      const topic = String(args[0]);
+      if (topic !== 'jobs') {
+        throw new UsageError(`there's no guide topic "${topic}"`, {
+          fix: `\`${COMMAND} guide jobs\`, or \`${COMMAND} guide\` for everything`,
+        });
+      }
+      const page = {
+        id: 'jobs',
+        title: `Handing out jobs with ${PRODUCT_NAME}`,
+        lines: jobLines(),
+      };
+      ctx.io.stdout(
+        ctx.json
+          ? `${JSON.stringify({ sections: [page] })}\n`
+          : [page.title, '', ...page.lines].map((line) => `${line}\n`).join(''),
+      );
+      return;
+    }
     const page = sections(
       exampleFlows(ctx).map(({ name, path }) => ({ name, path })),
       ctx.home.dir,
@@ -269,11 +323,10 @@ export const guideCommand: CommandSpec = {
       ctx.io.stdout(`${JSON.stringify({ sections: page })}\n`);
       return;
     }
-    const lines = page.flatMap((section, index) => [
-      ...(index === 0 ? [] : ['']),
-      section.title,
-      ...section.lines,
-    ]);
+    const lines = [
+      `Only handing out jobs? \`${COMMAND} guide jobs\` is short.`,
+      ...page.flatMap((section) => ['', section.title, ...section.lines]),
+    ];
     const offer = await offerOnTop(ctx, undefined, GUIDE_COUNT_MS);
     ctx.io.stdout(offer + lines.map((line) => `${line}\n`).join(''));
   },

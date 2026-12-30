@@ -15,6 +15,10 @@
 // Waiting also ends, with `looks-odd` and exit 1, when a helper of the caller's looks odd (a tap,
 // see `sessions/taps.ts`) and the target isn't settled: it prints the taps in place of the result.
 // The caller's own process records that it saw them, and a wait started after that lets them be.
+// Several ids (`a,b,c` or `a b c`, P93) are waited for one after another in the order given, each
+// printing what a wait for it alone would, with a line between; `--json` gives one array of those
+// objects. It ends when each has ended or stopped for someone, and exits 0 only when all ended done.
+// A helper that looks odd or a Ctrl-C ends the waiting: the rest are shown as they are then.
 import { envValue } from '../proc/env.js';
 import { currentBuild, readDaemonFile } from '../daemon/daemon-file.js';
 import { EXIT, QuietExit, UsageError, type ExitCode } from '../errors.js';
@@ -76,6 +80,10 @@ export interface WaitOptions {
   every?: string;
   full?: boolean;
   endTurn?: boolean;
+  /** Told how the wait ended, before it exits. */
+  ended?: (outcome: string) => void;
+  /** What to call a target still at work when the time is out: why waiting for it was given up. */
+  late?: 'looks-odd' | 'interrupted';
 }
 
 /**
@@ -518,6 +526,8 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
       strict: true,
       ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
       ...(options.every === undefined ? {} : { every: options.every }),
+      ...(options.ended === undefined ? {} : { ended: options.ended }),
+      ...(options.late === undefined ? {} : { late: options.late }),
     });
     return;
   }
@@ -578,7 +588,7 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
             if (taps.length > 0) return { result: current, outcome: 'looks-odd', odd: taps };
             if (stop.signal.aborted) return { result: current, outcome: 'interrupted' as const };
             const left = timeoutMs === undefined ? every : timeoutMs - (Date.now() - start);
-            if (left <= 0) return { result: current, outcome: 'timeout' as const };
+            if (left <= 0) return { result: current, outcome: options.late ?? 'timeout' };
             await sleep(Math.min(every, left), stop.signal);
           }
         },
@@ -595,6 +605,7 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
       return out.map((line) => `${plainText(line)}\n`).join('');
     };
     ctx.io.stdout(await said());
+    options.ended?.(outcome);
     if (odd) await markSeen(ctx, me, odd);
     const why = result.result.why ?? 'nothing will start it';
     // A cap says its own fix; this is for a hold or no background helper.
@@ -613,6 +624,50 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
   } finally {
     unhook?.();
   }
+}
+
+/** `wait` for several: one wait each, in the order given, with one time limit for all of them. */
+async function several(ctx: Context, ids: readonly string[], options: WaitOptions): Promise<void> {
+  const timeoutMs =
+    options.timeout === undefined ? undefined : spanMs(options.timeout, '--timeout');
+  // A wrong id fails at once, not after waiting for those before it.
+  const { withReadLedger } = await import('./read-ledger.js');
+  for (const id of ids) {
+    if (!(await isFlowRun(ctx, id))) {
+      await withReadLedger(ctx, (ledger) => taskOrGoal(ledger, id));
+    }
+  }
+  const start = Date.now();
+  const all: unknown[] = [];
+  let exit: ExitCode = EXIT.ok;
+  let given: WaitOptions['late'];
+  for (const [index, id] of ids.entries()) {
+    let said = '';
+    const one: Context = {
+      ...ctx,
+      io: { ...ctx.io, stdout: (text) => void (said += text) },
+    };
+    const left = given ? 1 : timeoutMs && Math.max(1, timeoutMs - (Date.now() - start));
+    try {
+      await run(one, id, {
+        ...options,
+        ...(left === undefined ? {} : { timeout: `${left}ms` }),
+        ...(given === undefined ? {} : { late: given }),
+        ended: (outcome) => {
+          if (outcome === 'looks-odd' || outcome === 'interrupted') given ??= outcome;
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof QuietExit)) throw error;
+      if (exit !== EXIT.interrupted) {
+        exit = error.exitCode === EXIT.interrupted ? EXIT.interrupted : EXIT.failed;
+      }
+    }
+    if (ctx.json) all.push(JSON.parse(said));
+    else ctx.io.stdout(`${index === 0 ? '' : `\n${'-'.repeat(40)}\n\n`}${said}`);
+  }
+  if (ctx.json) ctx.io.stdout(`${JSON.stringify(all, null, 2)}\n`);
+  if (exit !== EXIT.ok) throw new QuietExit(exit);
 }
 
 /** What `wait <task>` does, for a command that waits for a job it has just given out. */
@@ -666,19 +721,23 @@ export const waitCommand: CommandSpec = {
   configure(command) {
     command
       .argument(
-        '<task-goal-or-run>',
-        "a task's, goal's or flow run's id, or 6 or more of its last characters",
+        '<task-goal-or-run...>',
+        "a task's, goal's or flow run's id, or 6 or more of its last characters; several with spaces or commas",
       )
       .option('--timeout <time>', 'stop waiting after this long: 90s, 5m, 2h (default: no limit)')
       .option('--every <time>', `how often to look (default: ${WAIT_EVERY_MS / 1000}s)`)
       .option('--full', 'with --json: everything, not the short result')
-      .option(
-        '--end-turn',
-        'for an agent: end your turn now and go on when it has news; more ids, separated by commas',
-      );
+      .option('--end-turn', 'for an agent: end your turn now and go on when one of them has news');
   },
   async run(ctx, args, options) {
-    if ((options as WaitOptions).endTurn === true) return endTurn(ctx, String(args[0]));
-    await run(ctx, String(args[0]), options as WaitOptions);
+    const ids = [args[0]]
+      .flat()
+      .flatMap((one) => String(one).split(','))
+      .map((one) => one.trim())
+      .filter((one) => one !== '');
+    if ((options as WaitOptions).endTurn === true) return endTurn(ctx, ids.join(','));
+    if (ids.length === 0) throw new UsageError('say what to wait for: an id');
+    if (ids.length === 1) return run(ctx, ids[0]!, options as WaitOptions);
+    await several(ctx, ids, options as WaitOptions);
   },
 };

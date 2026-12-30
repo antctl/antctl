@@ -19,7 +19,7 @@ These options work on every command:
 | ---------------------- | ------------------------------------------------------------------- |
 | `assign`               | Give a job to an agent: in plain words, to a person, a process or a model. |
 | `task <id> [decision]` | Show a task, or decide on one: `retry`, `accept`, `fail` or `drop`. |
-| `wait <id>`            | Wait until a task, goal or flow run is done or needs someone.       |
+| `wait <id>`            | Wait until a task, goal or flow run is done or needs someone; several as `wait a,b,c`. |
 | `goal`                 | Add a goal, set its priority, cancel it or close it.                |
 | `plan <goal>`          | Write or change a goal's plan.                                      |
 | `inbox`                | List your inbox, or dismiss an item.                                |
@@ -97,6 +97,8 @@ When a job commits again after its merge, the line says `only a part is in your 
 | `merge` | 3    | A rule refused it.                                                                                                      |
 
 `merge` prints the whole result before it ends with 1, with `--json` too. Waiting for the goal of a single review job gives the same exit code as waiting for the job.
+
+`wait a,b,c` (or `wait a b c`) waits for several. Each result is printed in the order given, with a line between, and `--json` gives one array of them. It ends when each has ended or waits for someone, and exits 0 only when all ended done. `--timeout` counts for all of them together.
 
 `wait --json` is short; `--full` gives everything. For a task, the short form has these besides the id, state, summary, outputs and tokens:
 
@@ -358,7 +360,7 @@ When a run fails because its tool isn't logged in, the tool's models get no work
 | `flow`  | Check, explain, list, start and follow flows. See [Flows](flows.md). |
 | `fleet` | Apply or save a whole fleet as one file.                             |
 | `setups` | The ready setups for this folder: show one, or use it. See [Ready setups](setups.md). |
-| `guide` | One page for agents: how to work with antctl, flows and fleets.      |
+| `guide` | One page for agents: how to work with antctl, flows and fleets. `guide jobs` is a short one, only for handing out jobs. |
 
 ### Ready setups
 

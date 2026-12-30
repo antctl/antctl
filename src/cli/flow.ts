@@ -650,7 +650,6 @@ async function startRun(
       const reach = await firstJobLines(ledger, {
         folder: folder ?? ctx.io.cwd,
         project: started.run.project ?? undefined,
-        flow: true,
         rulesAbove: () => rulesAboveOf(ctx, ledger, folder),
       });
       const hold = await ledger.hold();
@@ -1400,7 +1399,15 @@ async function openQuestions(
 export async function waitOnRun(
   ctx: Context,
   ref: string,
-  options: { until: WaitUntil; timeout?: string; every?: string; strict?: boolean },
+  options: {
+    until: WaitUntil;
+    timeout?: string;
+    every?: string;
+    strict?: boolean;
+    /** Told how the wait ended, before it exits; `late` names a run still at work then. */
+    ended?: (outcome: string) => void;
+    late?: string;
+  },
 ): Promise<void> {
   const { until } = options;
   const { spanMs, WAIT_EVERY_MS } = await import('./wait.js');
@@ -1446,7 +1453,12 @@ export async function waitOnRun(
           return {
             view: await viewOf(ctx, ledger, run, alive),
             outcome:
-              got?.outcome ?? (odd.length > 0 ? 'looks-odd' : timedOut ? 'timeout' : 'interrupted'),
+              got?.outcome ??
+              (odd.length > 0
+                ? 'looks-odd'
+                : timedOut
+                  ? (options.late ?? 'timeout')
+                  : 'interrupted'),
             run,
             odd,
             // `antctl wait` exits 0 only for a run that ended done.
@@ -1502,6 +1514,7 @@ export async function waitOnRun(
         )
         .catch(() => undefined);
     }
+    options.ended?.(done.outcome);
     if (done.outcome === 'interrupted') throw new QuietExit(EXIT.interrupted);
     if (!done.ok) throw new QuietExit(EXIT.failed);
   } finally {
