@@ -553,6 +553,20 @@ function becauseOf(
   return short.length > 60 ? `${short.slice(0, 57)}...` : short;
 }
 
+/** The model that did `task` in place of the one it was given to, and why; none when that one did it. */
+export async function takenOver(
+  ledger: Ledger,
+  task: TaskRow,
+  last: RunRow | undefined,
+): Promise<{ by: string; insteadOf: string; because: string | null } | undefined> {
+  if (last === undefined) return undefined;
+  const insteadOf = askedLane(task) ?? (await ledger.runPassedOver(last.id));
+  if (insteadOf === undefined || insteadOf === last.lane) return undefined;
+  const why = await ledger.runWhy(last.id);
+  const moved = (await runtimeMoves(ledger, task.id)).get(last.id);
+  return { by: last.lane, insteadOf, because: becauseOf(insteadOf, why, moved) };
+}
+
 /** What the result card needs beyond the rest of the result. */
 async function cardOf(
   deps: ResultDeps,

@@ -812,6 +812,10 @@ interface EntryView {
   outputs: { name: string; kind: string; bytes: number }[];
   /** What it waits for, in words, when it hasn't answered. */
   waiting: string | null;
+  /** The model that did it in place of the one named, and why. */
+  by?: string;
+  insteadOf?: string;
+  because?: string | null;
   /** A look that was to come from another company and came from the writer's. */
   sameCompany?: boolean;
   /** A script's `wait`: nobody works on it, so it has no tokens to show. */
@@ -1010,6 +1014,8 @@ async function viewOf(
 ): Promise<RunView> {
   const flow = await ledger.flowSnapshot(run.id);
   const outputs = await ledger.flowOutputs(run.id);
+  // Loaded only here: the commands' own start stays small (P28).
+  const { takenOver } = await import('./task-result.js');
   const views: EntryView[] = [];
   for (const entry of await ledger.flowEntries(run.id)) {
     const task = await ledger.task(entry.task);
@@ -1046,8 +1052,13 @@ async function viewOf(
     }
     const { spend, runs } = await spendOf(ledger, entry.task, entry);
     const failedLine = step?.actor.kind === 'cmd' ? await failedLineOf(ledger, runs) : undefined;
+    const other =
+      task === undefined || runs.length === 0
+        ? undefined
+        : await takenOver(ledger, task, runs.at(-1));
     views.push({
       ...(failedLine === undefined ? {} : { failedLine }),
+      ...other,
       ...((await wentToWriters(ledger, entry.task)) ? { sameCompany: true } : {}),
       entry: entry.id,
       step: entry.step,
@@ -1130,7 +1141,11 @@ function showLines(view: RunView): string[] {
       entry.outputs.length === 0
         ? ''
         : `; gave ${entry.outputs.map((one) => `${one.name} (${one.kind}, ${one.bytes} B)`).join(', ')}`;
-    const failed = `${entry.failedLine === undefined ? '' : `, ${entry.failedLine}`}${entry.sameCompany ? ' (same company as the writer)' : ''}`;
+    const other =
+      entry.by === undefined
+        ? ''
+        : ` by ${entry.by}, ${entry.because ? `because ${entry.because}` : `in place of ${entry.insteadOf}`}`;
+    const failed = `${other}${entry.failedLine === undefined ? '' : `, ${entry.failedLine}`}${entry.sameCompany ? ' (same company as the writer)' : ''}`;
     const spent = spendText(entry);
     lines.push(
       entry.asks === null

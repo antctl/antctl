@@ -105,7 +105,7 @@ antctl flow check <name>          # errors and warnings, with the line and how t
 antctl flow start <name>          # start a run (--dry-run shows what a start would do; --budget 2M limits a script's tokens)
 antctl flow start -f <file>       # the same for a flow you have not saved, with --dry-run too
 antctl flow runs                  # your flow runs, newest first
-antctl flow show <run>            # each step's state, answer, cost and outputs
+antctl flow show <run>            # each step's state, answer, cost and outputs, and who took over when another model did it
 antctl wait <run>                 # wait until the run ends, a step waits for you or it is held
 antctl answer <run> <text>        # answer a step that is for you; --note "<text>" tells the next step more
 antctl flow output <run> [name]   # a run's latest output of that name; <name>@<step> for one step's, input for what it started with

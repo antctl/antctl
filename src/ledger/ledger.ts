@@ -6561,6 +6561,17 @@ export class Ledger {
     return typeof raw?.why === 'string' ? raw.why : undefined;
   }
 
+  /** The first model that was passed over for a run on another one. */
+  async runPassedOver(run: string): Promise<string | undefined> {
+    const raw = this.db
+      .prepare(
+        `SELECT json_extract(body, '$.skipped[0].lane') AS lane FROM history
+         WHERE type = ? AND json_extract(body, '$.run') = ? LIMIT 1`,
+      )
+      .get(WORK_EVENTS.runStarted, run);
+    return typeof raw?.lane === 'string' ? raw.lane : undefined;
+  }
+
   async runContext(run: string): Promise<Record<string, unknown> | undefined> {
     const raw = this.db
       .prepare(
