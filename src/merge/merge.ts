@@ -33,11 +33,19 @@ import { MERGE_EVENTS, WORKTREE_EVENTS, type Ledger, type TaskRow } from '../led
 import { COMMAND, PRODUCT_NAME } from '../name.js';
 import { git, gitOut, gitWhy } from '../worktrees/git.js';
 import { WORK_DIR } from '../worktrees/worktrees.js';
-import { copyBase, joinTask } from './join.js';
+import { copyBase, joinBase, joinTask } from './join.js';
 import { notSavedOf, notSavedWords } from '../reports/saved.js';
 import { fastForward, keptWords } from '../worktrees/aside.js';
 import { keptRules, readRules, type MergeRules } from './rules.js';
-import { toldOfConflict, undoToReapply } from './state.js';
+import {
+  fixCommands,
+  fixedJobs,
+  mergeStandings,
+  mergeStandsOf,
+  mergeStateOf,
+  toldOfConflict,
+  undoToReapply,
+} from './state.js';
 import { undoOf } from '../outputs/undo.js';
 import { projectFolder } from '../history/project.js';
 import { sameFolder } from '../files/folders.js';
@@ -181,6 +189,55 @@ export async function mayMerge(
   return why;
 }
 
+/**
+ * Why `task` isn't merged by itself: a job that fixes it holds its change too. Undefined when none
+ * does, or when its own change was merged or undone before. `alone`: this one's commit was named, which
+ * counts only while the fix isn't merged, since after that its change went in, or out, with the fix.
+ */
+async function fixedElsewhere(
+  ledger: Ledger,
+  task: string,
+  commit: string,
+  alone: boolean,
+): Promise<string | undefined> {
+  const { state, fixedBy } = await mergeStandings(ledger)(task);
+  if (state !== null || !fixedBy || (alone && fixedBy.state === null)) return undefined;
+  const [first, fix] = [shortId(task), shortId(fixedBy.task)];
+  const start = `task ${first} ${fixedBy.done ? 'was fixed' : 'is being fixed'} by task ${fix}`;
+  if (fixedBy.state === 'merged') {
+    return `${start}: its change was merged with task ${fix}, so there is nothing more to do`;
+  }
+  if (fixedBy.state === 'undone') {
+    return `${start}, whose merge was undone: \`${COMMAND} merge ${fix}\` brings both in again`;
+  }
+  const only = `(only the first one: \`${COMMAND} merge ${first} --commit ${commit.slice(0, 12)}\`)`;
+  if (fixedBy.needs) {
+    const { go, drop } = fixCommands(fixedBy);
+    const then = `then \`${COMMAND} merge ${fix}\``;
+    const way =
+      fixedBy.needs === 'answer'
+        ? `which waits for an answer: \`${go}\` shows what it asks, ${then}`
+        : `which stopped short: \`${go}\`, ${then}${drop ? `; or \`${drop}\`, to be free of it` : ''}`;
+    return `${start}, ${way} ${only}`;
+  }
+  return fixedBy.done
+    ? `${start}, which holds its change too: \`${COMMAND} merge ${fix}\` ${only}`
+    : `${start}, which isn't done yet: wait for it (\`${COMMAND} wait ${fix}\`), then \`${COMMAND} merge ${fix}\` ${only}`;
+}
+
+/**
+ * Why a fix can't be merged now: a job it fixes was merged and then undone, so the main branch has
+ * that commit in its history but not its change, and merging the fix would leave it out.
+ */
+async function fixedUndone(ledger: Ledger, task: string): Promise<string | undefined> {
+  if (await mergeStandsOf(ledger, task)) return undefined;
+  for (const first of await fixedJobs(ledger, task)) {
+    if ((await mergeStateOf(ledger, first)) !== 'undone') continue;
+    return `task ${shortId(task)} fixes task ${shortId(first)}, whose merge was undone, so this one would leave that change out: \`${COMMAND} merge ${shortId(first)}\` first, then \`${COMMAND} merge ${shortId(task)}\``;
+  }
+  return undefined;
+}
+
 /** Merges what `input.target`'s task handed in (ADR-0014). */
 export async function mergeTask(deps: HostDeps, input: MergeInput): Promise<MergeResult> {
   const result = await attemptMerge(deps, input);
@@ -275,6 +332,9 @@ async function attemptMerge(deps: HostDeps, input: MergeInput): Promise<MergeRes
       { commit },
     );
   }
+  const elsewhere = await fixedElsewhere(ledger, task.id, commit, input.commit !== undefined);
+  const left = elsewhere ?? (await fixedUndone(ledger, task.id));
+  if (left !== undefined) return refused(ledger, task, input.by, left, { commit });
   if (await ledger.holdActive()) {
     return refused(
       ledger,
@@ -304,7 +364,13 @@ async function attemptMerge(deps: HostDeps, input: MergeInput): Promise<MergeRes
         ? await copyBase(ledger, task.id, { git: deps.git, repo: repo.path, commit })
         : undefined;
     if (base !== undefined) {
-      return await joinTask(deps, { task, repo, commit, base, by: input.by });
+      const from = await joinBase(
+        ledger,
+        task.id,
+        { git: deps.git, repo: repo.path, commit },
+        base,
+      );
+      return await joinTask(deps, { task, repo, commit, base: from, by: input.by });
     }
     const rules = (await keptRules(deps.home, task.project)) ?? (await readRules(deps, repo));
     if (work.type === 'pr') {
@@ -356,6 +422,16 @@ async function onHost(deps: HostDeps, merge: HostMerge, retried = false): Promis
       `${work.url} isn't a pull request of ${repo.github.owner}/${repo.github.repo}`,
     );
   const pull = pullInfo(await hostCall(deps, HOST_CALLS.pull(repo.github, number), input.token));
+  // Merged at another head: what was handed in after that merge isn't in.
+  const head = pull.head.sha.toLowerCase();
+  if (pull.merged && head !== '' && !head.startsWith(commit.toLowerCase()))
+    return refused(
+      ledger,
+      task,
+      input.by,
+      `${work.url} was merged without commit ${commit.slice(0, 12)}: hand that in with a new pull request`,
+      { commit },
+    );
   if (pull.merged)
     return { status: 'merged', task: task.id, commit, text: `${work.url} is merged already` };
   if (pull.state === 'closed') return refused(ledger, task, input.by, `${work.url} is closed`);
@@ -519,6 +595,14 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
   // and the undo is reverted instead (P30 point 2).
   const reapply = await undoToReapply(ledger, task.id);
   if (ancestry.code === 0 && !reapply) {
+    // The rest came in some other way: record it, or the task stays at "only a part".
+    if ((await mergeStandings(ledger)(task.id)).part) {
+      await ledger.recordHarness(
+        MERGE_EVENTS.merged,
+        { task: task.id, by, route: 'found', commit, main },
+        { tell: 'assigner' },
+      );
+    }
     return {
       status: 'merged',
       task: task.id,
@@ -532,36 +616,35 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
   mkdirSync(path.dirname(temp), { recursive: true });
   await gitOut(deps.git, repo.path, ['worktree', 'add', '--detach', '--quiet', temp, old]);
   let made: string;
+  /** The commit that undid the undo, when the newer commit was merged on top of it. */
+  let reappliedAs: string | undefined;
   try {
     const identity =
       identityKnown.code === 0
         ? []
         : ['-c', `user.name=${PRODUCT_NAME}`, '-c', `user.email=${COMMAND}@localhost`];
-    const merged = reapply
-      ? await git(deps.git, temp, [
-          ...identity,
-          '-c',
-          'commit.gpgsign=false',
-          'revert',
-          '--no-edit',
-          reapply.revertedAs,
-        ])
-      : await git(deps.git, temp, [
-          ...identity,
-          '-c',
-          'commit.gpgsign=false',
-          'merge',
-          '--no-ff',
-          '--no-edit',
-          '-m',
-          `Merge task ${shortId(task.id)}${merge.work.type === 'commit' ? ` (${merge.work.branch})` : ''}`,
-          commit,
-        ]);
+    const run = (args: string[]) =>
+      git(deps.git, temp, [...identity, '-c', 'commit.gpgsign=false', ...args]);
+    let step: 'revert' | 'merge' = reapply ? 'revert' : 'merge';
+    let merged = reapply ? await run(['revert', '--no-edit', reapply.revertedAs]) : undefined;
+    // Reverting the undo brings back only what was merged before: a newer commit is merged too.
+    if (!merged || (merged.code === 0 && ancestry.code !== 0)) {
+      if (merged) reappliedAs = await gitOut(deps.git, temp, ['rev-parse', 'HEAD']);
+      step = 'merge';
+      merged = await run([
+        'merge',
+        '--no-ff',
+        '--no-edit',
+        '-m',
+        `Merge task ${shortId(task.id)}${merge.work.type === 'commit' ? ` (${merge.work.branch})` : ''}`,
+        commit,
+      ]);
+    }
     if (merged.code !== 0) {
       // Which files, when git tells: read before the abort.
       const unmerged = await git(deps.git, temp, ['diff', '--name-only', '--diff-filter=U']);
       const files = unmerged.code === 0 ? unmerged.stdout.split(/\r?\n/).filter(Boolean) : [];
-      await git(deps.git, temp, [reapply ? 'revert' : 'merge', '--abort']);
+      await git(deps.git, temp, [step, '--abort']);
       const where = files.length > 0 ? ` in ${files.join(', ')}` : '';
       const told = await toldOfConflict(ledger, task.id, commit, { tip: old });
       if (!told) {
@@ -649,6 +732,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
       merged_as: made,
       main,
       ...(reapply ? { reapplied: true } : {}),
+      ...(reappliedAs ? { reapplied_as: reappliedAs } : {}),
     },
     { tell: 'assigner' },
   );
@@ -661,7 +745,7 @@ async function locally(deps: HostDeps, merge: LocalMerge): Promise<MergeResult> 
     mergedAs: made,
     text: `${
       reapply
-        ? `merged ${commit.slice(0, 12)} into ${main} again, by undoing the undo, as ${made.slice(0, 12)}`
+        ? `merged ${commit.slice(0, 12)} into ${main} again, by undoing the undo${reappliedAs ? ' and merging what is new' : ''}, as ${made.slice(0, 12)}`
         : `merged ${commit.slice(0, 12)} into ${main} as ${made.slice(0, 12)}`
     }${left}`,
   };
@@ -708,6 +792,23 @@ async function refuseNothingToUndo(ledger: Ledger, task: TaskRow): Promise<void>
   );
 }
 
+/** Says so when `task`'s change went in only with a job that fixes it, so the undo is that one's. */
+async function refuseMergedWithFix(ledger: Ledger, task: TaskRow): Promise<void> {
+  const { state, part, fixedBy } = await mergeStandings(ledger)(task.id);
+  if (state !== null || !fixedBy || (fixedBy.state === null && !fixedBy.part)) return;
+  // With a part of its own merged, its own undo is there unless the fix's merge stands.
+  if (part && fixedBy.state === 'undone') return;
+  const fix = shortId(fixedBy.task);
+  const start = `task ${shortId(task.id)}'s change was merged with task ${fix}`;
+  if (fixedBy.state === 'undone') throw new AppError(`${start}, and that merge was undone already`);
+  const merged = (await ledger.history({ type: MERGE_EVENTS.merged }))
+    .map((row) => row.body as { task?: string; route?: string })
+    .filter((body) => body.task === fixedBy.task)
+    .at(-1);
+  if (merged?.route === 'folder') throw new AppError(`${start}; a joined copy has no undo`);
+  throw new AppError(start, { fix: `\`${COMMAND} merge ${fix} --undo\`` });
+}
+
 /**
  * Reverts the local merge commit made for `target`'s task (FR-06.22, P18 phase 2, R06 M5):
  * creates a revert commit in a temporary detached worktree, moves the main branch cleanly, and
@@ -717,43 +818,47 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
   const { ledger } = deps;
   const task = await targetTask(ledger, target);
   if (!task.project) throw new AppError(`task ${shortId(task.id)} belongs to no project`);
+  await refuseMergedWithFix(ledger, task);
   await refuseNothingToUndo(ledger, task);
   const repo = await projectRepo(deps, task.project);
   if (!repo) throw new RefusedError(`${task.project}'s folder isn't a git repository`);
   const mergedRows = await ledger.history({ type: MERGE_EVENTS.merged });
   const undoneRows = await ledger.history({ type: MERGE_EVENTS.undone });
-  const merged = [...mergedRows]
-    .reverse()
-    .find(
-      (row) =>
-        (row.body as { task?: string; route?: string }).task === task.id &&
-        (row.body as { route?: string }).route === 'local',
-    );
-  if (!merged) {
+  const local = mergedRows.filter(
+    (row) =>
+      (row.body as { task?: string }).task === task.id &&
+      (row.body as { route?: string }).route === 'local',
+  );
+  if (local.length === 0) {
     throw new AppError(`task ${shortId(task.id)} has no local merge to undo`, {
       fix: `only merges made locally with \`${COMMAND} merge\` can be undone here`,
     });
   }
-  const alreadyUndone = undoneRows.some(
-    (row) => row.seq > merged.seq && (row.body as { task?: string }).task === task.id,
-  );
-  if (alreadyUndone) {
+  const lastUndone =
+    undoneRows.filter((row) => (row.body as { task?: string }).task === task.id).at(-1)?.seq ?? -1;
+  // Every merge of it that still stands, newest first: all of them are taken back.
+  const standing = local.filter((row) => row.seq > lastUndone).reverse();
+  if (standing.length === 0) {
     throw new AppError(`task ${shortId(task.id)}'s merge was already undone`);
   }
-  const body = merged.body as { merged_as?: string; main?: string };
-  const mergedAs = body.merged_as;
-  const main = body.main ?? 'main';
-  if (!mergedAs) {
-    throw new AppError(`task ${shortId(task.id)}'s merge record has no commit sha`);
-  }
+  type Merged = { merged_as?: string; reapplied_as?: string; main?: string };
+  const commits = standing.flatMap((row) => {
+    const body = row.body as Merged;
+    if (!body.merged_as) {
+      throw new AppError(`task ${shortId(task.id)}'s merge record has no commit sha`);
+    }
+    return [body.merged_as, ...(body.reapplied_as ? [body.reapplied_as] : [])];
+  });
+  const mergedAs = commits[0]!;
+  const main = (standing[0]!.body as Merged).main ?? 'main';
   // The lookups side by side: each git call is a process start (P19 point 9).
-  const [old, parentLine, identityKnown] = await Promise.all([
+  const [old, identityKnown, parentLines] = await Promise.all([
     gitOut(deps.git, repo.path, ['rev-parse', '--verify', `refs/heads/${main}^{commit}`]),
-    gitOut(deps.git, repo.path, ['rev-list', '--parents', '-n', '1', mergedAs]),
     git(deps.git, repo.path, ['config', 'user.email']),
+    Promise.all(
+      commits.map((one) => gitOut(deps.git, repo.path, ['rev-list', '--parents', '-n', '1', one])),
+    ),
   ]);
-  const parents = parentLine.trim().split(/\s+/);
-  const isMergeCommit = parents.length > 2;
   const temp = path.join(deps.home, WORK_DIR, repo.name, '_merge', randomBytes(4).toString('hex'));
   mkdirSync(path.dirname(temp), { recursive: true });
   await gitOut(deps.git, repo.path, ['worktree', 'add', '--detach', '--quiet', temp, old]);
@@ -763,22 +868,30 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
       identityKnown.code === 0
         ? []
         : ['-c', `user.name=${PRODUCT_NAME}`, '-c', `user.email=${COMMAND}@localhost`];
-    const args = [
-      ...identity,
-      '-c',
-      'commit.gpgsign=false',
-      'revert',
-      '--no-edit',
-      ...(isMergeCommit ? ['-m', '1'] : []),
-      mergedAs,
-    ];
-    const ran = await git(deps.git, temp, args);
-    if (ran.code !== 0) {
+    const run = async (args: string[], of: string): Promise<void> => {
+      const ran = await git(deps.git, temp, [...identity, '-c', 'commit.gpgsign=false', ...args]);
+      if (ran.code === 0) return;
       await git(deps.git, temp, ['revert', '--abort']).catch(() => undefined);
-      throw new AppError(`couldn't revert merge ${mergedAs.slice(0, 12)}: ${gitWhy(ran)}`, {
+      throw new AppError(`couldn't revert merge ${of.slice(0, 12)}: ${gitWhy(ran)}`, {
         fix: `revert it by hand in ${repo.path}`,
       });
+    };
+    // Several merges go back in one commit, so that merging again brings all of them back.
+    const one = commits.length === 1;
+    for (const [at, commit] of commits.entries()) {
+      const parents = parentLines[at]!.trim().split(/\s+/);
+      await run(
+        [
+          'revert',
+          one ? '--no-edit' : '--no-commit',
+          ...(parents.length > 2 ? ['-m', '1'] : []),
+          commit,
+        ],
+        commit,
+      );
     }
+    if (!one)
+      await run(['commit', '-m', `Revert the merges of task ${shortId(task.id)}`], mergedAs);
     reverted = await gitOut(deps.git, temp, ['rev-parse', 'HEAD']);
   } finally {
     await removeTemp(deps, repo.path, temp);
@@ -831,6 +944,6 @@ export async function undoMerge(deps: HostDeps, target: string): Promise<UndoMer
     commit: mergedAs,
     revertedAs: reverted,
     main,
-    text: `undid merge ${mergedAs.slice(0, 12)} on ${main} as ${reverted.slice(0, 12)}${left}`,
+    text: `undid merge ${commits.map((one) => one.slice(0, 12)).join(' and ')} on ${main} as ${reverted.slice(0, 12)}${left}`,
   };
 }

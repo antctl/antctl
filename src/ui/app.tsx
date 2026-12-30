@@ -65,6 +65,7 @@ import {
   helpHints,
   keyHints,
   lookOf,
+  stateWords,
   answerIn,
   moveSelect,
   nodeOf,
@@ -1548,7 +1549,7 @@ function runRows(
   lines.push(...wrapText(input === '' ? '(none)' : input, width));
   lines.push([{ t: ' ' }]);
   if (node.ended === null) {
-    const now = flow.waitingFor ?? [look.word, look.text].join(' ').trim();
+    const now = flow.waitingFor ?? stateWords(look).whole;
     lines.push(...kvLines('now', now, width, look.tone));
   } else {
     const how = [node.result ?? node.state, spanClock(node.started, node.ended, data.now)].join(
@@ -1891,6 +1892,7 @@ function liveOf(a: LiveArgs): LiveBody {
   const row = a.row;
   const look = row ? lookOf(data, row) : { word: '', tone: 'muted' as const, text: '' };
   const detail = a.detail?.id === node.id ? a.detail : undefined;
+  const said = stateWords(look);
   const held = isHeld(node);
   const top = held
     ? briefed(
@@ -1906,7 +1908,7 @@ function liveOf(a: LiveArgs): LiveBody {
       )
     : briefed(
         [
-          { t: look.word === '' ? '' : `${look.word}  `, tone: look.tone },
+          { t: said.word === '' ? '' : `${said.word}  `, tone: look.tone },
           { t: rowName(node), bold: true },
           { t: '  ' },
         ],
@@ -1941,13 +1943,18 @@ function liveOf(a: LiveArgs): LiveBody {
           tone: 'muted',
         },
         {
-          // An agent that ended reads `done`, not `done → done`.
-          t: ` · ${(node.kept ? [look.text] : [look.word, look.text === `→ ${look.word}` ? '' : look.text]).filter((one) => one !== '').join(' ')}`,
+          // The word before the name isn't said again.
+          t: said.text === '' ? '' : ` · ${said.text}`,
           tone: look.tone,
         },
+        ...(node.standing === undefined
+          ? []
+          : [{ t: ` · ${node.standing}`, tone: 'text' as const }]),
         { t: ` · ${tokensText(node.tokens)} tokens`, tone: 'muted' },
       ];
   const head: Line[] = [...top.lines, ...topLines([facts])];
+  const label = node.standing === undefined ? 'go on:' : 'to merge:';
+  for (const command of node.commands ?? []) head.push(...commandLines(label, command, width));
   const brief = top.brief;
   const bodyH = Math.max(1, height - head.length - 1);
   let rows: (Line | string)[] = [];

@@ -21,10 +21,10 @@ import { filesLine } from '../history/project.js';
 import { COMMAND } from '../name.js';
 import { isFinalTask } from '../ledger/states.js';
 import type { Settings } from '../settings/settings.js';
-import { resolveNeeds } from '../abilities/needs.js';
 import { repoRoot } from '../runs/guard.js';
 import {
   WORKTREE_CHOICES,
+  choiceOf,
   handedFrom,
   parseWorktreeChoice,
   type WorktreeChoice,
@@ -32,11 +32,17 @@ import {
 import { assignmentProblems, type AssignmentDeps, type AssignmentProblem } from './assignment.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { heldLimits } from '../limits/check-data.js';
+import { mergeStateOf, fixedJobs } from '../merge/state.js';
+import { heldCopies } from '../outputs/change.js';
+import { MERGE_EVENTS } from '../ledger/ledger.js';
+import { verdictOf } from '../review/verdict.js';
 import {
   authorOf,
   hasSpare,
   pickLane,
   pickRequestFor,
+  planFull,
+  type PickFacts,
   readPickFacts,
   reviewAuthorOf,
   reviewProblem,
@@ -96,6 +102,10 @@ export interface NewAssignment {
   review?: 'built-in' | undefined;
   /** The task it reviews (ADR-0015 point 3): its lane is picked from the review's list. */
   reviews?: string | undefined;
+  /** The task it fixes: with no worktree named, it works on where that one did. */
+  fixes?: string | undefined;
+  /** It never starts on a used-up plan: refused when none has room, else it waits. */
+  needsRoom?: boolean | undefined;
   /** Gets the review's lane list as `assign` prints it. */
   onReviewLanes?: (lines: string[]) => void;
   /** Its tool level and base (P22), kept on its `task.created` row; `file` comes with `baseFile`. */
@@ -178,8 +188,19 @@ export async function checkWorktreeChoice(
   return { choice };
 }
 
-/** The ability that makes a review a cross-vendor one (ADR-0015 point 1). */
-export const REVIEW_ABILITY = 'other-vendor-review';
+/**
+ * Where a job that fixes `task` works: in the folder when `task` never had a copy; in its copy
+ * while it isn't merged (made anew when it was removed); else in a new one, of your folder when the
+ * merge went there.
+ */
+export async function fixWorktree(ledger: Ledger, task: string): Promise<string | undefined> {
+  if ((await heldCopies(ledger, task)).length === 0) return undefined;
+  if ((await mergeStateOf(ledger, task)) !== 'merged') return `on:${task}`;
+  const merged = (await ledger.history({ type: MERGE_EVENTS.merged }))
+    .filter((row) => (row.body as { task?: unknown }).task === task)
+    .at(-1);
+  return (merged?.body as { route?: unknown } | undefined)?.route === 'folder' ? 'copy' : 'fresh';
+}
 
 /** A review's lane, picked from its list (ADR-0015 points 3–4). */
 interface ReviewChoice {
@@ -192,8 +213,7 @@ interface ReviewChoice {
 /**
  * The lane of a review of `input.reviews` (ADR-0015 points 3–4, P08 point 0.14): the list built
  * from the reviewer's lanes with the picker's filters, the named lane checked against it (one
- * outside it is refused, exit 3, recorded), else the first offered. The reviewer must have the
- * `other-vendor-review` ability (exit 2 without).
+ * outside it is refused, exit 3, recorded), else the first offered.
  */
 async function chooseReviewLane(
   deps: AssignDeps,
@@ -208,6 +228,8 @@ async function chooseReviewLane(
     reviews: string;
     fallback?: FallbackValue | undefined;
     abilities?: readonly string[] | undefined;
+    paidUse: boolean;
+    needsRoom?: boolean | undefined;
     command: string;
   },
 ): Promise<ReviewChoice> {
@@ -220,14 +242,12 @@ async function chooseReviewLane(
     ? (input.abilities ?? [])
     : (info?.person?.abilities ?? info?.process?.abilities ?? []);
   const parts = await deps.loader.effective('ability', input.project ?? undefined);
-  const resolved = resolveNeeds(parts, own);
-  if ('problem' in resolved || !resolved.needs.abilities.includes(REVIEW_ABILITY)) {
-    const name = bare ? 'the bare lane' : input.owner.slice(input.owner.indexOf(':') + 1);
-    throw new UsageError(`${name} doesn't have the ${REVIEW_ABILITY} ability`, {
-      fix: `give it ${REVIEW_ABILITY}, or leave --reviews out`,
+  const facts = await readPickFacts(ledger, deps.home);
+  if (input.given !== undefined && !Object.hasOwn(facts.lanes.lanes, input.given)) {
+    throw new UsageError(`there's no model ${input.given}`, {
+      fix: `\`${COMMAND} status --lanes\` lists the ones on this machine`,
     });
   }
-  const facts = await readPickFacts(ledger, deps.home);
   const author = await authorOf(ledger, facts.lanes, reviewed);
   const projects = [input.project, reviewed.project].filter(
     (one, at, all): one is string => one !== null && all.indexOf(one) === at,
@@ -236,6 +256,11 @@ async function chooseReviewLane(
   for (const project of projects) {
     projectLimits.push(...(await heldLimits(ledger, `project:${project}`)));
   }
+  // With no person and no model named, the list starts from the model that did the work.
+  const did =
+    bare && input.given === undefined
+      ? ((await ledger.runs(reviewed.id)).at(-1)?.lane ?? reviewed.lane ?? '')
+      : undefined;
   const list = reviewLanes(
     facts,
     {
@@ -244,6 +269,8 @@ async function chooseReviewLane(
         : (info?.person?.default_lane ?? input.given ?? deps.laneOfProcess ?? ''),
       effort: input.effort,
       low: input.low,
+      paidUse: input.paidUse,
+      ...(input.needsRoom === true ? { needsRoom: true } : {}),
       ...askedOf(
         saidOf(input.fallback) ??
           (await fallbackSaid(
@@ -265,7 +292,8 @@ async function chooseReviewLane(
       abilityParts: parts,
     },
     author,
-    input.given ?? undefined,
+    input.given,
+    did,
   );
   const id = reviewed.id.slice(-8);
   const lane = input.given ?? list.offered[0];
@@ -273,12 +301,43 @@ async function chooseReviewLane(
     const left = list.left.find((one) => one.lane === lane);
     const why =
       lane === undefined
-        ? `no lane can review task ${id}: ${list.left.map((one) => `${one.lane} (${one.why})`).join('; ') || 'there are no lanes'}`
+        ? `no model can review task ${id} now: ${await leftText(facts, list.left)}`
         : `lane ${lane} isn't offered for the review of task ${id}${left ? `: ${left.why}` : ''} (offered: ${list.offered.join(', ') || 'none'})`;
     await ledger.recordCommandRefusal({ command: input.command, why });
     throw new RefusedError(`the assignment is refused: ${why}`);
   }
   return { task: reviewed, lane, sameVendor: list.sameVendor, list };
+}
+
+/**
+ * Why no model can take a review, short: the plans that are used up by name, then the other reasons,
+ * each once with its models.
+ */
+async function leftText(facts: PickFacts, left: ReviewLanes['left']): Promise<string> {
+  if (left.length === 0) return 'there are no models';
+  const { planName } = await import('../setup/model-facts.js');
+  const poolOf = (lane: string): string | undefined => facts.lanes.lanes[lane]?.pool;
+  const isFull = ({ why }: { why: string }): boolean =>
+    why === 'its plan is used up' || /^pool \S+ is out of quota$/.test(why);
+  const plans = unique(
+    left.filter(isFull).flatMap(({ lane }) => {
+      const pool = poolOf(lane);
+      return pool === undefined ? [] : [planName(pool, facts.lanes)];
+    }),
+  );
+  const others = [
+    ...Map.groupBy(
+      left.filter((one) => !isFull(one)),
+      (one) => one.why,
+    ),
+  ].map(([why, models]) =>
+    models.length > 3
+      ? `${models.length} models (${why})`
+      : `${models.map((one) => one.lane).join(', ')} (${why})`,
+  );
+  return [...(plans.length > 0 ? [`used-up plans: ${plans.join(' · ')}`] : []), ...others].join(
+    '; ',
+  );
 }
 
 /** The brief's `Review` part: what's reviewed, where it was written, how to give a verdict. */
@@ -301,13 +360,48 @@ async function reviewPart(ledger: Ledger, choice: ReviewChoice, builtIn: boolean
   // With no commit handed in, the verdict names the task.
   const sha = work?.sha ? '<sha>' : task.id.slice(-8);
   const what = `Review task ${task.id.slice(-8)} (${task.title}), ${handed}. ${where}`;
+  const before = await foundBefore(ledger, task.id);
   // A built-in review is told how to answer when it starts.
-  if (builtIn) return what;
+  if (builtIn) return [what, ...before].join('\n');
   return [
     what,
+    ...before,
     'Put findings in your summary, one line each: `- <file>:<line>: <what goes wrong>`.',
     `Give your verdict as an output: \`review ${sha} approve\` or \`review ${sha} changes-requested\`.`,
   ].join('\n');
+}
+
+/**
+ * For the review of a fix: what the newest review with a verdict found in each job it fixes, the
+ * latest round first; and, while it isn't merged, that its copy holds the first job's change too.
+ */
+async function foundBefore(ledger: Ledger, task: string): Promise<string[]> {
+  const fixed = await fixedJobs(ledger, task);
+  if (fixed.length === 0) return [];
+  const lines: string[] = [];
+  const holds =
+    (await mergeStateOf(ledger, task)) !== 'merged' &&
+    (await choiceOf(ledger, task))?.startsWith('on:') === true;
+  if (holds) {
+    lines.push(
+      `It fixes task ${fixed[0]!.slice(-8)}, and the change holds the change of task ${fixed.at(-1)!.slice(-8)} too.`,
+    );
+  }
+  const found: string[] = [];
+  for (const job of fixed) {
+    for (const review of await ledger.reviewsOf(job)) {
+      const said = await verdictOf(ledger, review);
+      if (!said || said.verdict === null) continue;
+      for (const { file, line, text } of said.findings) {
+        found.push(`- ${file}${line === undefined ? '' : `:${line}`}: ${text}`);
+      }
+      break;
+    }
+  }
+  if (found.length > 0) {
+    lines.push('These were found before: check that they are solved.', ...found);
+  }
+  return lines;
 }
 
 /** The latest run of `task` that changed files in its project's folder in place, with the files. */
@@ -361,11 +455,14 @@ function ownerAndLane(
   deps: AssignDeps,
   to: Assignee,
   given: string | undefined,
+  /** A review picks a bare job's lane later, from its list; the owner is named then. */
+  picksLane = false,
 ): { owner: TaskOwner; lane: string } {
   // A short form of a lane's name is the full name from here on (P50).
   const lane = given === undefined ? undefined : resolveLane(deps.lanes.lanes, given);
   if ('bare' in to) {
     if (lane === undefined) {
+      if (picksLane) return { owner: 'bare:', lane: '' };
       throw new UsageError('a bare lane needs its lane', { fix: 'give --lane <lane>' });
     }
     return { owner: `bare:${lane}`, lane };
@@ -425,7 +522,13 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
       fix: 'use --goal <id> or --part-of <task>, or neither for a one-off goal',
     });
   }
-  const title = (input.brief.task ?? '').trim().split(/\r?\n/)[0]!.trim();
+  // A review needs no text of its own: it is named after what it reviews.
+  let asked = input.brief;
+  if (input.reviews !== undefined && !asked.task?.trim()) {
+    const of = await ledger.task(input.reviews);
+    if (of) asked = { ...asked, task: `Review task ${of.id.slice(-8)}: ${of.title}` };
+  }
+  const title = (asked.task ?? '').trim().split(/\r?\n/)[0]!.trim();
   if (input.oneOff && title === '') {
     throw new UsageError('say what the task is', { fix: 'give --task "<what to do>"' });
   }
@@ -451,8 +554,8 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
         priority: input.backlog ? 'low' : 'normal',
       }
     : await existingGoal(ledger, goalId!);
-  const chosen = ownerAndLane(deps, input.to, input.lane);
-  const { owner } = chosen;
+  const chosen = ownerAndLane(deps, input.to, input.lane, input.reviews !== undefined);
+  let { owner } = chosen;
   let lane = chosen.lane;
   const own = bare === undefined && isAgent(caller) ? [caller] : [];
   // What the new task hangs under for its chain and depth: the task it is part of, else the task
@@ -473,7 +576,22 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
     deps.agents.find((agent) => agent.ref === owner),
     deps.settings.runs.effort,
   );
-  const command = `assign ${'bare' in input.to ? `--bare --lane ${lane}` : input.to.person}`;
+  const commandOn = (on: string): string =>
+    `assign ${'bare' in input.to ? `--bare${on === '' ? '' : ` --lane ${on}`}` : input.to.person}`;
+  let command = commandOn(lane);
+  // Whether it may go on for money, as its run will be asked.
+  const paidUse =
+    input.paidUse ??
+    (await (
+      await import('../quota/paid.js')
+    ).paidUseOf(
+      { ledger, home: deps.home },
+      {
+        agent: 'bare' in input.to ? undefined : owner,
+        project: goal.project,
+        everywhere: deps.settings.runs.paidUse === true,
+      },
+    ));
   const review =
     input.reviews === undefined
       ? undefined
@@ -487,10 +605,16 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           reviews: input.reviews,
           fallback: input.fallback,
           abilities: input.abilities,
+          paidUse,
+          needsRoom: input.needsRoom,
           command: `${command} --reviews ${input.reviews}`,
         });
   if (review) {
     lane = review.lane;
+    if ('bare' in input.to) {
+      owner = `bare:${lane}`;
+      command = commandOn(lane);
+    }
     input.onReviewLanes?.(reviewLaneLines(review.task.id.slice(-8), review.list, lane));
   }
   // Whether the assigner picked the lane: `--lane` or its review choice; a person's own default
@@ -512,11 +636,27 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
     throw new UsageError(`${owner} has no default lane`, { fix: 'give --lane <lane>' });
   }
   if (problems.length > 0) await refuse(ledger, command, problems);
+  // A review's list has left the used-up plans out already.
+  if (input.needsRoom === true && !review) {
+    const facts = await readPickFacts(ledger, deps.home);
+    const full = (name: string): boolean => planFull(facts, name, paidUse);
+    const all = Object.entries(facts.lanes.lanes);
+    if (full(lane) && all.every(([name]) => full(name))) {
+      const plans = unique(all.map(([, one]) => one.pool)).join(', ');
+      await refuse(ledger, command, [{ why: `every plan is used up: ${plans}` }]);
+    }
+    if (full(lane) && input.lane !== undefined) {
+      await refuse(ledger, command, [{ why: `lane ${lane}: its plan is used up` }]);
+    }
+  }
+  const choice =
+    input.worktree ??
+    (input.fixes === undefined ? undefined : await fixWorktree(ledger, input.fixes));
   const checked =
-    input.worktree === undefined
+    choice === undefined
       ? undefined
       : await checkWorktreeChoice(deps, {
-          choice: input.worktree,
+          choice,
           owner,
           project: goal.project,
           abilities: input.abilities,
@@ -524,9 +664,9 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
   if (checked?.note) input.onNote?.(checked.note);
   const worktree = checked?.choice;
   const briefInput =
-    review && input.brief.review === undefined
-      ? { ...input.brief, review: await reviewPart(ledger, review, input.review !== undefined) }
-      : input.brief;
+    review && asked.review === undefined
+      ? { ...asked, review: await reviewPart(ledger, review, input.review !== undefined) }
+      : asked;
   const brief = await writeBrief(ledger, deps.home, {
     owner,
     project: goal.project,
@@ -562,9 +702,7 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
         ...(input.expectMinutes === undefined ? {} : { expectMinutes: input.expectMinutes }),
         ...(input.check === undefined ? {} : { check: input.check }),
         detail: {
-          brief: Object.fromEntries(
-            Object.entries(input.brief).filter(([, text]) => text !== undefined),
-          ),
+          brief: Object.fromEntries(Object.entries(asked).filter(([, text]) => text !== undefined)),
           ...(input.why === undefined ? {} : { why: input.why }),
           ...(input.anyVendor === true ? { fallback_any_vendor: true } : {}),
           ...(input.fallback === undefined ? {} : { fallback: input.fallback }),
@@ -580,6 +718,8 @@ export async function assignTask(deps: AssignDeps, input: NewAssignment): Promis
           ...(worktree ? { worktree } : {}),
           ...(input.fresh === true ? { fresh: true } : {}),
           ...(input.backlog === undefined ? {} : { backlog: input.backlog }),
+          ...(input.fixes === undefined ? {} : { fixes: input.fixes }),
+          ...(input.needsRoom === true ? { needs_room: true } : {}),
           // A built-in review only reads, whatever was asked for.
           ...(input.review !== undefined
             ? { tools: 'read' as const }

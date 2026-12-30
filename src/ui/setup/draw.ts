@@ -123,7 +123,7 @@ export function listLines(
     ...(list.byItself.length > 0 ? group('Runs by itself', list.byItself) : []),
     ...group('Agents', list.agents, 'others:agent'),
     ...group('Flows', list.flows),
-    ...group('Jobs', list.jobs, 'others:job'),
+    ...group('Standing jobs', list.jobs, 'others:job'),
     pick([mark(MODELS), { t: 'Models and plans', bold: sel === MODELS }], MODELS),
     pick([mark(SUGGEST), { t: 'Suggest flows', bold: sel === SUGGEST }], SUGGEST),
   ];
@@ -138,7 +138,7 @@ export function othersLines(
 ): DrawnLine[] {
   const count = othersOf(list, id).length;
   const one = count === 1;
-  const kind = id === 'others:agent' ? 'agent' : 'job';
+  const kind = id === 'others:agent' ? 'agent' : 'standing job';
   return paragraphs(
     [
       `${count} ${kind}${one ? ' works' : 's work'} only in other projects.`,
@@ -182,7 +182,7 @@ export function helpLines(width: number): DrawnLine[] {
   return [
     ...paragraphs(
       [
-        'Setup shows the agents, flows and jobs you have, what each may do, and who uses which model.',
+        'Setup shows the agents, flows and standing jobs you have, what each may do, and who uses which model.',
         'You change them by telling your session. Suggest flows looks at how you worked here before.',
       ],
       width,
@@ -203,7 +203,7 @@ export function helpLines(width: number): DrawnLine[] {
     ...entries([
       ['click a row', 'pick it'],
       ['click a ▸ line', 'open or close it'],
-      ['click a name', 'an underlined one: go to that agent, flow or job'],
+      ['click a name', 'an underlined one: go to that agent, flow or standing job'],
       ['click a step', 'open that step of the flow'],
       ['wheel', 'scroll'],
       ['click a key', 'in the last line: the same as pressing it'],

@@ -6,17 +6,22 @@
 // `max_effort`. Of these, the lanes of a vendor that isn't the author's are offered; when there are
 // none, a different model of the author's vendor (`same_vendor`), of the nearest level when nothing
 // is named and no equal one can. A model named for this review is looked at whatever its level. A
-// lane of the author's own model is never offered.
+// lane of the author's own model is never offered, and one whose plan is used up comes last.
+//
+// A review with no person and no model named starts from the model that did the work instead: the
+// equal models of other vendors, the plan with the most room first; then their other models, the
+// nearest level first; then, when none of those can, the author's vendor's, the same way.
 import {
   byItself,
   fallbackOrder,
+  planFull,
   reviewProblem,
   TIER_RANK,
   unusable,
   type PickFacts,
 } from './pick.js';
 import type { PickRequest } from './pick.js';
-import type { Tier } from './lanes-file.js';
+import type { Lane, Tier } from './lanes-file.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { reviewVerdict } from '../reports/types.js';
 
@@ -35,13 +40,15 @@ export interface ReviewLanes {
 /**
  * The lanes a review of work written on `author`'s vendors and models may use, for the review task
  * `request` describes (its lane the reviewer's default lane, its fallbacks the reviewer's); `given`
- * is the lane named for this review.
+ * is the lane named for this review. `did` is the lane that did the work, given only for a review
+ * with no person and no lane named.
  */
 export function reviewLanes(
   facts: PickFacts,
   request: Omit<PickRequest, 'review'>,
   author: { vendors: readonly string[]; models: readonly string[] },
   given?: string,
+  did?: string,
 ): ReviewLanes {
   const own = facts.lanes.lanes[request.lane];
   const tierCap = request.low && own ? TIER_RANK[own.tier] : undefined;
@@ -58,11 +65,25 @@ export function reviewLanes(
       else usable.push(name);
     }
   };
-  look([
-    ...(request.lane === '' ? [] : [request.lane]),
-    ...fallbackOrder(facts, request),
-    ...(given !== undefined && facts.lanes.lanes[given] ? [given] : []),
-  ]);
+  // Models named to take over are the ones looked at, as for any review.
+  const byLevel = did !== undefined && request.fallbacks.length === 0;
+  const level = byLevel ? facts.lanes.lanes[did]?.tier : own?.tier;
+  if (byLevel) {
+    const others = (lane: Lane): boolean => !author.vendors.includes(lane.vendor);
+    const used = (name: string): number => facts.percents?.get(facts.lanes.lanes[name]!.pool) ?? 0;
+    look(
+      fallbackOrder(facts, { ...request, lane: did, none: false })
+        .filter((name) => others(facts.lanes.lanes[name]!))
+        .sort((a, b) => used(a) - used(b)),
+    );
+    if (request.group === undefined) look(nearestOf(facts, others, level, true));
+  } else {
+    look([
+      ...(request.lane === '' ? [] : [request.lane]),
+      ...fallbackOrder(facts, request),
+      ...(given !== undefined && facts.lanes.lanes[given] ? [given] : []),
+    ]);
+  }
   const pass = (sameVendor: boolean): string[] =>
     usable.filter(
       (name) =>
@@ -70,10 +91,15 @@ export function reviewLanes(
     );
   const other = pass(false);
   const sameVendor = other.length === 0;
-  if (sameVendor && pass(true).length === 0 && byItself(request)) {
-    look(nearestOf(facts, author.vendors, own?.tier));
+  const widen = byLevel
+    ? request.group === undefined
+    : pass(true).length === 0 && byItself(request);
+  if (sameVendor && widen) {
+    const authors = (lane: Lane): boolean => author.vendors.includes(lane.vendor);
+    look(nearestOf(facts, authors, level, byLevel));
   }
-  const offered = sameVendor ? pass(true) : other;
+  const full = (name: string): number => Number(planFull(facts, name, request.paidUse === true));
+  const offered = (sameVendor ? pass(true) : other).sort((a, b) => full(a) - full(b));
   for (const name of usable) {
     if (offered.includes(name)) continue;
     const lane = facts.lanes.lanes[name]!;
@@ -87,13 +113,25 @@ export function reviewLanes(
   return { offered, sameVendor, left, vendors: author.vendors, models: author.models };
 }
 
-/** The lanes of `vendors`, those nearest to `tier` first, the stronger of two as near. */
-function nearestOf(facts: PickFacts, vendors: readonly string[], tier: Tier | undefined): string[] {
+/**
+ * The lanes `of` takes, those nearest to `tier` first, the stronger of two as near; with `byRoom`,
+ * the plan with the most room first among those of one level.
+ */
+function nearestOf(
+  facts: PickFacts,
+  of: (lane: Lane) => boolean,
+  tier: Tier | undefined,
+  byRoom: boolean,
+): string[] {
   const from = tier === undefined ? 0 : TIER_RANK[tier];
-  const far = (lane: { tier: Tier }): number => Math.abs(TIER_RANK[lane.tier] - from);
+  const far = (lane: Lane): number => Math.abs(TIER_RANK[lane.tier] - from);
+  const used = (lane: Lane): number => (byRoom ? (facts.percents?.get(lane.pool) ?? 0) : 0);
   return Object.entries(facts.lanes.lanes)
-    .filter(([, lane]) => vendors.includes(lane.vendor))
-    .sort(([, a], [, b]) => far(a) - far(b) || TIER_RANK[b.tier] - TIER_RANK[a.tier])
+    .filter(([, lane]) => of(lane))
+    .sort(
+      ([, a], [, b]) =>
+        far(a) - far(b) || TIER_RANK[b.tier] - TIER_RANK[a.tier] || used(a) - used(b),
+    )
     .map(([name]) => name);
 }
 

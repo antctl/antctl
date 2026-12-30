@@ -17,6 +17,7 @@ import {
   type HistoryRow,
   type TaskRow,
 } from '../ledger/ledger.js';
+import { sameCommit } from '../merge/state.js';
 import { mustSee, type Visible } from '../ledger/visible.js';
 import { redactText } from '../redact/redact.js';
 import { git } from '../worktrees/git.js';
@@ -36,6 +37,11 @@ export interface RunChange {
   files: ChangeFile[];
   diff: string;
   notShown: { path: string; why: string }[];
+  /**
+   * Files changed before the start that the run isn't on record as touching, named only when a
+   * command of it left no record and so may have changed them.
+   */
+  before: string[];
   /** The jobs whose work is in a copy and not in the folder. */
   notJoined: { step: string; task: string }[];
   ended: boolean;
@@ -136,7 +142,7 @@ async function recordedFile(
 async function fromHistory(
   deps: Deps,
   rows: readonly HistoryRow[],
-): Promise<Pick<RunChange, 'files' | 'diff' | 'notShown'>> {
+): Promise<Pick<RunChange, 'files' | 'diff' | 'notShown' | 'before'>> {
   const byPath = Map.groupBy(rows, pathOf);
   const projects = new Set([...byPath.keys()].map((file) => parseProjectPath(file)?.project));
   const out = { files: [] as ChangeFile[], notShown: [] as RunChange['notShown'] };
@@ -151,7 +157,7 @@ async function fromHistory(
       parts.push(one.diff);
     }
   }
-  return { ...out, diff: parts.join('\n') };
+  return { ...out, diff: parts.join('\n'), before: [] };
 }
 
 /** A path as one string to compare by, its links followed where it exists. */
@@ -195,7 +201,7 @@ async function fromGit(
   folder: string,
   base: ChangesBase,
   rows: readonly HistoryRow[],
-): Promise<Pick<RunChange, 'files' | 'diff' | 'notShown'> | undefined> {
+): Promise<Pick<RunChange, 'files' | 'diff' | 'notShown' | 'before'> | undefined> {
   // A start that was rewritten away would read as a folder with nothing changed.
   if (base.commit !== EMPTY_TREE) {
     const there = await git(deps.git, folder, ['cat-file', '-e', `${base.commit}^{commit}`]);
@@ -228,9 +234,14 @@ async function fromGit(
   const parts = [read.tracked.replace(/\n+$/, ''), ...read.added].filter((one) => one !== '');
 
   const recorded = await rowsByFile(deps, read.root, rows);
+  const before: string[] = [];
   for (const file of base.files) {
     const own = recorded.get(foldCase(file));
-    const one = own ? await recordedFile(deps, own, file) : undefined;
+    if (!own) {
+      before.push(file);
+      continue;
+    }
+    const one = await recordedFile(deps, own, file);
     if (!one) notShown.push({ path: file, why: WHY.before });
     else if ('why' in one) notShown.push({ path: file, why: one.why });
     else {
@@ -240,7 +251,7 @@ async function fromGit(
       notShown.push({ path: file, why: WHY.part });
     }
   }
-  return { files, diff: parts.join('\n'), notShown };
+  return { files, diff: parts.join('\n'), notShown, before };
 }
 
 /** True when `commit` is part of what `folder` has checked out. */
@@ -288,6 +299,9 @@ async function notJoinedOf(deps: Deps, jobs: readonly Job[]): Promise<RunChange[
       if (!row || row.seq < since) continue;
       const { route, commit, merged_as: made } = bodyOf(row);
       const sha = made ?? commit;
+      // What it handed in after that merge isn't in the folder by it.
+      const newest = (await handedIn(ledger, holder))?.sha;
+      if (commit && newest && !sameCommit(commit, newest)) continue;
       // A join into the folder leaves no commit there; any other merge has to have reached it.
       if (route === 'folder' || (folder && sha && (await inFolder(deps, folder, sha)))) {
         joined = true;
@@ -324,6 +338,7 @@ export async function runChange(deps: Deps, run: FlowRunRow): Promise<RunChange>
     project: run.project,
     from: read ? 'git' : 'files',
     ...change,
+    before: unrecorded ? change.before : [],
     diff: change.diff === '' ? '' : redactText(change.diff).value,
     notJoined: await notJoinedOf(deps, jobs),
     ended: run.state === 'ended',

@@ -190,6 +190,24 @@ function partLines(planned: SetupPlan, width: number | undefined): string[] {
   );
 }
 
+/** Each filled slot's model and how full its plan is, within 80 columns. */
+function modelLines(planned: SetupPlan, width: number | undefined): string[] {
+  const slots = Object.entries(planned.models);
+  if (slots.length === 0) return [];
+  const slotWidth = Math.max(...slots.map(([slot]) => slot.length)) + 2;
+  const laneWidth = Math.max(...slots.map(([, lane]) => lane.length)) + 2;
+  return [
+    'its models:',
+    ...slots.flatMap(([slot, lane]) =>
+      hang(
+        Math.min(width ?? 80, 80),
+        `  ${slot.padEnd(slotWidth)}${lane.padEnd(laneWidth)}`,
+        planned.planUse[slot]!,
+      ),
+    ),
+  ];
+}
+
 async function runShow(
   ctx: Context,
   name: string,
@@ -219,6 +237,7 @@ async function runShow(
           missing: planned.missing,
           project: planned.project ?? null,
           models: planned.models,
+          planUse: planned.planUse,
           harm,
           parts: planned.parts,
           open: planned.open,
@@ -252,6 +271,8 @@ async function runShow(
   const { project } = planned;
   const where = project ? `, in the project ${project.name}${project.add ? ' (new)' : ''}` : '';
   lines.push(`it makes${where}:`, ...partLines(planned, wide));
+  const models = modelLines(planned, wide);
+  if (models.length > 0) lines.push('', ...models);
   if (planned.open.length > 0 || planned.defaults.length > 0) {
     lines.push(
       '',
@@ -350,6 +371,7 @@ async function runUse(ctx: Context, name: string, options: Record<string, unknow
       ...applied.added.map((one) => `added ${one}`),
       ...applied.wrote.map((file) => `  wrote ${file}`),
       ...planned.findings.map((one) => `warning (${one.section}): ${one.what}; ${one.fix}`),
+      ...modelLines(planned, widthOf(ctx)),
       `start it: ${planned.start}`,
       ...(setup.setup.note === undefined ? [] : [setup.setup.note]),
     ]);

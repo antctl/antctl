@@ -27,6 +27,7 @@ These options work on every command:
 | `message`              | Send a message to a person, a process or yourself.                  |
 | `outputs`              | List what tasks produced and where each output is.                  |
 | `watch`                | Follow an agent live.                                               |
+| `second-opinion [id]`  | Have [another company's model review a job's change](guides/review-with-another-model.md#for-one-job); `--send` gives its findings back to the author. |
 
 `assign` options include `--lane <model>` (for example `claude-code/haiku`), `--effort`, `--tools` (`none`, `read`, `edit`, `shell`, `full`), `--done-when`, `--check "<command>"`, `--waits-for` and `--worktree <which>`. By default a job works in the project's folder; `--worktree fresh` gives it a new copy to work in (also `own`, `mine` or `on:<task>`). A tool limit holds as far as the agent tool allows: antctl is not a sandbox (see [Security](../SECURITY.md)). `--expect <time>` (`90s`, `10m`, `2h`) says how long the job should take, so you are told when it runs far longer. `--review built-in` has the tool's own reviewer look, only reading, at the work of the task `--reviews` names, else at what isn't committed in the project's folder; see [Who reviews](guides/review-with-another-model.md). When the job's model is capped, `assign` says which model takes it, or that it waits. Once five or more finished jobs in the project used the same model, effort and tools, it also says what they took: `jobs like this used 12k to 30k tokens here`.
 
@@ -51,7 +52,7 @@ antctl assign "make total multiply each price by its count" --check "npm test"
 
 When the agent says done, antctl runs the command where the work was done. A command of several lines passes only when every line does, and names the first that fails. A failure goes back to the agent once, with the end of the output. If it fails again, the job waits for you: `antctl task <id> accept`, `retry` or `drop`. Jobs that wait for this one wait for the check too. `later` takes `--check` as well.
 
-A passed check isn't proof: the agent can edit what the command runs, its tests included. When a mistake is expensive, have [another model review the work](guides/review-with-another-model.md). `antctl stats` counts how much of your finished work was checked.
+A passed check isn't proof: the agent can edit what the command runs, its tests included. When a mistake is expensive, have [another model review the work](guides/review-with-another-model.md): `antctl second-opinion <task>`. `antctl stats` counts how much of your finished work was checked.
 
 ### When a job ends
 
@@ -77,9 +78,15 @@ undo      antctl merge 1a2b3c4d --undo
 - `outside the project: <path>` names a file written outside the project. It comes from the agent's recorded actions, so a file that some shell commands wrote can be missed. Temporary folders and antctl's own folder don't count.
 - `undo` is the command that works for this job: `merge <id> --undo` after a merge, or `history --run <run> --undo` when it worked in your folder itself, one for each run that changed files, newest first. Before a merge there is none, as nothing of yours changed. A `--worktree copy` job joined into your folder has no undo, and the card says so.
 
-A job that reviews another (`--reviews`, `--review built-in`) also gives a verdict, `approve` or `changes-requested`, and each finding with its file, line and text, in place of the changed files. The review job itself stays `done`: it did its work.
+A job that reviews another (`--reviews`, `--review built-in`) also gives a verdict, `approve` or `changes-requested`, and each finding with its file, line and text, in place of the changed files. The review job itself stays `done`: it did its work. A review that asks for changes ends with `send them back: antctl second-opinion <task> --send`, while that can be done.
+
+The card of a [fix](guides/review-with-another-model.md#send-it-back) says `fixes <id>`. The `yours?` line of the job it fixes, when that job worked in a copy, says `being fixed by <fix>`, then `fixed by <fix>: antctl merge <fix>`, then `merged with <fix>`, with `antctl merge <fix> --undo` to take it back. When the fix was stopped or asks something, the line says so and names the command to go on: `antctl task <fix> retry`, or `drop` to be free of it.
+
+When a job commits again after its merge, the line says `only a part is in your folder: antctl merge <id>`. That merge brings in the rest, and `--undo` takes back both.
 
 ### Exit codes of `wait` and `merge`
+
+`second-opinion` waits for its review: 0 on `approve`, 1 on `changes-requested` or with no verdict.
 
 | Command | Exit | When                                                                                                                    |
 | ------- | ---- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -98,7 +105,11 @@ A job that reviews another (`--reviews`, `--review built-in`) also gives a verdi
 | `by`, `insteadOf`    | The model that did the job, and the one it took over from.                     |
 | `changed`            | The files, as `[{ "path": …, "maybe": … }]`; `maybe` marks one antctl isn't sure of. |
 | `outside`            | Files written outside the project.                                             |
-| `checked`, `merged`  | What was checked, and whether it is merged.                                    |
+| `checked`, `merged`  | What was checked, and whether its change is in your folder by a merge: its own, or its fix's. |
+| `fixes`               | The job this one fixes.                                                        |
+| `fixedBy`             | The newest job that fixes this one, as `{ "task": …, "done": …, "merged": … }`; `"undone": true` too when its merge was taken back. |
+| `noChangeFix` | The newest job that was to fix this one, when it ended with nothing changed; else `null`. |
+| `sendBack`            | The command that sends a review's findings back to the author, while that can be done. |
 | `undo`               | The commands that take it back.                                                |
 | `verdict`, `findings` | A review's verdict (`null` when none can be read) and its findings, as `[{ "file": …, "line": …, "text": … }]`. |
 | `exit`               | The same number `wait` ends with.                                              |
@@ -256,7 +267,9 @@ Rules load whole at each start. Everything else an agent knows (knowledge, lesso
 
 A job that needs its own copy of the project works in a git worktree: `--worktree fresh` starts from the main branch, `--worktree copy` from your folder as it is now, changes you have not committed included. `antctl merge` puts the work of such a `copy` into your folder, not on a branch. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
 
-`antctl diff <task>` shows all the commits a task made, also after its copy was removed. `antctl diff <flow run>` shows all a flow run changed, new files included, and names the files it cannot show.
+`antctl diff <task>` shows all the commits a task made, also after its copy was removed. `antctl diff <flow run>` shows all a flow run changed, new files included, and names the files it cannot show (see [While it runs, and after](flows.md#while-it-runs-and-after)).
+
+A [fix](guides/review-with-another-model.md#merge-both) in a copy holds the first job's change too: `antctl diff <fix>` shows both, and `antctl merge <fix>` brings in both. `antctl merge <first>` is then refused and names the newest fix.
 
 Nothing of yours or of an agent's is deleted or written over by itself. A merge leaves your files that git ignores (such as `.env`) as they are and names what it left out. A copy with unsaved work is kept, and so is one whose `.git` is gone, since nobody can tell what it holds: `antctl status` names it, and `antctl worktree remove <folder>` removes it when you say so. If a finished job's work can't be committed, it is tried once more, and then the job says `done, not saved`, why, and which folder holds the work. A git repository an agent made inside its copy has its files saved as normal files.
 

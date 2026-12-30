@@ -25,6 +25,7 @@ const EVERYDAY = [
   'assign',
   'task',
   'wait',
+  'second-opinion',
   'status',
   'inbox',
   'answer',
@@ -139,6 +140,7 @@ function reviewerLines(): string[] {
     '  the owner\'s own review skill: a step or person with `own_setup = ["<skill>"]` whose words say to use it.',
     '  an agent with the owner\'s words, on any model: a step that says what to look at, with `gets = ["changes"]` and `answers = ["pass", "fail"]`.',
     '  a command: a `cmd` step; exit 0 is a pass, 1 a fail, and what it prints are the findings.',
+    `  one job's change, by another company's model: \`${COMMAND} second-opinion <task>\`. It exits 0 on approve and 1 on changes requested; \`--send\` sends the findings back to the author, and nothing goes back by itself.`,
     "Before the owner's change goes to another company's model than the one that wrote it, name that company to them.",
   ];
 }

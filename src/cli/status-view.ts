@@ -20,7 +20,7 @@ import {
 } from '../ledger/ledger.js';
 import { visibleFor, type Visible } from '../ledger/visible.js';
 import { limitsThroughSessions, throughLines } from '../limits/through.js';
-import { mergeLookup } from '../merge/state.js';
+import { fixCommands, mergeStandings } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { cappedWait } from '../quota/wait.js';
 import { envValue } from '../proc/env.js';
@@ -166,7 +166,7 @@ async function inboxLists(ledger: Ledger, visible: Visible): Promise<Lists> {
     listed: new Set(),
   };
   if (ledger.callerRef() !== 'you') return out;
-  const merges = mergeLookup(ledger);
+  const merges = mergeStandings(ledger);
   const seen = new Set<string>();
   const kinds = new Set<'question' | 'go' | 'step'>();
   const choiceSets: { row: Row; choices: string }[] = [];
@@ -225,7 +225,7 @@ async function inboxLists(ledger: Ledger, visible: Visible): Promise<Lists> {
       out.waiting.push({
         lead: shortId(item.id),
         text: `${clip(text)}:`,
-        tail: await commandFor(ledger, item, task?.state),
+        tail: await commandFor(ledger, item, task?.state, undefined, undefined, merges),
       });
       continue;
     }
@@ -332,7 +332,7 @@ async function doneLines(ledger: Ledger, visible: Visible, width: number): Promi
       ids.add(String(body.id));
     }
   }
-  const merges = mergeLookup(ledger);
+  const merges = mergeStandings(ledger);
   const rows: Row[] = [];
   let quiet = 0;
   let tokens = 0;
@@ -353,14 +353,31 @@ async function doneLines(ledger: Ledger, visible: Visible, width: number): Promi
       rows.push({ ...row, tail: `failed: ${COMMAND} task ${short}` });
       continue;
     }
-    const merge = await merges(id);
-    if (merge === 'undone') {
+    const { state: merge, part, fixedBy } = await merges(id);
+    if (merge === 'merged' || fixedBy?.state === 'merged') {
+      quiet += 1;
+      continue;
+    }
+    // Loaded only here: it pulls in the host calls.
+    const { handedIn } = await import('../host-api/handed-in.js');
+    const handed = (await handedIn(ledger, id)) !== undefined;
+    // What brings a fixed job's change in is its fix.
+    if (fixedBy && handed) {
+      const by = shortId(fixedBy.task);
+      const tail =
+        fixedBy.state === 'undone'
+          ? `merge undone: ${COMMAND} merge ${by}`
+          : fixedBy.done
+            ? `fixed by ${by}: ${COMMAND} merge ${by}`
+            : fixedBy.needs
+              ? `its fix ${by} ${fixedBy.needs === 'answer' ? 'waits for an answer' : 'stopped short'}: ${fixCommands(fixedBy).go}`
+              : `being fixed by ${by}`;
+      rows.push({ ...row, tail });
+    } else if (part) {
+      rows.push({ ...row, tail: `only a part in your folder: ${COMMAND} merge ${short}` });
+    } else if (merge === 'undone') {
       rows.push({ ...row, tail: `merge undone: ${COMMAND} merge ${short}` });
-    } else if (
-      merge !== 'merged' &&
-      // Loaded only here: it pulls in the host calls.
-      (await (await import('../host-api/handed-in.js')).handedIn(ledger, id)) !== undefined
-    ) {
+    } else if (handed) {
       rows.push({ ...row, tail: `not in your folder: ${COMMAND} merge ${short}` });
     } else quiet += 1;
   }

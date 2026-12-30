@@ -102,6 +102,8 @@ export interface PickRequest {
   effort: Effort;
   /** It may go on for money once a plan is used up (`paid_use`). */
   paidUse?: boolean | undefined;
+  /** It never starts on a used-up plan, its own model's neither: it waits (`needs_room`). */
+  needsRoom?: boolean | undefined;
   /** `low` work (the goal's priority): spare quota only, never a higher tier (FR-09.16). */
   low: boolean;
   /** A backlog job with no model named (P55): any cheap or mid lane, the emptiest plan first. */
@@ -187,6 +189,22 @@ export function saidFull(facts: PickFacts, pool: string, now = Date.now()): bool
   return (facts.windows.get(pool) ?? []).some(
     (window) => window.used >= 1 && window.resetsAt !== null && Date.parse(window.resetsAt) > now,
   );
+}
+
+/** Whether the plan of `lane` is used up for a job, as a run hit it or its tool says (P92). */
+export function planFull(facts: PickFacts, lane: string, paidUse = false): boolean {
+  const pool = facts.lanes.lanes[lane]?.pool;
+  if (pool === undefined) return false;
+  if (paidUse && facts.paidPools?.has(pool) === true) return false;
+  return facts.pools.get(pool)?.state === 'out' || (!paidUse && saidFull(facts, pool));
+}
+
+/** How much of the plan of `lane` is used, in words. */
+export function planUse(facts: PickFacts, lane: string): string {
+  const pool = facts.lanes.lanes[lane]?.pool;
+  const known = pool !== undefined && (facts.windows.get(pool) ?? []).length > 0;
+  if (!known) return "how full its plan is isn't known";
+  return `${Math.round(facts.percents?.get(pool) ?? 0)}% of its plan is used`;
 }
 
 /**
@@ -288,6 +306,11 @@ export function unusable(
   const state = facts.states.get(name)?.state;
   const login = state === 'disabled' ? facts.loggedOut?.get(name) : undefined;
   if (login !== undefined) return { why: login };
+  // Only a model that is otherwise fine is left out for its plan: else its own reason is the one.
+  const fine = state === 'ready' || state === 'out-of-quota';
+  if (request.needsRoom === true && fine && planFull(facts, name, request.paidUse === true)) {
+    return { why: 'its plan is used up' };
+  }
   const paid = request.paidUse === true && facts.paidPools?.has(lane.pool) === true;
   if (state !== 'ready' && !(paid && state === 'out-of-quota')) {
     return { why: `it is ${state ?? 'unchecked'}` };
@@ -481,6 +504,7 @@ export async function pickRequestFor(
       everywhere: deps.paidUse === true,
     }),
     ...(created.backlog === 'any' ? { emptiest: true } : {}),
+    ...(created.needs_room === true ? { needsRoom: true } : {}),
     ...askedOf(said, (await readLanes(deps.home)).file),
     anyVendor,
     assignee: await heldLimits(ledger, bare ? 'bare' : owner),

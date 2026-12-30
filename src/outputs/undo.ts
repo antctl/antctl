@@ -2,7 +2,7 @@
 import { shortId } from '../cli/ids.js';
 import { handedIn } from '../host-api/handed-in.js';
 import { MERGE_EVENTS, type HistoryRow, type Ledger, type TaskRow } from '../ledger/ledger.js';
-import { mergeStateOf } from '../merge/state.js';
+import { mergeStandings } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { heldCopies } from './change.js';
 
@@ -41,18 +41,26 @@ async function takenBack(ledger: Ledger, changes: readonly HistoryRow[]): Promis
   return true;
 }
 
+/** How to take back a task that is merged now, by the way it was merged. */
+async function mergeUndo(ledger: Ledger, task: string): Promise<TaskUndo> {
+  const merged = (await ledger.history({ type: MERGE_EVENTS.merged }))
+    .filter((row) => (row.body as { task?: string }).task === task)
+    .at(-1);
+  const route = (merged?.body as { route?: string } | undefined)?.route;
+  if (route === 'folder') return { commands: [], none: 'a joined copy has no undo' };
+  if (route === 'host') return { commands: [], none: 'merged on the host: undo it there' };
+  return { commands: [`${COMMAND} merge ${shortId(task)} --undo`] };
+}
+
 export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
-  const state = await mergeStateOf(ledger, task.id);
+  const { state, part, fixedBy } = await mergeStandings(ledger)(task.id);
+  if (state === 'merged') return mergeUndo(ledger, task.id);
+  // Merged with its fix: the fix's merge is the one to take back.
+  if (fixedBy?.state === 'merged') return mergeUndo(ledger, fixedBy.task);
+  // Only a part is merged: that part can be taken back.
+  if (part) return mergeUndo(ledger, task.id);
+  if (fixedBy?.part) return mergeUndo(ledger, fixedBy.task);
   if (state === 'undone') return { commands: [] };
-  if (state === 'merged') {
-    const merged = (await ledger.history({ type: MERGE_EVENTS.merged }))
-      .filter((row) => (row.body as { task?: string }).task === task.id)
-      .at(-1);
-    const route = (merged?.body as { route?: string } | undefined)?.route;
-    if (route === 'folder') return { commands: [], none: 'a joined copy has no undo' };
-    if (route === 'host') return { commands: [], none: 'merged on the host: undo it there' };
-    return { commands: [`${COMMAND} merge ${shortId(task.id)} --undo`] };
-  }
   // Work that was handed in or sits in a copy hasn't touched your folder.
   if ((await handedIn(ledger, task.id)) || (await heldCopies(ledger, task.id)).length > 0) {
     return { commands: [] };

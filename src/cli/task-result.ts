@@ -18,7 +18,7 @@ import { SYNC_PROPOSALS } from '../sync/proposals.js';
 import { handedIn } from '../host-api/handed-in.js';
 import type { NotSaved } from '../reports/saved.js';
 import { isFinalTask } from '../ledger/states.js';
-import { mergeStateOf } from '../merge/state.js';
+import { mergeStandings, type Standing } from '../merge/state.js';
 import type { Visible } from '../ledger/visible.js';
 import { listOutputs, workOutputs, type ListedOutput } from '../outputs/outputs.js';
 import { cappedWait, quotaWaitText } from '../quota/wait.js';
@@ -122,7 +122,7 @@ export interface TaskResult {
   /** `merged`, or `undone` after a merge was undone; none before any merge (P30 point 2). */
   merge: 'merged' | 'undone' | null;
   /** The commit it handed in, with its branch and the project's folder, when it handed one in. */
-  commit: { branch: string; sha: string; repo: string | null } | null;
+  commit: { branch: string; sha: string; repo: string | null; part?: true } | null;
   /**
    * The commands that bring finished, unmerged work in, as one line (P30 point 1); empty when there
    * is none or it's merged.
@@ -144,7 +144,26 @@ export interface TaskResult {
   changed: CardFile[];
   /** The files it wrote outside the project, as full paths. */
   outside: string[];
+  /** True when its change is in your folder by a merge: its own, or its fix's. */
   merged: boolean;
+  /** True when only an earlier commit of it is merged: it handed in another since. */
+  part?: true;
+  /** The job this one fixes. */
+  fixes: string | null;
+  /** The newest job that fixes this one; `undone` when that one's merge was taken back. */
+  fixedBy: {
+    task: string;
+    done: boolean;
+    merged: boolean;
+    undone?: true;
+    /** It waits for a decision or an answer; `noDrop` when the decision can't be to drop it. */
+    needs?: 'decision' | 'answer';
+    noDrop?: true;
+  } | null;
+  /** Its newest fix, when that one ended done and changed nothing: it doesn't count as a fix. */
+  noChangeFix: string | null;
+  /** The command that sends a review's findings back to the author, while that can be done. */
+  sendBack: string | null;
   /** The commands that take its change back. */
   undo: string[];
   /** Why there is none though your folder was changed. */
@@ -539,7 +558,7 @@ async function cardOf(
   runs: RunRow[],
   asked: string | null,
   moves: Map<string, string>,
-  merge: TaskResult['merge'],
+  standing: Standing,
 ) {
   const { ledger } = deps;
   const last = runs.at(-1);
@@ -558,6 +577,19 @@ async function cardOf(
     last ? ledger.runTools(last.id) : undefined,
     deps.visible.hides(task.project),
   ]);
+  const created = ((await ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
+  const fix = standing.fixedBy;
+  let sendBack: string | null = null;
+  if (
+    review?.verdict === 'changes-requested' &&
+    typeof created.reviews === 'string' &&
+    ['done', 'failed', 'awaiting-assigner'].includes(task.state)
+  ) {
+    const { whyNotSent } = await import('../review/send-back.js');
+    if (!(await whyNotSent(ledger, created.reviews))) {
+      sendBack = `${COMMAND} second-opinion ${shortId(created.reviews)} --send`;
+    }
+  }
   const edits = (used && !used.honoured) || (level !== 'none' && level !== 'read');
   return {
     by: last?.lane ?? null,
@@ -565,7 +597,21 @@ async function cardOf(
     because: insteadOf === null ? null : becauseOf(insteadOf, why, moves.get(last!.id)),
     changed: files.changed,
     outside: files.outside,
-    merged: merge === 'merged',
+    merged: standing.state === 'merged' || fix?.state === 'merged',
+    ...(standing.part && fix?.state !== 'merged' ? { part: true as const } : {}),
+    fixes: typeof created.fixes === 'string' ? created.fixes : null,
+    fixedBy: fix
+      ? {
+          task: fix.task,
+          done: fix.done,
+          merged: fix.state === 'merged',
+          ...(fix.state === 'undone' ? { undone: true as const } : {}),
+          ...(fix.needs ? { needs: fix.needs } : {}),
+          ...(fix.noDrop ? { noDrop: fix.noDrop } : {}),
+        }
+      : null,
+    noChangeFix: standing.noChange ?? null,
+    sendBack,
     undo: undo?.commands ?? [],
     noUndo: undo?.none ?? null,
     ...(undo?.undone ? { undone: true as const } : {}),
@@ -621,7 +667,8 @@ export async function taskResult(
   const checked = await checkedOfTask(ledger, task, runs.at(-1), report);
   const { outcome, why } = await taskOutcome(ledger, task, notStarting, checked);
   const handed = await handedIn(ledger, task.id);
-  const merge = await mergeStateOf(ledger, task.id);
+  const standing = await mergeStandings(ledger)(task.id);
+  const merge = standing.state;
   const repo = task.project ? ((await ledger.project(task.project))?.path ?? null) : null;
   const short = shortId(task.id);
   // Loaded only for a task that is there: the commands' own start stays small (P28).
@@ -635,7 +682,10 @@ export async function taskResult(
     if (Array.isArray(end?.inner_repos)) for (const one of end.inner_repos) inner.add(String(one));
     if (end !== undefined) unsaved = unsavedReposIn(end);
   }
-  const card = await cardOf(deps, task, runs, asked, moves, merge);
+  const card = await cardOf(deps, task, runs, asked, moves, standing);
+  // What brings it in: its fix, which holds both changes, when it has one.
+  const fix = card.fixedBy;
+  const bring = fix ? (fix.done ? shortId(fix.task) : undefined) : notSaved ? undefined : short;
   const capped = await cappedWait(ledger, task);
   const blockedForAnswer = task.state === 'blocked' && task.blockedOn?.kind === 'request';
   return {
@@ -649,10 +699,18 @@ export async function taskResult(
     spend: await spendLine(ledger, runs, usage),
     ownSetup: await ownLines(ledger, runs),
     canDo: await canDoOf(deps, task, runs),
-    commit: handed?.type === 'commit' ? { branch: handed.branch, sha: handed.sha, repo } : null,
+    commit:
+      handed?.type === 'commit'
+        ? {
+            branch: handed.branch,
+            sha: handed.sha,
+            repo,
+            ...(card.part ? { part: true as const } : {}),
+          }
+        : null,
     next:
-      task.state === 'done' && merge !== 'merged' && handed && !notSaved
-        ? `${COMMAND} diff ${short} · ${COMMAND} merge ${short}`
+      task.state === 'done' && !card.merged && handed && bring
+        ? `${COMMAND} diff ${bring} · ${COMMAND} merge ${bring}`
         : '',
     task: task.id,
     title: task.title,
@@ -695,8 +753,7 @@ export async function goalResult(deps: ResultDeps, goal: GoalRow): Promise<GoalR
     }
   }
   // A goal whose only task is done and merged is done (P30 point 2).
-  const onlyMerged =
-    tasks.length === 1 && tasks[0]!.state === 'done' && tasks[0]!.merge === 'merged';
+  const onlyMerged = tasks.length === 1 && tasks[0]!.state === 'done' && tasks[0]!.merged;
   const state =
     goal.state !== 'cancelled' && onlyMerged ? 'done' : await goalStateWord(ledger, goal);
   const settle = (): { outcome: Outcome; why?: string } => {
@@ -750,7 +807,7 @@ export function outputText(
   // A file whose copy of the folder is removed is on the branch it was committed to (P30 point 1),
   // and in your folder once merged.
   const gone = commit
-    ? ` (on branch ${commit.branch}, ${merged ? 'merged into your folder' : 'not in your folder yet'})`
+    ? ` (on branch ${commit.branch}, ${merged ? 'merged into your folder' : commit.part ? 'only a part in your folder' : 'not in your folder yet'})`
     : ' (no longer in your folder)';
   const where =
     output.state === 'here' ? ` (at ${output.where})` : output.state === 'gone' ? gone : '';
@@ -828,7 +885,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
     else {
       lines.push(`${inner}OUTPUTS:`);
       for (const output of outputs)
-        lines.push(`${inner}  ${outputText(output, result.commit, result.merge === 'merged')}`);
+        lines.push(`${inner}  ${outputText(output, result.commit, result.merged)}`);
     }
     lines.push(...checkTail(result, inner));
     lines.push(...block('UNSURE', report.unsure, inner));
@@ -841,7 +898,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
     (one) => one.found && one.type !== 'worktree' && one.type !== 'branch',
   );
   for (const output of work) {
-    const text = outputText(output, result.commit, result.merge === 'merged');
+    const text = outputText(output, result.commit, result.merged);
     lines.push(
       output.maybe
         ? `${indent}changed while it ran (may not be this agent): ${text}`
@@ -853,7 +910,7 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
     if (where.kind === 'worktree' && !where.there) {
       lines.push(
         result.commit
-          ? `${indent}result: on branch ${result.commit.branch}, ${result.merge === 'merged' ? 'merged into your folder' : 'not in your folder yet'}`
+          ? `${indent}result: on branch ${result.commit.branch}, ${result.merged ? 'merged into your folder' : result.commit.part ? 'only a part in your folder' : 'not in your folder yet'}`
           : `${indent}result: ${where.path}, no longer on disk`,
       );
       continue;
@@ -882,7 +939,13 @@ export function resultLines(result: TaskResult, indent = '  '): string[] {
     if (share !== '') lines.push(`${indent}${share}`);
   }
   if (result.merge === 'merged') lines.push(`${indent}merge: merged`);
-  if (result.merge === 'undone') lines.push(`${indent}merge: undone`);
+  else if (result.merged) {
+    lines.push(`${indent}merge: merged with ${shortId(result.fixedBy!.task)}`);
+  } else if (result.part) {
+    lines.push(`${indent}merge: only a part merged`);
+  } else if (result.merge === 'undone' || result.fixedBy?.undone) {
+    lines.push(`${indent}merge: undone`);
+  }
   if (result.next) lines.push(`${indent}next: ${result.next}`);
   return lines;
 }

@@ -372,7 +372,7 @@ function suggestPage(page: Page, one: SetupSuggest): void {
     page.block(wrapText(oneLine(text), width, { tone }));
   say(
     PRODUCT_NAME +
-      ' can look at how you worked in this folder before, and suggest flows, agents and jobs that fit. Nothing is made until you say yes to a suggestion.',
+      ' can look at how you worked in this folder before, and suggest flows, agents and standing jobs that fit. Nothing is made until you say yes to a suggestion.',
   );
   page.gap();
   if (one.problem !== undefined) {

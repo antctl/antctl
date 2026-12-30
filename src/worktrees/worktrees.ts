@@ -2,13 +2,14 @@
 // path is a git repository, run by an agent with the `worktrees` ability, works in a worktree of
 // that repository inside your colony, never in your checkout. Its assigner names which: `fresh`
 // (the default), `own` (the task's own, which every later run of the task uses anyway), `on:<task>`
-// (another task's, handed over with its uncommitted changes) or `mine` (the person's reused one,
+// (another task's, handed over with its uncommitted changes; for a job that fixes that task, made anew
+// from its handed-in commit when that copy is gone) or `mine` (the person's reused one,
 // one task at a time). The worktree is made at the run's start on the branch
 // `antctl/<agent>/<task8>` from the main branch; a worktree holding another task's uncommitted
 // changes that weren't handed over refuses the start. A task's own worktree is removed when the
 // task is final, trying a few times before leaving it to the cleanup job; a person's stays.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
@@ -275,15 +276,57 @@ export interface PreparedWorktree {
   base?: Base;
 }
 
+/** Where a fix starts when the copy of the job it fixes is gone. */
+interface FixStart {
+  /** The commit to check out: the one that job handed in. */
+  startAt: string;
+  /** The commit that job's own change counts from, which is what the copy records. */
+  base: string;
+  /** That job's copy was one of your folder as it was. */
+  snapshot: boolean;
+}
+
+/** The start of a new copy for a job that fixes `first`, from what `first` handed in; or why not. */
+async function fixStart(
+  deps: WorktreeDeps,
+  repo: string,
+  first: string,
+): Promise<FixStart | { refused: string }> {
+  // Loaded only here: they import from `worktrees/`.
+  const { fullCommit, handedIn } = await import('../host-api/handed-in.js');
+  const { taskChange } = await import('../outputs/change.js');
+  const { copyBase } = await import('../merge/join.js');
+  const gone = `task ${shortId(first)} has no worktree to hand over`;
+  const row = await deps.ledger.task(first);
+  const sha = (await handedIn(deps.ledger, first))?.sha;
+  if (!row || !sha) return { refused: `${gone}, and handed in no commit to start from` };
+  const startAt = await fullCommit(deps.git, repo, sha);
+  if (!startAt) {
+    return {
+      refused: `${gone}, and its commit ${sha.slice(0, 12)} isn't in the repository any more`,
+    };
+  }
+  const counted = (await taskChange(deps, row)).base;
+  const base = counted ?? (await fullCommit(deps.git, repo, `${startAt}^`)) ?? startAt;
+  const copied = await copyBase(deps.ledger, first, { git: deps.git, repo, commit: startAt });
+  return { startAt, base, snapshot: copied !== undefined };
+}
+
 /** Makes a new worktree for the task at a free slot of `pathOf`, on a new branch. */
 async function make(
   deps: WorktreeDeps,
   input: WorktreeInput,
   kind: WorktreeRow['kind'],
   pathOf: (n: number) => string,
+  fix?: FixStart,
 ): Promise<PreparedWorktree> {
-  const base: Base =
-    input.choice === 'copy'
+  const base: Base = fix
+    ? {
+        branch: `the work of task ${shortId(handedFrom(input.choice)!)}`,
+        commit: fix.startAt,
+        from: 'your checkout',
+      }
+    : input.choice === 'copy'
       ? {
           branch: 'the folder as it is now',
           commit: await (await import('./copies.js')).commitOfNow(deps.git, input.repo),
@@ -302,9 +345,9 @@ async function make(
     agent: input.agent,
     task: input.task,
     branch: slot.branch,
-    base: base.commit,
+    base: fix?.base ?? base.commit,
     // Its base holds your unsaved files, so it must never be merged as a branch (P74).
-    ...(input.choice === 'copy' ? { snapshot: true } : {}),
+    ...(input.choice === 'copy' || fix?.snapshot ? { snapshot: true } : {}),
     repo: input.repo,
   });
   return {
@@ -314,6 +357,43 @@ async function make(
     how: 'made',
     base,
   };
+}
+
+/**
+ * True when `dir` is still a git copy. A removal a program was in the way of leaves its folder, and at
+ * times its `.git` file too, which then names a git folder that is gone.
+ */
+function isCopy(dir: string): boolean {
+  const dot = path.join(dir, '.git');
+  try {
+    if (statSync(dot).isDirectory()) return true;
+    const link = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, 'utf8'))?.[1];
+    return link !== undefined && existsSync(path.resolve(dir, link, 'HEAD'));
+  } catch {
+    // One that is there but can't be read now is no proof that git forgot the copy.
+    return existsSync(dot);
+  }
+}
+
+/**
+ * Counts the copy at `dir`, which git no longer knows, as removed, so that its task gets a new one. The
+ * cleanup takes the rest away only when nothing unsaved can be in it; else the files stay there.
+ */
+async function giveUp(
+  deps: WorktreeDeps,
+  row: WorktreeRow,
+  dir: string,
+  task: string | null,
+): Promise<void> {
+  const there = existsSync(dir);
+  if (there && readdirSync(dir).every((name) => name === '.git')) {
+    await deps.ledger.setCursor(halfCursor(row.path), row.createdAt);
+  }
+  await deps.ledger.recordWorktree(WORKTREE_EVENTS.removed, {
+    path: row.path,
+    task,
+    why: there ? 'it was half removed at the next run' : 'its folder was gone at the next run',
+  });
 }
 
 /**
@@ -330,21 +410,27 @@ export async function prepareWorktree(
   const own = await ledger.worktreeOf(input.task);
   if (own) {
     const dir = worktreeDir(deps.home, own.path);
-    if (existsSync(dir)) {
+    if (isCopy(dir)) {
       return { worktree: { row: own, dir, lease: worktreeLease(own.path), how: 'own' } };
     }
-    await ledger.recordWorktree(WORKTREE_EVENTS.removed, {
-      path: own.path,
-      task: input.task,
-      why: 'its folder was gone at the next run',
-    });
+    await giveUp(deps, own, dir, input.task);
   }
   const choice = input.choice ?? 'fresh';
   const from = handedFrom(choice);
   if (from !== undefined) {
     const theirs = await ledger.worktreeOf(from);
-    if (!theirs || !existsSync(worktreeDir(deps.home, theirs.path))) {
-      return { refused: `task ${shortId(from)} has no worktree to hand over` };
+    // A half-removed copy stays with its job, so that the cleanup still takes the rest away.
+    if (!theirs || !isCopy(worktreeDir(deps.home, theirs.path))) {
+      const created = (await ledger.taskCreated(input.task))?.body as
+        { fixes?: unknown } | undefined;
+      if (created?.fixes !== from) {
+        return { refused: `task ${shortId(from)} has no worktree to hand over` };
+      }
+      const fix = await fixStart(deps, input.repo, from);
+      if ('refused' in fix) return fix;
+      const root = worktreeRoot(deps.home, input.project);
+      const at = (n: number): string => taskWorktreePath(root, input.task, n);
+      return { worktree: await make(deps, input, 'task', at, fix) };
     }
     if (await isLive(ledger, from)) {
       return { refused: `task ${shortId(from)}'s worktree is in use by its live run` };
@@ -371,7 +457,8 @@ export async function prepareWorktree(
     const rel = await personWorktreePath(ledger, deps.home, input.project, name);
     const row = await ledger.worktree(rel);
     const dir = worktreeDir(deps.home, rel);
-    if (!row || row.removedAt !== null || !existsSync(dir)) {
+    if (!row || row.removedAt !== null || !isCopy(dir)) {
+      if (row?.removedAt === null) await giveUp(deps, row, dir, row.task);
       // The path of one that went is never used again.
       const at = (n: number): string => (n > 1 ? `${rel}-${n}` : rel);
       return { worktree: await make(deps, input, 'person', at) };
@@ -522,7 +609,7 @@ async function innerRepos(deps: GitEnv, dir: string): Promise<string[]> {
  */
 export async function unsavedWork(deps: GitEnv, dir: string): Promise<string | undefined> {
   if (!existsSync(dir)) return undefined;
-  if (!existsSync(path.join(dir, '.git'))) {
+  if (!isCopy(dir)) {
     return 'its .git is gone, so nobody can tell whether it holds unsaved work';
   }
   try {
@@ -594,10 +681,8 @@ export async function removeWorktree(
   options: { tries?: number; why: string; evenIfUnsaved?: boolean },
 ): Promise<Removal> {
   const dir = worktreeDir(deps.home, row.path);
-  const dotGit = path.join(dir, '.git');
   // Only what this function left half removed itself, or you said to remove, goes without its `.git`.
-  let half =
-    !existsSync(dotGit) && (await deps.ledger.cursor(halfCursor(row.path))) === row.createdAt;
+  let half = !isCopy(dir) && (await deps.ledger.cursor(halfCursor(row.path))) === row.createdAt;
   const held =
     options.evenIfUnsaved === true || half ? undefined : await unsavedWork(deps.git, dir);
   if (held !== undefined || (await deps.ledger.cursor(keptCursor(row.path)))) {
@@ -618,18 +703,18 @@ export async function removeWorktree(
       why = undefined;
       break;
     }
-    const whole = existsSync(dotGit);
+    const whole = isCopy(dir);
     const result = await remove(row.repo, dir);
     // Git on Windows stops at a link whose target it has deleted before (pnpm's packages), with
     // the copy's `.git` gone already, and never takes the rest for a copy again: it's deleted here.
-    if (whole && existsSync(dir) && !existsSync(dotGit)) {
+    if (whole && existsSync(dir) && !isCopy(dir)) {
       half = true;
       if (options.evenIfUnsaved !== true) {
         await deps.ledger.setCursor(halfCursor(row.path), row.createdAt);
       }
     }
     const left =
-      existsSync(dir) && !existsSync(dotGit) && (half || options.evenIfUnsaved === true)
+      existsSync(dir) && !isCopy(dir) && (half || options.evenIfUnsaved === true)
         ? await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).then(
             () => undefined,
             (error: unknown) => (error instanceof Error ? error.message : String(error)),
@@ -701,6 +786,14 @@ export async function pruneWorktrees(deps: WorktreeDeps): Promise<string[]> {
     const dir = worktreeDir(deps.home, row.path);
     // Git names it with links resolved.
     if (!existsSync(dir)) own.add(folderKey(dir)).add(folderKey(realPath(dir)));
+    // What is left of a half-removed copy whose task got a new one: nothing unsaved was in it.
+    else if (
+      row.removedAt !== null &&
+      !isCopy(dir) &&
+      (await deps.ledger.cursor(halfCursor(row.path))) === row.createdAt
+    ) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
   for (const project of await deps.ledger.projects()) {
     if (project.path === null || !existsSync(project.path)) continue;

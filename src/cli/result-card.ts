@@ -1,6 +1,7 @@
 // The first lines of a task's result: who did it, what changed, what was checked, whether it is in
 // your folder and how to take it back. A pure function of the result, so `wait`, `task` and the
 // daemon's wait print the same.
+import { fixCommands } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import type { Checked } from '../reports/checked.js';
 import { tokensText } from '../scorecard/tokens.js';
@@ -154,13 +155,70 @@ function yoursLines(result: TaskResult, width: number): string[] {
   const merge = `${COMMAND} merge ${shortId(result.task)}`;
   const yours = (words: string[]): string[] => row('yours?', words, width);
   const out: string[] = [];
-  if (result.undone) return yours(['taken back']);
+  const undoLines = (): string[] => [
+    ...result.undo.flatMap((command) => row('undo', [command], width)),
+    ...(result.noUndo === null
+      ? []
+      : row('undo', wordsOf(`not possible: ${result.noUndo}`), width)),
+  ];
+  const fix = result.fixedBy;
+  const by = fix ? shortId(fix.task) : '';
+  const bringFix = `${COMMAND} merge ${by}`;
+  const pr = result.outputs.some((one) => one.type === 'pr');
+  // It worked in your folder itself: there is nothing of it to merge, or of its fix.
+  const inFolder = !result.commit && !pr && !result.where.some((one) => one.kind === 'worktree');
+  const stuck = fix?.needs ? fixCommands(fix) : undefined;
+  const stuckWords = fix?.needs === 'answer' ? 'waits for an answer:' : 'stopped short:';
+  if (fix && !inFolder && result.merge !== 'merged') {
+    if (fix.merged) out.push(...yours(wordsOf(`merged with ${by}`)));
+    else if (fix.undone) {
+      out.push(...yours(withCommand(`taken back with ${by}:`, bringFix, 'brings both in again')));
+    } else if (stuck) {
+      out.push(...yours(withCommand(`its fix ${by} ${stuckWords}`, stuck.go)));
+      if (stuck.drop) {
+        out.push(...row('', withCommand('or', `${stuck.drop},`, 'to be free of it'), width));
+      }
+    } else if (!fix.done) out.push(...yours(wordsOf(`being fixed by ${by}`)));
+    else out.push(...yours(withCommand(`fixed by ${by}:`, bringFix)));
+    return [...out, ...undoLines()];
+  }
+  // A job that is in your folder itself says of a fix that isn't, on a line of its own.
+  const fixLine = result.noChangeFix
+    ? row(
+        'fix',
+        withCommand(
+          `${shortId(result.noChangeFix)} changed nothing:`,
+          `${COMMAND} task ${shortId(result.noChangeFix)}`,
+        ),
+        width,
+      )
+    : !fix || fix.merged
+      ? []
+      : row(
+          'fix',
+          stuck
+            ? withCommand(
+                `${by} ${stuckWords}`,
+                stuck.drop ? `${stuck.go},` : stuck.go,
+                stuck.drop ? 'or drop' : '',
+              )
+            : !fix.done
+              ? wordsOf(`${by}, not done yet`)
+              : inFolder
+                ? [by]
+                : withCommand(`${by}:`, bringFix),
+          width,
+        );
+  if (result.undone) return [...yours(['taken back']), ...fixLine];
   if (result.merged) out.push(...yours(wordsOf('merged into your folder')));
   else if (result.merge === 'undone') {
     out.push(...yours(withCommand('taken back:', merge, 'brings it in again')));
   } else if (result.notSaved) {
-    out.push(...yours(wordsOf(`not in your folder: ${result.notSaved.words}`)));
-  } else if (result.outputs.some((one) => one.type === 'pr')) {
+    const where = result.part ? 'only a part is in your folder' : 'not in your folder';
+    out.push(...yours(wordsOf(`${where}: ${result.notSaved.words}`)));
+  } else if (result.part) {
+    out.push(...yours(withCommand('only a part is in your folder:', merge)));
+  } else if (pr) {
     out.push(...yours(withCommand('not merged yet:', merge)));
   } else if (result.commit) {
     out.push(
@@ -177,11 +235,7 @@ function yoursLines(result: TaskResult, width: number): string[] {
   ) {
     out.push(...yours(wordsOf('already in your folder')));
   }
-  for (const command of result.undo) out.push(...row('undo', [command], width));
-  if (result.noUndo !== null) {
-    out.push(...row('undo', wordsOf(`not possible: ${result.noUndo}`), width));
-  }
-  return out;
+  return [...out, ...undoLines(), ...fixLine];
 }
 
 /** A review's verdict is shown once it has ended or stopped, not while it is still to come. */
@@ -213,6 +267,9 @@ function verdictLines(result: TaskResult, width: number): string[] {
       ...lines.map((line, n) => `${n === 0 && at.length <= 40 ? at : ' '.repeat(indent)}${line}`),
     );
   }
+  if (result.sendBack !== null) {
+    out.push(...pack(withCommand('send them back:', result.sendBack), width));
+  }
   return out;
 }
 
@@ -221,6 +278,7 @@ export function cardLines(result: TaskResult, width: number = WIDTH): string[] {
   const review = result.isReview;
   return [
     ...firstLines(result, width),
+    ...(result.fixes === null ? [] : row('fixes', [shortId(result.fixes)], width)),
     ...(review
       ? hasVerdict(result)
         ? verdictLines(result, width)

@@ -66,6 +66,7 @@ export const LOADERS: Readonly<Record<string, CommandLoader>> = {
   watch: () => import('./watch.js').then((m) => m.watchCommand),
   helpers: () => import('./helpers.js').then((m) => m.helpersCommand),
   diff: () => import('./diff.js').then((m) => m.diffCommand),
+  'second-opinion': () => import('./second-opinion.js').then((m) => m.secondOpinionCommand),
   merge: () => import('./merge.js').then((m) => m.mergeCommand),
   worktree: () => import('./worktree.js').then((m) => m.worktreeCommand),
   knowledge: () => import('./knowledge.js').then((m) => m.knowledgeCommand),

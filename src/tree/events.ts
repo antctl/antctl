@@ -1,7 +1,13 @@
 // The ledger's rows a folder's tree is made from. They are a small part of the whole history, and
 // nearly all of them are the same at every read, so a UI keeps them and reads only the new ones.
 import { CHAIN_EVENTS } from '../ledger/chain.js';
-import { FLOW_EVENTS, WORK_EVENTS, type HistoryRow, type Ledger } from '../ledger/ledger.js';
+import {
+  FLOW_EVENTS,
+  MERGE_EVENTS,
+  WORK_EVENTS,
+  type HistoryRow,
+  type Ledger,
+} from '../ledger/ledger.js';
 
 /** The types of row the tree reads: `buildTree` and its history lines use no other. */
 export const TREE_EVENTS: readonly string[] = [
@@ -19,6 +25,9 @@ export const TREE_EVENTS: readonly string[] = [
   'session.started',
   'session.ended',
   'session.routed',
+  // Where a job's change is stands on its row.
+  MERGE_EVENTS.merged,
+  MERGE_EVENTS.undone,
 ];
 
 /** Rows that say older rows were changed: what was kept is read anew. */

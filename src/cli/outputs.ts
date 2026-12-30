@@ -45,7 +45,7 @@ function line(output: ListedOutput): string {
       ? `at ${output.where}`
       : output.state === 'gone'
         ? output.type === 'file' || output.type === 'doc'
-          ? `not in your folder yet; \`${COMMAND} outputs ${shortId(output.task)} ${relInRepo(output)}\` prints it`
+          ? `its copy was removed; \`${COMMAND} outputs ${shortId(output.task)} ${relInRepo(output)}\` prints it`
           : `no longer on disk (was ${output.where})`
         : output.state === 'link'
           ? `link ${output.where}`

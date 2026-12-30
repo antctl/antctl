@@ -21,6 +21,7 @@ import { parentTask } from '../cli/task-tree.js';
 import {
   FLOW_EVENTS,
   FLOW_YOU_PURPOSE,
+  CHOICES_IN,
   type HistoryRow,
   type Ledger,
   type RequestRow,
@@ -34,6 +35,7 @@ import { readLanes } from '../lanes/lanes-file.js';
 import { planShort, readPlanStates } from '../quota/plan-words.js';
 import { cappedWait, type CappedWait } from '../quota/wait.js';
 import { bareName, ownTool, toolName } from '../setup/words.js';
+import { mergeStandings, type Standing } from '../merge/state.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
@@ -234,6 +236,12 @@ export interface TreeNode {
   waitsForYou: boolean;
   /** Ended work that waits for you to accept, retry or drop it; not a live wait (P41). */
   toDecide: boolean;
+  /** Ended work that is yours to decide (you or your session gave it, and you didn't stop it). */
+  yours?: true;
+  /** Where a done job's handed-in work is: `not in your folder yet`, `merged`, `fixed by …`. */
+  standing?: string;
+  /** The commands to go on with it, each ready to copy. */
+  commands?: string[];
   /** The root was not recorded: it is the session that was open when this work started (P40). */
   guessed?: true;
 }
@@ -311,7 +319,7 @@ export function groupOfBranch(top: TreeNode, kids: Map<string | null, TreeNode[]
   const visit = (node: TreeNode): boolean => {
     if (seen.has(node.id)) return false;
     seen.add(node.id);
-    if (node.waitsForYou) return true;
+    if (node.waitsForYou || node.yours === true) return true;
     if (node.state === 'on' || node.state === 'sleeping') on = true;
     else if (!['done', 'failed', 'stopped'].includes(node.state)) live = true;
     return (kids.get(node.id) ?? []).some(visit);
@@ -688,6 +696,7 @@ export async function buildTree(
   );
   /** When each row began, for ordering and for each root's newest work. */
   const stamp = new Map<string, string>();
+  const standingOf = mergeStandings(ledger);
   /** A flow run's folder and branch: those of its latest step that had a worktree. */
   const runWorks = new Map<string, { path: string; branch: string; seq: number }>();
   for (const task of tasks) {
@@ -820,6 +829,28 @@ export async function buildTree(
           : null;
       const own = said ?? report?.summary;
       node.failure = own ? first(own) : reason;
+    }
+    // Only work handed in from a copy is somewhere else than your folder. A step of a flow script
+    // says nothing while its run may still join it, or when it does.
+    if (task.state === 'done' && !(flowRun !== undefined && joinsItself(flowRun, facts))) {
+      let handed = report !== undefined && handsIn(report.outputs);
+      for (let i = runs.length - 2; !handed && i >= 0; i--) {
+        const earlier = await ledger.report(runs[i]!.id);
+        handed = earlier !== undefined && handsIn(earlier.outputs);
+      }
+      if (handed) {
+        const where = whereChange(task.id, await standingOf(task.id));
+        node.standing = where.words;
+        if (where.merge !== undefined) {
+          node.commands = [`${COMMAND} merge ${shortId(where.merge)}`];
+        }
+      }
+    }
+    // A step is its run's to go on with.
+    if (node.kind !== 'flow-step' && node.toDecide) {
+      const choices = CHOICES_IN[task.state] ?? [];
+      node.commands = choices.map((choice) => `${COMMAND} task ${shortId(task.id)} ${choice}`);
+      if (state !== 'stopped' && givenByYou(task.assigner)) node.yours = true;
     }
     nodes.push(node);
     if (node.kind === 'flow-step') {
@@ -1195,6 +1226,42 @@ export async function buildTree(
     ...(visible.hidden.size > 0 ? { hidden: visible.lines() } : {}),
   };
 }
+
+const handsIn = (outputs: readonly { type: string }[]): boolean =>
+  outputs.some((one) => one.type === 'commit' || one.type === 'pr');
+
+/** Where a done job's change is, in words, with the job to merge when it isn't in your folder. */
+export function whereChange(task: string, at: Standing): { words: string; merge?: string } {
+  const fix = at.fixedBy;
+  if (at.state === 'merged') return { words: 'merged' };
+  if (fix?.state === 'merged') return { words: `merged with ${shortId(fix.task)}` };
+  if (fix?.state === 'undone') return { words: 'undone', merge: fix.task };
+  if (fix !== undefined) {
+    if (fix.done) return { words: `fixed by ${shortId(fix.task)}`, merge: fix.task };
+    if (fix.needs) {
+      const what = fix.needs === 'answer' ? 'waits for an answer' : 'stopped short';
+      return { words: `its fix ${shortId(fix.task)} ${what}` };
+    }
+    return { words: `being fixed by ${shortId(fix.task)}` };
+  }
+  if (at.part) return { words: 'only a part merged', merge: task };
+  return { words: at.state === 'undone' ? 'undone' : 'not in your folder yet', merge: task };
+}
+
+/** Whether a flow run puts its steps' work into the folder itself, or may still do so. */
+function joinsItself(run: FlowFacts['runs'][number], facts: FlowFacts): boolean {
+  if (run.driver !== 'script') return false;
+  if (run.state !== 'ended') return true;
+  return (
+    facts.snapshots
+      .get(run.id)
+      ?.steps.some((step) => step.actor.kind === 'harness' && step.actor.what === 'merge') === true
+  );
+}
+
+/** Given by you or your session: not by an agent or a flow. */
+const givenByYou = (assigner: string): boolean =>
+  !assigner.startsWith('flow:') && parseAgentRef(assigner) === undefined;
 
 /** The flow runs the caller may see, with their steps. */
 async function visibleFacts(visible: Visible, facts: FlowFacts): Promise<FlowFacts> {

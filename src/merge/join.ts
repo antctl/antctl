@@ -9,7 +9,7 @@ import { keptWords } from '../worktrees/aside.js';
 import { joinCopies } from '../worktrees/copies.js';
 import { git, type GitEnv } from '../worktrees/git.js';
 import type { MergeResult } from './merge.js';
-import { toldOfConflict } from './state.js';
+import { fixedJobs, mergeStandsOf, toldOfConflict } from './state.js';
 
 interface WorktreeBody {
   path?: string;
@@ -46,6 +46,38 @@ export async function copyBase(
   }
   // None it grew from (its history was rewritten): the one the copy was made from.
   return bases[0];
+}
+
+/**
+ * The commit a task is joined from: `base`; or the commit of it joined before, so that only what is
+ * new goes in; or, for a fix, the commit of a job it fixes that is in the folder already, since
+ * joining that change again over the fix's edits of it would conflict.
+ */
+export async function joinBase(
+  ledger: Ledger,
+  task: string,
+  at: { git: GitEnv; repo: string; commit: string },
+  base: string,
+): Promise<string> {
+  const grewFrom = async (one: string, of: string): Promise<boolean> =>
+    (await git(at.git, at.repo, ['merge-base', '--is-ancestor', one, of])).code === 0;
+  const mergedOf = async (one: string): Promise<string | undefined> =>
+    (await mergeStandsOf(ledger, one))
+      ? (await ledger.history({ type: MERGE_EVENTS.merged }))
+          .map((row) => row.body as { task?: string; commit?: string })
+          .filter((body) => body.task === one)
+          .at(-1)?.commit
+      : undefined;
+  // Its own earlier join, unless the copy was brought up to date after it (`base` is newer then).
+  const own = await mergedOf(task);
+  if (own !== undefined && own !== at.commit) {
+    if ((await grewFrom(base, own)) && (await grewFrom(own, at.commit))) return own;
+  }
+  for (const first of await fixedJobs(ledger, task)) {
+    const merged = await mergedOf(first);
+    if (merged !== undefined && (await grewFrom(merged, at.commit))) return merged;
+  }
+  return base;
 }
 
 /** Joins the work of `task` into the project's folder. */

@@ -409,6 +409,9 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
     'backlog',
     'worktree',
     'reviews',
+    // The job this one fixes, and that it never starts on a used-up plan (P92).
+    'fixes',
+    'needs_room',
     'same_vendor',
     'fallback_any_vendor',
     'fallback',
@@ -508,7 +511,17 @@ const SCRUB_KEEPS: Readonly<Record<string, readonly string[]>> = {
   [DISK_EVENTS.wait]: ['task', 'budget', 'used', 'on'],
   [CREDENTIAL_EVENTS.wait]: ['task'],
   [DISK_EVENTS.notCopied]: ['task', 'run', 'project', 'budget'],
-  [MERGE_EVENTS.merged]: ['task', 'by', 'route', 'pr', 'commit', 'merged_as', 'main', 'method'],
+  [MERGE_EVENTS.merged]: [
+    'task',
+    'by',
+    'route',
+    'pr',
+    'commit',
+    'merged_as',
+    'reapplied_as',
+    'main',
+    'method',
+  ],
   [MERGE_EVENTS.refused]: ['task', 'target', 'by', 'commit', 'pr'],
   [MERGE_EVENTS.handed]: ['task', 'request'],
   [MERGE_EVENTS.conflict]: ['task', 'by', 'commit', 'main'],
@@ -4248,6 +4261,38 @@ export class Ledger {
       .prepare(`SELECT * FROM history WHERE type = ? AND json_extract(body, '$.task') = ? LIMIT 1`)
       .get(WORK_EVENTS.taskCreated, task);
     return raw ? toRow(raw) : undefined;
+  }
+
+  /** Every job that fixes another (P92): its id, the job it fixes and its state, oldest first. */
+  async taskFixes(): Promise<
+    { task: string; fixes: string; state: TaskState; blockedOn: BlockedOn | null }[]
+  > {
+    return this.db
+      .prepare(
+        `SELECT t.id AS task, json_extract(h.body, '$.fixes') AS fixes, t.state AS state,
+           t.blocked_on AS blocked_on
+         FROM history h JOIN tasks t ON t.id = json_extract(h.body, '$.task')
+         WHERE h.type = ? AND json_extract(h.body, '$.fixes') IS NOT NULL
+         ORDER BY t.id`,
+      )
+      .all(WORK_EVENTS.taskCreated)
+      .map((raw) => ({
+        task: String(raw.task),
+        fixes: String(raw.fixes),
+        state: String(raw.state) as TaskState,
+        blockedOn: blockedOn(raw.blocked_on),
+      }));
+  }
+
+  /** The jobs that review `task` (`--reviews`), newest first. */
+  async reviewsOf(task: string): Promise<string[]> {
+    return this.db
+      .prepare(
+        `SELECT json_extract(body, '$.task') AS task FROM history
+         WHERE type = ? AND json_extract(body, '$.reviews') = ? ORDER BY at DESC, seq DESC`,
+      )
+      .all(WORK_EVENTS.taskCreated, task)
+      .map((raw) => String(raw.task));
   }
 
   /**
@@ -11012,7 +11057,7 @@ export class Ledger {
       const takes = step.answers.length === 0 ? '"<your words>"' : `<${step.answers.join('|')}>`;
       return `flow ${run.flow} asks${does}${/[.!?]$/.test(does) ? '' : '.'} Answer with \`${COMMAND} answer ${run.id} ${takes}\`.`;
     }
-    return `flow ${run.flow} waits for you at ${step.id}${does}. Answer with \`${COMMAND} answer ${run.id} <${step.answers.join('|')}>\`.`;
+    return `flow ${run.flow} waits for you at ${step.id}${does}${/[.!?]$/.test(does) ? '' : '.'} Answer with \`${COMMAND} answer ${run.id} <${step.answers.join('|')}>\`.`;
   }
 
   /** Applies the engine's move after an entry's answer: enter, end or hold. Inside a write. */

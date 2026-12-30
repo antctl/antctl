@@ -86,6 +86,8 @@ export interface Row {
   flowGroup?: { name: string; count: number; items: string[] };
   /** The button that shows the hidden rows again. */
   section?: 'hidden';
+  /** The button: what among the hidden rows is still counted. */
+  owed?: { waits: number; decide: number };
   /** The button's rows are hidden: it draws as `▸ show`. */
   closed?: boolean;
   /** A line of words in the tree, not an agent. */
@@ -364,6 +366,7 @@ export function rowsOf(
       up: null,
       kids: 0,
       below: scope.tops.length,
+      owed: owedIn(full, scope.covered),
       folded: false,
       ...(!showHidden ? { closed: true } : {}),
     });
@@ -403,6 +406,15 @@ export function hiddenScope(
     (id) => ![...own].some(([other, ids]) => other !== id && ids.has(id)),
   );
   return { covered, tops };
+}
+
+/** What of the rows `ids` the counts still hold: waiting for you, and else to decide. */
+function owedIn(data: TreeData, ids: ReadonlySet<string>): { waits: number; decide: number } {
+  const hidden = data.nodes.filter((n) => ids.has(n.id));
+  return {
+    waits: hidden.filter(waitsNow).length,
+    decide: toDecideIn(data, ids),
+  };
 }
 
 /** The tree without the rows and roots in `gone`. */
@@ -639,6 +651,31 @@ export function lookOf(data: TreeData, row: Row): Look {
   }
 }
 
+/**
+ * How a state reads in the panel's head, each word said once: `word` before the name, `text` among
+ * the facts, and `whole` where one place says both.
+ */
+export function stateWords(look: { word: string; text: string }): {
+  word: string;
+  text: string;
+  whole: string;
+} {
+  const { word, text } = look;
+  const arrow = text.startsWith('→ ');
+  const bare = arrow ? text.slice(2) : text;
+  if (
+    word === '' ||
+    !(bare === word || bare.startsWith(`${word} `) || bare.startsWith(`${word},`))
+  ) {
+    return { word, text, whole: [word, text].filter((one) => one !== '').join(' ') };
+  }
+  // `→ done, checked` adds only `checked`; `waits for you` says the word itself.
+  if (arrow || bare === word) {
+    return { word, text: bare.slice(word.length).replace(/^,?\s*/, ''), whole: bare };
+  }
+  return { word: '', text: bare, whole: bare };
+}
+
 /** Who asked a question, in words: an agent, or a flow step with its flow (P40 point 5). */
 export function askerOf(data: TreeData, id: string): string {
   const node = data.nodes.find((n) => n.id === id);
@@ -767,9 +804,13 @@ export function questionWords(data: TreeData, question: { from: string; text: st
 export const withoutCommand = (text: string): string =>
   text.replace(/\s*Answer with `[^`]*`\.?\s*$/, '');
 
-/** The ended work under a root that waits for you to accept, retry or drop it. */
+/**
+ * The ended work among `ids` that is to be accepted, retried or dropped and isn't counted as waiting
+ * for you: an agent gave it, or you stopped it.
+ */
 export function toDecideIn(data: TreeData, ids: ReadonlySet<string>): number {
-  return data.toDecide.filter((one) => ids.has(one.task)).length;
+  return data.toDecide.filter((one) => ids.has(one.task) && nodeOf(data, one.task)?.yours !== true)
+    .length;
 }
 
 /** `1 to decide`. */
@@ -881,8 +922,10 @@ export function secondLine(data: TreeData, row: Row): string {
             ? `moved here by an answer after ${flow.after.step}`
             : `after ${flow.after.step}: ${flow.after.answer ?? '…'}`
       : null;
-  // The output preview goes last: it is what a narrow window cuts first (P43).
+  // The output preview goes last: it is what a narrow window cuts first (P43). Where the change is
+  // goes first: no window cuts it.
   return [
+    ...(n.standing === undefined ? [] : [n.standing]),
     when(),
     ...(n.toDecide ? [TO_DECIDE] : []),
     ...(n.failure == null ? [] : [n.failure]),
@@ -908,22 +951,23 @@ export interface HeaderFacts {
   working: number;
   /** Queued to run, not started. */
   queued: number;
-  /** Live waits on you: questions to you, `you` steps, held runs. */
+  /** What waits on you: questions to you, `you` steps, held runs, and ended jobs of yours. */
   waiting: number;
   tokens: number;
 }
 
-/** A live wait on you: a question to you, a `you` step, or a held flow run. */
+/** A wait on you: a question to you, a `you` step, a held flow run, or an ended job of yours. */
 function waitsNow(n: TreeNode): boolean {
   // A flow run's row repeats its steps' state (P40): a run counts only when it is held itself.
   return (
-    n.waitsForYou && (n.kind !== 'flow-run' || n.flow?.waitingFor?.startsWith('held') === true)
+    n.yours === true ||
+    (n.waitsForYou && (n.kind !== 'flow-run' || n.flow?.waitingFor?.startsWith('held') === true))
   );
 }
 
 /**
  * What the header counts (P41 point 1), over every row, hidden ones too: what runs, what is queued,
- * and what waits on you. Ended work waiting for a decision is not a live wait.
+ * and what waits on you, ended jobs of yours included.
  */
 export function headerFacts(data: TreeData): HeaderFacts {
   // A flow run's row repeats its steps' state and tokens (P40): only agents and steps count.
@@ -999,7 +1043,9 @@ export function headerLine(
   const fresh = data.nodes.length === 0;
   const rightSide = (gone: number): Line => {
     const queued = f.queued > 0 && gone < 7 ? ` · ${f.queued} queued` : '';
-    const answer = f.waiting > 0 && gone < 5 ? ' · answer in the session named on each' : '';
+    // Only a question is answered in a session; an ended job shows its command.
+    const asked = data.nodes.some((n) => n.waitsForYou);
+    const answer = asked && gone < 5 ? ' · answer in the session named on each' : '';
     // After `stop --all` nothing starts, the helper on or off: resuming comes first.
     const warning: Line = stopped
       ? [
@@ -1106,14 +1152,12 @@ export function nextWaiting(
   pages: number,
   after = '',
 ): Jump | undefined {
-  const find = (hidden: boolean) => {
-    const all = rowsOf(data, new Set(), hide, hidden);
-    const from = all.findIndex((r) => r.id === after);
-    const waits = (r: Row): boolean => r.node !== undefined && waitsNow(r.node);
-    const row = all.find((r, i) => i > from && waits(r)) ?? all.find(waits);
-    return row && { all, row, hidden };
-  };
-  const found = find(showHidden) ?? find(true);
+  // Hidden rows are looked at in their place too: the header counts them.
+  const all = rowsOf(data, new Set(), hide, true);
+  const from = all.findIndex((r) => r.id === after);
+  const waits = (r: Row): boolean => r.node !== undefined && waitsNow(r.node);
+  const row = all.find((r, i) => i > from && waits(r)) ?? all.find(waits);
+  const found = row && { all, row, hidden: showHidden || row.hidden === true };
   if (!found) return undefined;
   const byId = new Map(found.all.map((r) => [r.id, r]));
   const opened: string[] = [];

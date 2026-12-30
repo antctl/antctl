@@ -71,7 +71,7 @@ const DAEMON_PING_MS = 1_000;
 /** A subscription's answer may come this long after the time asked for. */
 const DAEMON_SLACK_MS = 10_000;
 
-interface WaitOptions {
+export interface WaitOptions {
   timeout?: string;
   every?: string;
   full?: boolean;
@@ -303,7 +303,7 @@ function shortOutputs(task: TaskResult): { name: string; where: string; next: st
   const short = shortId(task.task);
   const out: { name: string; where: string; next: string }[] = [];
   const onBranch = task.commit
-    ? `on branch ${task.commit.branch}, ${task.merge === 'merged' ? 'merged into your folder' : 'not in your folder yet'}`
+    ? `on branch ${task.commit.branch}, ${task.merged ? 'merged into your folder' : task.commit.part ? 'only a part in your folder' : 'not in your folder yet'}`
     : '';
   for (const output of task.outputs) {
     // The worktree, branch and commit entries repeat each other; the commit is one entry below.
@@ -350,6 +350,10 @@ function shortTask(task: TaskResult): Record<string, unknown> {
       why: task.checked.why,
     },
     merged: task.merged,
+    fixes: task.fixes,
+    fixedBy: task.fixedBy,
+    noChangeFix: task.noChangeFix,
+    sendBack: task.sendBack,
     undo: task.undo,
     verdict: task.verdict,
     findings: task.findings,
@@ -610,6 +614,10 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
     unhook?.();
   }
 }
+
+/** What `wait <task>` does, for a command that waits for a job it has just given out. */
+export const waitForTask: (ctx: Context, target: string, options: WaitOptions) => Promise<void> =
+  run;
 
 /** `--end-turn` (P57): the calling run rests until one of its helpers has news. */
 async function endTurn(ctx: Context, given: string): Promise<void> {

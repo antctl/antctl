@@ -8,7 +8,7 @@
 // done); then one line counting the other rows. Nothing since the cursor is "nothing new". What a
 // run's lane may not see is counted as hidden (ADR-0018).
 import { firstLine, commandFor, itemText, standingOf, taskMerged } from '../cli/inbox.js';
-import { mergeLookup } from '../merge/state.js';
+import { mergeStandings } from '../merge/state.js';
 import { shortId } from '../cli/ids.js';
 import {
   DESK_EVENTS,
@@ -178,7 +178,7 @@ export async function sinceYouLooked(
     if (await visible.hide(project)) continue;
     list.push(`- ${line.replace(/ {2,}/g, ' ')}`);
   }
-  const merges = mergeLookup(ledger);
+  const merges = mergeStandings(ledger);
   // Your items raised since, still waiting, in the inbox's order: urgent first, then by time.
   // Skip plain `done` reports/notices that are already listed under Finished (matches the list of what waits for you, R06 M4).
   for (const item of await ledger.inbox('you')) {
@@ -199,7 +199,7 @@ export async function sinceYouLooked(
     }
     const what = item.kind === 'request' ? 'request' : item.kind;
     since.needsYou.push(
-      `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item, undefined, { merges }))}; ${await commandFor(ledger, item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id, merges)))}`,
+      `- ${what} ${shortId(item.request ?? item.id)} (${item.priority}) from ${item.sender}: ${clip(await itemText(ledger, item, undefined, { merges }))}; ${await commandFor(ledger, item, taskRow?.state, taskRow?.state === 'done' && (await taskMerged(ledger, taskRow.id, merges)), undefined, merges)}`,
     );
   }
   if (paused.size > 0) {

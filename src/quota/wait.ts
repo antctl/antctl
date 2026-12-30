@@ -70,7 +70,9 @@ function comesBack(facts: PickFacts, request: PickRequest, name: string): boolea
     review && !review.sameVendor && request.namedLane !== true
       ? [review, { ...review, sameVendor: true }]
       : [review];
-  return reviews.some((one) => !unusable(open, { ...request, low: false, review: one }, name, cap));
+  return reviews.some(
+    (one) => !unusable(open, { ...request, low: false, needsRoom: false, review: one }, name, cap),
+  );
 }
 
 /** What the wait's row keeps about the plan of `lane`: its pool, window and reset. */

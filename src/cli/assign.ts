@@ -607,7 +607,9 @@ export async function assignWith(
   };
   // With a brief file, its Task part counts; it is checked once the file is read.
   const fromFile = options.briefFile !== undefined && options.task === undefined;
-  if (!inGoal && options.task === undefined && !mayBeJob && !fromFile) needsTask();
+  // A review with no text is named after what it reviews.
+  const reviewing = options.reviews !== undefined;
+  if (!inGoal && options.task === undefined && !mayBeJob && !fromFile && !reviewing) needsTask();
   const notes: string[] = [];
   // The folder to open the UI for, when this session starts work and no UI is open for its project (P46 point 5).
   let uiFolder: UiOpen | undefined;
@@ -665,7 +667,7 @@ export async function assignWith(
       }
       if (mayBeJob && found === undefined) {
         if (isPerson(assign.agents, person!)) {
-          if (!fromFile) needsTask();
+          if (!fromFile && !reviewing) needsTask();
         } else {
           // One word close to a person's name is a typo of it, not a job.
           if (!/\s/.test(person!.trim())) {
@@ -774,7 +776,8 @@ export async function assignWith(
         await pokeDaemon(ledger);
         return moved;
       }
-      if (options.bare && options.lane === undefined) {
+      // A review's model is picked from its list when none is named.
+      if (options.bare && options.lane === undefined && !reviewing) {
         throw new UsageError('a task given to a model directly needs the model', {
           fix: 'give --lane <lane>',
         });
@@ -1148,7 +1151,7 @@ export const assignCommand: CommandSpec = {
 export function configureAssign(command: Command): void {
   command
     .argument('[person-or-job]', 'the person who gets it, or the job itself in plain words')
-    .option('--bare', 'give it to a model directly, with no person (needs --lane)')
+    .option('--bare', 'give it to a model directly, with no person (needs --lane, or --reviews)')
     .option('--goal <id>', 'the goal the new task is in (none: a one-time job of its own)')
     .option('--part-of <task>', 'the task (your own) the new task is part of; its goal')
     .option(
@@ -1222,7 +1225,7 @@ export function configureAssign(command: Command): void {
     )
     .option(
       '--reviews <task>',
-      "the task it reviews: its model is picked from the review's list (another company's first)",
+      "the task it reviews: its model is picked from the review's list (another company's first); --task may be left out",
     )
     .option(
       '--review <who>',

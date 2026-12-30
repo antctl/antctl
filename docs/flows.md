@@ -122,7 +122,7 @@ A flow with errors does not start: `flow start` shows the first three with their
 
 At a step that waits for you, `antctl wait` and the UI show what there is to judge: the texts the step gets, and `antctl diff <run>` for the changes. A long text is cut at 40 lines, with the command that prints all of it.
 
-`antctl diff <run>` leaves out binary files, large files, those past the first 200 and files that were already changed before the run started, and names them. After the run has ended it compares with your folder as it is now, so your later edits show too. In a folder without git it shows what antctl recorded for the run's agents.
+`antctl diff <run>` leaves out binary files, large files, those past the first 200 and files that were already changed before the run started, and names them. A file changed before the start is named only when the run is on record as having touched it. When a command of the run left no record, one line gives the count of the others, since it may have changed them; `--json` has their names in `before`. After the run has ended it compares with your folder as it is now, so your later edits show too. In a folder without git it shows what antctl recorded for the run's agents.
 
 Files a run leaves behind (long outputs and what its commands printed) are deleted 30 days after it ended. `flow_files_days` under `[disk]` in `antctl.toml` changes that.
 

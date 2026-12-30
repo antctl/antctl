@@ -81,6 +81,8 @@ const page = `${[
     '- `--set <blank>=<text>` answers one of its questions.',
     '- `--name <part>=<name>` gives a part another name.',
   ].join('\n'),
+  `${PRODUCT_NAME} picks models whose plan isn't used up, a used-up one only when no other fits. \`show\` and \`use\` say how full each model's plan is.`,
+  `To have one finished job reviewed you need no setup: \`${COMMAND} second-opinion <task>\` ([the guide](${GUIDES['second-opinion']}#for-one-job)).`,
   ...setups.map(section),
 ].join('\n\n')}\n`;
 

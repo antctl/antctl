@@ -13,6 +13,7 @@ import { projectRepo } from '../host-api/requests.js';
 import { WORKTREE_EVENTS, type HistoryRow, type Ledger, type TaskRow } from '../ledger/ledger.js';
 import type { Visible } from '../ledger/visible.js';
 import { copyBase } from '../merge/join.js';
+import { fixedJobs } from '../merge/state.js';
 import { git, gitWhy, type GitEnv } from '../worktrees/git.js';
 import { ownWrote, writesOfRuns } from './outputs.js';
 
@@ -192,11 +193,19 @@ async function startOf(
   const fromCopy = copied ? await fullCommit(deps.git, repo, copied) : undefined;
   if (fromCopy && fromCopy !== sha) return { base: fromCopy, ...(branch ? { branch } : {}) };
 
+  // A fix holds the change of the jobs it fixes, so that isn't left out.
+  const fixed = new Set(await fixedJobs(deps.ledger, task));
   for (const row of rows) {
     let base = row.base ? await fullCommit(deps.git, repo, row.base) : undefined;
     if (!base || base === sha || !(await ancestor(base, sha))) continue;
-    // A copy taken over: what an earlier task handed in there isn't this task's change.
-    for (const other of row.earlier) {
+    // A copy taken over: what an earlier task handed in there isn't this task's change. An earlier
+    // fix may have had a copy of its own, made from the job it fixed: that one is left out too.
+    const others = new Set(row.earlier);
+    for (const one of row.earlier) {
+      for (const before of await fixedJobs(deps.ledger, one)) others.add(before);
+    }
+    for (const other of others) {
+      if (fixed.has(other) || other === task) continue;
       const theirs = (await handedIn(deps.ledger, other))?.sha;
       const full = theirs ? await fullCommit(deps.git, repo, theirs) : undefined;
       if (full && full !== sha && (await ancestor(base, full)) && (await ancestor(full, sha))) {
@@ -251,6 +260,26 @@ interface ChangeBody {
   content: string | null;
   previous: string | null;
   store?: { before: string | null | false; after: string | null | false };
+}
+
+/** True when the recorded changes, oldest first, leave every file as it was before them. */
+export function leftAsItWas(changes: readonly HistoryRow[]): boolean {
+  const version = (body: ChangeBody, side: 'before' | 'after'): string | null | false => {
+    if (body.change === (side === 'before' ? 'created' : 'deleted')) return null;
+    if (body.store) return body.store[side];
+    // With no hash nobody can tell whether it is the same.
+    return (side === 'before' ? body.previous : body.content) ?? false;
+  };
+  const net = new Map<string, { was: string | null | false; now: string | null | false }>();
+  for (const row of changes) {
+    const body = row.body as ChangeBody;
+    const seen = net.get(body.path);
+    net.set(body.path, {
+      was: seen ? seen.was : version(body, 'before'),
+      now: version(body, 'after'),
+    });
+  }
+  return [...net.values()].every((one) => one.was !== false && one.was === one.now);
 }
 
 /**
@@ -337,11 +366,10 @@ export async function cardFiles(deps: ChangeDeps, task: TaskRow): Promise<CardFi
   return { changed: await changedFiles(deps, task, runs, written), outside: [...outside.values()] };
 }
 
-/** True only when the file is surely not there any more. */
+/** True only when there is surely no file there: it is gone, or is a folder. */
 function gone(file: string): boolean {
   try {
-    statSync(file);
-    return false;
+    return statSync(file).isDirectory();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return code === 'ENOENT' || code === 'ENOTDIR';

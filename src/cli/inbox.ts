@@ -15,7 +15,12 @@ import {
   type TaskChoice,
 } from '../ledger/ledger.js';
 import { projectOfItem, visibleFor } from '../ledger/visible.js';
-import { mergeLookup, mergeStateOf, type MergeLookup } from '../merge/state.js';
+import {
+  fixCommands,
+  mergeStandings,
+  type Standing as Merge,
+  type StandingLookup,
+} from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.js';
 import { askedById, askedOf } from './asked.js';
@@ -43,7 +48,7 @@ export async function itemText(
   ledger: Ledger,
   item: InboxItem,
   rules: Pick<Settings, 'runs' | 'scorecard'> = DEFAULT_SETTINGS,
-  options: { commands?: boolean; merges?: MergeLookup } = {},
+  options: { commands?: boolean; merges?: StandingLookup } = {},
 ): Promise<string> {
   if (item.request !== null && (item.kind === 'request' || item.kind === 'answer')) {
     const request = await ledger.request(item.request);
@@ -106,8 +111,10 @@ export async function itemText(
         const commit = text('commit').slice(0, 12);
         const main = text('main') || 'main';
         // The merge may have been undone since (P30 point 2): the notice says what is true now.
-        const stateOf = options.merges ?? ((task: string) => mergeStateOf(ledger, task));
-        if (item.task !== null && (await stateOf(item.task)) === 'undone') {
+        const merges = options.merges ?? mergeStandings(ledger);
+        const now = item.task === null ? undefined : await merges(item.task);
+        // One whose fix was merged since is back in.
+        if (now?.state === 'undone' && now.fixedBy?.state !== 'merged') {
           return `merge undone: ${commit || 'the commit'} is out of ${main} again`;
         }
         return `merged ${commit || 'commit'} into ${main}`;
@@ -124,14 +131,15 @@ export async function itemText(
 
 /**
  * True when `task`'s work is merged now: a merge row for it that no later undo follows (P19
- * point 4), so a screen doesn't offer to merge what's merged.
+ * point 4), or for its fix's, so a screen doesn't offer to merge what's merged.
  */
 export async function taskMerged(
   ledger: Ledger,
   task: string,
-  merges?: MergeLookup,
+  merges: StandingLookup = mergeStandings(ledger),
 ): Promise<boolean> {
-  return (await (merges ? merges(task) : mergeStateOf(ledger, task))) === 'merged';
+  const { state, fixedBy } = await merges(task);
+  return state === 'merged' || fixedBy?.state === 'merged';
 }
 
 /**
@@ -152,7 +160,7 @@ export async function standingOf(
   ledger: Ledger,
   item: InboxItem,
   /** The merge states, when the caller goes through a list of items. */
-  merges?: MergeLookup,
+  merges?: StandingLookup,
 ): Promise<Standing> {
   if (item.kind === 'request') {
     const request = item.request === null ? undefined : await ledger.request(item.request);
@@ -185,7 +193,7 @@ export async function inboxStandings(
   ledger: Ledger,
   items?: readonly InboxItem[],
 ): Promise<{ item: InboxItem; standing: Standing }[]> {
-  const merges = mergeLookup(ledger);
+  const merges = mergeStandings(ledger);
   const out: { item: InboxItem; standing: Standing }[] = [];
   for (const item of items ?? (await ledger.inbox('you'))) {
     out.push({ item, standing: await standingOf(ledger, item, merges) });
@@ -208,13 +216,15 @@ export function countStandings(items: readonly { standing: Standing }[]): {
 
 /**
  * How to act on an item, tailored to the task's actual state (R06 M3); `merged` is true when its
- * task's work is merged already, which leaves out the merge (P19 point 4).
+ * task's work is merged already, which leaves out the merge (P19 point 4); with `fixedBy`, the job
+ * that fixes its task, the merge offered is that one's.
  */
 export function howToAnswer(
   item: InboxItem,
   taskState?: string,
   merged = false,
   hasWork = true,
+  fixedBy?: Merge['fixedBy'],
 ): string {
   const id = shortId(item.id);
   if (item.kind === 'request' && item.request !== null) {
@@ -244,6 +254,16 @@ export function howToAnswer(
     if (taskState === 'done' && merged) {
       return `${COMMAND} diff ${shortId(item.task)}, or ${COMMAND} inbox dismiss ${id}`;
     }
+    if (taskState === 'done' && fixedBy) {
+      const by = shortId(fixedBy.task);
+      const { go, drop } = fixCommands(fixedBy);
+      const next = fixedBy.done
+        ? `${COMMAND} diff ${by} / ${COMMAND} merge ${by}`
+        : fixedBy.needs
+          ? `${go}${drop ? ` or ${drop}` : ''}`
+          : `${COMMAND} wait ${by}`;
+      return `${next}, or ${COMMAND} inbox dismiss ${id}`;
+    }
     if (taskState === 'done') {
       return `${COMMAND} diff ${shortId(item.task)} / ${COMMAND} merge ${shortId(item.task)}, or ${COMMAND} inbox dismiss ${id}`;
     }
@@ -258,12 +278,15 @@ export async function commandFor(
   taskState?: string,
   merged?: boolean,
   hasWork?: boolean,
+  merges: StandingLookup = mergeStandings(ledger),
 ): Promise<string> {
   if (item.kind === 'request' && item.request !== null) {
     const asked = await askedById(ledger, item.request);
     if (asked) return asked.commands.join(', or ');
   }
-  return howToAnswer(item, taskState, merged, hasWork);
+  const fixedBy =
+    taskState === 'done' && item.task !== null ? (await merges(item.task)).fixedBy : undefined;
+  return howToAnswer(item, taskState, merged, hasWork, fixedBy);
 }
 
 /**
@@ -401,7 +424,7 @@ async function list(ctx: Context): Promise<void> {
       if (!(await visible.hide(project))) items.push(item);
     }
     const shown = [];
-    const merges = mergeLookup(ledger);
+    const merges = mergeStandings(ledger);
     for (const { item, folded } of await foldItems(ledger, items)) {
       // A merge answered the report and notices of its task: they're cleared (P30 point 2).
       const standing = recipient === 'you' ? await standingOf(ledger, item, merges) : 'needs-you';
@@ -430,6 +453,7 @@ async function list(ctx: Context): Promise<void> {
                 ? true
                 : (await (await import('../host-api/handed-in.js')).handedIn(ledger, item.task)) !==
                     undefined,
+              merges,
             );
       // A finished item shows where its task ended, not a blocked note from earlier.
       if (standing === 'finished' && item.task !== null && taskState !== undefined) {

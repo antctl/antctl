@@ -22,12 +22,14 @@ In a folder where nothing has run yet, the UI says how to begin and which of you
 
 Under each session the work is in groups, in this order:
 
-- `waits for you`: a live agent is waiting for an answer from you.
+- `waits for you`: questions a live agent asks you, and ended jobs that are yours to decide: stopped short, blocked or waiting for a review.
 - `working now`: what runs or is queued.
 - `on, nothing to do`: agents that [stay on](commands.md#agents-that-stay-on) and wait or sleep. Nothing runs for them. Select one to read its whole conversation.
-- `done`: everything that ended, failed and stopped included. Work that waits for your accept, retry or drop is marked `to decide`.
+- `done`: everything else that ended, failed and stopped included. Jobs you stopped yourself, or that an agent decides, are marked `to decide`.
 
 Flow runs show their steps, one row per step.
+
+A done job whose work is in a copy says so on its row: `not in your folder yet`, `merged`, `undone`, or `only a part merged` when it committed again after its merge. One that is [sent back](guides/review-with-another-model.md#send-it-back) says `being fixed by <id>`, `fixed by <id>`, then `merged with <id>`, or that its fix stopped short or waits for an answer.
 
 Each row has two lines. The first starts with a state icon:
 
@@ -46,7 +48,7 @@ At the end of an ended row's first line you see how it ended, for instance `→ 
 
 The second line is dim: the time span, why it failed if it did, what started it, and more. A task that only your cap on a model holds back reads `waits: capped by you`, with the command that lifts it.
 
-**The right side** shows the selected agent, step or run. For something that waits for you it says why, what is asked, and in which session to answer. An agent reads like a chat, while it works and after: what it says in full, and the tools it used between two messages as one line with their count:
+**The right side** shows the selected agent, step or run. For something that waits for you it says why, what is asked, and in which session to answer. For a job to decide it shows the command to go on with, ready to copy: `antctl merge <id>`, or `antctl task <id> retry`, `accept`, `fail` or `drop`. A question shows none: it is answered in the session. An agent reads like a chat, while it works and after: what it says in full, and the tools it used between two messages as one line with their count:
 
 ```
 The tests need a small change first.
@@ -72,7 +74,7 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `pgup` `pgdn` | Page the tree. In the full-size view, scroll it.                           |
 | `[` `]`       | Scroll the right side. The mouse wheel works there too.                    |
 | `home` `end`  | The first and the last row (`g` and `G` do the same).                      |
-| `x`           | Hide the row and everything under it. Only the view changes.               |
+| `x`           | Hide the row and everything under it. What is open there still counts.     |
 | `X`           | Show or hide the hidden items.                                             |
 | `tab`         | Open Setup, and go back. A click on `[ Setup ]` opens it too.              |
 | `f`           | Open `Suggest flows` on Setup.                                             |
@@ -80,6 +82,8 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `q`           | Close the UI. The work goes on.                                            |
 
 In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all. A click on a key in the bar does the same as pressing it, on Setup too.
+
+When hidden rows have something open, the button says so: `show 2 hidden, 1 waits for you, 1 to decide`.
 
 A click selects a row. A click on an arrow or a group row folds it. Older sessions show 10 at a time under a row `show 10 more`.
 
@@ -118,7 +122,7 @@ Setup is a second screen, for looking at what you have set up. Open it with `tab
 - **Runs by itself:** jobs that start on a schedule or on an event, the next one first. The group shows only when there is one.
 - **Agents:** the model with how much of its plan is used, what takes over when that plan is empty, where it works, its limits, how often it was used, its rules, what it can do, and the flows that use it.
 - **Flows:** every step in order, who does it, and where it can go back or end. Click a step to see what it is told, what it gets and gives, and what happens when it takes too long.
-- **Jobs:** how a job starts, its model, where it works and who it reports to.
+- **Standing jobs:** jobs that start by themselves or that you keep. Each shows how it starts, its model, where it works and who it reports to.
 - **Models and plans:** how much of each plan is used, and who uses which model.
 
 Agents and jobs that work only in other projects are behind `▸ N more in other projects` at the end of their group.

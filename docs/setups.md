@@ -16,6 +16,10 @@ Options of `show` and `use`:
 - `--set <blank>=<text>` answers one of its questions.
 - `--name <part>=<name>` gives a part another name.
 
+antctl picks models whose plan isn't used up, a used-up one only when no other fits. `show` and `use` say how full each model's plan is.
+
+To have one finished job reviewed you need no setup: `antctl second-opinion <task>` ([the guide](guides/review-with-another-model.md#for-one-job)).
+
 ## nightly-check
 
 Runs your tests on a schedule and writes a short note for the morning.

@@ -4,7 +4,7 @@ import { UsageError } from '../errors.js';
 import type { SetupTable } from '../example/manifest.js';
 import { capAllows, capOf, capWhy, capWords } from '../lanes/caps.js';
 import type { Lane } from '../lanes/lanes-file.js';
-import { TIER_RANK, type PickFacts } from '../lanes/pick.js';
+import { planFull, planUse, TIER_RANK, type PickFacts } from '../lanes/pick.js';
 import { COMMAND } from '../name.js';
 
 export interface Missing {
@@ -59,13 +59,21 @@ function onlyCapped(facts: PickFacts, name: string, lane: Lane): boolean {
   return ready && pool !== 'out' && pool !== 'probing';
 }
 
-/** The ready lanes a slot may be given by itself, best first. */
+/** How full the plan of `name` is, as a setup says it beside the model. */
+export function planWords(facts: PickFacts, name: string): string {
+  return planFull(facts, name) ? 'its plan is used up' : planUse(facts, name);
+}
+
+/** The ready lanes a slot may be given by itself, best first; a used-up plan puts one last. */
 function inOrder(facts: PickFacts, slot: Slot): [string, Lane][] {
   return Object.entries(facts.lanes.lanes)
     .filter(([name, lane]) => notReady(facts, name) === undefined && tierFits(lane, slot))
     .sort(
       // The sort is stable, so equals keep the file's order.
-      ([, a], [, b]) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || a.weight - b.weight,
+      ([x, a], [y, b]) =>
+        Number(planFull(facts, x)) - Number(planFull(facts, y)) ||
+        TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
+        a.weight - b.weight,
     );
 }
 
@@ -110,15 +118,22 @@ export function pickModels(facts: PickFacts, slots: Slots, named: Record<string,
     });
   });
 
-  // Depth first, in the order above: the first way that fills the most slots wins.
+  // Depth first, in the order above: the first way that fills the most slots wins, and among those
+  // the one that takes the fewest used-up plans by itself.
+  let bestFull = Infinity;
   let best = new Map<string, [string, Lane]>();
   const taken = new Map<string, [string, Lane]>();
   const chosen = new Map<string, Lane>();
   const search = (at: number): void => {
-    if (taken.size + names.length - at <= best.size) return;
+    const most = taken.size + names.length - at;
+    const full = [...taken].filter(
+      ([slot, [name]]) => !Object.hasOwn(named, slot) && planFull(facts, name),
+    ).length;
+    if (most < best.size || (most === best.size && full >= bestFull)) return;
     const slot = names[at];
     if (slot === undefined) {
       best = new Map(taken);
+      bestFull = full;
       return;
     }
     let placed = false;

@@ -339,7 +339,12 @@ const arrowOf = (row: Row): string => (row.kids > 0 ? (row.folded ? '▸' : '▾
 function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
   const look = lookOf(data, row);
   if (row.section === 'hidden') {
-    const label = `${row.closed ? '▸ show' : '▾ hide'} ${row.below} hidden`;
+    const { waits, decide } = row.owed ?? { waits: 0, decide: 0 };
+    const owed = [
+      ...(waits > 0 ? [waitsText(waits)] : []),
+      ...(decide > 0 ? [decideText(decide)] : []),
+    ].map((one) => `, ${one}`);
+    const label = `${row.closed ? '▸ show' : '▾ hide'} ${row.below} hidden${owed.join('')}`;
     return [ruleLine([{ t: label, tone: 'accent', bold: true }], width, { center: true })];
   }
   if (row.note !== undefined) return [fitLine([{ t: `   ${row.note}`, tone: 'dim' }], width)];
@@ -454,12 +459,13 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
     ];
   }
   const first = firstLine(data, row, c, width);
+  const said = [secondLine(data, row), ...(first.noId ? [shortId(row.node!.id)] : [])].join(' · ');
+  // Where the change is stands out from the rest of the line.
+  const standing = row.node!.standing ?? '';
   const second: Line = [
     { t: ' '.repeat(row.depth * 2 + 4) },
-    {
-      t: [secondLine(data, row), ...(first.noId ? [shortId(row.node!.id)] : [])].join(' · '),
-      tone: 'dim',
-    },
+    ...(standing === '' ? [] : [{ t: standing, tone: 'text' as const }]),
+    { t: said.slice(standing.length), tone: 'dim' },
   ];
   return [first.line, fitLine(second, width)];
 }

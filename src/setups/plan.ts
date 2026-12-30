@@ -20,6 +20,7 @@ import type { Ledger } from '../ledger/ledger.js';
 import { projectOfFolder } from '../sync/proposals.js';
 import { fillSetup, partNames, usesProject, type PartNames } from './fill.js';
 import { setupFit } from './fit.js';
+import { planWords } from './pick.js';
 import type { Setup } from './read.js';
 import { folderWithin } from '../files/folders.js';
 
@@ -143,6 +144,8 @@ export interface SetupPlan {
   /** Blanks that take their default. */
   defaults: { name: string; value: string }[];
   models: Record<string, string>;
+  /** How full the plan of each filled slot's model is, in words. */
+  planUse: Record<string, string>;
   fleet: FleetFile;
   parts: SetupPart[];
   start: string;
@@ -412,6 +415,9 @@ export async function planSetup(
     open,
     defaults,
     models: fit.models,
+    planUse: Object.fromEntries(
+      Object.entries(fit.models).map(([slot, lane]) => [slot, planWords(place.facts, lane)]),
+    ),
     fleet,
     parts: partsOf(setup, fleet, marked),
     start,

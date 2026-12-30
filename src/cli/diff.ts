@@ -105,6 +105,13 @@ function remarks(out: RunChange): string[] {
     const part = out.files.some((one) => one.path === files[0]!.path);
     return `${part ? 'shown in part' : 'not shown'}: ${named.join(', ')}${more} (${why})`;
   });
+  const old = out.before.length;
+  if (old > 0) {
+    const [files, them] = old === 1 ? ['file was', 'it'] : ['files were', 'them'];
+    lines.push(
+      `${old} more ${files} changed before the flow started; a command of it may have changed ${them} too`,
+    );
+  }
   for (const { step, task } of out.notJoined) {
     lines.push(
       `not in your folder: step ${step} worked in a copy; ${COMMAND} diff ${shortId(task)} shows it`,
@@ -124,8 +131,8 @@ function remarks(out: RunChange): string[] {
 /** Prints a flow run's change: the diff alone on stdout, so it can be piped. */
 function writeFlowDiff(ctx: Context, out: Awaited<ReturnType<typeof flowDiff>>): void {
   if (ctx.json) {
-    const { kind, flowRun, project, files, diff, notShown, notJoined, ended } = out;
-    const all = { kind, flowRun, project, files, diff, notShown, notJoined, ended };
+    const { kind, flowRun, project, files, diff, notShown, before, notJoined, ended } = out;
+    const all = { kind, flowRun, project, files, diff, notShown, before, notJoined, ended };
     ctx.io.stdout(`${JSON.stringify(all, null, 2)}\n`);
     return;
   }
