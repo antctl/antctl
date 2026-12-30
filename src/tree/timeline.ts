@@ -5,6 +5,7 @@
 import type { FlowSnapshot } from '../flows/engine.js';
 import { givenAt, type StepGiven } from '../flows/step-gets.js';
 import type { FlowEntryRow, Ledger, RequestRow } from '../ledger/ledger.js';
+import { planOf } from '../flows/script/plan-changed.js';
 import type { TreeNode } from './build.js';
 import { previewLine, stepLabel } from './flow-rows.js';
 
@@ -54,6 +55,8 @@ export interface Timeline {
   stepOutput: string | null;
   /** A `you` step that waits for an answer: what it gets to judge; else null. */
   given: StepGiven | null;
+  /** A script's run whose plan was changed: what that did to its steps, and the command to see it. */
+  plan?: { text: string; command: string };
 }
 
 function viaOf(
@@ -73,8 +76,9 @@ const askOf = (request: RequestRow, dir: 'asked' | 'got', other: string | null):
   other,
   question: request.question,
   asked: request.createdAt,
-  answer: request.answer,
-  answered: request.answer === null ? null : request.updatedAt,
+  // One that was settled another way, as by the merge it asked for, is open no more.
+  answer: request.answer ?? (request.state === 'open' ? null : 'no longer asked'),
+  answered: request.state === 'open' ? null : request.updatedAt,
   by: request.answeredBy,
 });
 
@@ -114,7 +118,13 @@ export async function readTimeline(
   }
   const run = node.flow?.run;
   if (run === undefined) return out;
-  if (node.kind === 'flow-run') out.input = (await ledger.flowRun(run))?.input ?? null;
+  if (node.kind === 'flow-run') {
+    const at = await ledger.flowRun(run);
+    out.input = at?.input ?? null;
+    const script = at?.driver === 'script' ? await ledger.scriptState(run) : undefined;
+    const plan = script === undefined ? undefined : await planOf(ledger, script);
+    if (plan) out.plan = { text: plan.text, command: plan.fields.command };
+  }
   const entries = await ledger.flowEntriesOf([run]);
   const outputs = await ledger.flowOutputsOf([run], 400);
   // A command step's own output, whole; a held run's is its latest step's, shown by its end.

@@ -1056,7 +1056,7 @@ export const CHOICES_IN: Partial<Record<TaskState, readonly TaskChoice[]>> = {
 const DROP_IN: readonly TaskState[] = ['queued', 'waiting-quota'];
 
 /** The decisions a task in `state` takes. */
-function choicesNow(state: TaskState): readonly TaskChoice[] {
+export function choicesNow(state: TaskState): readonly TaskChoice[] {
   return CHOICES_IN[state] ?? (DROP_IN.includes(state) ? ['drop'] : []);
 }
 

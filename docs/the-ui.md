@@ -6,7 +6,7 @@ antctl
 
 The antctl UI shows, in a terminal, what all your coding agents are doing: Claude Code, Codex, Antigravity CLI, OpenCode and [any you added](guides/add-your-own-agent-tool.md), in one tree. `antctl` with no command opens it. `antctl ui [folder]` opens it for another folder. The UI works in any terminal. Open it in a terminal window of its own, such as a second PowerShell window, next to your agent session.
 
-The UI is for watching. It starts nothing. Closing it stops nothing, and opening it again shows everything as it is. The window must be at least 60 columns wide and 12 rows high.
+The UI is for watching, and for finishing what a job left: merge it, look at its change, open its files, try it again or drop it. You give jobs and answer questions in your session. Closing the UI stops nothing, and opening it again shows everything as it is. The window must be at least 60 columns wide and 12 rows high.
 
 ![The antctl UI: a flow of five steps on the left, and on the right what the reviewer said](https://antctl.com/assets/ui.png)
 
@@ -71,6 +71,11 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `w`           | Go to the next thing that waits for you. A click on `N wait for you` too.  |
 | `t`           | Open or close every count of tool uses.                                    |
 | `s`           | Stop the agent, or the flow run, and everything under it. It asks first.   |
+| `m`           | Put a finished change in your folder, as `antctl merge` does. It asks first. |
+| `v`           | See what the job or the flow changed. `v` or `esc` goes back.              |
+| `o`           | Open a file the job made or changed in its usual program.                  |
+| `r`           | Try a job again that stopped short, with the same model. It asks first.    |
+| `d`           | Drop a job that stopped short or has not started. It asks first.           |
 | `pgup` `pgdn` | Page the tree. In the full-size view, scroll it.                           |
 | `[` `]`       | Scroll the right side. The mouse wheel works there too.                    |
 | `home` `end`  | The first and the last row (`g` and `G` do the same).                      |
@@ -80,6 +85,8 @@ A command step shows its command and what it prints while it runs. Press `enter`
 | `f`           | Open `Suggest flows` on Setup.                                             |
 | `?`           | Show the icons and keys. The arrows, page keys and the wheel scroll them.  |
 | `q`           | Close the UI. The work goes on.                                            |
+
+The keys `m`, `v`, `o`, `r` and `d` show in the key bar only when they work on the row you picked. What came of one shows on the right side. After a merge the row says how to undo it: `antctl undo <id>`. With several files, `o` lists them to pick from. A file that could run, such as a script or a program, is never opened: its folder is.
 
 In a narrow window the key bar at the bottom leaves some keys out; `?` lists them all. A click on a key in the bar does the same as pressing it, on Setup too.
 

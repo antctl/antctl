@@ -13,7 +13,7 @@ import type { Ledger } from '../ledger/ledger.js';
 import { isFinalTask } from '../ledger/states.js';
 import { COMMAND } from '../name.js';
 import { tokensPhrase, usageTokens } from '../scorecard/tokens.js';
-import { bareName } from '../setup/words.js';
+import { familyName } from '../setup/words.js';
 import { assignDeps, oneOffProject } from './assign.js';
 import type { CommandSpec, Context } from './context.js';
 import { startHelperFor } from './helper.js';
@@ -162,7 +162,7 @@ async function answerOf(ledger: Ledger, one: { lane: string; task: string }): Pr
   const lane = last?.lane ?? one.lane;
   const answer: Answer = {
     lane,
-    model: bareName(lane),
+    model: familyName(lane),
     task: one.task,
     text: null,
     why: null,
@@ -246,7 +246,7 @@ async function ask(ctx: Context, question: string, options: AskOptions): Promise
     });
   }
   if (!ctx.json) {
-    ctx.io.stderr(`asking ${picked.lanes.map(bareName).join(', ')}…\n`);
+    ctx.io.stderr(`asking ${picked.lanes.map(familyName).join(', ')}…\n`);
   }
   const { project } = picked;
   const answers = await askThem(ctx, picked.lanes, question, {

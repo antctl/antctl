@@ -1353,6 +1353,7 @@ export function keyHints(
   selectedHidden = false,
   setup = false,
   tools = false,
+  acts: readonly { key: string; label: string }[] = [],
 ): { key: string; label: string; right?: boolean }[] {
   return [
     { key: '↑↓', label: 'select' },
@@ -1360,6 +1361,7 @@ export function keyHints(
     { key: 'enter', label: zoom ? 'back' : 'full size' },
     ...(tools ? [{ key: 't', label: 'tools' }] : []),
     ...(canStop ? [{ key: 's', label: 'stop' }] : []),
+    ...acts,
     { key: 'pgup/dn', label: 'page' },
     { key: '[ ]', label: 'side' },
     { key: 'x', label: selectedHidden ? 'unhide' : 'hide' },
@@ -1395,6 +1397,11 @@ export const HELP_LINES: [string, string][] = [
   ['enter', "what it said and did, or a command step's output, full size; esc goes back"],
   ['t', 'open or close every `▸ N tool uses` of the agent; a click opens one'],
   ['s', 'stop the agent, or the flow run, and everything under it (not on a group row)'],
+  ['m', 'put a finished change in your folder (merge); it asks first, and the undo command shows'],
+  ['v', 'see what the job or the flow changed; esc goes back'],
+  ['o', 'open a file of the job in its usual program; one that could run opens its folder instead'],
+  ['r', 'try a job again that stopped short, with the same model; it asks first'],
+  ['d', 'drop a job that stopped short or has not started; it asks first'],
   ['w', 'go to the next row that waits for you (or click `N wait for you`)'],
   ['pgup pgdn', 'page the tree by a screen (the full-size view after enter: scroll it)'],
   ['[ ]', 'scroll the right side (the wheel over it too)'],

@@ -418,6 +418,9 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
         [
           { t: closed ? '◇ ' : '◆ ', tone, bold: main },
           { t: rootName(data, row.root), tone, bold: true },
+          ...(row.root.about === undefined
+            ? []
+            : [{ t: `  ${row.root.about}`, tone: 'muted' as const }]),
         ],
         rootTokens(data, row.id),
       ),

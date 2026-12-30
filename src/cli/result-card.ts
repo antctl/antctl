@@ -5,6 +5,7 @@ import path from 'node:path';
 import { clashWords, fixCommands } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import type { Checked } from '../reports/checked.js';
+import type { CheckBefore } from '../runs/check-before.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { shortId } from './ids.js';
 import type { TaskResult } from './task-result.js';
@@ -143,15 +144,38 @@ function outsideLines(result: TaskResult): string[] {
   return out;
 }
 
-function checkedLines(checked: Checked | null, width: number): string[] {
-  if (!checked) return [];
+/** What the check gave before the job, when that says something about it now. */
+function beforeWords(before: CheckBefore | undefined, checked: Checked | null): string | undefined {
+  if (before === undefined || before.state === 'skipped') return undefined;
+  if (before.state === 'cant-run') return `it can't run: ${before.why}`;
+  if (checked === null) {
+    return before.state === 'passed' ? 'passes already' : `fails so far (${before.why})`;
+  }
+  if (checked.state !== 'passed') return undefined;
+  return before.state === 'passed'
+    ? 'it passed before the job too, so this proves little'
+    : 'it failed before the job';
+}
+
+function checkedLines(
+  checked: Checked | null,
+  before: CheckBefore | undefined,
+  width: number,
+): string[] {
+  const early = beforeWords(before, checked);
+  if (!checked) return early === undefined ? [] : row('check', wordsOf(early), width);
+  // Nothing at all to say but that: one plain line.
+  if (checked.state === 'none' && checked.missing.length === 0 && !checked.noReport) {
+    return ['nobody checked it'];
+  }
   const said = [
     checked.state === 'passed'
       ? `${checked.command ?? 'the check'} passed`
       : checked.state === 'failed'
         ? `${checked.command ?? 'the check'} failed${checked.why === null ? '' : ` (${checked.why})`}`
-        : 'no',
+        : 'nobody checked it',
   ];
+  if (early !== undefined) said.push(early);
   if (checked.missing.length > 0) {
     const one = checked.missing.length === 1;
     said.push(
@@ -299,7 +323,9 @@ export function cardLines(result: TaskResult, width: number = WIDTH): string[] {
       : [...changedLines(result, width), ...madeLines(result, width)]),
     ...outsideLines(result),
     // A review checks others' work; there is seldom something to check of its own.
-    ...(review && result.checked?.state === 'none' ? [] : checkedLines(result.checked, width)),
+    ...(review && result.checked?.state === 'none'
+      ? []
+      : checkedLines(result.checked, result.checkBefore, width)),
     ...(review ? [] : yoursLines(result, width)),
   ];
 }

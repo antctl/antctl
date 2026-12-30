@@ -101,6 +101,7 @@ import { isWheel, type UiMouse, type TerminalEvent } from './mouse.js';
 import { Setup } from './setup/screen.js';
 import { SUGGEST } from './setup/types.js';
 import type { UiSource, Watch } from './source.js';
+import { rowKey, type Act, type ActResult, type JobFile } from './act.js';
 
 export interface UiProps {
   source: UiSource;
@@ -185,12 +186,13 @@ function keyLine(
   tools = false,
   help = false,
   first = false,
+  acts: readonly { key: string; label: string }[] = [],
 ): Line {
   let hints = help
     ? helpHints(setup)
     : first
       ? firstHints(setup)
-      : keyHints(zoom, canStop, hiddenCount, selectedHidden, setup, tools);
+      : keyHints(zoom, canStop, hiddenCount, selectedHidden, setup, tools, acts);
   // The last hint's two spaces may fall off the end.
   const tooWide = (): boolean =>
     hints.reduce((n, h) => n + textWidth(h.key) + textWidth(h.label) + 3, -2) > width;
@@ -333,7 +335,15 @@ export function Ui(props: UiProps) {
   const [zoom, setZoom] = useState(false);
   // A long brief shows whole after a click on it.
   const [briefOpen, setBriefOpen] = useState(false);
-  const [confirm, setConfirm] = useState<string | undefined>(undefined);
+  const [confirm, setConfirm] = useState<Asked | undefined>(undefined);
+  // The keys of a job (P93): what the last one said, its files, its diff, and the list to open from.
+  const [said, setSaid] = useState<({ id: string } & ActResult) | undefined>(undefined);
+  const [files, setFiles] = useState<{ key: string; files: JobFile[] } | undefined>(undefined);
+  const [shownDiff, setShownDiff] = useState<{ id: string; lines: string[] } | undefined>(
+    undefined,
+  );
+  const [pick, setPick] = useState<number | undefined>(undefined);
+  const acting = useRef(false);
   const [help, setHelp] = useState(false);
   // How far the help is scrolled, how far it can be, and a page of it.
   const [helpTop, setHelpTop] = useState(0);
@@ -595,6 +605,33 @@ export function Ui(props: UiProps) {
     };
   }, [timelineId, data?.now, source, inSetup]);
 
+  // The files of a job that has ended, for `v` and `o`: read after the selection rests, like the rest.
+  const filesKey = node && !isLive(node) && node.run !== null ? rowKey(node) : '';
+  const runFiles = node?.kind === 'flow-run' && !isLive(node) ? rowKey(node) : filesKey;
+  useEffect(() => {
+    setShownDiff(undefined);
+    setPick(undefined);
+    setSaid(undefined);
+  }, [sel]);
+  // `is queued` holds only until it runs again.
+  useEffect(() => setSaid(undefined), [node?.run]);
+  useEffect(() => {
+    if (inSetup || runFiles === '' || node === undefined || !source.files) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void source.files!(node).then(
+        (next) => current && setFiles({ key: runFiles, files: next }),
+        () => current && setFiles(undefined),
+      );
+    }, READ_DELAY_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [runFiles, source, inSetup]);
+  const jobFiles = files !== undefined && files.key === runFiles ? files.files : NO_FILES;
+  const can = node === undefined ? [] : actsOf(node, jobFiles, source, shownDiff !== undefined);
+
   // The file a `cmd` step's output is in, read once and again when the step's state changes: the
   // one kept for it, else its output that is a file. A held run shows what its step printed.
   const stuck = node && data && isHeld(node) ? lastStep(data, node) : undefined;
@@ -746,7 +783,7 @@ export function Ui(props: UiProps) {
       setNote(
         `Let it rest: ${COMMAND} sleep ${on.agent}${goal} · end it: ${COMMAND} off ${on.agent}${goal}`,
       );
-    } else if (data && stopScope(data, sel)) setConfirm(sel);
+    } else if (data && stopScope(data, sel)) setConfirm({ act: 'stop', id: sel });
     else if (
       treeRows.find((r) => r.id === sel)?.group ||
       treeRows.find((r) => r.id === sel)?.flowGroup
@@ -755,7 +792,7 @@ export function Ui(props: UiProps) {
     }
   }, [data, sel, treeRows]);
   const doStop = useCallback(() => {
-    const id = confirm;
+    const id = confirm?.id;
     setConfirm(undefined);
     if (id === undefined) return;
     // A flow run stops as `${COMMAND} flow stop <run>` does (P41 point 6).
@@ -770,6 +807,62 @@ export function Ui(props: UiProps) {
       (error: unknown) => setNote(error instanceof Error ? error.message : String(error)),
     );
   }, [confirm, source, readAgain, data]);
+
+  /** Merges, retries or drops the job asked about, and says what came of it on its right side. */
+  const doAct = useCallback(
+    (what: Act, id: string) => {
+      setConfirm(undefined);
+      const row = data?.nodes.find((n) => n.id === id);
+      if (!row || !source.act || acting.current) return;
+      acting.current = true;
+      setNote(`${ACT_WORDS[what].doing}…`);
+      const task = what === 'merge' ? (row.merge ?? id) : id;
+      void source
+        .act(what, task)
+        .catch((error: unknown): ActResult => {
+          return { ok: false, lines: [error instanceof Error ? error.message : String(error)] };
+        })
+        .then((done) => {
+          acting.current = false;
+          setNote(undefined);
+          setSaid({ id, ...done });
+          void readAgain();
+        });
+    },
+    [data, source, readAgain],
+  );
+  const openAt = useCallback(
+    (at: number) => {
+      const file = jobFiles[at];
+      setPick(undefined);
+      if (!file || !source.openFile) return;
+      if (file.at === undefined) {
+        return setNote(`${file.name} isn't on the disk; v shows what changed`);
+      }
+      setNote(`Opening ${file.name}…`);
+      void source
+        .openFile(file.at)
+        .then(setNote, (error: unknown) =>
+          setNote(error instanceof Error ? error.message : String(error)),
+        );
+    },
+    [jobFiles, source],
+  );
+  const showDiff = useCallback(() => {
+    if (shownDiff !== undefined) return setShownDiff(undefined);
+    if (!source.diff || node === undefined) return;
+    const { id } = node;
+    setPick(undefined);
+    setScroll(0);
+    setShownDiff({ id, lines: ['Reading what changed…'] });
+    void source.diff(id).then(
+      ({ lines }) =>
+        setShownDiff((now) =>
+          now?.id === id ? { id, lines: lines.length > 0 ? lines : ['Nothing changed.'] } : now,
+        ),
+      () => setShownDiff(undefined),
+    );
+  }, [shownDiff, source, node]);
 
   const openSetup = useCallback((pick?: string) => {
     setHelp(false);
@@ -804,7 +897,9 @@ export function Ui(props: UiProps) {
   const press = (input: string, key: Partial<Key>): void => {
     if (key.ctrl && input === 'c') return exit();
     if (confirm !== undefined) {
-      if (input === 'y') return doStop();
+      if (input === 'y') {
+        return confirm.act === 'stop' ? doStop() : doAct(confirm.act, confirm.id);
+      }
       if (input === 'n' || key.escape) return setConfirm(undefined);
       return;
     }
@@ -822,6 +917,15 @@ export function Ui(props: UiProps) {
     }
     // The first screen has nothing to pick: only Setup, the help and closing.
     if (fresh && !['?', 'q', 'f'].includes(input)) return;
+    if (pick !== undefined) {
+      // The list of files is open: the arrows move in it, enter opens, anything else closes it.
+      if (key.downArrow) return setPick(Math.min(jobFiles.length - 1, pick + 1));
+      if (key.upArrow) return setPick(Math.max(0, pick - 1));
+      if (key.return) return openAt(pick);
+      setPick(undefined);
+      if (key.escape || input === 'o') return;
+    }
+    if (key.escape && shownDiff !== undefined) return setShownDiff(undefined);
     if (key.downArrow) return select(moveSelect(treeRows, sel, 1));
     if (key.upArrow) return select(moveSelect(treeRows, sel, -1));
     // P45: PgUp and PgDn page the tree (the full-size view, once opened); [ and ] scroll the right side.
@@ -851,6 +955,13 @@ export function Ui(props: UiProps) {
     }
     if (key.escape) return setZoom(false);
     if (input === 's') return askStop();
+    if (can.some((one) => one.key === input)) {
+      if (input === 'v') return showDiff();
+      if (input === 'o') return jobFiles.length === 1 ? openAt(0) : setPick(0);
+      const what = (Object.keys(ACT_WORDS) as Act[]).find((one) => ACT_WORDS[one].key === input);
+      setNote(undefined);
+      return what && setConfirm({ act: what, id: sel });
+    }
     if (input === 'w') return toWaiting();
     if (input === 't' && hasTools) return setOpened((o) => ({ all: !o.all, but: new Set() }));
     if (input === 'x') return toggleHide();
@@ -894,8 +1005,12 @@ export function Ui(props: UiProps) {
     press,
     toWaiting,
     layout: shownLayout,
+    pick,
+    openAt,
   });
   live.current = {
+    pick,
+    openAt,
     toWaiting,
     layout: shownLayout,
     g,
@@ -982,8 +1097,9 @@ export function Ui(props: UiProps) {
           const col = textWidth(foot.slice(0, at));
           return x >= from + col && x < from + col + textWidth(word);
         };
-        if (on(YES)) return () => live.current.press('y', {});
-        if (on(NO)) return () => live.current.press('n', {});
+        const [yes, no] = answersTo(c.confirm.act);
+        if (on(yes)) return () => live.current.press('y', {});
+        if (on(no)) return () => live.current.press('n', {});
         return undefined;
       }
       // Under the help there is no Stop to click, and its question wouldn't show.
@@ -992,7 +1108,9 @@ export function Ui(props: UiProps) {
       if (onBrief) return () => setBriefOpen((open) => !open);
       if (y === footY && x >= c.g.live.x + c.g.live.w - 12) return () => live.current.askStop();
       const group = x >= c.g.live.x ? drawn.current.groups[y - drawn.current.y] : undefined;
-      return group === undefined ? undefined : () => toggleTools(group);
+      if (group === undefined) return undefined;
+      return () =>
+        live.current.pick === undefined ? toggleTools(group) : live.current.openAt(group);
     };
     const handle = (event: TerminalEvent): void => {
       if (event.kind !== 'mouse') return;
@@ -1170,6 +1288,10 @@ export function Ui(props: UiProps) {
     width: liveW,
     height: g.live.h,
     depth,
+    said: said?.id === node?.id ? said : undefined,
+    diff: shownDiff?.id === node?.id ? shownDiff?.lines : undefined,
+    files: jobFiles,
+    pick,
   });
 
   // The right side is the selected item itself (P43); Enter shows it full size. What is taller than
@@ -1294,6 +1416,8 @@ export function Ui(props: UiProps) {
     source.setup !== undefined,
     hasTools,
     help,
+    false,
+    can,
   );
   drawn.current = {
     y: bodyY,
@@ -1346,7 +1470,7 @@ function helpLines(width: number): Line[] {
   return [
     [{ t: 'antctl UI', tone: 'accent', bold: true }],
     ...wrapText(
-      'It shows who is working under your sessions, what each agent is doing, and what has happened. You only watch here; you talk to agents through your sessions.',
+      'It shows who is working under your sessions, what each agent is doing, and what has happened. You talk to agents through your sessions; here you watch, and finish what a job left: merge it, look at it, open its files, try it again or drop it.',
       width,
       { tone: 'text' },
     ),
@@ -1379,9 +1503,98 @@ function helpLines(width: number): Line[] {
   ];
 }
 
-/** The answers to `Stop …?`, as drawn and clicked. */
-const YES = 'y Stop';
-const NO = 'n Keep running';
+/** What waits for a yes or a no, and about which row. */
+interface Asked {
+  act: 'stop' | Act;
+  id: string;
+}
+
+/** The keys that change a job: each runs the command of that name. */
+const ACT_WORDS: Record<
+  Act,
+  { key: string; label: string; ask: string; doing: string; yes: string; no: string }
+> = {
+  merge: {
+    key: 'm',
+    label: 'merge',
+    ask: 'Put its change in your folder',
+    doing: 'Merging',
+    yes: 'y Merge',
+    no: 'n Not now',
+  },
+  retry: {
+    key: 'r',
+    label: 'retry',
+    ask: 'Start it again with the same model',
+    doing: 'Starting it again',
+    yes: 'y Retry',
+    no: 'n Not now',
+  },
+  drop: {
+    key: 'd',
+    label: 'drop',
+    ask: 'Drop it for good',
+    doing: 'Dropping it',
+    yes: 'y Drop',
+    no: 'n Keep it',
+  },
+};
+
+/** The yes and the no of a question, as drawn and clicked. */
+const answersTo = (act: Asked['act']): [string, string] =>
+  act === 'stop' ? ['y Stop', 'n Keep running'] : [ACT_WORDS[act].yes, ACT_WORDS[act].no];
+
+const NO_FILES: JobFile[] = [];
+
+/** The keys that work on the selected row now, in the order of the bar. */
+function actsOf(
+  node: TreeNode,
+  files: readonly JobFile[],
+  source: UiSource,
+  diffOpen: boolean,
+): { key: string; label: string }[] {
+  const key = (act: Act): { key: string; label: string } => ACT_WORDS[act];
+  return [
+    ...(source.act && node.merge !== undefined ? [key('merge')] : []),
+    ...(source.diff && (files.length > 0 || diffOpen)
+      ? [{ key: 'v', label: diffOpen ? 'back' : 'diff' }]
+      : []),
+    ...(source.openFile && files.length > 0 ? [{ key: 'o', label: 'open' }] : []),
+    ...(source.act && node.takes?.includes('retry') ? [key('retry')] : []),
+    ...(source.act && node.takes?.includes('drop') ? [key('drop')] : []),
+  ];
+}
+
+/** A diff's lines, each kind in its colour. */
+function diffLines(lines: readonly string[], width: number): Line[] {
+  return lines.flatMap((text) => {
+    const tone: Tone = /^(?:diff |index |--- |\+\+\+ )/.test(text)
+      ? 'muted'
+      : text.startsWith('@@')
+        ? 'accent'
+        : text.startsWith('+')
+          ? 'ok'
+          : text.startsWith('-')
+            ? 'bad'
+            : 'text';
+    return textLines(text, width, tone);
+  });
+}
+
+/** The files to open one from, the picked one marked. */
+function pickLines(files: readonly JobFile[], pick: number, width: number): Line[] {
+  return files.map((file, at) =>
+    fitLine(
+      [
+        { t: at === pick ? '› ' : '  ', tone: 'accent', bold: true },
+        { t: file.name, bold: at === pick, tone: file.at === undefined ? 'dim' : 'text' },
+        ...(file.at === undefined ? [{ t: '  not on the disk', tone: 'dim' as const }] : []),
+        ...(file.maybe ? [{ t: '  maybe not by this job', tone: 'muted' as const }] : []),
+      ],
+      width,
+    ),
+  );
+}
 
 interface LiveArgs {
   data: TreeData;
@@ -1396,7 +1609,7 @@ interface LiveArgs {
   scrolledUp: boolean;
   screen: UiSource['screen'];
   screenView: ReturnType<UiSource['screen']['get']>['view'];
-  confirm: string | undefined;
+  confirm: Asked | undefined;
   stop: { node: TreeNode; under: number } | undefined;
   note: string | undefined;
   /** What a `cmd` step's output file holds, once read. */
@@ -1414,6 +1627,13 @@ interface LiveArgs {
   width: number;
   height: number;
   depth: ColorDepth;
+  /** What the last key on this job came to. */
+  said: ActResult | undefined;
+  /** Its diff, while that shows in place of the rest. */
+  diff: readonly string[] | undefined;
+  files: readonly JobFile[];
+  /** The picked one while the list of its files is open. */
+  pick: number | undefined;
 }
 
 /** Whether selecting the row shows a terminal or log: a model step or an agent, not a run, `you` or `cmd` step. */
@@ -1560,6 +1780,10 @@ function runRows(
   for (const kv of flow.summary ?? []) {
     if (kv.label === 'waits for' || kv.label === 'ended') continue;
     lines.push(...kvLines(kv.label, kv.value, width));
+  }
+  if (detail?.plan !== undefined) {
+    lines.push(...kvLines('plan changed', detail.plan.text, width, 'wait'));
+    lines.push(...commandLines('to see it:', detail.plan.command, width));
   }
   lines.push(...questionLines(data, node, width));
   return lines;
@@ -1955,6 +2179,13 @@ function liveOf(a: LiveArgs): LiveBody {
   const head: Line[] = [...top.lines, ...topLines([facts])];
   const label = node.standing === undefined ? 'go on:' : 'to merge:';
   for (const command of node.commands ?? []) head.push(...commandLines(label, command, width));
+  if (node.warns !== undefined) head.push(...wrapText(node.warns, width, { tone: 'wait' }));
+  if (node.undo !== undefined) head.push(...commandLines('undo:', node.undo, width));
+  if (a.said !== undefined) {
+    const tone: Tone = a.said.ok ? 'ok' : 'wait';
+    const told = a.said.lines.flatMap((line) => wrapText(line, width, { tone }));
+    head.push(...told.slice(0, Math.max(3, Math.floor(height / 2) - head.length)));
+  }
   const brief = top.brief;
   const bodyH = Math.max(1, height - head.length - 1);
   let rows: (Line | string)[] = [];
@@ -1964,7 +2195,13 @@ function liveOf(a: LiveArgs): LiveBody {
   let ended = '';
   // Only a chat, a log or a terminal says in the foot that it is all there is (P43).
   let isLog = false;
-  if (held) {
+  if (a.pick !== undefined) {
+    head.push([{ t: 'open which file? ↑ ↓ and enter, or a click; esc closes', tone: 'accent' }]);
+    lines = pickLines(a.files, a.pick, width);
+    groups = a.files.map((_, at) => at);
+  } else if (a.diff !== undefined) {
+    lines = diffLines(a.diff, width);
+  } else if (held) {
     lines = heldRows(data, node, detail, a.output, width, bodyH);
   } else if (node.kind === 'flow-run') {
     lines = runRows(data, node, look, detail, width);
@@ -2014,21 +2251,26 @@ function liveOf(a: LiveArgs): LiveBody {
     }
   }
   let foot: Line;
-  if (a.confirm === node.id && a.stop) {
+  if (a.confirm?.id === node.id && (a.confirm.act !== 'stop' || a.stop)) {
     const by = startedBy(data, node);
+    const [yes, no] = answersTo(a.confirm.act);
     // The two answers always show: a long name gives way to them.
     const answers: Line = [
-      { t: YES.slice(0, 1), tone: 'accent', bold: true },
-      { t: `${YES.slice(1)}  ` },
-      { t: NO.slice(0, 1), tone: 'accent', bold: true },
-      { t: NO.slice(1) },
+      { t: yes.slice(0, 1), tone: 'accent', bold: true },
+      { t: `${yes.slice(1)}  ` },
+      { t: no.slice(0, 1), tone: 'accent', bold: true },
+      { t: no.slice(1) },
     ];
-    const asked: Line = [
-      { t: 'Stop ', tone: 'text' },
-      { t: node.agent, bold: true },
-      ...(a.stop.under > 0 ? [{ t: ` and ${a.stop.under} under it` }] : []),
-      { t: `? ${by} is told.` },
-    ];
+    const under = a.stop?.under ?? 0;
+    const asked: Line =
+      a.confirm.act !== 'stop'
+        ? [{ t: `${ACT_WORDS[a.confirm.act].ask}?`, tone: 'text' }]
+        : [
+            { t: 'Stop ', tone: 'text' },
+            { t: node.agent, bold: true },
+            ...(under > 0 ? [{ t: ` and ${under} under it` }] : []),
+            { t: `? ${by} is told.` },
+          ];
     const room = Math.max(0, width - lineWidth(answers) - 2);
     foot = fitLine(
       [...fitLine(asked, Math.min(room, lineWidth(asked))), { t: '  ' }, ...answers],

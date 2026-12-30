@@ -23,6 +23,7 @@ import { limitsThroughSessions, throughLines } from '../limits/through.js';
 import { clashWords, fixCommands, mergeStandings } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import { cappedWait } from '../quota/wait.js';
+import { startFailed } from '../runs/start-failed.js';
 import { envValue } from '../proc/env.js';
 import { unknownSettings } from '../settings/unknown.js';
 import { tokensPhrase, usageTokens } from '../scorecard/tokens.js';
@@ -263,6 +264,11 @@ async function inboxLists(ledger: Ledger, visible: Visible): Promise<Lists> {
 }
 
 /** What runs or waits its turn now: every job that isn't over and isn't listed above. */
+async function queuedWords(ledger: Ledger, task: TaskRow): Promise<string> {
+  const failed = await startFailed(ledger, task);
+  return failed === undefined ? 'queued' : `can't start: ${clip(failed, 80)}`;
+}
+
 async function workingRows(
   ledger: Ledger,
   visible: Visible,
@@ -280,7 +286,7 @@ async function workingRows(
       task.state === 'running' || run
         ? undefined
         : task.state === 'queued'
-          ? 'queued'
+          ? await queuedWords(ledger, task)
           : task.state === 'waiting-quota'
             ? capped
               ? `waits: ${capped.why} (${capped.lift})`
@@ -532,7 +538,8 @@ export async function statusLines(
     const working = await workingRows(ledger, visible, lists.listed, tasks, now);
     // Nothing of it runs yet: it isn't at work.
     const title =
-      working.length > 0 && working.every((row) => row.tail === 'queued')
+      working.length > 0 &&
+      working.every((row) => row.tail === 'queued' || row.tail?.startsWith("can't start"))
         ? 'queued'
         : 'working now';
     out.push(...section(`${title} (${working.length})`, working, width, `${COMMAND} tree`));

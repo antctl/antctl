@@ -101,6 +101,7 @@ const DELETES = [
   'src/pipe/server.ts',
   'src/quota/check-turn.ts',
   'src/runs/bare.ts',
+  'src/runs/check-before.ts',
   'src/runs/command.ts',
   'src/runs/doing.ts',
   'src/runs/folder.ts',

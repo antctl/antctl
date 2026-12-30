@@ -187,7 +187,7 @@ export const HELP_GROUPS: readonly [string, readonly string[]][] = [
   ],
   [
     'Code and projects',
-    ['diff', 'second-opinion', 'merge', 'worktree', 'project', 'helpers', 'browser'],
+    ['diff', 'second-opinion', 'merge', 'undo', 'worktree', 'project', 'helpers', 'browser'],
   ],
   [
     'Setup and limits',
@@ -210,6 +210,7 @@ export const HELP_CORE: readonly string[] = [
   'task',
   'diff',
   'merge',
+  'undo',
   'status',
   'doctor',
   'stop',

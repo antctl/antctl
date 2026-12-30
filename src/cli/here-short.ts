@@ -10,6 +10,7 @@ import { FLOWS_LINE } from '../abilities/index.js';
 import { partLine, type FlowPart } from '../flows/script/parts.js';
 import { COMMAND } from '../name.js';
 import type { TreeData, TreeNode } from '../tree/build.js';
+import { familyName } from '../setup/words.js';
 import { shortId } from './ids.js';
 
 /** At most this many lines of one list; what needs you gets twice as many. */
@@ -78,6 +79,8 @@ export function shortSince(since: Since, visible: Visible): string[] {
     : [since.last ? 'since you last looked:' : 'so far (your first look):', ...lines];
 }
 
+const kindOf = (name: string, tool: string): string => `${tool} ${familyName(name)}`;
+
 /** The ready models, one line per plan; a plan that is used up says so. */
 export async function modelLines(ledger: Ledger, home: string): Promise<string[]> {
   const { file } = await readLanes(home);
@@ -89,8 +92,15 @@ export async function modelLines(ledger: Ledger, home: string): Promise<string[]
   const lanes = Object.entries(file.lanes).sort(
     ([, a], [, b]) => order.indexOf(a.tier) - order.indexOf(b.tier),
   );
-  for (const [name, lane] of lanes) {
-    if (!['ready', 'out-of-quota'].includes(states.get(name)?.state ?? '')) continue;
+  const usable = lanes.filter(([name]) =>
+    ['ready', 'out-of-quota'].includes(states.get(name)?.state ?? ''),
+  );
+  // A name with no version stands for its newest: the ones with a version say nothing more.
+  const plain = new Set(
+    usable.filter(([name]) => !/\d/.test(name)).map(([name, lane]) => kindOf(name, lane.tool)),
+  );
+  for (const [name, lane] of usable) {
+    if (/\d/.test(name) && plain.has(kindOf(name, lane.tool))) continue;
     const tier = lane.tier === 'unconfirmed' ? 'no tier' : lane.tier;
     byPool.set(lane.pool, [...(byPool.get(lane.pool) ?? []), `${name} (${tier})`]);
   }

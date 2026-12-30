@@ -70,6 +70,7 @@ import {
 import { cleanUpDisk } from '../disk/cleanup.js';
 import { diskUse } from '../disk/measure.js';
 import { StartRate } from './start-rate.js';
+import { noteStartFailed } from '../runs/start-failed.js';
 import { endStoreWait, storeWaits, waitForStore } from '../credentials/wait.js';
 import { storeWaitWhy } from '../runs/outgoing.js';
 import { scanWakes, wakeLane, wakePrompt, type WakeCandidate } from './wake.js';
@@ -656,10 +657,9 @@ export async function dispatch(deps: DispatchDeps): Promise<DispatchResult> {
       if (task.goal !== null) lastStarts.set(task.goal, new Date(now).toISOString());
     } catch (error) {
       // A pool's gate taken meanwhile, or a start that couldn't begin: the task waits.
-      result.held.push({
-        task: task.id,
-        why: error instanceof Error ? error.message : String(error),
-      });
+      const why = error instanceof Error ? error.message : String(error);
+      await noteStartFailed(ledger, task.id, why).catch(() => undefined);
+      result.held.push({ task: task.id, why });
     }
   }
   return result;

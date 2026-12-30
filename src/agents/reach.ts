@@ -3,14 +3,13 @@
 // what a run gets of them depends on its `own_setup` and on what its tool can load (ADR-0020). It's said once per project folder, at that folder's first job or
 // flow start, and never again in `status`; `doctor --verbose` keeps it.
 import { createHash } from 'node:crypto';
-import { nameOf } from '../adapters/facts.js';
 import type { ToolLevel } from '../adapters/contract.js';
 import { COMMAND } from '../name.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { storedFolderKey } from '../files/folders.js';
 
 /** The one line (DESIGN A8 "Agents are yours"). */
-export const REACH_LINE = 'agents act as you: they can read and change what you can';
+export const REACH_LINE = 'agents can read and change what you can';
 
 /** What you may count on and shouldn't, for an agent antctl runs (P70 point 1). */
 export const SETTINGS_LINE =
@@ -81,42 +80,25 @@ export async function firstTime(ledger: Pick<Ledger, 'firstTime'>, key: string):
 export interface FirstJobInput {
   /** The project folder (or space) the job or flow is in. */
   folder: string;
-  /** The agent tool the job runs on (its adapter's id, e.g. `claude-code`). */
-  tool?: string | undefined;
-  /** The project's name, for the budget line; `<project>` when it has none. */
+  /** The project's name; `<project>` when it has none. */
   project?: string | undefined;
-  /** Whether the plan the job runs on can be held to a budget (FR-13.19): without, none is offered. */
-  budgetHolds?: () => Promise<boolean>;
-  /** True for a flow's start, whose steps name their own tools. */
-  flow?: boolean;
   /** The files with rules above the project's folder, which no agent gets. */
   rulesAbove?: () => Promise<string[]>;
 }
 
 /**
- * The lines the first job or flow start in a project folder prints, and none for a later one (P30
- * point 5, P70): what agents can reach, naming the tool this job runs on; that the tools' own
- * settings don't hold for them; then, as opt-ins, lowering the tools level, a budget where the job's
- * plan can hold one, a rule for every agent, and the files with rules above the project's folder.
- * It records the folder as told. `status` never calls it.
+ * What the first job or flow start in a project folder prints, and none for a later one (P30 point 5,
+ * P93): one line on what agents can reach and where the rest of it is, then the files with rules above
+ * the project's folder. It records the folder as told. `status` never calls it.
  */
 export async function firstJobLines(
   ledger: Pick<Ledger, 'firstTime'>,
   input: FirstJobInput,
 ): Promise<string[]> {
   if (!(await firstTime(ledger, folderKey(input.folder)))) return [];
-  const tool = input.tool === undefined ? undefined : nameOf(input.tool);
   const project = input.project ?? '<project>';
-  const cap = (await input.budgetHolds?.())
-    ? `; to cap what a project spends: \`${COMMAND} limit set ${project} budget <percent>\``
-    : '';
   return [
-    `${REACH_LINE}${tool ? ` (this job runs on ${tool})` : ''}`,
-    `  ${SETTINGS_LINE}`,
-    input.flow === true
-      ? '  to give a step less: tools = "read", "edit" or "shell" in the flow'
-      : `  to give a job less: add --tools read, edit or shell${cap}`,
-    `  ${RULE_LINE}`,
+    `${REACH_LINE}; how to give one less: \`${COMMAND} doctor --verbose\``,
     ...((await input.rulesAbove?.()) ?? [])
       .flatMap((file) => ruleAboveLines(file, project))
       .map((line) => `  ${line}`),

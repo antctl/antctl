@@ -357,6 +357,7 @@ function shortTask(task: TaskResult): Record<string, unknown> {
       command: task.checked.command,
       why: task.checked.why,
     },
+    ...(task.checkBefore ? { checkBefore: task.checkBefore } : {}),
     merged: task.merged,
     fixes: task.fixes,
     fixedBy: task.fixedBy,
@@ -576,11 +577,10 @@ async function run(ctx: Context, target: string, options: WaitOptions): Promise<
               current = await compute();
               if (me !== undefined) current = await forSession(ledger, me, current);
               if (settled(current)) return { result: current, outcome: current.result.outcome };
-              const line = stateLine(current);
+              // A reason that comes while the state stays is news too.
+              const line = `${stateLine(current)}${current.result.why ? ` (${current.result.why})` : ''}`;
               if (line !== said && !ctx.json) {
-                ctx.io.stderr(
-                  `waiting: ${plainText(`${line}${current.result.why ? ` (${current.result.why})` : ''}`)}\n`,
-                );
+                ctx.io.stderr(`waiting: ${plainText(line)}\n`);
               }
               said = line;
             }

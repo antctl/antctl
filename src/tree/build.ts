@@ -22,7 +22,9 @@ import {
   FLOW_EVENTS,
   FLOW_YOU_PURPOSE,
   CHOICES_IN,
+  choicesNow,
   type HistoryRow,
+  type TaskChoice,
   type Ledger,
   type RequestRow,
   type RunRow,
@@ -34,7 +36,9 @@ import { AppError } from '../errors.js';
 import { readLanes } from '../lanes/lanes-file.js';
 import { planShort, readPlanStates } from '../quota/plan-words.js';
 import { cappedWait, type CappedWait } from '../quota/wait.js';
-import { bareName, ownTool, toolName } from '../setup/words.js';
+import { startFailed } from '../runs/start-failed.js';
+import { beforeOf } from '../runs/check-before.js';
+import { familyName, ownTool, toolName } from '../setup/words.js';
 import { mergeStandings, type Standing } from '../merge/state.js';
 import { worktreeDir } from '../worktrees/worktrees.js';
 import { isFinalTask } from '../ledger/states.js';
@@ -192,6 +196,8 @@ export interface TreeRoot {
   folder: string | null;
   /** When its newest row began; roots go by it after the open sessions. */
   latest: string;
+  /** A session with no name of its own: its first job, in words, to tell it from the others. */
+  about?: string;
 }
 
 export interface TreeNode {
@@ -214,6 +220,8 @@ export interface TreeNode {
   check?: { state: 'passed' | 'failed'; words: string } | null;
   /** Why a queued agent waits, when it isn't simply its turn: `held · antctl resume`. */
   why: string | null;
+  /** What is wrong while it works: its check can't run. */
+  warns?: string;
   /** Why a failed agent or step failed, one line; null on every other row. */
   failure?: string | null;
   /** An agent that ended with its last report saying it was blocked. */
@@ -242,6 +250,12 @@ export interface TreeNode {
   standing?: string;
   /** That work can be merged, and nobody did. */
   toMerge?: true;
+  /** The job whose merge brings that work in: this one, or the newest one that fixes it. */
+  merge?: string;
+  /** The decisions `antctl task` takes on it now; none for a flow's step, which is its run's. */
+  takes?: readonly TaskChoice[];
+  /** The command that takes its merge back. */
+  undo?: string;
   /** The commands to go on with it, each ready to copy. */
   commands?: string[];
   /** The root was not recorded: it is the session that was open when this work started (P40). */
@@ -386,11 +400,11 @@ function skippedWords(why: string): string {
 }
 
 /**
- * A model with its version, and its tool when that isn't the vendor's own. Only a Claude model's
+ * A model by its family, and its tool when that isn't the vendor's own. Only a Claude model's
  * name says its vendor, and a tool that runs each provider's models is never told.
  */
 function fullName(lane: string): string {
-  const name = bareName(lane);
+  const name = familyName(lane);
   const tool = lane.split('/')[0]!;
   const runs = factsOf(tool)?.runsModels;
   const other = runs !== undefined && runs !== '{provider}' && tool !== ownTool('anthropic');
@@ -466,6 +480,12 @@ export function waitReason(
   if (on?.kind === 'message') return `blocked · waits for a message from ${on.value}`;
   if (on?.kind === 'time') return `blocked · waits until ${on.value}`;
   return null;
+}
+
+/** Why starting it failed, when it did. */
+async function cantStart(ledger: Ledger, task: TaskRow): Promise<string | null> {
+  const why = await startFailed(ledger, task);
+  return why === undefined ? null : `can't start: ${why}`;
 }
 
 /** A task's state as the tree shows it. */
@@ -758,7 +778,11 @@ export async function buildTree(
       run: (live ?? run)?.id ?? null,
       path: where,
       result: report?.summary ? first(report.summary) : null,
-      why: state !== 'queued' ? null : waitReason(task, held, await cappedWait(ledger, task)),
+      why:
+        state !== 'queued'
+          ? null
+          : (waitReason(task, held, await cappedWait(ledger, task)) ??
+            (await cantStart(ledger, task))),
       failure: null,
       running: live !== undefined,
       waitsForYou: asked !== undefined && asked.toTask === null,
@@ -774,6 +798,10 @@ export async function buildTree(
         state: lost === undefined && checked.state === 'passed' ? 'passed' : 'failed',
         words: lost ? notSavedWords(lost) : checkedWords(checked),
       };
+    }
+    if (live !== undefined && task.state === 'running') {
+      const before = await beforeOf(ledger, task.id);
+      if (before?.state === 'cant-run') node.warns = `its check can't run: ${before.why}`;
     }
     const plan = live === undefined ? '' : planOf(live.lane);
     if (plan !== '') node.plan = plan;
@@ -846,10 +874,16 @@ export async function buildTree(
         const where = whereChange(task.id, await standingOf(task.id));
         node.standing = where.words;
         if (where.merge !== undefined && where.words !== 'undone') node.toMerge = true;
+        if (where.words === 'merged') node.undo = `${COMMAND} undo ${shortId(task.id)}`;
         if (where.merge !== undefined) {
+          node.merge = where.merge;
           node.commands = [`${COMMAND} merge ${shortId(where.merge)}`];
         }
       }
+    }
+    const takes = choicesNow(task.state);
+    if (node.kind !== 'flow-step' && takes.length > 0 && (node.toDecide || takes[0] === 'drop')) {
+      node.takes = takes;
     }
     // A step is its run's to go on with.
     if (node.kind !== 'flow-step' && node.toDecide) {
@@ -1182,6 +1216,16 @@ export async function buildTree(
     const root = roots.get(node.root)!;
     const at = stamp.get(node.id) ?? '';
     if (at > root.latest) root.latest = at;
+  }
+  const firstOf = new Map<string, string>();
+  for (const node of everyNode) {
+    const root = roots.get(node.root)!;
+    const session = root.session === null ? undefined : sessionById.get(root.session.id);
+    if (node.parent !== null || session === undefined || session.name !== null) continue;
+    const at = stamp.get(node.id) ?? '';
+    if (node.title === '' || at >= (firstOf.get(root.id) ?? '~')) continue;
+    firstOf.set(root.id, at);
+    root.about = first(node.title);
   }
   // The UI's own session first, then the open sessions by last activity, then the rest newest first.
   const rank = (root: TreeRoot): number =>

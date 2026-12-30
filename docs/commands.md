@@ -52,6 +52,8 @@ antctl assign "make total multiply each price by its count" --check "npm test"
 
 When the agent says done, antctl runs the command where the work was done. A command of several lines passes only when every line does, and names the first that fails. A failure goes back to the agent once, with the end of the output. If it fails again, the job waits for you: `antctl task <id> accept`, `retry` or `drop`. Jobs that wait for this one wait for the check too. `later` takes `--check` as well.
 
+antctl also tries the check once as the job starts, in a copy of the folder, so nothing waits and nothing of yours changes. When its command can't run at all, for example because of a typing mistake, `task` and the UI say so while the job runs, and you get a note in the inbox. It is not tried in a folder without git, in a very big project, or for longer than two minutes. `antctl task <id> --json` says which under `checkBefore`.
+
 A passed check isn't proof: the agent can edit what the command runs, its tests included. When a mistake is expensive, have [another model review the work](guides/review-with-another-model.md): `antctl second-opinion <task>`. `antctl stats` counts how much of your finished work was checked.
 
 ### When a job ends
@@ -69,14 +71,14 @@ Once it is merged:
 
 ```
 yours?    merged into your folder
-undo      antctl merge 1a2b3c4d --undo
+undo      antctl undo 1a2b3c4d
 ```
 
 - When another model took over, the first line says which and why: `done by <model>, because claude-code/sonnet is capped by you`.
 - `changed` lists the job's files. A file that changed while the job worked, but that neither its actions nor its report name, says `(maybe not by this job)`: it may be yours or another job's. A long list is cut short, with the command that shows all.
-- `checked` says `no` when the job had no check.
+- `nobody checked it` stands there when the job had no check. With a check, the line after it can say `it failed before the job` or `it passed before the job too, so this proves little`.
 - `outside the project: <path>` names a file written outside the project. It comes from the agent's recorded actions, so a file that some shell commands wrote can be missed. Temporary folders and antctl's own folder don't count.
-- `undo` is the command that works for this job: `merge <id> --undo` after a merge, or `history --run <run> --undo` when it worked in your folder itself, one for each run that changed files, newest first. It takes back only what the job surely wrote. Before a merge there is none, as nothing of yours changed. A `--worktree copy` job joined into your folder has no undo, and the card says so.
+- `undo` takes back what this job changed in your folder, by a merge or by working in the folder itself. It runs `merge --undo` or `history --run <run> --undo` for you. It takes back only what the job surely wrote. Before a merge there is none, as nothing of yours changed. A `--worktree copy` job joined into your folder has no undo, and the card says so.
 
 A job that reviews another (`--reviews`, `--review built-in`) also gives a verdict, `approve` or `changes-requested`, and each finding with its file, line and text, in place of the changed files. The review job itself stays `done`: it did its work. A review that asks for changes ends with `send them back: antctl second-opinion <task> --send`, while that can be done.
 
@@ -113,7 +115,8 @@ When a job commits again after its merge, the line says `only a part is in your 
 | `conflict` | Only when its last merge stopped on a conflict: with which branch, `main`, and in which `files`. |
 | `noChangeFix` | The newest job that was to fix this one, when it ended with nothing changed; else `null`. |
 | `sendBack`            | The command that sends a review's findings back to the author, while that can be done. |
-| `undo`               | The commands that take it back.                                                |
+| `undo`               | The command that takes it back.                                                |
+| `checkBefore`        | What its check gave as the job started: `state` (`passed`, `failed`, `cant-run` or `skipped`) and `why`. |
 | `verdict`, `findings` | A review's verdict (`null` when none can be read) and its findings, as `[{ "file": …, "line": …, "text": … }]`. |
 | `exit`               | The same number `wait` ends with.                                              |
 
@@ -263,6 +266,7 @@ Rules load whole at each start. Everything else an agent knows (knowledge, lesso
 | --------- | ------------------------------------------------------------------ |
 | `diff`    | Show what a task, a run or a whole flow run changed.               |
 | `merge`   | Merge the commit a task handed in. `--undo` reverts a local merge. |
+| `undo`    | Take back what a job changed in your folder. Edits that are not the job's stay. |
 | `worktree` | List the copies kept for unsaved work. `worktree remove` removes one. |
 | `project` | Add, change, remove, list or show projects.                        |
 | `helpers` | List the helpers (subagents) of every agent session in the folder. |

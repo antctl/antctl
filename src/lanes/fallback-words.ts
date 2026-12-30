@@ -7,15 +7,15 @@ import { readPlanStates } from '../quota/plan-words.js';
 import type { Settings } from '../settings/settings.js';
 import { planName } from '../setup/model-facts.js';
 import { atText } from '../setup/starts.js';
-import { bareName } from '../setup/words.js';
+import { familyName } from '../setup/words.js';
 import { capAllows, capOf } from './caps.js';
 import { agentFallback, anyVendorOf, askedOf, fallbackSaid, saidOf } from './fallback.js';
 import type { LanesFile } from './lanes-file.js';
 import { fallbackOrder, hasSpare, pickLane, readPickFacts, type PickFacts } from './pick.js';
 import type { PickRequest } from './pick.js';
 
-/** A model in short: `Opus`, `Opus 5.5`, `Gemini 4 Neon`. */
-export const shortName = (model: string): string => bareName(model).replace(/^Claude /, '');
+/** A model in short, by its family: `Opus`, `Gemini Neon`. */
+export const shortName = (model: string): string => familyName(model).replace(/^Claude /, '');
 
 /** A plan in short: `Claude plan`, or the tool that gives another company's models. */
 function planLabel(pool: string, lanes: LanesFile): string {
@@ -64,7 +64,7 @@ export function takers(facts: PickFacts, asked: Asked, limits: readonly HeldLimi
   return out;
 }
 
-/** `its limit allowed_lanes leaves out Gemini 4 Hydrogen, GPT-6 Luna`, when a limit is why nothing can take over. */
+/** `its limit allowed_lanes leaves out Gemini Hydrogen, GPT Luna`, when a limit is why nothing can take over. */
 function limitWhy(
   facts: PickFacts,
   asked: Asked,
@@ -111,7 +111,7 @@ export function takersText(facts: PickFacts, asked: Asked, limits: readonly Held
       : 'it waits (no equal model on another plan)';
 }
 
-/** `Gemini 4 Neon; when its plan is empty: Opus (Claude plan), then Opus 5.5 (Antigravity)`. */
+/** `Gemini Neon; when its plan is empty: Opus (Claude plan), then Opus (Antigravity)`. */
 export function fallbackLine(facts: PickFacts, asked: Asked, limits: readonly HeldLimit[]): string {
   return `${shortName(asked.lane)}; when its plan is empty: ${takersText(facts, asked, limits)}`;
 }

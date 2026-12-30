@@ -14,9 +14,14 @@ import { COMMAND } from '../name.js';
 import { heldCopies } from './change.js';
 import { ownWrote, writesOfRuns, writesUnknown } from './outputs.js';
 
+/** One command of an undo: a merge to take back, by its task, or a run's changes in the folder. */
+export type UndoStep = { merge: string } | { run: string };
+
 export interface TaskUndo {
   /** The commands, in the order to run them; empty when nothing of yours changed or nothing can undo it. */
   commands: string[];
+  /** The same as steps. */
+  steps: UndoStep[];
   /** Why there is no command though your folder was changed; left out otherwise. */
   none?: string;
   /** Work in your folder itself that was taken back already. */
@@ -79,7 +84,11 @@ async function mergeUndos(ledger: Ledger, task: string): Promise<TaskUndo> {
   const { fixedBy } = await mergeStandings(ledger)(task);
   if (fixedBy?.state !== 'merged' && !fixedBy?.part) return own;
   const after = await mergeUndos(ledger, fixedBy.task);
-  return after.none !== undefined ? after : { commands: [...after.commands, ...own.commands] };
+  if (after.none !== undefined) return after;
+  return {
+    commands: [...after.commands, ...own.commands],
+    steps: [...after.steps, ...own.steps],
+  };
 }
 
 /** How to take back one merge, by the way it was made. */
@@ -88,9 +97,11 @@ async function mergeUndo(ledger: Ledger, task: string): Promise<TaskUndo> {
     .filter((row) => (row.body as { task?: string }).task === task)
     .at(-1);
   const route = (merged?.body as { route?: string } | undefined)?.route;
-  if (route === 'folder') return { commands: [], none: 'a joined copy has no undo' };
-  if (route === 'host') return { commands: [], none: 'merged on the host: undo it there' };
-  return { commands: [`${COMMAND} merge ${shortId(task)} --undo`] };
+  if (route === 'folder') return { commands: [], steps: [], none: 'a joined copy has no undo' };
+  if (route === 'host') {
+    return { commands: [], steps: [], none: 'merged on the host: undo it there' };
+  }
+  return { commands: [`${COMMAND} merge ${shortId(task)} --undo`], steps: [{ merge: task }] };
 }
 
 export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
@@ -101,12 +112,13 @@ export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
   // Only a part is merged: that part can be taken back.
   if (part) return mergeUndos(ledger, task.id);
   if (fixedBy?.part) return mergeUndos(ledger, fixedBy.task);
-  if (state === 'undone') return { commands: [] };
+  if (state === 'undone') return { commands: [], steps: [] };
   // Work that was handed in or sits in a copy hasn't touched your folder.
   if ((await handedIn(ledger, task.id)) || (await heldCopies(ledger, task.id)).length > 0) {
-    return { commands: [] };
+    return { commands: [], steps: [] };
   }
   const commands: string[] = [];
+  const steps: UndoStep[] = [];
   let undone = false;
   let look: string | undefined;
   // A fix that worked in your folder too goes back first: it may have changed the same lines.
@@ -124,11 +136,13 @@ export async function undoOf(ledger: Ledger, task: TaskRow): Promise<TaskUndo> {
       continue;
     }
     // Nothing is surely its own: no command that could take back an edit of yours.
-    if (own.length > 0) commands.push(`${COMMAND} history --run ${shortId(run.id)} --undo`);
-    else look = `${COMMAND} history --run ${shortId(run.id)}`;
+    if (own.length > 0) {
+      commands.push(`${COMMAND} history --run ${shortId(run.id)} --undo`);
+      steps.push({ run: run.id });
+    } else look = `${COMMAND} history --run ${shortId(run.id)}`;
   }
   if (commands.length === 0 && look !== undefined) {
-    return { commands, none: `nothing shows this job wrote it; to look: ${look}` };
+    return { commands, steps, none: `nothing shows this job wrote it; to look: ${look}` };
   }
-  return { commands, ...(undone && commands.length === 0 ? { undone: true as const } : {}) };
+  return { commands, steps, ...(undone && commands.length === 0 ? { undone: true as const } : {}) };
 }

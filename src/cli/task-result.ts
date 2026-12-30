@@ -33,6 +33,8 @@ import { worktreeDir } from '../worktrees/worktrees.js';
 import { amount } from '../scorecard/cost.js';
 import { tokensText } from '../scorecard/tokens.js';
 import { checkedOf, checkedWords, type Checked } from '../reports/checked.js';
+import { startFailed } from '../runs/start-failed.js';
+import { beforeOf, type CheckBefore } from '../runs/check-before.js';
 import { shortId } from './ids.js';
 import { agentDir, parsePersonToml, SETTINGS_FILES } from '../agents/files.js';
 import { parseAgentRef } from '../agents/names.js';
@@ -112,6 +114,8 @@ export interface TaskResult {
   report: ReportResult | null;
   /** What was checked of work that says it's done (P71); null before that, and for a flow's step. */
   checked: Checked | null;
+  /** What its check gave as the job started, when it was tried then (P93). */
+  checkBefore?: CheckBefore;
   /** Why its work isn't saved as a commit and where it is; left out when it is saved. */
   notSaved?: NotSaved & { words: string };
   /** Folders with a repository of their own whose files were saved as normal files. */
@@ -342,7 +346,17 @@ async function taskOutcome(
     }
     case 'queued': {
       const why = await notStarting();
-      return why ? { outcome: 'not-starting', why } : { outcome: 'working' };
+      if (why) return { outcome: 'not-starting', why };
+      const failed = await startFailed(ledger, task);
+      return failed === undefined
+        ? { outcome: 'working' }
+        : { outcome: 'working', why: `it couldn't start: ${failed}; it is tried again by itself` };
+    }
+    case 'running': {
+      const before = await beforeOf(ledger, task.id);
+      return before?.state === 'cant-run'
+        ? { outcome: 'working', why: `its check can't run: ${before.why}` }
+        : { outcome: 'working' };
     }
     default:
       return { outcome: 'working' };
@@ -582,7 +596,7 @@ async function cardOf(
   const last = runs.at(-1);
   const insteadOf = last && asked !== null && asked !== last.lane ? asked : null;
   const flowRunning = task.flowEntry !== null && task.state === 'running';
-  const [files, undo, review, why, level, used, hidden] = await Promise.all([
+  const [files, undo, review, why, level, used, hidden, before] = await Promise.all([
     last && !flowRunning && deps.git
       ? import('../outputs/change.js').then(({ cardFiles }) =>
           cardFiles({ ledger, home: deps.home, git: deps.git!, visible: deps.visible }, task),
@@ -594,6 +608,7 @@ async function cardOf(
     toolsLevelOf(deps, task),
     last ? ledger.runTools(last.id) : undefined,
     deps.visible.hides(task.project),
+    last ? beforeOf(ledger, task.id) : undefined,
   ]);
   const created = ((await ledger.taskCreated(task.id))?.body ?? {}) as Record<string, unknown>;
   const fix = standing.fixedBy;
@@ -615,6 +630,7 @@ async function cardOf(
     because: insteadOf === null ? null : becauseOf(insteadOf, why, moves.get(last!.id)),
     changed: files.changed,
     outside: files.outside,
+    ...(before ? { checkBefore: before } : {}),
     merged: standing.state === 'merged' || fix?.state === 'merged',
     ...(standing.part && fix?.state !== 'merged' ? { part: true as const } : {}),
     ...(standing.clash ? { conflict: standing.clash } : {}),
@@ -631,7 +647,7 @@ async function cardOf(
       : null,
     noChangeFix: standing.noChange ?? null,
     sendBack,
-    undo: undo?.commands ?? [],
+    undo: undo && undo.commands.length > 0 ? [`${COMMAND} undo ${shortId(task.id)}`] : [],
     noUndo: undo?.none ?? null,
     ...(undo?.undone ? { undone: true as const } : {}),
     verdict: review?.verdict ?? null,

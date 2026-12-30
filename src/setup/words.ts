@@ -43,6 +43,15 @@ export function bareName(model: string): string {
   return words.map(cap).join(' ');
 }
 
+/** A model's family, with no version: `Claude Haiku`, `GPT Luna`, `Gemini Hydrogen` (P91). */
+export function familyName(model: string): string {
+  const words = bareName(model)
+    .split(' ')
+    .filter((word) => !/^v?\d[\d.]*$/i.test(word))
+    .map((word) => word.replace(/-v?\d[\d.]*$/i, ''));
+  return words.length > 0 ? words.join(' ') : bareName(model);
+}
+
 /**
  * A model in full, as `Claude Haiku 4.5`; with `by <Tool>` when the same name is also reached
  * through another tool and this one isn't the vendor's own.

@@ -151,7 +151,7 @@ antctl task <task>
 ```
 done by quill/quill-mini
 changed   nothing
-checked   no
+nobody checked it
   ...
   report (run ...):
     STATUS: done

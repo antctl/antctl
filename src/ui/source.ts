@@ -1,6 +1,6 @@
 // Where the UI's data comes from (P38 point 6): the folder's tree built in this process from the
-// ledger, the daemon's terminals for watching, and Stop. Nothing here writes except Stop, which is
-// the same stop as `antctl stop`.
+// ledger, and the daemon's terminals for watching. What writes are Stop and the keys of a job (P93),
+// each the same as its command.
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { stopBranch } from '../cli/stop.js';
@@ -26,6 +26,8 @@ import { runChatFile, runLogLines } from './log.js';
 import { RunScreen, type RunTarget } from './run-screen.js';
 import type { ReadyHere } from './first-screen.js';
 import type { SetupSource } from './setup/types.js';
+import { act, diffOf, filesOf, rowKey, type Act, type ActResult, type JobFile } from './act.js';
+import { openFile } from './open-file.js';
 import { shortId } from '../cli/ids.js';
 import { clockText } from './model.js';
 import { COMMAND, PRODUCT_NAME } from '../name.js';
@@ -97,6 +99,14 @@ export interface UiSource {
   stop(task: string): Promise<string[]>;
   /** Stops a flow run as `flow stop <run>` does. */
   stopFlow?(run: string): Promise<string[]>;
+  /** Merges a job, or decides on it, as `merge` and `task` do; what they said. */
+  act?(what: Act, task: string): Promise<ActResult>;
+  /** What a job or a flow run changed, as `diff` prints it. */
+  diff?(id: string): Promise<ActResult>;
+  /** The files of a job or a flow run that has run, read again when its row changed. */
+  files?(node: TreeNode): Promise<JobFile[]>;
+  /** Opens one of them in this computer's usual program; what to say about it. */
+  openFile?(file: string): Promise<string>;
   /** Whether Work has the button to Suggest flows: the folder's question has no answer yet (P68). */
   suggestOpen?(): Promise<boolean>;
   /** What the Setup screen shows (P56); without it there is no such screen. */
@@ -177,6 +187,7 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
   };
   const timelines = new Map<string, { at: number; question: string | null; value: Timeline }>();
   const outputs = new Map<string, { mtime: number; size: number; text: string }>();
+  const files = new Map<string, { at: string; files: JobFile[] }>();
   // The chats looked at last, so going back to one reads only what was added.
   const chats = new Map<string, ChatLog>();
   const chatOf = (run: string, file: string): ChatLog => {
@@ -385,6 +396,19 @@ export async function openSource(ctx: Context, folder: string, viewer?: string):
       });
       return [`stopped flow run ${run}: ${stopped.stopping.length} live run(s) end stopped`];
     },
+    act: (what, task) => act(ctx, what, task),
+    diff: (id) => diffOf(ctx, id),
+    async files(node) {
+      const at = rowKey(node);
+      const known = files.get(node.id);
+      if (known?.at === at) return known.files;
+      const read = await filesOf(ctx, ledger, node);
+      files.delete(node.id);
+      files.set(node.id, { at, files: read });
+      for (const old of [...files.keys()].slice(0, -CHATS_KEPT)) files.delete(old);
+      return read;
+    },
+    openFile: (file) => openFile(file, ctx.io.env),
     async close() {
       await screen.close().catch(() => undefined);
       if (reader) (await reader.catch(() => undefined))?.close();

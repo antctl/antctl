@@ -68,6 +68,7 @@ export const LOADERS: Readonly<Record<string, CommandLoader>> = {
   diff: () => import('./diff.js').then((m) => m.diffCommand),
   'second-opinion': () => import('./second-opinion.js').then((m) => m.secondOpinionCommand),
   merge: () => import('./merge.js').then((m) => m.mergeCommand),
+  undo: () => import('./undo.js').then((m) => m.undoCommand),
   worktree: () => import('./worktree.js').then((m) => m.worktreeCommand),
   knowledge: () => import('./knowledge.js').then((m) => m.knowledgeCommand),
   lesson: () => import('./lesson.js').then((m) => m.lessonCommand),

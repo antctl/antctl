@@ -67,6 +67,7 @@ import type { ProcessId } from '../proc/start-time.js';
 import { missingOutputs } from '../outputs/outputs.js';
 import { REPORT_USAGE, type Report } from '../reports/report.js';
 import { runCheckCommand } from './command.js';
+import { checkBefore } from './check-before.js';
 import { loadOutputTypes } from '../reports/types.js';
 import { cleanUpTask, removeSessions, type RunToClean } from './cleanup.js';
 import { fileListLines } from './file-list.js';
@@ -1254,6 +1255,19 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
     return out;
   };
   const check = await ledger.checkCommand(task.id);
+  const checkEnv = {
+    ...NO_PROMPT_ENV,
+    ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
+    ...LONG_PATHS_ENV,
+    ...made?.env,
+  };
+  // Its first run only: a retry finds what the run before it left.
+  const lookAt =
+    check !== undefined && plan === undefined && (await ledger.runs(task.id)).length === 0
+      ? (worktree?.dir ?? inFolder?.folder)
+      : undefined;
+  const runOver = new AbortController();
+  let lookedAt: Promise<void> | undefined;
   const noteLease = (error: unknown): void => {
     deps.notice?.(
       `note: a lease wasn't released: ${error instanceof Error ? error.message : String(error)}`,
@@ -1321,12 +1335,7 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
                           signal,
                           onStart,
                           timeoutMs: settings.runs.turnTimeoutMs,
-                          env: {
-                            ...NO_PROMPT_ENV,
-                            ...allowedEnvironment(settings.runs.baseEnvironment, deps.env),
-                            ...LONG_PATHS_ENV,
-                            ...made?.env,
-                          },
+                          env: checkEnv,
                         }),
                     },
                   }),
@@ -1389,6 +1398,13 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       ...(resumeFolder === undefined ? {} : { folder: resumeFolder }),
       started: async (run) => {
         started = run;
+        if (lookAt !== undefined) {
+          lookedAt = checkBefore({
+            ...{ ledger, git: gitEnvOf(deps), task: task.id, command: check!, folder: lookAt },
+            env: checkEnv,
+            signal: runOver.signal,
+          });
+        }
         if (kept) await ledger.keptRun(kept, run.id);
         await ledger.append({
           type: WORK_EVENTS.runContext,
@@ -1439,6 +1455,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       },
     });
   } finally {
+    runOver.abort();
+    await lookedAt;
     if (worktree && leaseHolder)
       await ledger.releaseLease(worktree.lease, { holder: leaseHolder }).catch(noteLease);
     if (copyHeld && leaseHolder) {
