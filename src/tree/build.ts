@@ -816,7 +816,9 @@ export async function buildTree(
         runWorks.set(flowRun.id, { path: where, branch: worktree.branch, seq: entry.seq });
       }
     }
-    if (report?.status === 'blocked' && ['done', 'failed', 'stopped'].includes(state)) {
+    const dropped = task.state === 'dropped';
+    if (dropped && entry === undefined) node.result = 'dropped';
+    if (!dropped && report?.status === 'blocked' && ['done', 'failed', 'stopped'].includes(state)) {
       node.blocked = true;
     }
     if (state === 'failed' || node.flow?.answer === 'error') {

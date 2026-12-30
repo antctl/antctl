@@ -8,7 +8,7 @@ import { shortId } from '../cli/ids.js';
 import type { TreeData } from '../tree/build.js';
 import { fit, fitLine, lineWidth, padLeft, ruleLine, textWidth } from './lines.js';
 import {
-  GROUP_LABEL,
+  groupLabel,
   allRows,
   below,
   decideText,
@@ -441,7 +441,7 @@ function rowLines(data: TreeData, row: Row, c: Cols, width: number): Line[] {
     return [
       span(
         [
-          { t: `${GROUP_LABEL[g.state]} (${g.count})`, tone: look.tone, bold: true },
+          { t: `${groupLabel(g)} (${g.count})`, tone: look.tone, bold: true },
           ...(decide > 0 ? [{ t: `  ${decideText(decide)}`, tone: 'muted' as const }] : []),
           ...(g.hiddenN > 0 ? [{ t: `  +${g.hiddenN} hidden`, tone: 'dim' as const }] : []),
         ],

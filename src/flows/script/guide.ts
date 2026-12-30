@@ -24,4 +24,5 @@ group(name) puts what comes next under a heading. log(text) says something to wh
 input is what the flow was started with. before is what was done before its plan was changed.
 Agents that only read work side by side. Those that may write, and commands, take turns in the folder; shared: true lets one work beside the others there.
 copy: true gives an agent a copy of the folder as it is now (git only): its answer is then { answer, copy }. in: x lets a later agent or command work in that copy. await merge([x, y]) puts their changes into the folder: { merged, conflicts: [{ copy, files }], files }; a conflict is marked in that copy, for an agent with in: conflict to solve and merge again.
-No files, network, clock or random numbers in the script itself: use cmd. End with return: that is the flow's result.`;
+No files, network, clock or random numbers in the script itself: use cmd. End with return: that is the flow's result.
+While it runs, a lead (a model the script names) may change the plan of a script started with -f when an agent sees that it is wrong; --keep-plan forbids it, and flow output <run> --script shows what ran.`;

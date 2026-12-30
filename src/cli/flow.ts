@@ -1096,7 +1096,7 @@ async function viewOf(
     const who = lead === undefined ? undefined : await leadName(ledger, flow, lead);
     if (how !== undefined) {
       changed.push(
-        `plan changed by ${who?.named ?? one.by}${how === 'repair' ? ' (repaired, what was done is kept)' : ' (goes on from there)'}${why ? `: ${why}` : ''}`,
+        `plan changed by ${who?.named ?? one.by}${how === 'repair' ? ' (repaired, what was done is kept)' : ' (goes on from there)'}${why ? `: ${why}` : ''}; the script now: ${COMMAND} flow output ${shortId(run.id)} --script`,
       );
     } else if (decision !== undefined) {
       const other = who === undefined || who.named === who.asked ? '' : ` (${who.named})`;
@@ -1555,6 +1555,7 @@ const changeCommand: CommandSpec = {
       const how = options.fromHere === true ? 'goOn' : 'repair';
       const preview = await withReadLedger(ctx, async (ledger) => {
         const run = await runOf(ctx, ledger, String(args[0]));
+        if (run.state === 'ended') throw new RefusedError(`flow run ${shortId(run.id)} has ended`);
         return { run, ...(how === 'goOn' ? {} : await changePreview(ledger, run.id, from.source)) };
       });
       const kept =

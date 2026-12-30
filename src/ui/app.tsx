@@ -38,7 +38,7 @@ import {
 } from './lines.js';
 import {
   HELP_LINES,
-  GROUP_LABEL,
+  groupLabel,
   allRows,
   below,
   edgeSelect,
@@ -1752,7 +1752,7 @@ function groupRows(data: TreeData, row: Row): { head: Line[]; lines: Line[] } {
   const ids = row.group?.items ?? row.flowGroup?.items ?? [];
   const items = ids.map((id) => nodeOf(data, id)).filter((n): n is TreeNode => n !== undefined);
   const label = row.group
-    ? `${GROUP_LABEL[row.group.state]} (${row.group.count})`
+    ? `${groupLabel(row.group)} (${row.group.count})`
     : `flow ${row.flowGroup?.name ?? ''} ×${row.flowGroup?.count ?? 0}`;
   const rows = new Map(allRows(data).map((r) => [r.id, r]));
   const lines: Line[] = [[{ t: ' ' }]];

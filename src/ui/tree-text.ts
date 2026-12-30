@@ -3,7 +3,7 @@
 import { shortId } from '../cli/ids.js';
 import { TO_YOU, type TreeData, type TreeNode } from '../tree/build.js';
 import {
-  GROUP_LABEL,
+  groupLabel,
   answerIn,
   heldReason,
   isHeld,
@@ -51,7 +51,7 @@ export function treeText(data: TreeData, tokens: (n: number) => string): string[
     if (row.root !== undefined) {
       lines.push(`${indent}${rootName(data, row.root)}`, `${indent}  ${secondLine(data, row)}`);
     } else if (row.group !== undefined) {
-      lines.push(`${indent}${GROUP_LABEL[row.group.state]} (${row.group.count})`);
+      lines.push(`${indent}${groupLabel(row.group)} (${row.group.count})`);
     } else if (row.flowGroup !== undefined) {
       lines.push(`${indent}flow ${row.flowGroup.name} ×${row.flowGroup.count}`);
     } else if (row.node !== undefined) {

@@ -530,7 +530,12 @@ export async function statusLines(
     for (const line of lists.decideFooter) out.push(...wrapWords(line, width, '  ', 4));
     const tasks = await ledger.tasks();
     const working = await workingRows(ledger, visible, lists.listed, tasks, now);
-    out.push(...section(`working now (${working.length})`, working, width, `${COMMAND} tree`));
+    // Nothing of it runs yet: it isn't at work.
+    const title =
+      working.length > 0 && working.every((row) => row.tail === 'queued')
+        ? 'queued'
+        : 'working now';
+    out.push(...section(`${title} (${working.length})`, working, width, `${COMMAND} tree`));
     out.push(...(await doneLines(ledger, visible, width)));
     if (out.length === 1) out.push('', 'nothing waits for you and nothing runs');
     out.push(...(await planRows(ledger, ctx.home.dir, width)));

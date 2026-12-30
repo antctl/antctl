@@ -156,7 +156,8 @@ const isUrl = (text: string): boolean => {
 
 /**
  * The entries of OUTPUTS: one per line or `;`, and `, ` before another `<type> ` also starts one
- * (e.g. `file a.txt, url https://x`). `none` (or nothing at all) is no outputs. An entry of a type
+ * (e.g. `file a.txt, url https://x`). A comma in brackets, as in
+ * `file a.md (new, in the folder)`, starts no new one. `none` (or nothing at all) is no outputs. An entry of a type
  * not in `types` is kept as `unknown` with its raw text (FR-10.10).
  */
 export function parseOutputs(
@@ -167,7 +168,7 @@ export function parseOutputs(
   if (trimmed === '' || /^none\.?$/i.test(trimmed)) return { outputs: [] };
   const entries = trimmed
     .split(/\r?\n|;/)
-    .flatMap((part) => part.split(/,\s+(?=[a-z][a-z0-9-]*\s)/))
+    .flatMap((part) => part.split(/,\s+(?=[a-z][a-z0-9-]*\s)(?![^()]*\))/))
     .map((entry) => entry.trim().replace(/^[-*]\s+/, ''))
     .filter((entry) => entry !== '');
   const outputs: ReportOutput[] = [];

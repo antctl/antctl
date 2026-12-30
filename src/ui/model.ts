@@ -81,7 +81,15 @@ export interface Row {
   /** A root row: who started the rows under it. */
   root?: TreeRoot;
   /** A state group row (`waits for you (6)`): `count` shows, `hiddenN` are hidden by the person. */
-  group?: { root: string; state: GroupState; count: number; hiddenN: number; items: string[] };
+  group?: {
+    root: string;
+    state: GroupState;
+    count: number;
+    hiddenN: number;
+    items: string[];
+    /** Nothing in a `working` group runs yet: all of it waits for its turn. */
+    queued?: true;
+  };
   /** A flow group row (`flow showcase ×5`): the runs of one flow in a group. */
   flowGroup?: { name: string; count: number; items: string[] };
   /** The button that shows the hidden rows again. */
@@ -302,6 +310,9 @@ export function rowsOf(
           count: items.length,
           hiddenN,
           items: items.map((n) => n.id),
+          ...(state === 'working' && items.every((n) => onlyQueued(data, n))
+            ? { queued: true as const }
+            : {}),
         },
         depth: 1,
         up: root.id,
@@ -651,6 +662,17 @@ export function lookOf(data: TreeData, row: Row): Look {
   }
 }
 
+/** Whether nothing of a row runs, and it or something under it waits for its turn. */
+function onlyQueued(data: TreeData, top: TreeNode): boolean {
+  const branch = [top, ...below(data, top.id)];
+  return !branch.some((n) => n.running) && branch.some((n) => n.state === 'queued');
+}
+
+/** A state group's words; `queued` when nothing in `working now` runs yet. */
+export function groupLabel(group: NonNullable<Row['group']>): string {
+  return group.queued ? 'queued' : GROUP_LABEL[group.state];
+}
+
 /**
  * How a state reads in the panel's head, each word said once: `word` before the name, `text` among
  * the facts, and `whole` where one place says both.
@@ -708,10 +730,7 @@ export function rootBadges(
   const by = (state: GroupState): TreeNode[] =>
     tops.filter((top) => groupOfBranch(top, kids) === state);
   const live = by('working');
-  const queued = live.filter((top) => {
-    const branch = [top, ...below(data, top.id)];
-    return !branch.some((n) => n.running) && branch.some((n) => n.state === 'queued');
-  }).length;
+  const queued = live.filter((top) => onlyQueued(data, top)).length;
   return {
     waits: by('waits').length,
     working: live.length - queued,

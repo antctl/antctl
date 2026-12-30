@@ -31,8 +31,8 @@ const REQUIRED = [
   { key: 'done_when', name: 'Done when' },
 ] as const;
 
-/** What every brief's `Outputs` part adds: where files that belong to no repo go (P11 point 0.8). */
-export const OUTPUTS_LINE = `Files that belong to no repo go in the folder $${OUTPUTS_ENV} names; report them by their full path.`;
+/** What every brief's `Outputs` part adds: where files that aren't part of the project go (P11 point 0.8). */
+export const OUTPUTS_LINE = `A file the job asks for goes in the project's folder, also when that has no version control, unless the job says where. Files nobody asked for there, such as your notes, logs and data, and any file of a job with no project, go in the folder $${OUTPUTS_ENV} names; report them by their full path.`;
 
 /** Parts that say `none` when empty. */
 const NONE_WHEN_EMPTY = new Set(['inputs', 'outputs']);

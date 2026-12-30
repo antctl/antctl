@@ -84,6 +84,8 @@ export interface Where {
   path: string;
   /** A worktree's branch. */
   branch?: string;
+  /** The names of what is in an outputs folder. */
+  files?: string[];
   /** False when it was there and is gone (a removed worktree). */
   there: boolean;
 }
@@ -367,7 +369,7 @@ async function whereOf(deps: ResultDeps, task: TaskRow, changedFolder: boolean):
     try {
       const dir = outputsDir(deps.home, task.id);
       if (existsSync(dir) && readdirSync(dir).length > 0) {
-        out.push({ kind: 'outputs', path: dir, there: true });
+        out.push({ kind: 'outputs', path: dir, there: true, files: readdirSync(dir).sort() });
       }
     } catch {
       // A task id the outputs folder can't name has none.

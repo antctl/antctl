@@ -74,6 +74,7 @@ export function leadBrief(input: {
       input.broken
         ? 'A new script goes in one ```js block, whole. It is run from the top: a call it makes with the same text and options as before is not made again, it gets the result it had. So change only what is broken.'
         : 'A new script goes in one ```js block, whole. It starts from here: what is done is not done again and not undone; it is in the list `before`, each with { step, asked, value }. `open` with the same words as before goes on in the same conversation.',
+      'Keep every text, constant and step that the rest still needs, word for word: an agent still to come knows only what the script tells it. Shorten nothing, leave no check or review out, and name in WHY each step you drop.',
       `It can change the plan, not what the flow is for, and not what it is allowed. ${input.left} more change${input.left === 1 ? '' : 's'} after this one.`,
       '',
       API_TEXT,

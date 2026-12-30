@@ -17,6 +17,7 @@ import { prepareBrowser } from '../browser/run.js';
 import { copyDir, copyLease, prepareCopy, removeCopy } from '../browser/copies.js';
 import { playwrightDriver } from '../browser/driver.js';
 import { needKinds, type Needs } from '../abilities/needs.js';
+import { partKey } from '../briefs/render.js';
 import { DetectPlanSchema, SupportsSchema, type ToolLevel } from '../adapters/contract.js';
 import { runCredentials } from '../credentials/run.js';
 import { loadAgents, type AgentInfo } from '../agents/load.js';
@@ -652,7 +653,8 @@ export async function startTask(deps: StartDeps, input: TaskStart): Promise<Star
       writeFileSync(file, `${change.diff}\n`, 'utf8');
       empty = change.diff === '';
       shas = change.shas;
-      jobAsk = reviewAsk({ reviewer: found, file, empty, effort, form });
+      const ask = reviewAsk({ reviewer: found, file, empty, effort, form });
+      jobAsk = [...(await reviewedJob(ledger, created.reviews)), ask].join('\n');
     }
     look = {
       line: reviewLine(toolTitle, found),
@@ -1907,4 +1909,24 @@ export async function startWake(deps: StartDeps, input: WakeStart): Promise<Star
   } finally {
     if (claim && holder) await ledger.releaseLease(claim, { holder });
   }
+}
+
+/** What the job a review looks at was asked to do, and the check it had to pass. */
+async function reviewedJob(ledger: Ledger, reviews: unknown): Promise<string[]> {
+  if (typeof reviews !== 'string') return [];
+  const body = ((await ledger.taskCreated(reviews))?.body ?? {}) as Record<string, unknown>;
+  const parts = (body.brief ?? {}) as Record<string, unknown>;
+  const text = Object.entries(parts).find(([name]) => partKey(name) === 'task')?.[1];
+  return [
+    ...(typeof text === 'string' && text.trim() !== ''
+      ? [
+          `The job was, in the words it was given (you don't do it, you review it):\n${text.trim()}\n`,
+        ]
+      : []),
+    ...(typeof body.check === 'string'
+      ? [
+          `It had to pass this check: \`${body.check}\`. Code that is there only to get past the check, and not for the job, is a finding.\n`,
+        ]
+      : []),
+  ];
 }

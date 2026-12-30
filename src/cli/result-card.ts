@@ -1,6 +1,7 @@
 // The first lines of a task's result: who did it, what changed, what was checked, whether it is in
 // your folder and how to take it back. A pure function of the result, so `wait`, `task` and the
 // daemon's wait print the same.
+import path from 'node:path';
 import { clashWords, fixCommands } from '../merge/state.js';
 import { COMMAND } from '../name.js';
 import type { Checked } from '../reports/checked.js';
@@ -101,8 +102,19 @@ function firstLines(result: TaskResult, width: number): string[] {
   return out;
 }
 
+/** The files it left in its own outputs folder, which is not in the project. */
+function madeLines(result: TaskResult, width: number): string[] {
+  const at = result.where.find((one) => one.kind === 'outputs');
+  const files = at?.files ?? [];
+  if (!at || files.length === 0) return [];
+  const text =
+    files.length === 1 ? path.join(at.path, files[0]!) : `${files.length} files in ${at.path}`;
+  return row('made', [text], width);
+}
+
 function changedLines(result: TaskResult, width: number): string[] {
   if (result.changed.length === 0) {
+    if (madeLines(result, width).length > 0) return [];
     return result.state === 'done' && result.mayEdit ? row('changed', ['nothing'], width) : [];
   }
   const shown = result.changed.slice(0, MOST_CHANGED);
@@ -284,7 +296,7 @@ export function cardLines(result: TaskResult, width: number = WIDTH): string[] {
       ? hasVerdict(result)
         ? verdictLines(result, width)
         : []
-      : changedLines(result, width)),
+      : [...changedLines(result, width), ...madeLines(result, width)]),
     ...outsideLines(result),
     // A review checks others' work; there is seldom something to check of its own.
     ...(review && result.checked?.state === 'none' ? [] : checkedLines(result.checked, width)),
