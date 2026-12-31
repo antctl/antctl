@@ -202,6 +202,8 @@ export function playwrightDriver(core: string): BrowserDriver {
           '--remote-debugging-port=0',
           '--no-first-run',
           '--no-default-browser-check',
+          // Chromium's trial experiments can leave the connection below without an answer.
+          '--disable-field-trial-config',
           url ?? 'about:blank',
         ],
         { stdio: 'ignore' },
@@ -223,7 +225,14 @@ export function playwrightDriver(core: string): BrowserDriver {
         await exited;
         return;
       }
-      const browser = await load().chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      // The connection only reads the state; without it the window still works and keeps its logins.
+      const browser = await load()
+        .chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+        .catch(() => undefined);
+      if (!browser) {
+        await exited;
+        return;
+      }
       const context = browser.contexts()[0];
       const capture = (): void => {
         if (!context || closed) return;

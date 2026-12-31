@@ -30,8 +30,26 @@ function onlyYou(ledger: Ledger): void {
   }
 }
 
+/**
+ * What was typed as the site: its host, and the page to open. A full address opens that page; its
+ * site is the host without `www.`, as logins are mostly kept for the whole site.
+ */
+export function siteAndPage(typed: string): { site: string; url: string } {
+  if (/^https?:\/\//i.test(typed) && URL.canParse(typed)) {
+    const url = new URL(typed);
+    return { site: url.hostname.replace(/^www\./, ''), url: url.href };
+  }
+  const site = typed.toLowerCase();
+  return { site, url: `https://${site}` };
+}
+
 /** The main profile's window (FR-05.02): one at a time. */
-async function openMain(ctx: Context, ledger: Ledger, site: string | undefined): Promise<string[]> {
+async function openMain(
+  ctx: Context,
+  ledger: Ledger,
+  site: string | undefined,
+  url: string | undefined,
+): Promise<string[]> {
   onlyYou(ledger);
   const ready = await readyBrowser(ctx.io.browser ?? appBrowserTool(), (line) =>
     ctx.io.stderr(`${line}\n`),
@@ -54,7 +72,7 @@ async function openMain(ctx: Context, ledger: Ledger, site: string | undefined):
     await driver.window({
       executable: ready.browser.executable,
       profile,
-      url: site === undefined ? undefined : `https://${site}`,
+      url,
       onCapture: () => undefined,
     });
   } finally {
@@ -78,6 +96,7 @@ async function openTask(
   ledger: Ledger,
   idText: string,
   site: string | undefined,
+  url: string | undefined,
 ): Promise<string[]> {
   onlyYou(ledger);
   const id = await resolveId(ledger, 'task', idText);
@@ -113,7 +132,7 @@ async function openTask(
     await driver.window({
       executable: ready.browser.executable,
       profile: dir,
-      url: site === undefined ? undefined : `https://${site}`,
+      url,
       onCapture: (state) => {
         last = state;
       },
@@ -123,6 +142,11 @@ async function openTask(
   }
   const lines: string[] = [];
   let kept = false;
+  if (site !== undefined && last === undefined) {
+    lines.push(
+      `${site}'s login couldn't be read, so it is in this task's browser only; to keep it for later tasks, log in with \`${COMMAND} browser open ${site}\``,
+    );
+  }
   if (site !== undefined && last !== undefined && (await keepIt(ctx, site))) {
     const state = stateOfSite(last, site);
     const main = await ledger.takeLease(MAIN_LEASE);
@@ -169,11 +193,12 @@ const openCommand: CommandSpec = {
   needsHome: true,
   configure(command) {
     command
-      .argument('[site]', 'the site to open, e.g. example.com')
+      .argument('[site]', 'the site or page to open, e.g. example.com')
       .option('--task <id>', 'the task whose copy to open, to log in or finish by hand');
   },
   async run(ctx, args, options) {
-    const site = args[0] === undefined ? undefined : String(args[0]).toLowerCase();
+    const typed = args[0] === undefined ? undefined : siteAndPage(String(args[0]));
+    const site = typed?.site;
     if (site !== undefined) checkGrant('site', site);
     if (ctx.io.isTerminal !== true) {
       throw new UsageError('the browser opens a window for you, so this needs your terminal', {
@@ -184,7 +209,9 @@ const openCommand: CommandSpec = {
     const lines = await withLedger(
       ctx,
       (ledger) =>
-        task === undefined ? openMain(ctx, ledger, site) : openTask(ctx, ledger, task, site),
+        task === undefined
+          ? openMain(ctx, ledger, site, typed?.url)
+          : openTask(ctx, ledger, task, site, typed?.url),
       { poke: true },
     );
     ctx.io.stdout(lines.map((line) => `${line}\n`).join(''));
