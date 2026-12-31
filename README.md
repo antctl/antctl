@@ -26,6 +26,7 @@ antctl has no chat of its own. Your agent session is where you ask. The antctl U
 - **Let another company's model check the work.** Your own words, the reviewer that comes with Claude Code or Codex, or a skill of yours: [who reviews](https://antctl.com/docs/guides/review-with-another-model/). For a job that is already done, `antctl second-opinion` does it in one command.
 - **Keep going when a plan is empty.** An equal model on another plan takes the job, and antctl says so. A model you name as the only one is waited for: [when a plan is used up](https://antctl.com/docs/commands/#when-a-plan-is-used-up).
 - **Use the skills you already have.** A skill made for one tool works with all four; tool servers and instructions come along too: [your own setup](https://antctl.com/docs/your-own-setup/).
+- **Give an agent what the job needs.** A browser, a website you are logged in to, a key, web search or a memory. They stay with the agent when you move it to another tool: [what an agent can use](https://antctl.com/docs/what-an-agent-can-use/).
 - **See everything, and how it is set up.** [The UI](https://antctl.com/docs/the-ui/) shows who does what, live. When a job is done, one key merges its change, shows the diff or opens its files. Press `tab` for Setup:
 
 <p align="center"><img src="https://raw.githubusercontent.com/antctl/antctl/main/assets/readme/setup.gif" width="900" alt="The Setup screen of antctl: an agent and who takes over when its plan is empty, a flow and one of its steps, and how much of each plan is used"></p>

@@ -270,7 +270,7 @@ Rules load whole at each start. Everything else an agent knows (knowledge, lesso
 | `worktree` | List the copies kept for unsaved work. `worktree remove` removes one. |
 | `project` | Add, change, remove, list or show projects.                        |
 | `helpers` | List the helpers (subagents) of every agent session in the folder. |
-| `browser` | antctl's browser profile: log in once, or finish a step by hand.   |
+| `browser` | antctl's browser profile: log in once, or finish a step by hand. See [What an agent can use](what-an-agent-can-use.md#a-login-to-a-website). |
 
 A job that needs its own copy of the project works in a git worktree: `--worktree fresh` starts from the main branch, `--worktree copy` from your folder as it is now, changes you have not committed included. `antctl merge` puts the work of such a `copy` into your folder, not on a branch. New worktrees go in antctl's own folder; `antctl project set <name> --worktrees <folder>` puts them in `<folder>/<name>` instead, and `--worktrees default` goes back.
 
@@ -293,7 +293,7 @@ Nothing of yours or of an agent's is deleted or written over by itself. A merge 
 | `check --tool <name>`           | Check one tool's adapter step by step, with two short turns of its cheapest model. |
 | `lane flags`                    | Show or set a tool's "don't ask" flags. Only you can change them. |
 | `limit`                         | Set or remove a limit on a person, process or project.                                                            |
-| `grant`, `revoke`, `credential` | Give an agent a credential, a site or a person to run as; take it back; store a value in your OS credential store. |
+| `grant`, `revoke`, `credential` | Give an agent a credential, a site or a person to run as; take it back; store a value in your OS credential store. See [What an agent can use](what-an-agent-can-use.md). |
 | `mods`                          | List modifications.                                                                                               |
 | `sync`                          | Learn from this folder's past work, or sync what is new; it can also propose a ready setup. See [Getting started](getting-started.md#learn-from-your-past-work). |
 
